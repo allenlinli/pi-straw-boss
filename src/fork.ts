@@ -107,12 +107,12 @@ export function dropFork(dir: string, id: string): void {
 export const forkPanes = (stateDir: string | undefined, sessions: readonly Pick<Session, "id" | "herdrLocation">[]): Set<string> =>
 	new Set(stateDir ? sessions.flatMap((x) => (x.herdrLocation?.paneId && readFork(forksDir(stateDir), x.id) ? [x.herdrLocation.paneId] : [])) : []);
 /** Every record of the folder that passes the check; the imported ones older than a week are removed on the way. */
-export function readForks(dir: string, now: number): Fork[] {
+export function readForks(dir: string, now?: number): Fork[] {
 	let names: string[] = [];
 	try { names = readdirSync(dir).filter((n) => n.endsWith(".json")); } catch { /* no fork yet */ }
 	return names.flatMap((n) => {
 		const f = readFork(dir, n.slice(0, -5));
-		if (f?.step === "imported" && now - (f.imported?.at ?? f.at) > 7 * 24 * 3600_000) return (dropFork(dir, f.id), []);
+		if (now !== undefined && f?.step === "imported" && now - (f.imported?.at ?? f.at) > 7 * 24 * 3600_000) return (dropFork(dir, f.id), []);
 		return f ? [f] : [];
 	});
 }

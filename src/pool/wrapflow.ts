@@ -1,49 +1,58 @@
+import { isDeepStrictEqual } from "node:util";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { asBoss } from "../autoscope.ts";
+import { terminalOnlyOpts } from "../intercept.ts";
 import { ENTRY, type Kit } from "../state.ts";
 import type { Probe } from "../stillruns.ts";
 import type { WrapDeps } from "../wrapup.ts";
 import { cleanupReport } from "../wrapledger.ts";
-import { backlogPlan } from "./backlog.ts";
+import { backlogPlan, wrapReader, type WrapMode } from "./backlog.ts";
 import { poolAtWrap } from "./wrap.ts";
+import { checkObligations } from "./wrapobligations.ts";
 import { openAtWrap } from "./wraptodos.ts";
 
 const reply = (text: string, details: unknown) => ({ content: [{ type: "text" as const, text }], details });
-interface Steps extends Pick<WrapDeps, "flushMoves" | "attended" | "reach"> {
+export type WrapRequest = { mode: WrapMode; summary?: string; command: true; backlog?: never }
+	| { mode?: WrapMode; summary: string; command?: never; backlog?: string };
+interface Steps extends Pick<WrapDeps, "flushMoves" | "attended" | "reach" | "here"> {
 	probe: Probe;
 	name(): string;
 	hold(): void;
 	refusal(text: string): string | undefined;
-	finish(text: string, auto: boolean, unattended: boolean, notes: string, verify?: () => void): Promise<ReturnType<typeof reply>>;
+	finish(text: string, auto: boolean, unattended: boolean, notes: string, verify?: () => Promise<void>, saved?: string): Promise<ReturnType<typeof reply>>;
 }
 
-/** One approval path for ordinary and backlog wraps. The detailed preview stays in this pane;
- * only the receipt (never the private wait or next step) travels with the milestone. */
+/** Both entry points ask once. Only the summary, disposition and verified receipt travel. */
 export function wrapFlow(kit: Kit, d: Steps) {
 	const { pi, cfg, guiDir, me, s } = kit;
+	const read = wrapReader(kit);
 	let askingPool: Promise<void> | undefined;
-	return async (c: ExtensionContext, summary: string, backlog?: string, signal?: AbortSignal) => {
-		const text = summary.replace(/\s+/g, " ").trim(), refused = d.refusal(text);
-		if (refused) throw new Error(refused);
-		const cwd = c.cwd ?? cfg.cwd(), session = c.sessionManager?.getSessionId() ?? me();
-		const preview = backlog === "preview", pausing = backlog !== undefined;
+	return async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal) => {
+		const { mode, backlog, command, summary } = request;
+		if (mode !== undefined && (mode !== "save" && mode !== "leave" || backlog !== undefined)) throw new Error("mode must be save or leave, without backlog");
+		const line = command && summary === undefined ? undefined : (summary ?? "").replace(/\s+/g, " ").trim();
+		const cwd = c.cwd ?? cfg.cwd(), session = c.sessionManager.getSessionId(), file = s.file, main = me();
+		const preview = backlog === "preview", planning = backlog !== undefined || !!mode;
+		const initialList = mode ? structuredClone(read(session)) : undefined;
+		const check = () => {
+			signal?.throwIfAborted();
+			const refused = d.refusal(line ?? mode ?? "");
+			if (refused) throw new Error(refused);
+			if (command && !c.isIdle()) throw new Error("A turn is running; wrap after it ends");
+			if (c.sessionManager.getSessionId() !== session || me() !== main || s.file !== file || (mode && c.sessionManager.getSessionFile() !== file) || (c.cwd ?? cfg.cwd()) !== cwd) throw new Error("stale session or project; preview again");
+		};
+		check();
 		const running = async () => {
 			const active = await d.probe.wrap();
 			return [...(c.hasPendingMessages() ? ["messages wait in your queue: read them first"] : []), ...active];
 		};
-		const notReady = async () => [...(pausing ? [] : await openAtWrap(kit, session, cwd)), ...await running()];
-		const check = () => {
-			signal?.throwIfAborted();
-			const why = d.refusal(text);
-			if (why) throw new Error(why);
-			if (c.sessionManager.getSessionId() !== session || (c.cwd ?? cfg.cwd()) !== cwd) throw new Error("stale session or project; preview again");
-			if (c.hasPendingMessages()) throw new Error("messages wait in your queue: read them first");
-		};
-		const poolRead = () => poolAtWrap(guiDir, me(), s.file, s.branch(), cfg.now());
+		const notReady = async () => [...(planning ? [] : await openAtWrap(kit, session, cwd)), ...await running()];
+		const poolRead = () => poolAtWrap(guiDir, main, file, s.branch(), cfg.now());
 		const why = await notReady();
 		const plan = async () => {
-			const current = await backlogPlan(kit, session, cwd, summary);
-			if (!preview && backlog !== current.token) throw new Error("stale backlog preview; use backlog: 'preview' again");
+			const current = await backlogPlan(kit, session, cwd, mode ? line : summary, mode, read);
+			if (mode && !isDeepStrictEqual(initialList, read(session))) throw new Error("The todo list changed. Choose again.");
+			if (!mode && !preview && backlog !== current.token) throw new Error("stale backlog preview; use backlog: 'preview' again");
 			return current;
 		};
 		if (preview) {
@@ -56,46 +65,61 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			return reply(["Preview only. Nothing moved or closed.", view?.preview, timed, pool, next].filter(Boolean).join("\n").slice(0, 48_000), { wrapped: false, blockers: why, ...(token && { backlog: token }) });
 		}
 		const cleanup = await cleanupReport(pi.events, session); // listed, never run
-		const first = pausing ? await plan() : undefined;
+		const first = planning ? await plan() : undefined;
 		if (first) why.push(...first.blockers);
 		if (why.length) throw new Error(`Not ready to wrap up: ${why.join("; ")}.${cleanup ? `\n${cleanup}` : ""}`);
+		check();
 		const pending = () => {
 			const held = d.flushMoves(cwd), { pool, timed } = poolRead();
-			return { pool, report: [text, held, timed].filter(Boolean).join("\n"), notes: [held, timed, cleanup].filter(Boolean).join("\n") };
+			return { pool, timed, report: [mode ? first!.text : line, held, timed].filter(Boolean).join("\n"), notes: [held, timed, cleanup].filter(Boolean).join("\n") };
 		};
 		const initial = pending(), { pool, report } = initial, title = `Wrap up ${d.name()}?`, question = `${report}\n\n${pool}`;
 		const approved = async (auto: boolean, unattended: boolean, asked: boolean) => {
 			if (!asked && !first) return d.finish(report, auto, unattended, initial.notes);
+			check();
+			first?.check();
 			const current = first ? await plan() : undefined;
-			const since = await notReady(), latest = pending();
-			if (latest.pool && latest.pool !== pool) since.push("unclaimed pool work or its worktrees changed");
+			if (first && current && (current.token !== first.token || current.preview !== first.preview)) throw new Error("Wrap plan changed. Choose again.");
+			const since = await notReady();
+			check();
+			const latest = pending();
+			if ((latest.pool && latest.pool !== pool) || (mode && latest.report !== report)) since.push("unclaimed pool work or its worktrees changed");
 			if (current) since.push(...current.blockers);
 			if (since.length) return reply(`${auto ? "Auto mode approved" : "The boss said yes"}, but while he was asked: ${since.join("; ")}. Nothing closed and nothing was sent: handle them, then call boss_wrap again.`, { wrapped: false });
 			if (!current) return d.finish(latest.report, auto, unattended, latest.notes);
-			check();
-			if (!asked && !(unattended ? d.attended?.() === false : s.autoOn())) throw new Error("Automatic approval changed. Preview again.");
-			const receipt = await current.apply();
-			const active = await running();
-			if (active.length) throw new Error(`Backlog saved. Nothing closed: ${active.join("; ")}`);
-			const verify = () => {
+			const authority = () => {
 				check();
+				if (c.hasPendingMessages()) throw new Error("messages wait in your queue: read them first");
+				if (!asked && !(unattended ? d.attended?.() === false : s.autoOn())) throw new Error("Automatic approval changed. Preview again.");
 				const now = poolRead();
-				if (now.pool && now.pool !== pool) throw new Error("Unclaimed pool work changed. Nothing closed.");
+				if ((now.pool && now.pool !== pool) || (mode && (now.pool !== pool || now.timed !== initial.timed))) throw new Error("Unclaimed pool work changed. Nothing closed.");
+				if (mode) checkObligations(kit, session);
+			};
+			authority();
+			const receipt = await current.apply();
+			const verify = async () => {
+				const active = await running();
+				if (active.length) throw new Error(active.join("; "));
+				authority();
 				return receipt();
 			};
-			const saved = verify();
-			return d.finish(`${latest.report}\n${saved}`, auto, unattended, [saved, latest.notes].filter(Boolean).join("\n"), verify);
+			const saved = await verify().catch((e: Error) => {
+				throw new Error(`${current.moving ? "Backlog move committed. " : ""}Nothing closed: ${e.message}`);
+			});
+			return d.finish([latest.report, saved].filter(Boolean).join("\n"), auto, unattended, [saved, latest.notes].filter(Boolean).join("\n"), async () => { await verify(); }, saved);
 		};
 		if (!pool && s.autoOn()) return approved(true, false, false);
 		if (!pool && d.attended?.() === false) return approved(true, true, false);
 		if (!c.hasUI) {
 			if (!pool) throw new Error("This session has no terminal to ask the boss in");
 			d.hold();
-			if (s.saved.poolWrapAsked !== me()) await (askingPool ??= d.reach.callTower(`For the boss: ${title}\n${question}`, undefined, true, "blocked").then(() => { pi.appendEntry(ENTRY, { poolWrapAsked: (s.saved.poolWrapAsked = me()) }); }).finally(() => { askingPool = undefined; }));
+			const request = mode ? `${report}\nUnclaimed posts need your decision in this main's terminal.` : question;
+			if (s.saved.poolWrapAsked !== main) await (askingPool ??= d.reach.callTower(`For the boss: ${title}\n${request}`, undefined, true, "blocked").then(() => { pi.appendEntry(ENTRY, { poolWrapAsked: (s.saved.poolWrapAsked = main) }); }).finally(() => { askingPool = undefined; }));
 			return reply("The tower has your wrap question. The boss's answer arrives as a message. Claim, drop or reassign the posts as directed, then call boss_wrap again. Nothing closed.", { wrapped: false });
 		}
 		const confirm = [report, first?.preview, pool && `\n${pool}`].filter(Boolean).join("\n");
-		const yes = pool ? await asBoss(() => c.ui.confirm(title, confirm)) : await c.ui.confirm(title, confirm), auto = !pool && s.autoOn();
+		const ask = () => { check(); return c.ui.confirm(title, confirm, mode ? { ...terminalOnlyOpts(), signal } : undefined); };
+		const yes = mode ? await asBoss(() => d.here(ask)) : pool ? await asBoss(ask) : await ask(), auto = !mode && !pool && s.autoOn();
 		if (!yes && !auto) return (d.hold(), reply("The boss said not now: nothing closed. Keep this session open and do nothing more about wrapping up; sb does not ask again until you have worked again.", { wrapped: false }));
 		return approved(auto, false, true);
 	};

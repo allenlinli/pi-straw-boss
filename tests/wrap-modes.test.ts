@@ -5,6 +5,7 @@ import { afterEach, test } from "node:test";
 import { claimable, storeDirFor } from "@weihung1017/work-store";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
 import { writeCarry } from "../src/carry.ts";
+import { terminalOnlyOpts } from "../src/intercept.ts";
 import { claimItem, openPool, postItem, storeOf } from "../src/pool/store.ts";
 import { reserveTicket } from "../src/pool/tickets.ts";
 import { ledgerOfBranch } from "../src/todo/replay.ts";
@@ -87,7 +88,7 @@ for (const entry of ["command", "tool"]) for (const mode of ["save", "leave"]) t
 		const menu = await w.dialog(0); menu.settle((menu.second as string[]).find(x => x.toLowerCase().includes(mode)));
 	}
 	const confirm = await w.dialog(entry === "command" ? 1 : 0);
-	assert.equal(confirm.kind, "confirm"); assert.match(String(confirm.second), mode === "save" ? /local ttt backlog/i : /conversation/i);
+	assert.equal(confirm.kind, "confirm"); assert.deepEqual({ ...confirm.opts, signal: undefined }, { ...terminalOnlyOpts(), signal: undefined }); assert.match(String(confirm.second), mode === "save" ? /local ttt backlog/i : /conversation/i);
 	for (const t of mixed()) assert.ok(String(confirm.second).includes(t.subject));
 	confirm.settle(true); const reply = await result;
 	assert.equal(w.reports().length, 1, reply ?? w.notice()); const report = w.reports()[0]!;
@@ -119,7 +120,7 @@ for (const mode of ["save", "leave"]) {
 	test(`${mode} checks ownership beyond the board, live children, current owed replies and carry records`, async () => {
 		const w = await rig(), { a } = w;
 		const old = Array.from({ length: 510 }, (_, i): Task => ({ id: i + 1, status: "completed", subject: "old" }));
-		for (const [metadata, pattern] of [[{ pool: {} }, /pool/], [{ dispatch: {} }, /dispatch|reach/], [{ train: {} }, /train/], [{ sb: {} }, /train/], [{ reach: {} }, /reach/], [{ cwd: repos().ttt }, /project/], [{ herdr: { id: "live", pane: "wA:p9" } }, /still runs/]] as const) {
+		for (const [metadata, pattern] of [[{ pool: {} }, /pool/], [{ dispatch: {} }, /dispatch|reach/], [{ train: {} }, /train/], [{ sb: {} }, /train/], [{ reach: {} }, /reach/], [{ cwd: repos().ttt }, /project/], [{ boundBranch: { repo: repos().ttt } }, /project/], [{ ticket: "EX-1" }, /ticket/], [{ herdr: { id: "live", pane: "wA:p9" } }, /still runs/]] as const) {
 			w.reset([...old, { ...mixed()[0]!, id: 511, metadata }]); await assert.rejects(w.tool(mode), pattern); w.clean();
 		}
 		w.reset([]); a.transcript.push({ type: "custom_message", customType: "intercom_message", details: { from: { id: "other" }, message: { id: "q1", expectsReply: true, timestamp: now } } });
@@ -142,6 +143,42 @@ for (const mode of ["save", "leave"]) {
 		const second = w.tool(mode).then(text, error), next = await w.dialog(1); w.away(); next.settle(false); await second; w.clean();
 	});
 }
+
+test("a linked worktree and its main checkout share one backlog, with no new pool offer", async () => {
+	const { wt, sb } = repos(), tasks = mixed(); tasks[0]!.metadata = { cwd: sb, boundBranch: { repo: join(sb, ".git"), worktree: wt, ref: "feat-x" } };
+	const w = await rig(tasks, true, wt);
+	await w.a.command("wrap save"); assert.match(w.reports()[0] ?? "", /3 unfinished/, w.notice());
+	assert.equal(storeOf(sb).list().records.length, 3); assert.equal(storeOf(sb).info()?.root, sb);
+	await until(() => world.gone.has(w.a.id), "worktree wrap");
+});
+
+test("refuse an unreadable ledger; an empty branch confirmed on restore needs neither a checkpoint nor a move", async () => {
+	const w = await rig(); w.a.entries.pop(); w.a.bus.delete("todo:move-capable");
+	await assert.rejects(w.tool("leave"), /ledger/); w.clean();
+	w.a.emit("todo:changed", { v: 1, sessionId: w.a.id, tasks: [] });
+	await w.a.command("wrap save"); assert.match(w.reports()[0] ?? "", /0 unfinished/, w.notice());
+	assert.equal(w.store.info(), undefined); await until(() => world.gone.has(w.a.id), "fresh wrap");
+});
+
+test("abort, a second invocation, a newly busy turn and a newly owed reply cannot consume approval", async () => {
+	const w = await rig(mixed(), false), abort = new AbortController();
+	const first = w.a.tool("boss_wrap", { mode: "save", summary: "A" }, { signal: abort.signal }).then(text, error);
+	const dialog = await w.dialog(0); await assert.rejects(w.tool("leave"), /progress/);
+	abort.abort(); dialog.settle(true); await first; w.clean();
+	const second = w.a.command("wrap save"), busy = await w.dialog(1); w.a.idle = false; busy.settle(true);
+	await second; assert.match(w.notice(), /turn/); w.clean(); w.a.idle = true;
+	const third = w.a.command("wrap leave"), owed = await w.dialog(2);
+	w.a.transcript.push({ type: "custom_message", customType: "intercom_message", details: { from: { id: "other" }, message: { id: "new", expectsReply: true, timestamp: now } } });
+	owed.settle(true); await third; assert.match(w.notice(), /owe|reply/); w.clean();
+});
+
+test("save refuses a crossing or cycle before writing, leave preserves a settled edge", async () => {
+	const list = mixed(); list[1]!.status = "completed";
+	const w = await rig(list); await assert.rejects(w.tool("save"), /outside the move/); w.clean();
+	const cycle = mixed(); cycle[0]!.blockedBy = [3]; w.reset(cycle); await assert.rejects(w.tool("save"), /cycle/); w.clean();
+	w.reset(list); await w.a.command("wrap leave Sent   the quote.");
+	assert.match(w.reports()[0] ?? "", /Sent the quote\./); assert.deepEqual(w.ledger.state.tasks, list); await until(() => world.gone.has(w.a.id), "left in place");
+});
 
 test("auto still needs one confirmation for unclaimed posts, including the affected todos", async () => {
 	const w = await rig(), post = postItem(w.state, { project: w.project, by: `session:${w.a.id}`, now, task: { subject: "Loose end" } });

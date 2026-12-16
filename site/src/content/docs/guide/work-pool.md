@@ -27,19 +27,53 @@ You post as yourself with `/boss pool post <subject> [--points N] [--project DIR
 If a todo has 45 minutes left before its `until`, look for the `todo move` call in the `todo` result.
 It appears only when more than 30 minutes remain and the work can move without dropping dependencies.
 Run the call and use its `movePath` in `pool post` as above.
-The item keeps its deadline. Leaving the todo open instead prevents `boss_wrap` from closing the session.
+The item keeps its deadline.
+An open todo blocks ordinary `boss_wrap`.
 If the todo has an owner or a subagent run, look for the move call in the `boss_wrap` reply once the child has finished.
 If you claimed the work from this pool, use the `pool return` call in that reply to give it back.
 
-At wrap-up, sb checks only your posts and your predecessors’ posts that nobody has claimed.
+For approval, sb checks only your posts and your predecessors’ posts that nobody has claimed.
 For each post with a future `until`, the summary lists the item ID and deadline without asking for a separate decision.
 The boss still decides on posts that are due, have no deadline or wait only on links, even in auto mode.
+
+## Where to keep unfinished work
+
+Suppose you have a draft to finish, a review waiting for a reply and a follow-up that depends on the review.
+To close the main now, enter `/boss wrap` at the pi prompt after the current turn ends.
+Choose a destination or use Tab to complete either command directly:
+
+- `/boss wrap save` moves all three to the project's local `ttt` backlog, including the draft you could work on now.
+  The records keep progress, checks, evidence, waits and deadlines, with dependencies pointing to the new record IDs.
+  Worktrees share that backlog.
+  Nobody can claim these records from the pool.
+- `/boss wrap leave` keeps all three in the conversation without making a copy or scheduling a restart.
+  Reopen the same session on the same branch to see the original IDs and statuses.
+
+You can add a summary, as in `/boss wrap leave Sent the quote.`
+Otherwise sb reports the destination and count, not whether the work passed.
+Only when you ask, the main can do the same with `boss_wrap {"mode":"save","summary":"Sent the quote."}` or `mode: "leave"`.
+The tool requires a summary.
+The tower and opener receive it, so leave private details out.
+
+In manual mode, review the destination, affected todos and any unclaimed posts in one local confirmation.
+Auto mode and unattended devices still need you for posts without a future deadline.
+Escape cancels.
+If the list changes, check it again before approving.
+Neither mode releases claims, resolves a handoff, answers a request or stops a running child.
+Resolve these first.
+A single ineligible task blocks the whole batch.
+
+If saving stops halfway, retry `save` in the same session and project with the same summary.
+You cannot switch to `leave` while a transfer is incomplete.
+If the tower refused the report after the move, retry the same request: sb verifies the original batch and count without moving it again.
+If the tower already took the report, resolve the blocker and use `/boss close` instead of reporting twice.
 
 ## Pause work without offering it to anyone
 
 Suppose you’re waiting for a customer to confirm a quote and want to close the session without handing the job to another main.
-Ask the main to pause the remaining todos in this project’s local `ttt` backlog.
-They stay there even after a deadline passes.
+For a waiting-only list, the older `backlog` option lets the main preview the move to the local `ttt` backlog before asking for approval.
+Use it without `mode`.
+The todos stay there even after a deadline passes.
 No one can claim them from the pool, and sb creates no remote ticket.
 
 ```text

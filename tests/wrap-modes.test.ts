@@ -25,10 +25,10 @@ const mixed = (): Task[] => [
 ];
 const text = (r: { content: { type: string; text?: string }[] }) => r.content.map(c => c.text).join("\n");
 const error = (e: Error) => e.message;
-async function rig(tasks = mixed(), auto = true, project = repos().sb) {
+async function rig(tasks = mixed(), auto = true, project = repos().sb, entries?: { customType: string; data: unknown }[]) {
 	const state = world.stateDir, store = storeOf(project);
 	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
-	const a = world.agent({ id: "abcd1234-main", pane: "wA:p1", tab: "wA:t1", ui: true, deps: { now: () => now } });
+	const a = world.agent({ id: "abcd1234-main", pane: "wA:p1", tab: "wA:t1", ui: true, entries, deps: { now: () => now } });
 	a.cwd = project; a.file = join(state, `date_${a.id}.jsonl`);
 	const ledger = attachLedger(a, join(state, "moves")), control = { calls: 0, after: (_path: string) => {} };
 	a.on("todo:move-capable", req => { Object.assign(req as object, { out: true }); });
@@ -227,6 +227,42 @@ for (const entry of ["command", "tool"]) test(`${entry} leave cannot hide a comm
 	assert.deepEqual(w.ledger.state.tasks, moved); assert.equal(w.ledger.changes.filter(c => c.op === "move").length, 1);
 	for (const row of rows) assert.deepEqual(w.store.get(row.uid), row);
 	await until(() => world.gone.has(w.a.id), "recovered save");
+});
+
+for (const mode of ["leave", "save"]) for (const later of [false, true]) test(`${mode} after reopening a reported save counts zero unfinished todos (later work: ${later})`, async () => {
+	const w = await rig(); await w.a.command("wrap save");
+	await until(() => world.gone.has(w.a.id), "saved");
+	const entries = structuredClone(w.a.entries), tasks = structuredClone(w.ledger.state.tasks), rows = w.store.list().records;
+	await stop(); const next = await rig(tasks, true, w.project, entries);
+	next.a.bus.delete("todo:move-capable");
+	if (later) {
+		await next.a.tool("todo", { action: "create", subject: "Later" });
+		await next.a.tool("todo", { action: "update", id: 4, status: "completed" });
+		assert.equal(next.ledger.state.tasks[3]?.status, "completed");
+	}
+	if (later) await next.tool(mode, "New summary."); else await next.a.command(`wrap ${mode}`);
+	assert.equal(next.reports().length, 1, next.notice()); assert.match(next.reports()[0]!, /0 unfinished/);
+	assert.doesNotMatch(next.reports()[0]!, /p_[a-z2-7]{10}/); assert.equal(next.control.calls, 0);
+	assert.deepEqual(next.store.list().records, rows); await until(() => world.gone.has(next.a.id), "empty wrap after save");
+});
+
+test("an earlier accepted move cannot conceal a later refused save", async () => {
+	const w = await rig(); await w.a.command("wrap save"); await until(() => world.gone.has(w.a.id), "saved");
+	const entries = structuredClone(w.a.entries), tasks = structuredClone(w.ledger.state.tasks);
+	await stop(); const next = await rig([...tasks, { id: 4, uid: "t_dddddddddd", subject: "Later", status: "pending" }], true, w.project, entries);
+	world.broker.failing.add("tower-wA"); await next.a.command("wrap save"); world.broker.failing.clear();
+	assert.match(next.notice(), /saved/i); await assert.rejects(next.tool("leave"), /retry.*save/i);
+	await next.a.command("wrap save"); assert.match(next.reports()[0] ?? "", /1 unfinished/, next.notice());
+	await until(() => world.gone.has(next.a.id), "second save");
+});
+
+test("command retry notices name the pi command after tower refusal or a queue change", async () => {
+	const w = await rig([], false); world.broker.failing.add("tower-wA");
+	const first = w.a.command("wrap leave"); (await w.dialog(0)).settle(true); await first;
+	assert.match(w.notice(), /\/boss wrap/); assert.doesNotMatch(w.notice(), /boss_wrap/);
+	world.broker.failing.clear(); const second = w.a.command("wrap leave"), dialog = await w.dialog(1);
+	w.a.pending = true; dialog.settle(true); await second;
+	assert.match(w.notice(), /\/boss wrap/); assert.doesNotMatch(w.notice(), /boss_wrap/); w.clean();
 });
 
 test("leave ignores earlier moves to another session or the legacy backlog", async () => {

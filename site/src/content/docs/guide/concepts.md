@@ -137,8 +137,11 @@ The rules are in [Watches](/pi-straw-boss/docs/reference/how-it-works/the-role-p
 
 ### Review threads with boss_pair
 
-A reviewed change no longer goes through the main once per finding. The main pairs a worker and a reviewer with `boss_pair` before it dispatches them, writes both briefs, and puts the line `Thread: T<n>` in each task.
-The two children post to each other on that thread (`thread_post`, `thread_wait`) through the sb server, and the main is woken only by their two results when the thread closes.
+`boss_pair` reserves two names. The main puts `Thread: T<n>` in both briefs and launches only the worker.
+If a test is queued, the worker waits for the test's completion signal. A `note` reports progress without requesting review.
+Once verification passes, the worker uses `thread_post` to send `review` to the reviewer with the branch, commit and worktree path.
+The sb server wakes the owning main. It reads `board_read {thread:"T1"}` for thread T1 and calls `subagent` with the reserved reviewer name, `agent: "reviewer"`, its brief and the current `review` value from the thread.
+The reviewer gets the earlier request on its first `thread_wait`. The same reviewer handles repairs directly with the worker.
 
 - `worker` and `reviewer`: the names the main then gives `subagent`;
 - `rounds`: how many repair rounds the thread allows, 1 to 3 (default 3).
@@ -146,7 +149,9 @@ The two children post to each other on that thread (`thread_post`, `thread_wait`
 Only the reviewer posts `fix` (one repair round each) and `done` (its approval, which closes the thread); either member may post `blocked`, which closes it too.
 A `fix` past the round cap, 2 hours without a post, or a member that ended without a close makes the server close the thread `blocked`.
 Only the main's two paired children get the thread tools, from their first run; any other child, and a child of another main, has none.
-`board_read {only:"threads"}` lists the main's threads, and `board_read` with `thread` shows one thread's posts.
+`board_read` with `thread` shows the posts, the reviewer's status, who is waiting for a post, for how long and who acts next.
+If both wait, `thread_wait` returns guidance to the one who should act. It also does this for a worker waiting before the first request.
+A second such call on the same turn alerts the main once without closing the thread. A `review` or `fix` starts a new turn.
 The rules are in [Review threads](/pi-straw-boss/docs/reference/how-it-works/the-role-pack/#review-threads).
 
 ## How a tower runs

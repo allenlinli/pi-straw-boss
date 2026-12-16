@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { get, request } from "node:http";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, mock, test } from "node:test";
@@ -10,6 +10,7 @@ import type { Net, Unit } from "../src/net.ts";
 import { guiNamespace } from "../src/bridge.ts";
 import { type Answerable, secretDigest, selectDigest } from "../src/owners.ts";
 import { newKeys, seal } from "../src/seal.ts";
+import { snapshot, unitB, waitForB } from "./answer-stream.ts";
 import { type Agent, until, World } from "./fakes.ts";
 import { startHosted, stopHosted } from "./gui-world.ts";
 import { assistant, call, header, lines, user } from "./sessions.ts";
@@ -33,19 +34,6 @@ const SELECT = { title: "Robot Hand — List it\n\n  ! ls", choices: [{ label: "
 const DIGEST = selectDigest(SELECT);
 /** What the page is shown: robot_hand 0.3.2 sends no `next`, so the adapter reads it from the label of the choice that opens a pane. */
 const SHOWN = { ...SELECT, choices: SELECT.choices.map((c, i) => (i === 0 ? { ...c, next: "pane" as const } : c)) };
-const snapshot = (url: string) =>
-	new Promise<Net>((resolve, reject) => {
-		const req = get(`${url}events`, (res) => {
-			let buffer = "";
-			res.setEncoding("utf8").on("data", (chunk: string) => {
-				buffer += chunk;
-				// The first plain message: named events (hello) come before it.
-				const block = buffer.split("\n\n").slice(0, -1).find((b) => !b.startsWith("event: "));
-				if (block) (req.destroy(), resolve(JSON.parse(block.slice(6)) as Net));
-			});
-		});
-		req.on("error", reject);
-	});
 const post = (url: string, csrf: string, path: string, body: unknown) =>
 	new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
 		const { port, pathname } = new URL(url), data = JSON.stringify(body);
@@ -95,7 +83,6 @@ function selector(b: Agent) {
 	b.emit("robot-hand:pending", { version: 1, id: "d1", toolCallId: "c1", digest: DIGEST, select: SELECT });
 	return { got, off, terminal: () => ((by = "local"), b.emit("robot-hand:closed", { version: 1, id: "d1", by })) };
 }
-const unitB = (n: Net) => n.bases.flatMap((x) => x.tabs.flatMap((t) => t.units)).find((u) => u.key === "B") as Unit | undefined;
 
 test("a robot_hand selector in another session is answered from the page, once, through its own owner", async () => {
 	const { b, url, csrf, hosted } = await setup();
@@ -118,11 +105,12 @@ test("a robot_hand selector in another session is answered from the page, once, 
 test("/boss answer reads the page's own stream and answers through the page's own route, once, end to end", async () => {
 	const { b, hosted } = await setup();
 	const hand = selector(b), told: { text: string; level?: string }[] = [], asked: string[] = [];
+	const send = mock.fn(postServer);
 	const answer = createBossAnswer({ s: { ui: {} }, tell: (text: string, level?: string) => void told.push({ text, level }), me: () => "A" } as never, {
-		record: async () => hosted.gui(), post: postServer, why: (r) => String(r.body.reason ?? r.status), lang: () => "en",
+		record: async () => hosted.gui(), post: send, why: (r) => String(r.body.reason ?? r.status), lang: () => "en",
 		confirm: async (_title, body) => (asked.push(body), true), build: async (_d, text) => ({ answer: { choice: Number(text) - 1 }, said: text }),
 	});
-	await until(async () => unitB(await snapshot(hosted.url))?.pending?.answer, "B's dialog in the snapshot");
+	await waitForB(hosted.url, "B's dialog in the snapshot", (unit) => unit?.pending?.answer);
 	await answer("", false, "");
 	assert.match(told.at(-1)!.text, /\[B\]\n    Robot Hand — List it[\s\S]*\n      1\. Run it in a new Herdr pane\n         Runs it at once in a new pane\n      2\. Copy it\n      3\. No, thanks/);
 	await answer("B", false, "1");
@@ -130,9 +118,11 @@ test("/boss answer reads the page's own stream and answers through the page's ow
 	assert.equal(told.at(-1)!.level, undefined);
 	assert.equal(asked.length, 1);
 	assert.deepEqual(hand.got, [[0]], "the owner applied the choice once");
-	await until(async () => !unitB(await snapshot(hosted.url))?.pending, "B's dialog gone from the snapshot");
+	await waitForB(hosted.url, "B's dialog gone from the snapshot", (unit) => !unit?.pending);
 	await answer("B", false, "1");
 	assert.match(told.at(-1)!.text, /No other session waits on a dialog under "B"/);
+	assert.equal(asked.length, 1, "no second confirmation");
+	assert.equal(send.mock.callCount(), 1, "only one answer POST, even before owner deduplication");
 	assert.deepEqual(hand.got, [[0]], "nothing was sent again");
 	hand.off();
 });

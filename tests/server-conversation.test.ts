@@ -93,6 +93,7 @@ test("a boss event at the prompt with no run live starts a conversation: a boss-
 	const args = argsOf(c.id);
 	assert.deepEqual(args.slice(0, 4), ["--name", "tower · boss · Alpha", "--sb-run", c.id]);
 	assert.ok(!args.includes("--session"), "nothing to resume yet");
+	assert.ok(!args.includes("--session-dir") && !args.includes("--session-id"));
 	assert.deepEqual(readRun(world.slot, "wA", c.id)?.conversation, { resumed: false, turns: 0, why: "no earlier boss session" });
 	assert.match(c.brief, /Boss conversation: the boss is at this pane\. New session: no earlier boss session\./);
 	const pointer = readPointer(world.slot, "wA")!;

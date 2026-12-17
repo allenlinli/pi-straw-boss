@@ -22,7 +22,7 @@ function hub(found: Found) {
 		stop() {},
 	});
 	const h: Hub = { lookup: () => found, workspace: () => [], readers: { acquire: (file) => (log.push(`+${file}`), reader(file)), release: (file) => void log.push(`-${file}`) } };
-	return { h, log, fail, listeners: (file: string) => subs.get(file)?.size ?? 0 };
+	return { h, log, fail, listeners: (file: string) => subs.get(file)?.size ?? 0, emit: (file: string) => subs.get(file)?.forEach(fn => fn({ reset: true, items: [{ id: "new", kind: "user", text: "not mine" }] })) };
 }
 const sent = () => {
 	const out: { reset?: boolean; items?: { id: string }[] }[] = [];
@@ -40,6 +40,22 @@ test("a first page that fails releases the reader, and the next refresh attaches
 	assert.deepEqual([log, out.map((o) => o.items?.map((i) => i.id))], [["+A", "-A", "+A"], [["A-1"]]]);
 	w.stop();
 	assert.deepEqual([log.at(-1), listeners("A")], ["-A", 0], "stopping releases the reader and unsubscribes");
+});
+
+for (const when of ["before refresh", "after refresh", "during first page"]) test(`a watch loses its file ${when}: no delivery or subscription survives`, async () => {
+	const found: Found = { key: "k", base: "w", name: "n", role: "run", file: "A", live: true };
+	const { h, listeners, emit } = hub(found), { out, send } = sent(), w = watchSession(h, "k", send);
+	try {
+		const initial = w.refresh();
+		if (when !== "during first page") await initial;
+		out.length = 0;
+		found.file = undefined;
+		if (when === "after refresh") await w.refresh();
+		emit("A");
+		await initial;
+		assert.deepEqual(out.flatMap(row => row.items ?? []), []);
+		assert.equal(listeners("A"), 0);
+	} finally { w.stop(); }
 });
 
 test("a key whose file changes re-attaches to the new file and resets the page", async () => {

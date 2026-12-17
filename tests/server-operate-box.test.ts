@@ -359,6 +359,43 @@ test("a lowered grant narrows the scope: the seam is told to rescope, and the ne
 	assert.deepEqual(keysOf(snaps(c).at(-1)!), ["a-main"]);
 });
 
+test("box-to-team rescope filters deferred history and mixed workspace cards without losing the team's events", async () => {
+	const key = "t0123456789abcdef";
+	const w = world({ transcripts: scope => ({ has: k => k === key && scope().box, lookup: () => undefined, list: async () => ({ status: 200, body: {} }) }) });
+	const c = await w.open(alice, A, "box"), { sink } = w.fo.sessions[0]!;
+	for (let n = 0; n < 32; n++) sink("active", "history", { key: "a-main", items: [] });
+	sink("live", "history", { key: "tower", items: [MARKER] });
+	sink("ledger", "history", { key, items: [MARKER] });
+	sink("team", "history", { key: "a-main", items: ["team history"] });
+	sink("ws", "cards", { tower: MARKER, "a-main": "team card" });
+	assert.equal(w.out.length, 32, "the relay held the last four messages");
+	w.edit(p => p.operate.set(alice.id, "team"));
+	await w.run(500);
+	const events = c.inner.filter(i => i.t === "ev" && i.id !== "active");
+	assert.deepEqual(events.map(e => e.d), [{ key: "a-main", items: ["team history"] }, { "a-main": "team card" }]);
+	assert.equal(c.sess.state, "open");
+});
+
+test("a live-key GET that has already left the seam still needs its grant at reply time", async () => {
+	const w = world(), c = await w.open(alice, A, "box"), seam = w.fo.sessions[0]!;
+	const release = Promise.withResolvers<void>();
+	let reads = 0;
+	seam.request = async (_method, parts) => {
+		reads++;
+		await release.promise;
+		return { status: 200, body: { text: parts[1] === "tower" ? MARKER : "team history" } };
+	};
+	for (const key of ["tower", "a-main"]) w.req(c, key, "GET", ["history", key]);
+	await w.pump();
+	assert.equal(reads, 2);
+	w.edit(p => p.operate.set(alice.id, "team"));
+	release.resolve();
+	await w.pump();
+	assert.equal(w.rep(c, "tower")?.status, 403);
+	assert.doesNotMatch(JSON.stringify(c.inner), new RegExp(MARKER));
+	assert.equal(w.rep(c, "a-main")?.body.text, "team history");
+});
+
 test("a roster change that demotes the operator ends the session, synchronously and without waiting for anything", async () => {
 	const w = world();
 	const c = await w.open(alice, A);

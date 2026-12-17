@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "node:test";
 import { TowerWorld } from "./tower-world.ts";
 import { type Running, until } from "./server-world.ts";
 import { callControl } from "../src/server/socket.ts";
-import { listRuns, readRun } from "../src/server/towerrunstore.ts";
+import { KEEP_RUNS, listRuns, pruneRuns, readRun, writeRun } from "../src/server/towerrunstore.ts";
 import { type PiPath, resolvePi } from "../src/server/runchild.ts";
 import { towerId } from "../src/server/record.ts";
 import { TIMERS } from "../src/server/runcore.ts";
@@ -100,6 +100,12 @@ test("a real pi run: the server spawns pi --mode rpc, its project-trust question
 	assert.equal(rec.pid, child.pid, "claimed by the PID the server spawned");
 	assert.equal(rec.outcome, "done", `${rec.outcome}: ${stderrOf(w)}`);
 	assert.equal(child.exitCode, 0);
+	const file = w.expose!.runs.view("wA")!.eventReader?.("wA", rec.id)?.();
+	assert.ok(file && file === rec.file && file.startsWith(join(realpathSync(w.slot.dir), "tower-sessions", "wA", rec.id)));
+	assert.ok(rec.eventSession?.seal, "pi's real session was sealed on exit");
+	for (let i = 0; i < KEEP_RUNS; i++) writeRun(w.slot, { ...rec, id: `next-${i}`, file: undefined, eventSession: undefined, startedAt: new Date(Date.parse(rec.startedAt) + i + 1).toISOString() });
+	await pruneRuns(w.slot, "wA", { live: async () => [], alive: () => false });
+	if (existsSync(file)) assert.fail(`pi's actual JSONL was not recognized as a completed event: ${JSON.stringify(readFileSync(file, "utf8").trim().split("\n").map(line => { const row = JSON.parse(line); return [row.type, row.message?.role, row.customType, row.details?.kind, row.details?.id]; }))}`);
 	assert.ok(bodies.some((b) => b.includes("please look at the real thing")), "the event reached the model");
 	assert.ok(bodies.some((b) => /"role":"tool"/.test(b)), "tower_done ran and its result went back to the model");
 });

@@ -14,6 +14,17 @@ test('both manuals and references explain the risk contract',()=>{
 });
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 
+for (const file of ["how-it-works.md", "how-it-works.zh-TW.md"]) test(`${file} explains the narrow workspace event exception at each session boundary`, () => {
+	const lines = readFileSync(join(REPO, "docs", file), "utf8").split("\n");
+	const contracts = [
+		["`link/operate-ledger.jsonl`", "`tower-sessions/`", "`t<id>`"],
+		["`/new`", "`PI_CODING_AGENT_DIR`", "`tower-sessions/`", "`.jsonl`"],
+		["`O_NOFOLLOW`", "`PI_CODING_AGENT_SESSION_DIR`", "`tower-sessions/`"],
+		["`assertSettingsSafe`", "--session-dir", "--session-id", "tower-sessions/<workspace>/<run>", "--session <file>"],
+	];
+	for (const tokens of contracts) assert.ok(lines.some(line => tokens.every(token => line.includes(token))), `${file}: ${tokens.join(", ")}`);
+});
+
 test("both manuals, command references and CLI usage name the heavy queue match", () => {
 	for (const lang of ["", "zh-tw/"]) {
 		const manual = readFileSync(join(REPO, lang ? "docs/how-it-works.zh-TW.md" : "docs/how-it-works.md"), "utf8");

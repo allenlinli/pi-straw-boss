@@ -111,6 +111,7 @@ test("every run resumes the one conversation: the next boss message, and a run w
 	const id = await nthRun(ws, 2);
 	const args = argsOf(id);
 	assert.equal(args[args.indexOf("--session") + 1].endsWith("2026-11-04_aaa.jsonl"), true, "an answer's run resumes the conversation too");
+	assert.ok(!args.includes("--session-dir") && !args.includes("--session-id"));
 	assert.equal(args[args.indexOf("--tools") + 1], HEAD_RUN_TOOLS.join(","));
 	assert.match(args[1]!, /^head run · [0-9a-f]{8}$/);
 	assert.equal(readRun(world.slot, ws, id)?.conversation, undefined, "no boss in it");

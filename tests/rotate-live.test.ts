@@ -199,14 +199,27 @@ test('before disposal: withdraw all prepared participants, Maestro before host, 
 	await f.rotate();
 	assert.deepEqual(f.events.filter(e => e.endsWith('.abort')).sort(), ['board.abort','host.abort','maestro.abort','monitor.abort','todo-ledger.abort']);
 	assert.ok(f.events.indexOf('maestro.abort') < f.events.indexOf('host.abort'));
+	assert.ok(f.events.indexOf('todo-ledger.abort') < f.events.indexOf('monitor.abort'));
 	assert.equal(await blocked(f.m), false); assert.equal(f.mark(), undefined);
 });
 
-for (const fail of ['maestro.claim','todo-ledger.receipt','board.claim','monitor.claim','board.activate','host.activate']) test(`after disposal: ${fail} fails closed, same attempt retries without another prompt`, async () => {
+test('a refused ledger withdrawal keeps monitor delivery frozen until the same source retries', async () => {
+	const o = { monitor: true, cancel: true, fail: 'todo-ledger.abort.refused' }, f = await fixture(o);
+	await f.rotate();
+	assert.equal(await blocked(f.m), true);
+	assert.ok(!f.events.includes('monitor.abort'));
+	o.fail = '';
+	await f.m.commands.get('sb-rotate')!.handler('retry', ctx(f.m)); await w.quiet();
+	assert.equal(await blocked(f.m), false);
+	assert.deepEqual(f.events.filter(e => ['todo-ledger.abort', 'monitor.abort'].includes(e)), ['todo-ledger.abort', 'todo-ledger.abort', 'monitor.abort']);
+});
+
+for (const fail of ['maestro.claim','todo-ledger.claim','todo-ledger.receipt','board.claim','monitor.claim','board.activate','host.activate']) test(`after disposal: ${fail} fails closed, same attempt retries without another prompt`, async () => {
 	const o = { monitor: true, fail }, f = await fixture(o);
 	const { next } = await f.rotate();
 	assert.equal(await blocked(next), true); assert.equal(f.mark(), undefined);
 	assert.ok(!f.events.some(e => e.endsWith('.abort')));
+	if (fail.startsWith('todo-ledger.')) assert.ok(!f.events.includes('monitor.claim'));
 	if (fail.endsWith('.claim') || fail.endsWith('.receipt')) assert.ok(!f.events.some(e => e.endsWith('.activate')));
 	assert.match(next.notices.map(n => n.text).join(' '), /recovery/i);
 	o.fail = '';

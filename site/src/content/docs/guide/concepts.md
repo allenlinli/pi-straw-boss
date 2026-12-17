@@ -68,6 +68,11 @@ Keep the ticket ID in the todo’s `metadata.ticket` field. You can change the s
 Before writing its handoff file, the main calls `boss_handover` or `boss_rotate` with just `reason`. For a fork, `boss_fork` checks only the todos it moved.
 When `team_work` is registered, all three remind the outgoing main to call `team_work handoff` for unfinished tickets; mentioning a ticket in a note doesn't make it part of the handoff.
 The tracker gets a comment only if you confirm it in `team_work`.
+The reminder does not post anything, and a pi handoff file does not replace the tracker comment.
+
+A successor can read the last handoff and check whether its branch head and reviewed commit still match the remote with the read-only `team_work {"action":"pickup","ticket":"APP-42"}`.
+`pickup` does not claim the ticket; use `start` when an unclaimed ticket needs a new claim, not to recover an existing one.
+Neither the comment nor a relayed test result replaces the ledger's witnessed command runs.
 
 ### When the tower opens
 
@@ -115,7 +120,8 @@ Straw Boss ships the roles below; each role definition describes what it does.
 
 Any other role name stays a plain subagent.
 
-A main dispatches any of them without a plan; its prompt asks for a todo before each worker.
+The host allows a launch without a todo, such as an exploratory scout.
+For work on the main's checklist, pass the todo as `item`; see [Delegating a check](/pi-straw-boss/docs/guide/quick-start/#delegating-a-check).
 There is no worker count limit. On an attended computer, a worker may queue at red; a writer queues only while a memory reading still prevents the device from leaving red. An unattended computer checks `capacity.budget` instead; a writer costs 0.25 points. Scouts, planners, and reviewers are never held.
 
 ### Watching with boss_watch

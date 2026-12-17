@@ -32,7 +32,7 @@ Windows 支援還在實驗階段。
 | [pi-robot-hand](https://www.npmjs.com/package/pi-robot-hand) 0.3.0 或更新版本 | `robot_hand` 的選擇器可以從 GUI 回答。 |
 | pi-code（hooks 擴充套件，含它的對話框事件） | 它的 hook 確認（「Allow bash?」）可以從 GUI 回答。 |
 | [pi-better-show](https://www.npmjs.com/package/pi-better-show) 0.1.0 或更新版本 | session 展示的文件會開在通訊畫面旁，Markdown 區塊的答案會送回文件的擁有者。已封存的 pi-herdr-doc-review 仍可作為文件來源。 |
-| [pi-todo-ledger](https://www.npmjs.com/package/pi-todo-ledger) | 提供繪製計畫圖所需的 todo；它的待辦面板會列出車廂和等你回答的問題。 |
+| [pi-todo-ledger](https://www.npmjs.com/package/pi-todo-ledger) | 提供計畫圖所需的待辦、記錄綁定分支的檢查執行，並顯示列車車廂及待答問題。在 `settings.json` 的 `packages` 中把它放在 `pi-straw-boss` 前面，讓它在 sb 改寫重型工作指令前先讀到原指令。調整後重新載入。 |
 | [@juicesharp/rpiv-todo](https://www.npmjs.com/package/@juicesharp/rpiv-todo) 2.13 或更新版本 | 沒有 pi-todo-ledger 時，作為 GUI 待辦清單的備援來源。 |
 
 任何擴充套件的 `select` 與 `confirm` 也都可以從 GUI 回答，不必改動那個擴充套件。

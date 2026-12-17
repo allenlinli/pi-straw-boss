@@ -32,7 +32,7 @@ When one is installed, Straw Boss picks it up; without it, the rest works as bef
 | [pi-robot-hand](https://www.npmjs.com/package/pi-robot-hand) 0.3.0 or newer | `robot_hand` selectors can be answered from the GUI. |
 | pi-code (hooks extension, with its dialog events) | Its hook confirmation ("Allow bash?") can be answered from the GUI. |
 | [pi-better-show](https://www.npmjs.com/package/pi-better-show) 0.1.0 or newer | A session's documents open beside its comms, and Markdown block answers go back to the owner. Archived pi-herdr-doc-review still works as a document source. |
-| [pi-todo-ledger](https://www.npmjs.com/package/pi-todo-ledger) | Supplies todos for plan graphs; its todo panel shows train cars and questions waiting on you. |
+| [pi-todo-ledger](https://www.npmjs.com/package/pi-todo-ledger) | Supplies todos for plan graphs, witnesses runs for bound checks, and shows train cars and questions waiting on you. List it before `pi-straw-boss` in `settings.json` `packages` so it sees commands before sb wraps them for heavy slots. Reload after changing the order. |
 | [@juicesharp/rpiv-todo](https://www.npmjs.com/package/@juicesharp/rpiv-todo) 2.13 or newer | Fallback source for the GUI todo list when pi-todo-ledger is absent. |
 
 Any extension's `select` and `confirm` can be answered from the GUI too, with no change to that extension.

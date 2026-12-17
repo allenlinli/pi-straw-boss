@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 3f10b20d -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 87b90341 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1793,10 +1793,18 @@ pi-straw-boss 自己當子代理的宿主，跑在 Maestro 引擎上（`@weihung
 - **誰可以派工。** 任何 pi session：main、chatter、train，或從沒加入網的 session，有沒有 todo 都可以。沒帶 `item` 就派出去的 worker（臨時的 scout、計畫外的檢查）是一般的 worker：沒有任何地方會對它發出警告，它的顯示也和綁了 todo 的一樣。
 - **派工前檢查。** 帶 `item` 的 `subagent` 或 `boss_pair` 呼叫，會先看那一個 todo（[規格](specs/2026-11-28-todo-preflight.md)；老闆 2026-11-28），讀取派工者分支上從 `todo/v1` 快照和後續 `todo/delta-v1` 變更還原的完整清單。那個 todo 所等待的 `blockedBy` 有循環時，呼叫被拒絕並寫出循環的路徑，因為那個 todo 永遠不會就緒。沒有 anchor、anchor 沒有指出可以執行的檢查（沒有指令，也沒有看得到的具體結果，例如 `tests pass`）、blocker 已刪除或不存在，以及 item 指不到清單裡的 todo 或指到已刪除的 todo，都只在呼叫結果上加一行警告。別的 session 的 `<session8>#<id>` 由那個 session 自己檢查。帶有 `check` 的 todo 不受這些 anchor 警告：帶 `item` 的 `subagent` 或 `subagent_resume` 改在開任何窗格、佔任何容量名額之前，於子代理的目錄向 pi-todo-ledger 詢問（`todo:check`，同步的回覆欄位），檢查裡的指令子代理的 repository 沒有時，呼叫被拒絕並轉述 ledger 的原話（ledger 2026-12-10 todo-anchor 規格的老闆決定 6）；沒有 check 或只有 verdict 的 todo 一律照常派工，沒有 ledger 回答時派工照樣進行並附上警告。在 5,000 列、每個 todo 最多 12 個 blocker 的清單上，每次派工的 CPU 時間中位數不超過 5 毫秒；最慢的幾次會更久（每一列都未完成時，p95 接近 20 毫秒）。
 - **誰負責哪項檢查。** 呼叫 `subagent` 或 `subagent_resume` 時帶上 `item`，子代理的第一則訊息會以唯讀的上層項目開頭：待辦的主旨、pi-todo-ledger 提供的檢查說明、連結 `parent: {session, item}`，以及一行說明子代理自己的待辦只能細分這一項；它的環境同時得到 `PI_SUBAGENT_PARENT_ITEM`（待辦的 uid）與 `PI_SUBAGENT_PARENT_SESSION`（上層的 session 檔），兩個都給或都不給，子代理的 ledger 據此寫下 `parent`（`src/host/parentlink.ts`）。沒有 ledger 回答時，改在任務後面附上該項待辦的 `anchor`（舊版待辦用 `metadata.anchor`）。凡是 `blockedBy` 列有這項待辦的，檢查都由派工者負責。訊息會列出這些待辦的名稱和檢查內容；列不下時會註明還有幾項。沒帶 item 時，訊息就維持原樣。
-- **還要驗哪些項目。** 派工者清單裡的待辦若已綁定分支且尚未結案，sb 每次派工或接續時都會向 pi-todo-ledger 查詢指令的最新驗證狀態（呼叫 `todo:phase`，帶上 `fresh: true`，並把子代理工作目錄的絕對路徑填入 `renderCwd`）。
+- **還要驗哪些項目（候選版，`0.180.0` 未包含）。** 派工者清單裡的待辦若已綁定分支且尚未結案，sb 每次派工或接續時都會向 pi-todo-ledger 查詢指令的最新驗證狀態（呼叫 `todo:phase`，帶上 `fresh: true`，並把子代理工作目錄的絕對路徑填入 `renderCwd`）。
   只有待辦與工作目錄相符，而且工作目錄乾淨時，才會用 ledger 回覆的 `rendered` 取代 `todo:check` 原本的說明。
   只要工作目錄仍然乾淨，提交也沒變，就不必重跑標有 `green on head` 的指令。若要求先看到測試失敗或另做獨立審查，這些要求仍然有效。
   一秒內沒收到有效的說明時，就算 ledger 沒列出任何缺項，sb 也會保留原本的檢查。
+  子代理只能替派工時指定的待辦提供由 ledger 記錄的執行；結案和留在派工者手上的後續檢查，仍由派工者負責。
+- **已在執行的重型檢查（候選版，`0.180.0` 未包含）。** 在 `settings.json` 把 pi-todo-ledger 放在 sb 前面，才能讓 ledger 在 sb 改寫前讀到原指令。
+  `bash` 或 `MonitorCreate` 的重型呼叫若符合 ledger 的認列條件，sb 會先登記檢查再等名額，登記只在本機有效（`todo:attempt`）。
+  要拒絕重複執行，工作目錄、最新提交和正規化後的指令都須相同，且已登記的呼叫須能替所有相關待辦提供證據：它要由同一工作階段執行，或由呼叫者為這些待辦派出的子代理執行。
+  無關的工作階段、不同的工作目錄或提交、重新導向輸入的指令、列車閘門，以及以老闆或塔台身分跳過排隊的呼叫，都不共用這項登記。
+  `sb: not run` 表示沒有執行也沒有通過；等通知點名的呼叫結束，再讀 ledger 並補跑仍缺的檢查。
+  若相符的舊登記還在移除，sb 會要求重試，不給結果；若根本無法登記檢查，仍照一般重型工作名額規則處理。
+  能明確對應到呼叫的監控會持有登記直到監控結束，而非開啟監控的呼叫一返回就釋放；休眠喚醒後的寬限期可保留仍在執行的登記，已結束的行程不會因此保留登記。
 - **worker 顯示在哪裡。** 在 pi 裡，透過 `pi.events` 上的 `pi-herdr-agents:run-rows:v1`，事件名稱、內容與認領方式都照 pi-herdr-agents 的定義：pi-todo-ledger 把 run 畫在它的 todo 底下，沒有 todo 的畫在「其他 worker」群組。沒有被任何呈現者認領的列，顯示在編輯器上方的 Subagents 方框，一個 worker 一列：名稱 · 模型 · 狀態 · 時間；派在有 uid 的待辦上的子代理，再加上它在那一項上自己的待辦進度，例如 `child 3/5, armed`，讀自 ledger 的 rollup 檔（`<agent dir>/todo-ledger/rollup/<parent uid>/`，依資料夾時間快取，最多每 2 秒看一次），從不打開子代理的 session；這些都不會經過 Straw Link。worker 顯示在派工的 session 底下，分頁以外的 session 也一樣。另一個 main 呼叫 `subagent_resume` 時，子代理沿用原本的逐字稿，但 Herdr、看板和待辦清單都把這次執行列在接手的 main 底下。結果和停滯通知也送給它。原本 main 的待辦不會跟過來。恢復時可用 `item` 帶入自己待辦清單裡的檢查；只有當自己的清單裡恰有一項未刪除的待辦已經記下該 session 路徑，這次執行才會綁到那一項。
 - **todo 的 run 花了多少。** 綁定到 todo 的 run 結束時，pi-todo-ledger（0.10.0）把它的 tokens、費用、實際耗時、執行次數與模型記在那個 todo 上（`metadata.herdr.spend`），加總這個 todo 的所有 run 與每次備援嘗試；session 頁面在 todo 的細節那一行顯示總數，不顯示 session 路徑。Maestro 在每個結束上標明 run id，所以 sb 的 host 會為模型可能沒讀到的結束送出 `subagent:run-end`，ledger 只算一次。這些數字是從子代理的逐字稿估算的，不是帳單（[規格](specs/2026-11-28-todo-preflight.md#b-run-spend-on-the-todo)）。
 - **模型。** `<agent dir>/herdr-agents/config.json`（預設 `~/.pi/agent/herdr-agents/config.json`），也就是 pi-herdr-agents 讀的那個檔：`models.default`、`models.agents`、`models.tasks`、`models.tasksThinking`，以及 `status`、`supervision`、`panes`、`spawning` 各段。沒有這個檔時，套件的 `config.json.example` 提供模型以外的設定。手動編輯，然後 `/reload`。
@@ -3234,14 +3242,14 @@ sb 把工作項目的等待與審查串上發生的事，附加到一本它從�
 收工摘要會列出每筆未到期項目的編號和到期時間。
 若確認框開著時有項目到期，sb 會暫停收工，讓老闆決定剛到期的工作怎麼處理。
 
-在 pi 輸入 `/boss wrap`，就能選擇未完成的個人待辦要留在哪裡，現在就能做的也算在內。
+候選版（`0.180.0` 未包含）可在 pi 輸入 `/boss wrap`，選擇未完成的個人待辦要留在哪裡，現在就能做的也算在內。
 `/boss wrap save [summary]` 把整批待辦移到專案的本機 `ttt` 看板；`/boss wrap leave [summary]` 把原待辦留在這段對話裡。
 只有你要求時，主智慧體才能呼叫 `boss_wrap` 並指定 `mode: "save"` 或 `mode: "leave"`，工具一定要填摘要。
 閒置提醒不會替你選，原本只處理等待中待辦的 `backlog` 預覽和確認碼也不能和 `mode` 併用。
 指令和工具都會先核對目前分支的完整待辦、認領紀錄、尚未回覆的請求、交接情形和執行中的工作。
 手動核准只在本機終端機進行，即使中途開了自動模式，按 Esc 仍會取消。
 回報會列出去處和筆數，不會附上待辦內容或證據。
-儲存中斷時，用原摘要重試，sb 會核對看板紀錄和 Ledger 的移轉收據後再回報。
+儲存中斷時，回到原工作階段與專案，用原摘要重試（原本沒填就仍不填）；sb 會核對看板紀錄和 Ledger 的移轉收據後再回報，儲存未恢復前會拒絕 `leave`。
 若塔台已收到里程碑，工作階段卻還開著，請排除問題後用 `/boss close`。
 重開同一分支時，sb 會依照分支上的回報紀錄，略過塔台已收下移轉回報的那批待辦。
 
@@ -4767,7 +4775,7 @@ Straw Boss 給智慧體一組工具（`boss_*`、`tower_*`、`call_tower`、`boa
 | `boss_revive_main` | pi 塔台與本機塔台執行（盟友執行與總塔台沒有） | `list` 列出工作區裡有角色紀錄的 main 與火車及其狀態（`dead`、`quit`、`live`、`stale` 等）；`revive` 依 session id、8 個字元以上的 id 前綴或名稱，附一行理由救回其中一個：同一個 session 開在新分頁，回來的是它自己。聊天者、塔台、替隊友裝置開的 main、活著的 session、沒通過檢查的檔案、別的工作區的 session、寄件者或工作區已達上限、整合關閉或專案已有整合者時的整合者、已試過一次的死亡、最近 24 小時內救回失敗過的 session、交接過的 main，以及 24 小時內的第三次救回，都會被拒絕（見[救回死掉的主智慧體](#救回死掉的主智慧體)）。 |
 | `boss_handover` | 分頁的主智慧體（聊天者、火車、塔台、替隊友裝置開的 main 與隊友的回合會被拒絕） | 為 session 輪替開出自己的接班者：工作區裡的新分頁，一個用它的名稱與種類、第一則提示會指出 `handoff` 檔與要匯入的待辦清單（若有）的 pi；一次只能有一個活著的接班者（見[主智慧體自己交接](#主智慧體自己交接)）。 |
 | `boss_rotate` | 分頁的主智慧體（聊天者、火車、塔台、替隊友裝置開的 main 與隊友的回合會被拒絕） | 在輪次結束時於自己的窗格輪替 session：就是 pi 的 `/new`，保留名稱、種類、主題、分支工作、欠下的回覆與分頁，新 session 的第一則訊息會指出 `handoff` 交接檔與要匯入的待辦清單；它的子智慧體、monitor、迴圈、watch 或火車步驟還在跑時會被拒絕（見[主智慧體自己輪替](#主智慧體自己輪替)）。 |
-| `boss_wrap` | 種類為協調者或整合者的分頁主智慧體（常駐主智慧體、聊天者、火車、塔台、替隊友裝置開的主智慧體、隊友的回合都拒絕） | 替做完的主智慧體收工（`summary`）：每個待辦都已完成或刪除、它也沒有東西在跑時，工作池中還沒人認領的項目，`until` 還沒到的列入摘要，其餘的問老闆；其餘情況由自動模式或無人值守的裝置直接核准，或在面板裡問老闆；核准後把摘要當作 `milestone` 送給塔台、清掉看板，再像 `/boss close` 一樣關閉（見[閒置主智慧體的收工](#閒置主智慧體的收工)）。 |
+| `boss_wrap` | 種類為協調者或整合者的分頁主智慧體（常駐主智慧體、聊天者、火車、塔台、替隊友裝置開的主智慧體、隊友的回合都拒絕） | 替做完的主智慧體收工（`summary`）。候選版可在使用者要求時用 `mode` 儲存或保留未完成的個人待辦。一般收工時，每個待辦都已完成或刪除、它也沒有東西在跑時，工作池中還沒人認領的項目，`until` 還沒到的列入摘要，其餘的問老闆；其餘情況由自動模式或無人值守的裝置直接核准，或在面板裡問老闆；核准後把摘要當作 `milestone` 送給塔台、清掉看板，再像 `/boss close` 一樣關閉（見[閒置主智慧體的收工](#閒置主智慧體的收工)）。 |
 | `tower_list` | 僅塔台 | 每個工作區的塔台，沒有塔台時則是它的主智慧體或聊天者：`reach`、狀態、主塔台與自己的標記，以及每個分頁的主智慧體與聊天者的名稱（見[塔台之間的交談](#塔台之間的對話)）。 |
 | `tower_send` | 僅塔台 | 在標頭之下送一則訊息給另一個塔台（工作區 id 或完整標籤，預設是其他每個塔台）；帶 `device` 時，經 Straw Link 送到隊友電腦的塔台（[連線持有者](#straw-link跨電腦的塔台連線持有者)）；沒有塔台的工作區透過它的主智慧體觸及，否則透過它的聊天者。`reply` 說明是否期望答案。在主塔台的執行裡它只接受 `workspace` 與 `message`（它會開啟那個工作區的塔台），而在工作區塔台的執行裡，`head: true` 加 `inReplyTo`（請求 id）回答主塔台（[主塔台](#主塔台)）。在塔台 run裡，`for`（工作區裡一個還活著的主智慧體；搭配 `device` 和 `reply`）把裝置的答案送給那個主智慧體（省略時，server 取為這件事呼叫塔台的那一個主智慧體；[塔台為誰送](#隊友-run)），而在隊友 run 裡，`inReplyTo`（請求 id）回答對主智慧體的請求（[隊友 run](#隊友-run)）。 |
 

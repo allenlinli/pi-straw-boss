@@ -38,14 +38,18 @@ The boss still decides on posts that are due, have no deadline or wait only on l
 
 ## Where to keep unfinished work
 
+**Candidate feature, not in `0.180.0`:** `/boss wrap` and `boss_wrap` with `mode` work in a persisted coordinator or integrator session with a verifiable pi-todo-ledger list.
+Use the [waiting-only preview](#pause-work-without-offering-it-to-anyone) for the earlier backlog flow.
+
 Suppose you have a draft to finish, a review waiting for a reply and a follow-up that depends on the review.
 To close the main now, enter `/boss wrap` at the pi prompt after the current turn ends.
-Choose a destination or use Tab to complete either command directly:
+Choose a destination or type either command directly; choosing a destination does not approve closing.
 
 - `/boss wrap save` moves all three to the project's local `ttt` backlog, including the draft you could work on now.
   The records keep progress, checks, evidence, waits and deadlines, with dependencies pointing to the new record IDs.
   Worktrees share that backlog.
-  Nobody can claim these records from the pool.
+  Look for the saved IDs on the local board; this is not a pool offer or a tracker handoff.
+  Saving a nonempty batch requires a ledger with `todo:move`.
 - `/boss wrap leave` keeps all three in the conversation without making a copy or scheduling a restart.
   Reopen the same session on the same branch to see the original IDs and statuses.
 
@@ -55,15 +59,16 @@ Only when you ask, the main can do the same with `boss_wrap {"mode":"save","summ
 The tool requires a summary.
 The tower and opener receive it, so leave private details out.
 
-In manual mode, review the destination, affected todos and any unclaimed posts in one local confirmation.
+In manual mode, review the destination, affected todos and any unclaimed posts in one confirmation in the main's terminal.
 Auto mode and unattended devices still need you for posts without a future deadline.
 Escape cancels.
 If the list changes, check it again before approving.
 Neither mode releases claims, resolves a handoff, answers a request or stops a running child.
 Resolve these first.
-A single ineligible task blocks the whole batch.
+Both choices refuse open tracker work, restricted dispatch and train work; one ineligible todo blocks the entire batch.
+For `save`, a dependency that crosses the batch also blocks the move.
 
-If saving stops halfway, retry `save` in the same session and project with the same summary.
+If saving stops halfway, fix the reported problem and retry `save` in the same session and project with the same summary (or still omit it if you omitted it before).
 You cannot switch to `leave` while a transfer is incomplete.
 If the tower refused the report after the move, retry the same request: sb verifies the original batch and count without moving it again.
 If the tower already took the report, resolve the blocker and use `/boss close` instead of reporting twice.

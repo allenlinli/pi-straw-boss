@@ -68,6 +68,9 @@ See [Install](https://wayne930242.github.io/pi-straw-boss/docs/guide/install/) f
 3. `/boss tower` opens the workspace's tower and its dashboard.
 4. `/boss gui` shows the whole net in your browser.
 
+For planned work, assign the worker's focused check to its todo and keep the combined check with the main.
+See [Delegating a check](https://wayne930242.github.io/pi-straw-boss/docs/guide/quick-start/#delegating-a-check) and [Handing off a tracker ticket](https://wayne930242.github.io/pi-straw-boss/docs/guide/concepts/#handing-off-a-tracker-ticket).
+
 ## Common commands
 
 | Command | What it does |
@@ -82,6 +85,7 @@ See [Install](https://wayne930242.github.io/pi-straw-boss/docs/guide/install/) f
 | `/boss server` | The sb server: one background process per computer that runs the towers and serves the page. |
 | `/boss roles-check [folder]` | Check each role's `tools:` names against this session's tools. |
 | `/boss park`, `/boss unpark` | Park a main's subagents while the machine is overloaded, and resume them later (`all`: every main). |
+| `/boss wrap` | Candidate only (not in `0.180.0`): choose whether to save unfinished personal todos to the local `ttt` backlog or leave them in the conversation before closing. |
 
 Every tool and command: [Commands](https://wayne930242.github.io/pi-straw-boss/docs/reference/commands/).
 

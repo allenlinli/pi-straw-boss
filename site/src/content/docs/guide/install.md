@@ -22,8 +22,8 @@ See [Windows](/pi-straw-boss/docs/reference/how-it-works/windows/) for what diff
 
 ## Works with
 
-Each of these is optional.
-When one is installed, Straw Boss picks it up; without it, the rest works as before.
+Choose the packages for the features you use.
+For `boss_rotate`, check the requirements below the table.
 
 | Package | What Straw Boss does with it |
 | --- | --- |
@@ -35,7 +35,9 @@ When one is installed, Straw Boss picks it up; without it, the rest works as bef
 | [pi-todo-ledger](https://www.npmjs.com/package/pi-todo-ledger) | Supplies todos for plan graphs, witnesses runs for bound checks, and shows train cars and questions waiting on you. List it before `pi-straw-boss` in `settings.json` `packages` so it sees commands before sb wraps them for heavy slots. Reload after changing the order. |
 | [@juicesharp/rpiv-todo](https://www.npmjs.com/package/@juicesharp/rpiv-todo) 2.13 or newer | Fallback source for the GUI todo list when pi-todo-ledger is absent. |
 
-For live `boss_rotate` with sb's subagent host, load both pi-todo-ledger 0.22.0 and [pi-todo-monitor](https://www.npmjs.com/package/pi-todo-monitor) 0.2.0, even if no child or monitor is running.
+With sb's subagent host active, `boss_rotate` requires pi-todo-ledger 0.22.0 and [pi-todo-monitor](https://www.npmjs.com/package/pi-todo-monitor) 0.2.0.
+Even with the host off, if the ledger answers the rotation check, the monitor package must answer too.
+In either case, a missing monitor reply blocks rotation even for an idle session with an empty todo list.
 The older `pi-loop-monitor` 0.2.8 still reports exits to `thread_wait`, but it cannot transfer running jobs.
 Before switching, let the old monitors finish, remove `pi-loop-monitor` using the source shown by `pi list`, then install `pi-todo-monitor` and run `/reload`.
 Never load both monitor packages: they register the same tools.

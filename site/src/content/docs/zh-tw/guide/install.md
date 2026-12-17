@@ -22,8 +22,8 @@ Windows 支援還在實驗階段。
 
 ## 搭配使用
 
-以下每一項都是選用的。
-裝了其中一項，Straw Boss 就會用上它；沒裝，其餘功能照舊運作。
+請依需要使用的功能選擇套件。
+若要用 `boss_rotate` 輪替工作階段，請看表格下方的套件需求。
 
 | 套件 | Straw Boss 怎麼用它 |
 | --- | --- |
@@ -35,7 +35,9 @@ Windows 支援還在實驗階段。
 | [pi-todo-ledger](https://www.npmjs.com/package/pi-todo-ledger) | 提供計畫圖所需的待辦、記錄綁定分支的檢查執行，並顯示列車車廂及待答問題。在 `settings.json` 的 `packages` 中把它放在 `pi-straw-boss` 前面，讓它在 sb 改寫重型工作指令前先讀到原指令。調整後重新載入。 |
 | [@juicesharp/rpiv-todo](https://www.npmjs.com/package/@juicesharp/rpiv-todo) 2.13 或更新版本 | 沒有 pi-todo-ledger 時，作為 GUI 待辦清單的備援來源。 |
 
-啟用 sb 的子代理宿主後，若要用 `boss_rotate` 即時移交，請載入 pi-todo-ledger 0.22.0 和 [pi-todo-monitor](https://www.npmjs.com/package/pi-todo-monitor) 0.2.0，即使沒有子代理或監控在執行也一樣。
+啟用 sb 的子代理宿主後，`boss_rotate` 需要 pi-todo-ledger 0.22.0 和 [pi-todo-monitor](https://www.npmjs.com/package/pi-todo-monitor) 0.2.0。
+即使關閉宿主，只要待辦套件回覆了輪替檢查，監控套件也必須回覆。
+以上兩種情況只要缺少監控套件的回覆，即使工作階段閒置、待辦清單空白，sb 也會拒絕輪替。
 舊版 `pi-loop-monitor` 0.2.8 仍會把結束狀態回報給 `thread_wait`，但無法移交執行中的工作。
 切換前，請等舊監控執行完畢，依 `pi list` 顯示的來源移除 `pi-loop-monitor`，再安裝 `pi-todo-monitor` 並執行 `/reload`。
 兩套監控會註冊同名工具，不能同時載入。

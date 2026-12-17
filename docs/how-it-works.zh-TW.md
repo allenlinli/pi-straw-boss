@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 0ef9be4d -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ e224d487 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1423,7 +1423,9 @@ Straw Boss 每次啟動塔台時，都會把它當作 `--model` 傳給 pi，並�
 <summary>細節</summary>
 
 **哪些工作能跟過去。** 即時移交會帶上 pi-todo-ledger 的待辦快照；sb 的子智慧體宿主啟用時，也會移交 Maestro 已驗證的子智慧體工作、sb 宿主的控制權，以及 sb 伺服器的看板與審查串路由。
-啟用 sb 的子代理宿主後，即使沒有工作在執行，也需要 pi-todo-ledger 0.22.0 和 pi-todo-monitor 0.2.0 都回覆。
+啟用 sb 的子代理宿主後，`boss_rotate` 需要 pi-todo-ledger 0.22.0 回覆。
+只要待辦套件回覆了輪替檢查，pi-todo-monitor 0.2.0 也必須回覆，即使宿主已關閉、待辦清單空白，也沒有監控或迴圈在執行。
+宿主已關閉且待辦套件沒有回覆時，sb 不會單憑監控套件沒有回覆就拒絕輪替。
 pi-todo-monitor 確認同一次移交後，執行中的監控與迴圈才能跟過去；pi-loop-monitor 0.2.8 能把結束狀態回報給 `thread_wait`，但無法確認移交。
 子智慧體必須有可驗證的啟動紀錄、不是常駐型，且結果尚未送達；子智慧體無法驗證、屬於常駐型、仍在傳送補充指示或改走恢復流程，或已退出的子智慧體仍欠一則結果，都會擋下移交。
 即時移交需要已存檔的本機 session；必要元件沒確認，或回覆無效、不相符，都會擋下移交。
@@ -2392,6 +2394,11 @@ pane 已關閉的已完成單位，以及pi-herdr-agents 記錄為完成的子�
 <summary>細節</summary>
 
 用 [pi-better-show](https://www.npmjs.com/package/pi-better-show) 0.1.0 或更新版本顯示文件的 session（`show_doc`，或自行開啟的 Mini SDD 規格），會在 2 秒內把它們列在它的檔案的**文件**之下，而單位 token 上的羊皮紙徽章會計算仍顯示在它終端機畫面上的文件數（塔台只在它的檔案中列出）。在該 session 的通訊畫面上，到達的文件會在紀錄旁以並排區塊開啟且不取得焦點，除非已經開了四個區塊（它絕不會擠掉你開啟的）；在其他任何地方（地圖、基地、另一個 session）只有徽章改變，而在有文件的 session 上開啟的頁面則一個都不開。Straw Boss 仍會列出來自已封存的 pi-herdr-doc-review 的文件；只有 pi-better-show 會把互動 Markdown 區塊的答案送回文件的擁有者。
+
+管理介面用內建的 pi-better-show 0.11.0 顯示 Markdown 區塊。
+填寫多題表單（`form`）時，按下「送出全部答案」前都可以修改，答案只留在本機。
+如果選項送出的值與標籤不同，sb 會先顯示實際送出的文字，等你確認後才傳送。
+在獨立的 `options` 區塊按「選擇並送出」，就會立刻送出該選項，不會再請你確認。
 
 在檔案中點擊會開啟一個，`show_doc` 卡片上的**在旁開啟**在它的文件被列出時也會（較舊的卡片維持文字）。HTML 文件是沒有腳本的 sandbox 框架：頁面的屬性與伺服器的政策都讓它成為不透明的 origin，所以它不執行任何腳本、不能讀取 API 或 cookie，只從它自己的目錄載入圖片、樣式表和字型。它的連結在新分頁開啟，而帶有 `action="cgi-bin:pi-answer"` 的表單，回答 session 的方式與 Chawan 提交完全相同（由擁有者送達）：每次頁面檢視只能送出一次，所以**上一頁**再送出會顯示「Already sent」，**重新載入**則再送一次。
 

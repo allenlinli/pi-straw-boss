@@ -57,7 +57,8 @@ import { registerRunTrust } from "./trust/runtrust.ts";
 import { registerThreadTools } from "./threadtools.ts";
 import { createWrapUp } from "./wrapup.ts";
 import { createRotationClose } from "./rotclose.ts";
-import { createRotate } from "./rotate.ts";
+import { createMainRotation } from './transfer/main.ts';
+import { controlsHost } from './host/rotation.ts';
 import { registerRotationFence } from './transfer/fence.ts';
 import { registerDoctor } from "./doctorlive.ts";
 import { createTopics } from "./topicmain.ts";
@@ -125,7 +126,7 @@ export function createStrawBoss({ rotation, run: given, world: reading, api = he
 		if (env.PI_SUBAGENT_ID && linkSetUp(cfg.stateDir ?? guiDir, env)) registerJobTool({ pi, env, remote: () => false, ask: viaServer(serverAsk(kit), kit.me) }); // link_job (link/jobtool.ts): a subagent asks the server as its parent would
 		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), registerChildPoolGuard(pi), registerDelegated(pi, guiDir, env.PI_SUBAGENT_ID, env.SB_TIER), auto.attach(), registerHookGuard(kit), registerHeavy(kit, priorityProof)); // a child records its role for the net (childkind.ts); its worker launches pass the red gate (workercap.ts); its heavy commands take slots (heavyguard.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
-		parking = createParking(pi, { tell: kit.tell });
+		parking = createParking(pi, { tell: kit.tell, controls: sm => controlsHost(sm) });
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it
 		reload?.register(); // the reload pass's own session_start (reloadself.ts), after the train's sign
 		resultDelivery(pi); // sb's own steers whose loss leaves the model without a result or a required action are kept until pi delivers them (host/result-delivery.ts); after the train's sign, which must be the first session_start handler
@@ -177,7 +178,7 @@ export function createStrawBoss({ rotation, run: given, world: reading, api = he
 			return true;
 		} }); // idle wrap-up and boss_wrap (wrapup.ts)
 		const rot = createRotationClose(kit, { control, running: transferred => wrap.running(transferred), reach, closeSelf, remote: () => Boolean(link.remoteScope()) }); // an old main closes itself once its successor took over (rotclose.ts)
-		const rotate = createRotate(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks }); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
+		const rotate = createMainRotation(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks, parkingBusy: () => parking?.busy() ?? false }, cfg.ask ?? look?.ask); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
 		const watch = createBossWatch(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
 		const ward = createWard(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()) }); // sb_ward (wardtool.ts)
 		registerChatterPromotion(kit, { promote: membership.promote, runActive: () => runMode.active(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), migrate: () => mainDuty.migrate(pi.getSessionName()), kind: () => mainDuty.now() }); // a chatter's first todo makes it the tab's main (chatter.ts), before the plan hint reads that result

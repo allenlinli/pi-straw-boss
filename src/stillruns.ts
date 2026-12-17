@@ -25,7 +25,7 @@ export function createProbe({ cfg, s, me }: Pick<Kit, "cfg" | "s" | "me">, d: Pr
 		return { watches, all };
 	};
 	/** The verdict on gathered facts, with the sync blockers (a dialog or monitor, a loop) read now, after every await. `pane`: a pane Herdr shows blocked counts; `sure`: a watch list that does not answer counts too (T4 review F002), and so does a pane list that fails or lacks this pane. */
-	const verdict = ({ watches, all }: Awaited<ReturnType<typeof gather>>, pane: boolean, sure: boolean, transferring = false): string[] => {
+	const verdict = ({ watches, all }: Awaited<ReturnType<typeof gather>>, pane: boolean, sure: boolean, transferring = false, verified?: ReadonlySet<string>): string[] => {
 		const out: string[] = [];
 		const b = d.blockers(transferring);
 		if (b) out.push(b);
@@ -34,7 +34,7 @@ export function createProbe({ cfg, s, me }: Pick<Kit, "cfg" | "s" | "me">, d: Pr
 		else if (sure && !(watches?.ok && Array.isArray(watches.watches))) out.push("the watch list does not answer");
 		const mine = all?.find((p) => p.pane_id === s.at?.paneId);
 		if (sure && !mine) out.push("Herdr's pane list did not answer or lacks this pane"); // its subagents are unknown (RV6-F001)
-		const kids = all ? subagents(mine, all, cfg.now()).filter((r) => !r.ended).length : 0;
+		const kids = all ? subagents(mine, all, cfg.now(), Infinity).filter((r) => !r.ended && !(r.id && verified?.has(r.id))).length : 0;
 		if (kids) out.push(`${kids} subagent${kids > 1 ? "s are" : " is"} running`);
 		if (pane && mine?.agent_status === "blocked") out.push("this pane waits on a dialog");
 		return out;
@@ -49,7 +49,7 @@ export function createProbe({ cfg, s, me }: Pick<Kit, "cfg" | "s" | "me">, d: Pr
 		wrap: () => why(false, false),
 		/** strict in two halves, for a caller that must act with no await after its verdict (boss_rotate): `gather` awaits, `verdict` does not. */
 		gather,
-		verdict: (facts: Awaited<ReturnType<typeof gather>>, transferring = false) => verdict(facts, true, true, transferring),
+		verdict: (facts: Awaited<ReturnType<typeof gather>>, transferring = false, verified?: ReadonlySet<string>) => verdict(facts, true, true, transferring, verified),
 	};
 }
 export type Probe = ReturnType<typeof createProbe>;

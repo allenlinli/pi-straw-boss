@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+import { join } from 'node:path';
+import type { SessionManager } from '@earendil-works/pi-coding-agent';
+import { HOST_STATE_KEY, setHostState } from '../src/host/state.ts';
+import { loadRecord, recordPath } from '../src/roles.ts';
+import type { HostAttempt, HostReceipt, RotationParticipants } from '../src/transfer/participants.ts';
+import { World, type Agent } from './fakes.ts';
+import { active, adopted, monitor, transferId, type Query } from './transfer-world.ts';
+
+let w = new World();
+afterEach(async () => {
+	Reflect.deleteProperty(globalThis, HOST_STATE_KEY);
+	await w.stopAll();
+	w = new World();
+});
+const params = { reason: 'change of task', brief: { plan: 'No release', next: '#2 verify report' } };
+const run = { id: 'kid-1', name: 'work', agent: 'worker', persistent: false, delivery: 'pending' as const };
+const ctx = (a: Agent) => (a as unknown as { ctx: { sessionManager: SessionManager } }).ctx;
+const blocked = async (a: Agent) => (await a.fireResult('tool_call', { toolName: 'write', input: {} }) as { block?: boolean } | undefined)?.block === true;
+const told = (a: Agent) => a.sent.filter(m => m.customType === 'straw-boss-rotate');
+
+async function fixture(options: { monitor?: boolean; missing?: string; empty?: boolean; cancel?: boolean; children?: boolean; fail?: string; wake?: (a: Agent) => void; beforePrepare?: (a: Agent) => void } = {}) {
+	setHostState({ state: 'active', from: 'test' });
+	const events: string[] = [], ids = new Set<string>(), runs = options.empty ? [] : [run];
+	const from = { id: 'first', file: join(w.stateDir, 'before_first.jsonl') };
+	const to = { id: 'second', file: join(w.stateDir, 'after_second.jsonl') };
+	function record(op: string, a: HostAttempt | HostReceipt) {
+		assert.deepEqual(a.from, from);
+		assert.deepEqual(a.runs, runs);
+		if ('to' in a) assert.deepEqual(a.to, to);
+		ids.add(a.transferId);
+		events.push(op);
+		if (op === options.fail) throw new Error(`lost ${op}`);
+	}
+	const rotation: RotationParticipants = {
+		...(options.children !== false && { children: true }),
+		host: {
+			prepareHost(a) { record('host.prepare', a); return { bind(sm) { assert.equal(sm.getSessionFile(), to.file); events.push('host.bind'); } }; },
+			abortHost(a) { record('host.abort', a); }, claimHost(a) { record('host.claim', a); }, activateHost(a) { record('host.activate', a); },
+		},
+		board: {
+			async prepare(a) { record('board.prepare', a); options.beforePrepare?.(m); }, async abort(a) { record('board.abort', a); },
+			async claim(a) { record('board.claim', a); }, async activate(a) { record('board.activate', a); },
+		},
+	};
+	function make(address: typeof from) {
+		const a = w.agent({ id: address.id, pane: 'wA:p1', tab: 'wA:t1', deps: { rotation, ask: async () => ({ ok: true, watches: [] }) } });
+		a.file = address.file;
+		if (options.missing !== 'monitor') monitor(a, q => {
+			if (q.op === 'probe') return options.monitor ? active : { ok: true, active: false };
+			events.push(`monitor.${q.op}`);
+			if (q.transferId) ids.add(q.transferId);
+			if (q.op === 'claim') options.wake?.(a);
+			return options.fail === `monitor.${q.op}` ? { ok: true } : adopted;
+		});
+		for (const service of ['todo-ledger', 'maestro']) if (options.missing !== service) a.on(`${service}:transfer`, raw => {
+			const q = raw as Query, op = `${service}.${q.op}`, ledger = service === 'todo-ledger';
+			assert.equal(q.v, 1); assert.equal(q.mode, 'rotate');
+			assert.equal(q.from, ledger ? from.id : from.file);
+			assert.equal(q.to, a.id === to.id ? ledger ? to.id : to.file : undefined);
+			if (q.op !== 'probe') { ids.add(q.transferId!); events.push(op); }
+			if (options.fail === `${op}.refused`) { q.out = { ok: false, reason: 'refused' }; return; }
+			const bind = (sm: SessionManager) => {
+				events.push(`${service}.bind`);
+				if (ledger) { assert.equal(sm.getBranch().length, 0); sm.appendCustomEntry('todo/v1', { v: 1, nextId: 1, tasks: [] }); }
+				if (`${service}.bind` === options.fail) throw new Error('bind failed');
+			};
+			q.out = { ok: true, ...(ledger ? { count: op === options.fail ? 1 : 0, transferId: q.transferId } : { runs: op === options.fail ? [{ ...run, id: 'wrong' }] : runs }), ...(q.op === 'prepare' && { bind }) };
+		});
+		return a;
+	}
+	const m = make(from);
+	await m.start(); await m.promote();
+	let next: Agent | undefined, early = false, frozen = false, late: unknown;
+	Object.assign(ctx(m), {
+		waitForIdle: async () => {},
+		newSession: async ({ setup }: { setup(sm: SessionManager): Promise<void> }) => {
+			frozen = await blocked(m);
+			if (options.cancel) return { cancelled: true };
+			late = await m.fireResult('input', { text: 'Stop and read this first', source: 'interactive' });
+			await m.stop('new');
+			const n = next = make(to);
+			const sm = Object.assign(ctx(n).sessionManager, {
+				getHeader: () => ({ id: to.id, parentSession: from.file }),
+				appendCustomEntry: (customType: string, data: unknown) => void n.entries.push({ customType, data }),
+			});
+			await setup(sm);
+			await n.fire('session_start', { reason: 'new', previousSessionFile: from.file });
+			await w.quiet(); early = await blocked(n);
+			await n.fire('resources_discover', { reason: 'startup' }); await w.quiet();
+			return { cancelled: false };
+		},
+	});
+	return { m, from, to, events, ids, make, mark: () => loadRecord(recordPath(w.stateDir, from.file))?.handedOver,
+		async rotate() {
+			await m.tool('boss_rotate', params);
+			await m.commands.get('sb-rotate')!.handler(String(m.userSent.at(-1)!.content).split(' ')[1]!, ctx(m));
+			await w.quiet(); return { next: next!, early, frozen, late };
+		} };
+}
+
+for (const withMonitor of [true, false]) test(`one attempt fences early tools and activates only after all receipts (monitor ${withMonitor})`, async () => {
+	const f = await fixture({ monitor: withMonitor });
+	const { next, early, frozen, late } = await f.rotate();
+	assert.equal(frozen, true); assert.equal(early, true); assert.deepEqual(late, { action: 'handled' });
+	assert.equal(await blocked(next), false); assert.equal(await blocked(f.m), true);
+	assert.equal(f.ids.size, 1);
+	assert.match([...f.ids][0]!, withMonitor ? new RegExp(`^${transferId}$`) : /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+	const before = (first: string, second: string) => assert.ok(f.events.includes(first) && f.events.indexOf(first) < f.events.indexOf(second), `${first} before ${second}: ${f.events}`);
+	before('maestro.prepare', 'host.prepare'); before('todo-ledger.bind', 'host.bind'); before('todo-ledger.bind', 'maestro.bind');
+	for (const op of ['host.claim', 'board.claim', 'maestro.receipt', 'todo-ledger.receipt']) before(op, withMonitor ? 'monitor.claim' : 'board.activate');
+	before('maestro.activate', 'host.activate');
+	assert.equal(f.mark()?.to, f.to.id);
+	assert.equal(told(next).length, 1); assert.match(told(next)[0]!.content, /already restored/i);
+	assert.doesNotMatch(told(next)[0]!.content, /"action":"import"/);
+	assert.ok(JSON.stringify([next.sent, next.userSent]).includes('Stop and read this first'));
+	await next.fire('turn_start'); assert.equal(told(next).length, 1);
+});
+
+for (const missing of ['maestro', 'monitor', 'todo-ledger']) test(`active host with zero runs still requires ${missing}`, async () => {
+	const f = await fixture({ empty: true, missing });
+	await assert.rejects(f.m.tool('boss_rotate', params), /transfer|rotation/i);
+	assert.deepEqual(f.events, []);
+});
+
+test('no eligibility from Maestro alone', async () => {
+	const f = await fixture({ children: false });
+	await assert.rejects(f.m.tool('boss_rotate', params), /child|subagent/i);
+});
+
+test('before disposal: withdraw all prepared participants, Maestro before host, then release the old main', async () => {
+	const f = await fixture({ monitor: true, cancel: true });
+	await f.rotate();
+	assert.deepEqual(f.events.filter(e => e.endsWith('.abort')).sort(), ['board.abort','host.abort','maestro.abort','monitor.abort','todo-ledger.abort']);
+	assert.ok(f.events.indexOf('maestro.abort') < f.events.indexOf('host.abort'));
+	assert.equal(await blocked(f.m), false); assert.equal(f.mark(), undefined);
+});
+
+for (const fail of ['maestro.claim','todo-ledger.receipt','board.claim','monitor.claim','board.activate','host.activate']) test(`after disposal: ${fail} fails closed, same attempt retries without another prompt`, async () => {
+	const o = { monitor: true, fail }, f = await fixture(o);
+	const { next } = await f.rotate();
+	assert.equal(await blocked(next), true); assert.equal(f.mark(), undefined);
+	assert.ok(!f.events.some(e => e.endsWith('.abort')));
+	if (fail.endsWith('.claim') || fail.endsWith('.receipt')) assert.ok(!f.events.some(e => e.endsWith('.activate')));
+	assert.match(next.notices.map(n => n.text).join(' '), /recovery/i);
+	o.fail = '';
+	await next.fire('turn_start'); await w.quiet();
+	assert.equal(await blocked(next), false); assert.equal(f.mark()?.to, f.to.id);
+	assert.equal(told(next).length, 1); assert.deepEqual([...f.ids], [transferId]);
+});
+
+test('a monitor wake racing activation cannot reach the model before a late user message and pickup instructions', async () => {
+	let wake: Promise<void> | undefined, observed: string[] = [];
+	const f = await fixture({ monitor: true, wake: a => {
+		a.idle = false;
+		wake = a.fire('before_agent_start', { messageType: 'custom', message: { role: 'custom', customType: 'monitor' }, systemPromptOptions: { sections: {} } }).then(() => { observed = a.sent.map(m => m.content); });
+	} });
+	await f.rotate(); await wake;
+	assert.match(JSON.stringify(observed), /Stop and read this first.*already restored/);
+});
+
+test('a monitor abort without the exact UUID leaves the source fenced until retry', async () => {
+	const o = { monitor: true, cancel: true, fail: 'monitor.abort' }, f = await fixture(o);
+	await f.rotate(); assert.equal(await blocked(f.m), true);
+	o.fail = '';
+	await f.m.commands.get('sb-rotate')!.handler('retry', ctx(f.m));
+	assert.equal(await blocked(f.m), false);
+	assert.equal(f.events.filter(e => e === 'board.abort').length, 1);
+});
+
+for (const fail of ['host.prepare', 'maestro.prepare.refused', 'todo-ledger.prepare.refused', 'board.prepare']) test(`prepare refusal at ${fail} does not assign a successor`, async () => {
+	const f = await fixture({ monitor: true, fail });
+	assert.equal((await f.rotate()).next, undefined);
+	assert.ok(f.events.includes('monitor.abort'));
+	assert.equal(f.events.includes('host.abort'), fail === 'board.prepare');
+	assert.equal(await blocked(f.m), false);
+});
+
+test('a pending input discovered after async board preparation vetoes replacement', async () => {
+	const f = await fixture({ beforePrepare: m => { m.pending = true; } });
+	assert.equal((await f.rotate()).next, undefined);
+	assert.ok(f.events.includes('host.abort'));
+	assert.equal(await blocked(f.m), false);
+});
+
+test('a failed bind cannot fall through to legacy and an empty journal on restart does not free either main', async () => {
+	const f = await fixture({ fail: 'todo-ledger.bind' });
+	const { next } = await f.rotate();
+	assert.equal(await blocked(next), true); assert.equal(f.mark(), undefined);
+	assert.ok(!f.events.includes('host.activate'));
+	await next.stop();
+	for (const address of [f.to, f.from]) {
+		const again = f.make(address); await again.start(); await again.fire('resources_discover');
+		assert.equal(await blocked(again), true); await again.stop();
+	}
+	assert.ok(!f.events.some(e => e.endsWith('.abort')));
+});

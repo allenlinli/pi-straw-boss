@@ -1,4 +1,6 @@
 import { join } from 'node:path';
+import type { ExtensionContext, SessionStartEvent } from '@earendil-works/pi-coding-agent';
+import { acceptLive } from './accept.ts';
 import { moveHolds } from '../link/holds.ts';
 import { loadRecord, markHandedOver, recordPath } from '../roles.ts';
 import { deliverRotation, ROTATE_MESSAGE } from '../rotatestart.ts';
@@ -20,7 +22,7 @@ export function saveRotation(pi: Kit['pi'], s: Kit['s'], pendingRotation: NonNul
 /** A crash can strand a source between prepare and setup. Only this original file may reclaim the exact offer; M refuses to abort a claim. */
 function resumeSource({ pi, s, me, guiDir, tell }: Kit, id: string) {
 	const p = s.saved.pendingRotation;
-	if (!p || id !== p.from || s.file !== p.file || me() !== id) return;
+	if (!p || p.live || s.fence?.durable || id !== p.from || s.file !== p.file || me() !== id) return;
 	const source = monitorSource(pi, 'rotate', id), handed = loadRecord(recordPath(guiDir, p.file))?.handedOver;
 	if (handed?.rotated) {
 		try { source.receipt(handed.to, p.transferId); } catch { return tell(recovery(id, p.transferId, handed.to), 'error'); }
@@ -31,23 +33,48 @@ function resumeSource({ pi, s, me, guiDir, tell }: Kit, id: string) {
 		tell('The interrupted rotation was cancelled. Check MonitorList and LoopList here. Do not replay commands.', 'warning');
 	}
 	saveRotation(pi, s, null);
+	s.fence = undefined;
 }
 
 /** Pi emits resources_discover after every session_start handler, in either extension order. Promotion and custody are independent: a new member cannot displace a main. */
-export function rotationDelivery(k: Kit) {
+export function rotationDelivery(k: Kit, alert: (text: string) => void) {
 	const { pi, s, me, guiDir, tell, cfg } = k;
-	let ready = false, pending: (() => void) | undefined, retry: (() => void) | undefined;
-	pi.on('session_start', () => { ready = false; pending = retry = undefined; });
-	pi.on('resources_discover', (_, ctx) => {
+	let ready = false, pending: (() => void | Promise<void>) | undefined, retry: (() => void | Promise<void>) | undefined;
+	let start: SessionStartEvent, context: ExtensionContext, raised = false;
+	const warn = (text: string) => {
+		tell(text, 'error');
+		if (!raised) { raised = true; alert(text); }
+	};
+	pi.on('session_start', (event, ctx) => { start = event; context = ctx; ready = raised = false; pending = retry = undefined; });
+	pi.on('resources_discover', async (_, ctx) => {
 		if (ready) return;
 		ready = true;
 		resumeHandoff(k, ctx.sessionManager.getSessionId());
 		resumeSource(k, ctx.sessionManager.getSessionId());
-		const run = pending; pending = undefined; run?.();
+		if (s.fence?.durable && (!s.saved.rotation?.live || start.reason !== 'new')) warn(s.fence.reason);
+		const run = pending; pending = undefined; await run?.();
 	});
-	pi.on('turn_start', () => { retry?.(); });
+	pi.on('turn_start', async () => { await retry?.(); });
 	pi.on('session_shutdown', () => { pending = retry = undefined; });
 	return (r: Rotation, refused?: string) => {
+		if (r.live || s.fence?.durable) {
+			if (!s.fence || s.saved.rotation !== r) return;
+			if (retry) return void retry();
+			const fence = s.fence, event = start, ctx = context;
+			let accepting = false;
+			const verify = async () => {
+				if (accepting || s.stopped || s.fence !== fence || event !== start || !ready) return;
+				accepting = true;
+				const waiting = Promise.withResolvers<void>();
+				fence.barrier = waiting.promise;
+				try { await acceptLive(k, r, event, ctx); retry = undefined; }
+				catch (e) { if (!s.stopped && start === event) warn(`${fence.reason} ${String(e)}`); }
+				finally { delete fence.barrier; waiting.resolve(); accepting = false; }
+			};
+			fence.retry = retry = verify;
+			if (ready) void verify(); else pending = verify;
+			return;
+		}
 		if (r.transferId === undefined) return deliverRotation(pi, s, r, refused);
 		if (retry) return;
 		const transferId = r.transferId;
@@ -69,6 +96,7 @@ export function rotationDelivery(k: Kit) {
 			}
 			try { moveHolds(join(guiDir, 'link'), cfg.now(), r.from, to); } catch { tell('Check device holds: the rotation could not move them.', 'warning'); }
 			noteLedger(guiDir, { kind: 'handover', id: to, session: r.from, workspace: s.at.workspaceId, why: 'rotate' }, r.at, tell);
+			s.fence = undefined;
 			if (!retry) return deliverRotation(pi, s, r, refused);
 			retry = undefined;
 			pi.appendEntry(ENTRY, { rotation: null });

@@ -15,10 +15,10 @@ export function rotationOf(saved: State["saved"], event: { reason?: string; prev
 	return r.file === event.previousSessionFile && r.pane === here?.paneId && r.tab === here?.tabId && Math.abs(now - r.at) < CLAIM_MS ? r : undefined;
 }
 /** Spends the claim (a /reload of this session is the same main, and asks nothing again) and sends the first message, which starts a turn; `refused` is why sb could not make it the tab's main. */
-export function deliverRotation(pi: Pick<ExtensionAPI, "appendEntry" | "sendMessage">, s: Pick<State, "saved">, r: Rotation, refused?: string): void {
+export function deliverRotation(pi: Pick<ExtensionAPI, "appendEntry" | "sendMessage">, s: Pick<State, "saved">, r: Rotation, refused?: string, wake = true): void {
 	if (s.saved.rotation === null) return;
 	s.saved.rotation = null;
 	pi.appendEntry(ENTRY, { rotation: null });
-	const status = refused !== undefined ? `sb could not make this session the tab's main. Do not direct work: call boss_promote and verify the role first.` : r.transferId ? 'Monitor/loop custody confirmed.' : 'No monitor/loop transfer needed.';
-	pi.sendMessage({ customType: ROTATE_MESSAGE, content: `${status}\n${r.prompt}`, display: true }, { triggerTurn: true });
+	const status = refused !== undefined ? `sb could not make this session the tab's main. Do not direct work: call boss_promote and verify the role first.` : r.live ? 'Rotation receipts confirmed. Address pending user input before queued work.' : r.transferId ? 'Monitor/loop custody confirmed.' : 'No monitor/loop transfer needed.';
+	pi.sendMessage({ customType: ROTATE_MESSAGE, content: `${status}\n${r.prompt}`, display: true }, { triggerTurn: wake });
 }

@@ -113,7 +113,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			return { failed: (error as Error).message };
 		}
 	};
-	const finishRotation = rotationDelivery(kit);
+	const finishRotation = rotationDelivery(kit, text => { if (s.at) note(text); });
 	const opensAsMain = env.STRAW_BOSS_ROLE === "main", opensAsTrain = env.STRAW_BOSS_ROLE === TRAIN;
 	// The session start in progress, and its answer to whether this session may join (true) once Herdr has said what workspace it is in.
 	let started: object | undefined, checked: Promise<boolean> = Promise.resolve(false);
@@ -153,7 +153,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		s.file = ctx.sessionManager.getSessionFile();
 		if (s.saved.wrapped) await setWrapEnd(guiDir, ctx.sessionManager.getSessionId(), false);
 		const unresolved = event.reason !== 'new' && s.saved.rotation;
-		if (unresolved && unresolved.transferId) tell(recovery(unresolved.from, unresolved.transferId, unresolved.to), 'error');
+		if (unresolved && unresolved.transferId && !unresolved.live) tell(recovery(unresolved.from, unresolved.transferId, unresolved.to), 'error');
 		armSignals(); // pi has its signal handlers by now; a SIGHUP or SIGTERM is told apart from a typed /quit at the shutdown (signalseen.ts)
 		// A tower here is one by its process: started with STRAW_BOSS_ROLE=tower (state.ts), or a tower already in an earlier start of this process. A Herdr restore resumes the pane into this session
 		// file without the variable: the saved entry or the role record then claims the role, and the claim is proven against Herdr with the workspace check below (`towerProof`), never taken from the file.
@@ -268,7 +268,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 				await presence.publish(); // sb_opened_by was cleared at shutdown
 			}
 			const rotated = rotationOf(s.saved, event, s.at, cfg.now());
-			if (!rotated && event.reason === 'new' && s.saved.rotation?.transferId) tell(recovery(s.saved.rotation.from, s.saved.rotation.transferId, s.saved.rotation.to), 'error');
+			if (!rotated && event.reason === 'new' && s.saved.rotation?.transferId && !s.saved.rotation.live) tell(recovery(s.saved.rotation.from, s.saved.rotation.transferId, s.saved.rotation.to), 'error');
 			if (!claimed && !resumed && !rotated) return;
 			// A retry needs a fresh tab lookup, not another join: the opener's one-time token is already spent.
 			promotion = async () => {

@@ -58,6 +58,7 @@ import { registerThreadTools } from "./threadtools.ts";
 import { createWrapUp } from "./wrapup.ts";
 import { createRotationClose } from "./rotclose.ts";
 import { createRotate } from "./rotate.ts";
+import { registerRotationFence } from './transfer/fence.ts';
 import { registerDoctor } from "./doctorlive.ts";
 import { createTopics } from "./topicmain.ts";
 import { registerTopicGate } from "./topicgate.ts";
@@ -83,17 +84,16 @@ import { linkSetUp, registerJobTool, viaServer } from "./link/jobtool.ts";
 import { registerChatterPromotion } from "./chatter.ts";
 
 export type { Deps } from "./state.ts";
-
 const NUDGE_MS = 15_000;
 const DETECT_MS = 1_000;
 const ADOPT_MS = 2_000;
 const INTEGRATION_MS = 20_000;
 const JOIN_RETRY_MS = [1_000, 2_000, 5_000, 15_000];
 
-export function createStrawBoss({ run: given, world: reading, api = herdrApi(), call = herdrCall(), copy = copyText, env = process.env, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), promptDir = fileURLToPath(new URL("../prompts", import.meta.url)), openUrl = openBrowser, watch = herdrWatch(), stateDir, autoTower = true, nudgeMs = NUDGE_MS, version = VERSION, guardMs = GUARD_MS, couple = true, events = herdrEvents(), detectMs = DETECT_MS, now = Date.now, later = afterExit, adoptMs = ADOPT_MS, restoreMs = RESTORE_WAIT_MS, integrationMs = INTEGRATION_MS, joinRetryMs = JOIN_RETRY_MS, link, server = given ? null : {}, ask, startRead, runSide, face, cwd = () => process.cwd(), idleLook }: Deps = {}) {
+export function createStrawBoss({ rotation, run: given, world: reading, api = herdrApi(), call = herdrCall(), copy = copyText, env = process.env, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), promptDir = fileURLToPath(new URL("../prompts", import.meta.url)), openUrl = openBrowser, watch = herdrWatch(), stateDir, autoTower = true, nudgeMs = NUDGE_MS, version = VERSION, guardMs = GUARD_MS, couple = true, events = herdrEvents(), detectMs = DETECT_MS, now = Date.now, later = afterExit, adoptMs = ADOPT_MS, restoreMs = RESTORE_WAIT_MS, integrationMs = INTEGRATION_MS, joinRetryMs = JOIN_RETRY_MS, link, server = given ? null : {}, ask, startRead, runSide, face, cwd = () => process.cwd(), idleLook }: Deps = {}) {
 	// A run that is not injected is the real CLI, with its listings over the socket; an injected one answers everything itself, listings included.
 	const run = given ?? socketRun(herdrRun, call), world = reading ?? (given ? worldOf(given) : herdrWorld(call));
-	const cfg: Config = { run, world, api, call, copy, env, sleep, promptDir, openUrl, watch, stateDir, autoTower, nudgeMs, version, guardMs, couple, events, detectMs, now, later, adoptMs, restoreMs, integrationMs, joinRetryMs, link, server, ask, startRead, runSide, face, cwd, idleLook };
+	const cfg: Config = { rotation, run, world, api, call, copy, env, sleep, promptDir, openUrl, watch, stateDir, autoTower, nudgeMs, version, guardMs, couple, events, detectMs, now, later, adoptMs, restoreMs, integrationMs, joinRetryMs, link, server, ask, startRead, runSide, face, cwd, idleLook };
 	return function strawBoss(pi: ExtensionAPI): void {
 		// Pane-less children still get thread and pool hooks. Headless tower runs load only their run hooks.
 		const childPool = env.PI_SUBAGENT_ID && !env.STRAW_BOSS_RUN_NONCE;
@@ -102,7 +102,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		if (!env.HERDR_PANE_ID) return void (env.STRAW_BOSS_RUN_NONCE && headlessRun(pi, cfg));
 		const kit = createKit(pi, cfg), { s, guiDir } = kit;
 		const roles = createRoles(kit);
-		if (!env.PI_SUBAGENT_ID) registerTrainSigns(kit, roles); // before even the bridge: pi awaits each session_start handler
+		if (!env.PI_SUBAGENT_ID) { registerTrainSigns(kit, roles); registerRotationFence(kit); } // before even the bridge: pi awaits each session_start handler
 		// Closing is this session's own: the GUI asks its bridge, /boss close asks here, and only a session that runs this extension can (not a subagent).
 		let closeSelf: ((keepPane: boolean, normal?: import("./closing.ts").NormalEnd) => string | undefined) | undefined;
 		// Dialogs go to the GUI in the sb server, whose gui.json (in this session's slot of the state directory) names its intercom session; no hub runs in a session.

@@ -94,7 +94,7 @@ export function registerBoss(kit: Kit, { runMode, host, membership, reach, close
 		// Under the boss's own mark (autoscope.ts): auto mode answers a dialog opened inside a running tool call as Escape, but never one of these commands' confirms, mid-turn too.
 		handler: (args, ctx) => asBoss(async () => {
 			s.ui = ctx.ui;
-			// A tower run is no part of the net: a bare /boss would promote it to a main in the tower tab.
+			if (s.fence && !/^stop(?:\s|$)/.test(args.trim())) return tell(s.fence.reason, 'error');
 			// The one command a run takes is `/boss wait` in its own pane (runmode.ts): the boss's keyboard presses a card there, with the run's token never attached.
 			if (runMode?.active()) return /^wait(?:\s|$)/.test(args.trim()) && runMode.waits ? await runMode.waits(args.trim().slice(4), ctx) : tell("A tower run takes no /boss command: it is the server's, and it ends with tower_done.", "warning");
 			try {

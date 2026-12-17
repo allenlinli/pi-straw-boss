@@ -23,7 +23,7 @@ function request(pi: ExtensionAPI, input: Query, required = true): Reply {
 	if (reply.ok !== true || reply.unresolved?.length) throw failed(reply.unresolved?.join('; ') || `${input.op} refused`);
 	if (input.op === 'probe' && (typeof reply.active !== 'boolean' || (!reply.active && reply.transferId))) throw failed('unknown monitor state');
 	if (input.op !== 'probe' && input.op !== 'abort' && (!valid(reply.transferId) || (input.transferId && reply.transferId !== input.transferId))) throw failed(`${input.op} missing or mismatched receipt`);
-	if (input.op === 'abort' && reply.transferId && reply.transferId !== input.transferId) throw failed('mismatched abort');
+	if (input.op === 'abort' && (input.mode === 'rotate' || reply.transferId) && reply.transferId !== input.transferId) throw failed('mismatched abort');
 	return reply;
 }
 

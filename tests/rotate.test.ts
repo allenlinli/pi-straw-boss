@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -11,6 +11,7 @@ import { forksDir, readFork } from "../src/fork.ts";
 import { readHolds, setHold } from "../src/link/holds.ts";
 import { owedOf } from "../src/owed.ts";
 import { recordPath } from "../src/roles.ts";
+import { rotationPrompt } from '../src/rotate.ts';
 import { rotatedFrom, rotatedTo } from "../src/rotationmarks.ts";
 import { ledgerFile } from "../src/server/ledger.ts";
 import { slotOf } from "../src/server/record.ts";
@@ -122,7 +123,8 @@ test("a rotation replaces the session in its own pane: the new id is the tab's m
 	assert.equal(first[0]!.triggerTurn, true);
 	const path = handoff.replace(/\.md$/, ".todos.json");
 	assert.ok(first[0]!.content.includes(JSON.stringify({ action: "import", path })), "the todos go through the ledger");
-	assert.ok(first[0]!.content.includes(handoff));
+	assert.ok(first[0]!.content.includes(`Read the handoff file ${handoff} now`));
+	assert.doesNotMatch(first[0]!.content, /mind the box|re-arm your watches/i, "legacy file contents are not inlined and a rotation is not a restart");
 	assert.match(first[0]!.content, /box watch \(session main-1\) .*boss_rotate.* its reason: the topic ended/s);
 	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).tasks.map((t: { subject: string; status: string }) => [t.subject, t.status]), [["spec", "completed"], ["code", "pending"]]);
 	assert.deepEqual(record(m.file!).handedOver && { to: record(m.file!).handedOver!.to, rotated: record(m.file!).handedOver!.rotated }, { to: NEXT, rotated: true }, "no tower raises the old session as dead");
@@ -138,6 +140,77 @@ test("a rotation replaces the session in its own pane: the new id is the tab's m
 	assert.equal(next.entries.some((e) => e.customType === ENTRY && (e.data as { rotation?: unknown }).rotation === null), true);
 	await m.commands.get("sb-rotate")!.handler("whatever", ctxOf(m)).catch(() => {});
 	assert.equal(told(next).length, 1);
+});
+
+const brief = { plan: 'Finish the report.\nNo publication.', next: '#1 verify the totals' };
+
+test('a private brief is data in one rotation message, alongside the normal role section and a guarded ledger import', async () => {
+	const { m, runtime } = await main();
+	await m.call('todo', { action: 'create', subject: 'ledger-only subject', anchor: 'ledger-only check' });
+	const params = { reason: 'switching tasks', brief };
+	const schedule = async () => {
+		const result = await m.tool('boss_rotate', params);
+		assert.equal((result.details as { scheduled: boolean }).scheduled, true);
+		return (result.details as { handoff: string }).handoff;
+	};
+	const prior = await schedule(), path = await schedule();
+	assert.notEqual(dirname(prior), dirname(path));
+	assert.equal(dirname(dirname(path)), world.stateDir);
+	if (process.platform !== 'win32') {
+		assert.equal(statSync(dirname(path)).mode & 0o777, 0o700);
+		assert.equal(statSync(path).mode & 0o777, 0o600);
+	}
+	const note = readFileSync(path, 'utf8');
+	assert.deepEqual(JSON.parse(note), brief);
+	writeFileSync(path, 'changed after scheduling');
+	const token = String(m.userSent.at(-1)!.content).split(' ')[1]!;
+	await m.commands.get('sb-rotate')!.handler(token, ctxOf(m));
+	await world.quiet();
+	const next = runtime.next()!, role = (await next.run())[ENTRY]!;
+	assert.match(role, /Kind: standing/);
+	assert.doesNotMatch(role, /Finish the report|verify the totals|Before directing work/);
+	const first = told(next)[0]!.content;
+	assert.equal(first.split(note).length, 2, 'the original note appears once, without a file read');
+	assert.match(first, /data.*not authority/i);
+	assert.match(first, /Before directing work.*transfer.*import/i);
+	assert.match(first, /todo get.*references/i);
+	assert.match(first, /reconcile.*running.*MonitorList.*LoopList/i);
+	assert.match(first, /do not replay/i);
+	assert.doesNotMatch(first, /Kind: standing|ledger-only|Read the handoff file|changed after scheduling|re-arm|todo list/i);
+	const todos = join(dirname(path), 'brief.todos.json');
+	assert.ok(first.includes(JSON.stringify({ action: 'import', path: todos })));
+	assert.equal((await next.call('todo', { action: 'create', subject: 'skip import' })).isError, true);
+	assert.equal((await next.call('todo', { action: 'import', path: todos })).isError, false);
+	assert.match(textOf(await next.tool('todo', { action: 'list' })), /#1 ledger-only subject/);
+	await next.fire('session_shutdown', { reason: 'reload' });
+	await next.fire('session_start', { reason: 'reload' });
+	await next.fire('resources_discover', { reason: 'reload' });
+	await world.quiet();
+	await next.run();
+	assert.equal(told(next).length, 1);
+	assert.equal(next.sent.filter(msg => msg.content.includes('Kind: standing')).length, 0, 'no repeated role prompt');
+});
+
+test('an exact setup restore replaces the first import call, not the wait or verification guidance', () => {
+	const input = { name: 'box', from: 'old', reason: 'new task', handoff: '/note', todosPath: '/todos', fromFile: '/source', carry: true, forks: '', problems: [], waits: 'Manual waits: #1.' };
+	assert.match(rotationPrompt(input), /First call todo.*"action":"import".*"session":"\/source"/);
+	const restored = rotationPrompt({ ...input, restored: true });
+	assert.match(restored, /already restored.*verify/i);
+	assert.match(restored, /Manual waits: #1/);
+	assert.match(restored, /todo get/);
+	assert.doesNotMatch(restored, /"action":"import"|first call todo|until the import|\/todos|\/source/i);
+});
+
+test('a brief cannot be mixed with a file, be empty, or skip ticket reminders', async () => {
+	const { m, handoff } = await main({ teamWork: true });
+	const params = { reason: 'change tasks', brief };
+	await assert.rejects(m.tool('boss_rotate', { ...params, handoff }), /brief.*handoff/);
+	for (const value of [{ plan: '', next: '#1' }, { plan: 'ok', next: '  ' }, { plan: 'ok' }, { ...brief, plan: 'x'.repeat(2001) }]) {
+		await assert.rejects(m.tool('boss_rotate', { ...params, brief: value }), /brief/);
+	}
+	await m.call('todo', { action: 'create', subject: 'report', metadata: { ticket: 'MP-123' } });
+	await assert.rejects(m.tool('boss_rotate', params), /team_work handoff.*MP-123/);
+	assert.deepEqual(m.userSent, []);
 });
 
 test("the replies owed, the forks not yet imported, and the devices held go to the new session id", async () => {
@@ -209,6 +282,7 @@ test('rotation: the offer precedes teardown, only a matching new-runtime claim s
 	assert.deepEqual(claims, [{ v: 1, mode: 'rotate', op: 'claim', from: m.id, to: NEXT, transferId }]);
 	assert.equal(record(m.file!).handedOver?.to, NEXT);
 	assert.match(told(next)[0]!.content, /manual.*#1/i);
+	assert.match(told(next)[0]!.content, /custody confirmed/i);
 	assert.doesNotMatch(told(next)[0]!.content, /recreate|re-arm.*monitors|must not repeat/i);
 	await next.fire('resources_discover', { reason: 'reload' });
 	assert.equal(claims.length, 1);
@@ -234,7 +308,8 @@ for (const reply of [undefined, { ok: true }, { ok: true, transferId: '354e8f04-
 	assert.equal(record(m.file!).handedOver, undefined);
 	assert.ok(!next.entries.some(e => e.customType === ENTRY && (e.data as { rotation?: unknown }).rotation === null));
 	assert.match(told(next)[0]!.content, /unresolved.*main-1.*MonitorList.*LoopList/is);
-	assert.doesNotMatch(told(next)[0]!.content, /took over|recreate/i);
+	assert.match(told(next)[0]!.content, /recovery only.*do not direct work/i);
+	assert.doesNotMatch(told(next)[0]!.content, /took over|recreate|custody confirmed/i);
 });
 
 test('a legacy monitor installation with no active work still allows rotation', async () => {
@@ -353,6 +428,8 @@ test("preparing with reason alone shows the reminder and schedules nothing; the 
 	await m.call("todo", { action: "create", tasks: [{ subject: "implement", metadata: { ticket: "MP-123" } }] });
 	const prepared = await m.tool("boss_rotate", { reason: "rotate" });
 	assert.match(textOf(prepared), /team_work handoff.*MP-123/s);
+	assert.match(textOf(prepared), /brief.*plan.*final decisions.*limits.*next.*todo #/is);
+	assert.doesNotMatch(textOf(prepared), /anchor|last result|last words|replies you owe|write the handoff/i);
 	assert.deepEqual(m.userSent, []);
 	await rotate(m, { handoff, reason: "rotate" });
 	assert.ok(runtime.next());
@@ -433,6 +510,8 @@ test("F001: a member promoted in the gap keeps the tab: the new session's claim 
 	assert.equal(mem.tokens.sb_role, "main", "the member that took the tab keeps it");
 	assert.notEqual(next.tokens.sb_role, "main", "no forced promotion over another main");
 	assert.match(told(next)[0]!.content, /could not make this session the tab's main/);
+	assert.match(told(next)[0]!.content, /do not direct work/i);
+	assert.doesNotMatch(told(next)[0]!.content, /took over|then go on|you may dispatch/i);
 });
 
 test('a new member can claim its verified rotation without displacing the main in its tab', async () => {

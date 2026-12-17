@@ -9,7 +9,7 @@ import { claimMonitors, monitorSource } from './monitor.ts';
 
 export function recovery(from: string, transferId: string, to?: string, retry = false) {
 	const next = retry ? 'The next turn retries the same claim only in this runtime.' : 'A reload or restart cannot claim an unaccepted rotation.';
-	return `Unresolved monitor/loop transfer ${transferId} from session ${from}${to ? ` to ${to}` : ''}. Keep both session files. Inspect MonitorList and LoopList in the destination. ${next} If custody remains missing, resume the original session to reclaim an unclaimed offer. Do not replay commands. Tell the tower if the owner is unclear.`;
+	return `Unresolved monitor/loop transfer ${transferId} from session ${from}${to ? ` to ${to}` : ''}. Recovery only: do not direct work until custody is confirmed. Keep both session files. Inspect MonitorList and LoopList in the destination. ${next} If custody remains missing, resume the original session to reclaim an unclaimed offer. Do not replay commands. Tell the tower if the owner is unclear.`;
 }
 
 export function saveRotation(pi: Kit['pi'], s: Kit['s'], pendingRotation: NonNullable<Saved['pendingRotation']> | null) {
@@ -63,7 +63,7 @@ export function rotationDelivery(k: Kit) {
 				tell(why, 'error');
 				if (retry) return;
 				retry = finish;
-				const content = `sb: ${why}\n${r.prompt}${refused ? `\n${refused}: call boss_promote before continuing.` : ''}`;
+				const content = `sb: ${why}${refused !== undefined ? '\nMain role refused. After recovery, call boss_promote and verify the role.' : ''}\n${r.prompt}`;
 				pi.sendMessage({ customType: ROTATE_MESSAGE, content, display: true }, { triggerTurn: true });
 				return;
 			}

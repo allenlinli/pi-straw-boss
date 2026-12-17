@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { Type } from "typebox";
+import { briefText, prepareBrief, rotationParameters, writeBrief } from './transfer/brief.ts';
 import { clean } from "./board.ts";
 import { writeCarry } from "./carry.ts";
 import type { MainKind } from "./duty.ts";
@@ -30,12 +30,7 @@ import { steerKept } from "./host/result-delivery.ts";
 
 export const ROTATE_COMMAND = "sb-rotate";
 export const BOSS_ROTATE_DESCRIPTION =
-	"Main only: rotate your session in this pane (a fresh pi session, as /new) keeping your name, kind, topic, forks, owed replies and tab. Call with reason alone before writing the handoff; then with its path. " +
-	"After your turn; requires monitor/loop custody and no subagent, watch or train step.";
-const parameters = () => Type.Object({
-	handoff: Type.Optional(Type.String({ description: "Existing handoff path (absolute or cwd-relative)." })),
-	reason: Type.String({ description: "One line of at most 200 characters." }),
-});
+	"Main: prefer a fresh session in this pane at a major task change before auto-compaction. Call with reason alone, then add brief or an existing handoff path.";
 
 export interface RotateDeps {
 	/** What still runs for this session (stillruns.ts): `gather` does the awaits (the watch list, Herdr's panes); `verdict` reads the dialogs, monitors and loops then, with no await; a read that failed counts. */
@@ -47,7 +42,7 @@ export interface RotateDeps {
 	/** The main steps down at once, before newSession (membership.ts `resign`), and claims the tab again as any session does when the rotation stops before pi's teardown. */
 	membership: { resign(): void; reclaim(): Promise<{ promoted: boolean; text: string }> };
 }
-interface Scheduled { token: string; handoff: string; reason: string; forks: Fork[]; kept: string[]; /** The list is owed to the new session: written, or its export failed (G2). */ carry?: boolean }
+interface Scheduled { token: string; handoff: string; note?: string; reason: string; forks: Fork[]; kept: string[]; /** The list is owed to the new session: written, or its export failed (G2). */ carry?: boolean }
 type Ctx = { hasPendingMessages?(): boolean; cwd?: string; ui?: { notify?(text: string, level?: string): void } };
 type CommandCtx = Ctx & { waitForIdle?(): Promise<void>; newSession?(o: { parentSession?: string; setup?: (sm: SessionWriter) => Promise<void> }): Promise<{ cancelled: boolean }> };
 /** What `setup` gets: pi's session manager of the new session, before anything of it is flushed. */
@@ -78,7 +73,7 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 	};
 	const regular = (path: string) => { try { return lstatSync(path).isFile(); } catch { return false; } };
 	// Run all synchronous checks after gather, in the same turn as prepare and newSession (F002).
-	const check = (ctx: Ctx | undefined, handoff: string, facts: unknown) => {
+	const check = (ctx: Ctx | undefined, handoff: string | undefined, facts: unknown) => {
 		const caller = callerRefusal();
 		if (caller) return caller;
 		const source = monitorSource(pi, 'rotate', me());
@@ -88,8 +83,8 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		const blocking = blockers(ctx, facts, active);
 		if (s.saved.successor?.main) return `Not rotated: this main handed over to session ${s.saved.successor.main} already, and its work is that session's`;
 		if (s.saved.handoverFrom) return `Not rotated: you took over from session ${s.saved.handoverFrom} and have not told it yet: tell it with call_peer (to: caller) first`;
-		if (!regular(handoff)) return `Not rotated: the handoff file ${handoff} does not exist (or is no regular file): write it first`;
-		if (blocking.length) return `Not rotated: ${blocking.join("; ")}. A rotation would retire it: wait for it, or stop it, then call boss_rotate again`;
+		if (handoff !== undefined && !regular(handoff)) return `Not rotated: the handoff file ${handoff} does not exist (or is no regular file): write it first`;
+		if (blocking.length) return `Not rotated: ${blocking.join("; ")}. Wait for it to finish before calling boss_rotate again`;
 		const bound = tickets(), unseen = bound.filter((t) => !shown.has(t));
 		if (unseen.length) return (unseen.forEach((t) => shown.add(t)), `Not rotated: hand off the tickets first.${ticketsLine(bound)} Then call boss_rotate again with the same handoff.`);
 		return { source, active };
@@ -115,7 +110,7 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 		if (p.carry) step("the todo carry", () => writeCarry(guiDir, to, { from: o.from, ...(o.file ? { fromFile: o.file } : {}), ...(p.todosPath ? { todosPath: p.todosPath } : {}), at: o.now })); // the guard sb-carry holds new todos until the import (carry.ts)
 		if (!p.transferId) noteLedger(guiDir, { kind: "handover", id: to, session: o.from, workspace: o.workspace, why: "rotate" }, o.now, () => {});
 		const forkText = [...(forks.went.length ? [forkTaken({ name: o.name, id: o.from }, forks.went)] : []), ...p.kept, ...forks.kept].join(" ");
-		const prompt = rotationPrompt({ monitors: !!p.transferId, waits: p.waits, name: o.name, from: o.from, reason: p.reason, handoff: p.handoff, ...(p.todosPath ? { todosPath: p.todosPath } : {}), ...(o.file ? { fromFile: o.file } : {}), carry: Boolean(p.carry), ...(o.duty ? { duty: o.duty } : {}), forks: forkText, problems });
+		const prompt = rotationPrompt({ ...(p.note && { note: p.note }), waits: p.waits, name: o.name, from: o.from, reason: p.reason, handoff: p.handoff, ...(p.todosPath ? { todosPath: p.todosPath } : {}), ...(o.file ? { fromFile: o.file } : {}), carry: Boolean(p.carry), ...(o.duty ? { duty: o.duty } : {}), forks: forkText, problems });
 		const rotation: Rotation = { ...(p.transferId && { transferId: p.transferId, to }), from: o.from, name: o.name, ...(o.file ? { file: o.file } : {}), pane: o.pane, tab: o.tab, at: o.now, prompt };
 		try {
 			if (o.name) sm.appendSessionInfo?.(o.name);
@@ -173,29 +168,31 @@ export function createRotate({ pi, cfg, s, me, role, guiDir }: Kit, d: RotateDep
 			if (registered) return;
 			registered = true;
 			pi.registerTool({
-				name: "boss_rotate", label: "boss_rotate", description: BOSS_ROTATE_DESCRIPTION, parameters: parameters(),
-				execute: async (_id, { handoff, reason }, _signal, _update, ctx) => {
+				name: "boss_rotate", label: "boss_rotate", description: BOSS_ROTATE_DESCRIPTION, parameters: rotationParameters(),
+				execute: async (_id, { handoff, reason, brief }, _signal, _update, ctx) => {
 					const caller = callerRefusal();
 					if (caller) throw new Error(caller);
 					const why = reason.replace(/\s+/g, " ").trim(), bound = tickets();
 					if (!why || why.length > 200) throw new Error("reason is required: one line of 1 to 200 characters");
-					if (handoff === undefined) {
+					const note = briefText(brief, handoff);
+					if (handoff === undefined && !note) {
 						bound.forEach((t) => shown.add(t));
-						return { content: [{ type: "text" as const, text: `No rotation yet.${ticketsLine(bound)} Write the handoff (the goal, the anchor and its last result, the monitors and loops to verify without rerunning them, the replies you owe, the user's last words), then call boss_rotate with its path and reason.` }], details: { prepared: true } };
+						return { content: [{ type: "text" as const, text: `No rotation yet.${ticketsLine(bound)} ${prepareBrief}` }], details: { prepared: true } };
 					}
-					const path = isAbsolute(handoff) ? handoff : resolve((ctx as Ctx)?.cwd ?? process.cwd(), handoff);
+					const existing = handoff === undefined || isAbsolute(handoff) ? handoff : resolve((ctx as Ctx)?.cwd ?? process.cwd(), handoff);
 					if (underWay) throw new Error("A rotation of this session is under way: wait for it");
-					const no = check(ctx as Ctx, path, await d.probe.gather());
+					const no = check(ctx as Ctx, existing, await d.probe.gather());
 					if (typeof no === 'string') throw new Error(no);
 					if (typeof pi.sendUserMessage !== "function") throw new Error("This pi cannot run a command for a tool (pi.sendUserMessage), which boss_rotate needs");
+					const path = existing ?? writeBrief(guiDir, note!);
 					let todos: ReturnType<typeof writeHandoverTodos>;
 					try { todos = writeHandoverTodos(path, snapshotOfBranch(s.branch())); } catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
 					const made = await d.forks.ready(ctx);
 					// A schedule that pi never ran (the line went nowhere) is replaced: the newest call is the one that counts.
-					const p: Scheduled = (scheduled = { token: randomUUID(), handoff: path, reason: why, forks: made.forks, kept: made.kept });
+					const p: Scheduled = (scheduled = { token: randomUUID(), handoff: path, ...(note && { note }), reason: why, forks: made.forks, kept: made.kept });
 					pi.sendUserMessage(`/${ROTATE_COMMAND} ${p.token}`, { expandPromptTemplates: true });
-					const what = todos.written ? `Wrote ${todos.count} tasks to ${todos.path}; sb writes the list again when the turn ends, and the first message says to import that.` : `No todos file written (0 tasks exported): ${todos.reason}.`;
-					return { content: [{ type: "text" as const, text: `sb rotates this session once this turn ends, so end your turn now and start nothing more (sb checks monitor and loop custody and refuses a watch or subagent): pi starts a fresh session in this pane under your name and kind, with your topic, forks and owed replies, and its first message names ${path}. ${what}${made.kept.length ? ` ${made.kept.join(" ")}` : ""}` }], details: { scheduled: true, todos } };
+					const what = todos.written ? `Wrote ${todos.count} tasks to ${todos.path}; sb exports the final snapshot when the turn ends.` : `No todos file written (0 tasks exported): ${todos.reason}.`;
+					return { content: [{ type: "text" as const, text: `sb rotates this session once this turn ends, so end your turn now and start nothing more (sb checks monitor and loop custody and refuses a watch or subagent): pi starts a fresh session in this pane under your name and kind, with your topic, forks and owed replies, and its first message names ${path}. ${what}${made.kept.length ? ` ${made.kept.join(" ")}` : ""}` }], details: { scheduled: true, handoff: path, todos } };
 				},
 			});
 		},

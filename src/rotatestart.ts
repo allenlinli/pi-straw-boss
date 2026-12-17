@@ -19,6 +19,6 @@ export function deliverRotation(pi: Pick<ExtensionAPI, "appendEntry" | "sendMess
 	if (s.saved.rotation === null) return;
 	s.saved.rotation = null;
 	pi.appendEntry(ENTRY, { rotation: null });
-	const content = refused ? `${r.prompt}\nsb could not make this session the tab's main (${refused}): call boss_promote, then go on.` : r.prompt;
-	pi.sendMessage({ customType: ROTATE_MESSAGE, content, display: true }, { triggerTurn: true });
+	const status = refused !== undefined ? `sb could not make this session the tab's main. Do not direct work: call boss_promote and verify the role first.` : r.transferId ? 'Monitor/loop custody confirmed.' : 'No monitor/loop transfer needed.';
+	pi.sendMessage({ customType: ROTATE_MESSAGE, content: `${status}\n${r.prompt}`, display: true }, { triggerTurn: true });
 }

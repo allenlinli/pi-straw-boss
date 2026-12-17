@@ -58,9 +58,23 @@ Do not start the moved work in the source tab.
 
 ### Rotating a main's session
 
-A main that wants a fresh context rotates its session in its own pane with `boss_rotate`: the pane, tab, name, kind and topic stay, and the new session starts from the handoff file and the todo list the old one wrote.
-Use it when a topic ends, or when the context is messy and the todos are clean. `boss_handover` opens the successor in a tab of its own instead.
-Nothing of the session may still run: a rotation is refused while a subagent, monitor, loop or watch of it runs.
+`boss_rotate` gives the main a fresh session without leaving its pi process, pane or tab.
+The name, kind and topic stay; use `boss_handover` instead if the successor should open in a separate tab.
+An ordinary `/new`, `/resume` or `/fork` does not hand the new session control of running work.
+
+1. Call with just `reason` to see any unfinished tickets that need a tracker handoff.
+2. Call again with `reason` and `brief`: put the agreed plan and limits in `plan`, and one next step with its todo number in `next`. Leave details, checks and evidence on the todo. If a handoff file already exists, pass `handoff` instead of `brief`.
+3. End the turn. The successor checks its role, receipts, todos and live work before directing anything. If the live transfer restored the todos, do not import them again.
+
+Verified subagents with results still pending, monitors and loops can follow when their owners confirm the transfer.
+A `boss_watch` watch, an open dialog, queued messages, parked work or an open train step can still block rotation.
+See [A main's own rotation](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#a-mains-own-rotation) for the full eligibility rules.
+
+If pickup has not completed, do not rerun work or launch replacement workers.
+sb holds child results during a verified transfer and gives held user input priority over work queued by a wake.
+Use `/sb-rotate retry` only when sb offers it for the same attempt in the same pi runtime; a retry during streaming waits for the turn to settle.
+Do not exit pi to fix a pending transfer: reloading or losing the runtime leaves only recovery records, not a live retry.
+Keep both session files, check `MonitorList`, `LoopList` and the live workers, and ask the tower for operator recovery before directing work or resubmitting unsent input.
 
 ### Handing off a tracker ticket
 

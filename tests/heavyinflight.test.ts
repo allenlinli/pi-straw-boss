@@ -99,7 +99,11 @@ test("a join needs coverage and authority for every item, in either order", asyn
 	await owner.end("only-a");
 	await owner.call("both", { serves: [child.serves[0], { ...child.serves[0], uid: b.uid }] });
 	assert.equal((await p.call("no-receipt-b", { serves: [a, { ...b, children: [] }] })).result, undefined);
-	assert.equal((await p.call("covered", { serves: [b, a] })).result?.block, true);
+	await p.end("no-receipt-b");
+	const covered = await p.call("covered", { serves: [b, a] });
+	assert.equal(covered.result?.block, true);
+	assert.match(covered.result!.reason, /child launched on todos t_zzzzzzzzzz, t_abcdefghij, session child/);
+	assert.match(covered.result!.reason, /counts for todos t_zzzzzzzzzz, t_abcdefghij once it passes/);
 	await owner.end("both");
 	await p.call("same-session-a");
 	assert.equal((await p.call("same-session-ab", { serves: [a, b] })).result, undefined);
@@ -306,6 +310,48 @@ function holdRemoval(file: string) {
 	db.exec("BEGIN IMMEDIATE");
 	return { release: () => db.close() };
 }
+
+for (const status of ["live", "dead and locked"] as const) test(`F001: a ${status} unrelated owner leaves room for one independent execution per batch`, async t => {
+	const w = world(t), old = w.guard(), g = w.guard(child);
+	await old.call("old", {}, "MonitorCreate");
+	if (status !== "live") {
+		const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+		writeFileSync(w.file, JSON.stringify({ ...JSON.parse(readFileSync(w.file, "utf8")), pid: dead }));
+		utimesSync(w.file, w.clock.wall / 1000, w.clock.wall / 1000);
+	}
+	const before = readFileSync(w.file, "utf8"), lock = status === "live" ? undefined : holdRemoval(w.file);
+	try {
+		const [owner, sibling] = await Promise.all(["A", "B"].map(id => g.call(id, {}, "MonitorCreate")));
+		assert.equal(owner.result, undefined, "the unrelated reservation cannot deny an independent check");
+		assert.equal(sibling.result?.block, true, "only one independent call reaches the executor");
+		assert.match(sibling.result!.reason, /same session, session child.*call A\)/);
+		assert.deepEqual(Object.keys(sibling.result!).sort(), ["block", "reason"]);
+		assert.equal(readFileSync(w.file, "utf8"), before, "do not take over the unrelated generation");
+		await g.fire("tool_execution_end", { toolCallId: "B", isError: true });
+		g.emit("monitor:started", { monitorId: "m", command: owner.command });
+		await g.end("A", false, "MonitorCreate");
+		await g.fire("agent_end", {});
+		assert.equal((await g.call("another-item", { serves: [{ ...own, uid: "t_zzzzzzzzzz" }] })).result, undefined);
+		await g.end("another-item");
+	} finally { lock?.release(); }
+	await old.end("old", true, "MonitorCreate");
+	assert.equal((await g.call("late")).result?.block, true, "removing the obstacle does not end A");
+	g.emit("monitor:finished", { monitorId: "m", status: "cancelled" });
+	assert.equal((await g.call("retry")).result, undefined);
+});
+
+test("a busy retirement refusal identifies every covered item", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const w = world(t), owner = w.guard(), joiner = w.guard(), serves = [own, { ...own, uid: "t_zzzzzzzzzz" }];
+	await owner.call("owner", { serves }, "MonitorCreate");
+	w.clock.wall += STALE_MS + 100;
+	const lock = holdRemoval(w.file);
+	try {
+		const request = joiner.call("retry", { serves }, "MonitorCreate");
+		for (let i = 0; i < 8; i++) { t.mock.timers.tick(1000); await Promise.resolve(); }
+		assert.match((await request).result!.reason, /for todos t_abcdefghij, t_zzzzzzzzzz .*No result; retry/);
+	} finally { lock.release(); }
+});
 
 test("F001: a stalled live remover is not permission for two unreserved executions; only eligible requests back off", async t => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });

@@ -8,7 +8,8 @@ interface Run { id: string; name: string; agent?: string; persistent: boolean; d
 export interface Attempt { transferId: string; from: Address; runs: readonly Run[] }
 export interface Receipt extends Attempt { to: Address }
 export type Intent = { place: Place; echo: string } & ({ op: 'prepare' | 'abort'; attempt: Attempt } | { op: 'claim' | 'activate'; attempt: Receipt });
-export interface Pair { owner: string; thread: string; created: number; worker: string; reviewer: string }
+/** An unstarted reviewer has no run to transfer. It can first launch under a later controller. */
+export interface Pair { owner: string; thread: string; created: number; worker: string; reviewer?: string; reviewerOwner?: string }
 export interface Inventory { runs: { id: string; first: number }[]; pairs: Pair[] }
 /** One atomic server record. The original launch and all possible fallback directories stay in order. Only activation advances owners. */
 export interface Board extends Inventory {

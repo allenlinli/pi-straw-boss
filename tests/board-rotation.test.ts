@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test';
 import type { Pane } from '../src/herdr.ts';
 import { artifacts, subagents, subagentsOfAll } from '../src/netdata.ts';
 import { childEnded } from '../src/server/childtie.ts';
+import { recordedReviewer } from '../src/server/reviewevidence.ts';
 import { createThreads } from '../src/server/threads.ts';
 import { threadReply } from '../src/server/threadsops.ts';
 import type { Request } from '../src/server/socket.ts';
@@ -39,7 +40,7 @@ function world(t: TestContext) {
 		return { session, activityFile, child: id };
 	};
 	const dir = join(slotOf(root, {}).dir, 'threads');
-	const make = () => createThreads({ dir, now: Date.now, ended: childEnded, timer: () => () => {}, async notify(owner) { notices.push(owner); return true; } });
+	const make = () => createThreads({ dir, now: Date.now, ended: childEnded, recorded: (row, source) => recordedReviewer(sessions, row, source), timer: () => () => {}, async notify(owner) { notices.push(owner); return true; } });
 	let threads = make(), stop = threads.start();
 	t.after(() => stop());
 	const ask = (q: Record<string, unknown>) => threadReply(threads, q as Request, sessions)!;
@@ -48,17 +49,89 @@ function world(t: TestContext) {
 		Object.assign(k.s, { at: { ...at }, file: owner.file, joined: true, isMain: true });
 		return k;
 	};
-	const w = launch(a, 'worker1', 'build'), r = launch(a, 'reviewer1', 'check');
-	const runs = [w, r].map(({ child }, i) => ({ id: child, name: i ? 'check' : 'build', persistent: false, delivery: 'pending' }));
-	const attempt = (from = a) => ({ transferId: randomUUID(), from, runs });
+	const w = launch(a, 'worker1', 'build');
+	let original: typeof w | undefined;
+	const reviewer = () => original ??= launch(a, 'reviewer1', 'check');
+	const attempt = (from = a, reader: typeof w | null = reviewer()) => ({ transferId: randomUUID(), from,
+		runs: (reader ? [w, reader] : [w]).map(({ child }, i) => ({ id: child, name: i ? 'check' : 'build', persistent: false, delivery: 'pending' })),
+	});
 	const successor = (change: ReturnType<typeof attempt>, to: typeof a) => {
 		const k = kit(to);
 		k.s.saved.rotation = { from: change.from.id, to: to.id, file: change.from.file, transferId: change.transferId, pane: at.paneId, tab: at.tabId, name: 'work', at: Date.now(), prompt: '' };
 		return { k, receipt: { ...change, to }, board: createBoard(k, ask), pair: createBossPair(k, { ask, remote: () => false }) };
 	};
 	const pair = (owner = a) => ask({ cmd: 'thread-pair', owner: owner.id, worker: 'build', reviewer: 'check' });
-	return { a, b, c, at, pane, launch, dir, ask, kit, w, r, attempt, pair, successor, notices, restart() { stop(); threads = make(); stop = threads.start(); } };
+	return { a, b, c, at, pane, launch, dir, ask, kit, w, get r() { return reviewer(); }, attempt, pair, successor, notices, restart() { stop(); threads = make(); stop = threads.start(); } };
 }
+
+test('a worker-only rotation lets the successor launch once; the exact reviewer survives a second rotation', async t => {
+	const { a, b, c, at, kit, ask, pair, attempt, successor, launch, w, notices, restart } = world(t);
+	await pair();
+	const first = attempt(a, null), next = successor(first, b);
+	await createBoard(kit(a), ask).prepare(first);
+	await next.board.claim(next.receipt);
+	await next.board.activate(next.receipt);
+	assert.match((await next.pair.read('T1')).text, /reviewer not requested/);
+	const early = launch(b, 'unclaimed', 'check');
+	assert.equal((await ask({ cmd: 'thread-member', ...early })).member, null);
+	rmSync(early.activityFile);
+	assert.equal((await ask({ cmd: 'thread-post', ...w, thread: 'T1', tag: 'review', text: 'ready', to: ['reviewer'] })).n, 1);
+	assert.deepEqual(notices, [b.id]);
+	const review = (await ask({ cmd: 'thread-read', owner: b.id, thread: 'T1', boardKey: boardKey(b.id, b.file, at) })).review;
+	assert.ok(review);
+	const q = { cmd: 'thread-launch', owner: b.id, boardKey: boardKey(b.id, b.file, at), name: 'check', review };
+	assert.equal((await ask({ ...q, op: 'check', owner: a.id })).ok, false);
+	assert.equal((await ask({ ...q, op: 'check' })).state, 'eligible');
+	const { claim } = await ask({ ...q, op: 'claim' });
+	assert.ok(claim);
+	assert.equal((await ask({ ...q, op: 'claim' })).ok, false);
+	const unresolved = attempt(b, null);
+	await assert.rejects(next.board.prepare(unresolved), /unaccounted T1 reviewer/);
+	await next.board.abort(unresolved);
+	assert.equal((await ask({ ...q, op: 'validate', claim })).ok, true);
+	const stale = launch(a, 'former', 'check');
+	assert.equal((await ask({ cmd: 'thread-member', ...stale })).member, null);
+	const r = launch(b, 'new-reviewer', 'check');
+	assert.deepEqual((await ask({ cmd: 'thread-member', ...r })).member, { thread: 'T1', as: 'reviewer', rounds: 3 });
+	const impostor = launch(b, 'other', 'check');
+	assert.equal((await ask({ cmd: 'thread-member', ...impostor })).member, null);
+	assert.equal((await ask({ ...q, op: 'claim' })).ok, false);
+	restart();
+	const wrong = attempt(b, impostor);
+	await assert.rejects(next.board.prepare(wrong), /unaccounted T1 reviewer/);
+	await next.board.abort(wrong);
+	const second = attempt(b, r), last = successor(second, c);
+	await next.board.prepare(second);
+	await last.board.claim(last.receipt);
+	await last.board.activate(last.receipt);
+	assert.equal((await ask({ cmd: 'thread-wait', ...r, thread: 'T1' })).state, 'posts');
+	assert.equal((await ask({ cmd: 'thread-post', ...r, thread: 'T1', tag: 'done', to: ['main'], text: 'approved' })).n, 2);
+	assert.match((await last.pair.read('T1')).text, /original\/T1.*closed: done/);
+});
+
+for (const when of ['before', 'during']) test(`a review requested ${when} transfer wakes the successor; its reviewer exit is recovered before first contact`, async t => {
+	const { a, b, at, kit, ask, pair, attempt, successor, launch, w, notices, restart } = world(t);
+	await pair();
+	const first = attempt(a, null), next = successor(first, b);
+	const reviewPost = () => ask({ cmd: 'thread-post', ...w, thread: 'T1', tag: 'review', text: 'ready', to: ['reviewer'] });
+	if (when === 'before') await reviewPost();
+	await createBoard(kit(a), ask).prepare(first);
+	if (when === 'during') await reviewPost();
+	await next.board.claim(next.receipt);
+	await next.board.activate(next.receipt);
+	assert.deepEqual(notices, when === 'before' ? [a.id, b.id] : [b.id]);
+	const key = boardKey(b.id, b.file, at);
+	const review = (await ask({ cmd: 'thread-read', owner: b.id, thread: 'T1', boardKey: key })).review;
+	const q = { cmd: 'thread-launch', owner: b.id, boardKey: key, name: 'check', review };
+	const { claim } = await ask({ ...q, op: 'claim' });
+	assert.ok(claim);
+	// The host can acknowledge the child before its activity file is written.
+	assert.equal((await ask({ ...q, op: 'started', claim, child: 'late' })).ok, true);
+	const r = launch(b, 'late', 'check');
+	writeFileSync(r.activityFile, JSON.stringify({ runningChildId: r.child, phase: 'done' }));
+	restart();
+	assert.match((await next.pair.read('T1')).text, /closed: blocked/);
+});
 
 test('review checks follow board custody and never authorize a second launch for an inherited reviewer', async t => {
 	const { a, b, at, kit, ask, pair, attempt, successor, w, notices } = world(t);
@@ -176,8 +249,8 @@ test('a forged, stale or mismatched receipt cannot enter a pair; abort confirms 
 	await assert.rejects(source.prepare(start));
 	await assert.rejects(successor(start, c).board.claim({ ...start, to: c }));
 	assert.equal((await ask({ cmd: 'thread-list', owner: a.id })).ok, true);
-	const missing = { ...attempt(), runs: start.runs.slice(0, 1) };
-	await assert.rejects(source.prepare(missing), /unaccounted/);
+	const missing = { ...attempt(), runs: start.runs.slice(1) };
+	await assert.rejects(source.prepare(missing), /unaccounted T1 worker/);
 	await source.abort(missing);
 });
 

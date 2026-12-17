@@ -4,6 +4,7 @@ import { safeName, type Tie } from "./childtie.ts";
 import { ITEM, type LedgerEvent } from "./ledger.ts";
 import type { Reply } from "./socket.ts";
 import { threadBoards } from "./threadboard.ts";
+import type { Address } from "../transfer/board-record.ts";
 import { moveLaunch, type Gate } from "../review/flow.ts";
 import type { ReviewThread } from "../review/progress.ts";
 import { reviewDispatch, reviewOf } from "./reviewdispatch.ts";
@@ -43,7 +44,7 @@ export interface ThreadsDeps {
 	ended(activityFile: string): boolean;
 	holdMs?: number;
 	notify?(owner: string, text: string, key: string, current: () => boolean): Promise<boolean>;
-	recorded?(t: ReviewThread): Tie | undefined;
+	recorded?(t: ReviewThread, source?: Address): Tie | undefined;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 	/** An event of the ledger (ledger.ts); threadsops.ts writes it. */
 	note?(e: LedgerEvent): void;
@@ -64,7 +65,13 @@ export function createThreads(d: ThreadsDeps) {
 		return last && (last.tag === "done" || last.tag === "blocked") ? { by: last.from, tag: last.tag, at: last.n, time: last.at, ...(last.from === "sb" ? { reason: last.text } : {}) } : undefined;
 	};
 	const rows = () => [...all.values()];
-	const boards = threadBoards(d.dir, rows, () => rows().filter(t => !closedOf(t)));
+	const boards = threadBoards(d.dir, rows, () => rows().filter(t => !closedOf(t)), owner => {
+		// A review may have arrived while the offer froze delivery, or reached only the previous controller.
+		for (const t of rows()) if (boards.controller(t) === owner && reviewOf(t)) {
+			try { check(t); dispatch.notify(t); }
+			catch (error) { d.log?.("thread-recover-failed", { thread: t.id, owner: owner.slice(0, 8), error: String(error) }); }
+		}
+	});
 	const thread = (meta: Meta, folder: string, posts: Post[]): Thread => ({
 		...meta, gate: meta.gate ?? {}, seen: meta.seen ?? {}, folder, posts, waits: new Set(),
 		get transferredReviewer() { return boards.reviewer(this); },
@@ -122,7 +129,7 @@ export function createThreads(d: ThreadsDeps) {
 	};
 	const check = (t: Thread, reportingBlock = false) => {
 		if (closedOf(t)) return;
-		const recorded = unsaved.get(t) ?? d.recorded?.(t);
+		const recorded = unsaved.get(t) ?? d.recorded?.(t, boards.reviewerSource(t));
 		if (recorded && boards.member(t, recorded, "reviewer")) see(t, "reviewer", recorded);
 		if (d.now() - t.created >= TTL_MS) return close(t, `open for ${span(TTL_MS)}, the thread's limit`);
 		if (d.now() - lastAt(t) >= IDLE_MS) return close(t, `no post for ${span(IDLE_MS)}`);

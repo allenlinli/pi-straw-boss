@@ -76,7 +76,7 @@ export function startThreads(o: StartThreads): { threads: Threads; sessionsDir: 
 		return (await confirmSend(client, target, messageId, () => client.send(owner, { text, messageId }))).status === "sent";
 	};
 	const sessionsDir = join(o.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
-	const threads = createThreads({ notify, recorded: t => recordedReviewer(sessionsDir, t), dir: join(o.slot.dir, "threads"), now: o.now, timer, ended: childEnded, log: o.log, note: (e) => noteLedger(o.slot.stateDir, e, o.now()), ...(o.over?.holdMs !== undefined ? { holdMs: o.over.holdMs } : {}) });
+	const threads = createThreads({ notify, recorded: (t, source) => recordedReviewer(sessionsDir, t, source), dir: join(o.slot.dir, "threads"), now: o.now, timer, ended: childEnded, log: o.log, note: (e) => noteLedger(o.slot.stateDir, e, o.now()), ...(o.over?.holdMs !== undefined ? { holdMs: o.over.holdMs } : {}) });
 	o.stops.push(threads.start());
 	return { threads, sessionsDir };
 }

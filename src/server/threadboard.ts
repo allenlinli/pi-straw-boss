@@ -29,26 +29,33 @@ function inventory(b: Board, a: Attempt, all: ThreadInfo[], open: ThreadInfo[]):
 	// A close can precede either final result. Carry its reference while a recorded member still has that run, never for an unrelated same-name launch.
 	const live = (t: ThreadInfo) => Object.values(t.seen).some(file => runs.some(r => knownFile(b, r.first, r.id, file)));
 	const pairs = all.filter(t => mine(b, t) && (open.includes(t) || live(t))).map(t => {
+		const prior = b.pairs.find(p => match(p, t)), launch = t.gate.launch;
+		const deferred = prior && !prior.reviewer;
+		const reviewerOwner = deferred ? current(b).id : prior?.reviewerOwner ?? t.owner;
 		const member = (as: 'worker' | 'reviewer') => {
-			const prior = b.pairs.find(p => match(p, t)), choices = a.runs.filter(r => safeName(r.name) === t[as]);
+			const choices = a.runs.filter(r => safeName(r.name) === t[as]);
 			const seen = t.seen[as], done = !choices.length && seen ? readJson(seen) : undefined;
 			const terminal = seen && done?.phase === 'done' && done.runningChildId === basename(seen, '.json') ? basename(seen, '.json') : undefined;
 			const id = choices.length === 1 ? choices[0]!.id : terminal;
-			const first = terminal ? b.owners.findIndex(o => o.id === t.owner) : runs.find(r => r.id === id)?.first;
-			requireBoard(id && first !== undefined && b.owners[first]?.id === t.owner && (!prior || prior[as] === id), `unaccounted ${t.id} ${as}`);
-			const launch = t.gate.launch;
+			const source = as === 'worker' ? t.owner : reviewerOwner;
+			const first = terminal ? b.owners.findIndex(o => o.id === source) : runs.find(r => r.id === id)?.first;
+			// A later controller's launch is bound by the durable claim outcome or first contact, never just by name.
+			const expected = as === 'reviewer' && deferred ? (launch && launch.state !== 'vacant' ? launch.child : undefined) : prior?.[as];
+			requireBoard(id && first !== undefined && b.owners[first]?.id === source && (!prior || expected === id), `unaccounted ${t.id} ${as}`);
 			if (as === 'reviewer' && launch && launch.state !== 'vacant' && launch.child) requireBoard(launch.child === id, `wrong ${t.id} reviewer`);
 			// Before the first post there may be no activity file yet. A terminal member, by contrast, needs the actual recorded tie and a final activity record.
 			requireBoard(launched(b.owners[first]!.file, t[as], id) && (!seen || knownFile(b, first, id, seen)), `unverified ${t.id} ${as} launch`);
 			return id;
 		};
-		return { owner: t.owner, thread: t.id, created: t.created, worker: member('worker'), reviewer: member('reviewer') };
+		const pair = { owner: t.owner, thread: t.id, created: t.created, worker: member('worker') };
+		if (!prior?.reviewer && !t.seen.reviewer && (!launch || launch.state === 'vacant') && !a.runs.some(r => safeName(r.name) === t.reviewer)) return pair;
+		return { ...pair, reviewer: member('reviewer'), reviewerOwner };
 	});
 	return { runs, pairs };
 }
 
 /** A single writer (the threads server). No child tie, thread owner, post, wait or ledger event is rewritten. */
-export function threadBoards(dir: string, all: () => ThreadInfo[], open: () => ThreadInfo[]) {
+export function threadBoards(dir: string, all: () => ThreadInfo[], open: () => ThreadInfo[], resumed: (owner: string) => void) {
 	const owners = new Map<string, Board>(), used = new Set<string>();
 	const index = (b: Board) => {
 		for (const o of b.owners) owners.set(o.id, b);
@@ -82,7 +89,8 @@ export function threadBoards(dir: string, all: () => ThreadInfo[], open: () => T
 				return commit({ ...b, pending: { ...p, to } });
 			}
 			requireBoard(p.to && same(p.to, to), 'unclaimed board');
-			return commit({ ...b, owners: [...b.owners, to], runs: p.runs, pairs: p.pairs, active: q.attempt, key: randomUUID(), pending: undefined });
+			commit({ ...b, owners: [...b.owners, to], runs: p.runs, pairs: p.pairs, active: q.attempt, key: randomUUID(), pending: undefined });
+			return resumed(to.id);
 		}
 		requireBoard(same(current(b), from));
 		if (p) {
@@ -93,7 +101,11 @@ export function threadBoards(dir: string, all: () => ThreadInfo[], open: () => T
 			requireBoard(!used.has(transferId));
 		}
 		const spent = p ? b.spent : [...b.spent, transferId];
-		if (q.op === 'abort') return commit({ ...b, pending: undefined, aborted: a, spent });
+		if (q.op === 'abort') {
+			commit({ ...b, pending: undefined, aborted: a, spent });
+			if (p) resumed(from.id);
+			return;
+		}
 		requireBoard(q.op === 'prepare');
 		commit({ ...b, place: q.place, pending: { ...inventory(b, a, all(), open()), attempt: a }, spent, aborted: undefined });
 	}
@@ -128,6 +140,11 @@ export function threadBoards(dir: string, all: () => ThreadInfo[], open: () => T
 			const b = owners.get(t.owner);
 			return (b?.pending?.pairs ?? b?.pairs)?.find(p => match(p, t))?.reviewer;
 		},
+		reviewerSource(t: ThreadInfo) {
+			const b = owners.get(t.owner), pair = b && (b.pending?.pairs ?? b.pairs).find(p => match(p, t));
+			if (!b || !pair) return;
+			return pair.reviewer ? b.owners.find(o => o.id === (pair.reviewerOwner ?? t.owner)) : current(b);
+		},
 		owns(owner: string, t: ThreadInfo) {
 			const b = owners.get(owner);
 			return b ? current(b).id === owner && mine(b, t) : owner === t.owner;
@@ -138,6 +155,12 @@ export function threadBoards(dir: string, all: () => ThreadInfo[], open: () => T
 			if (!b) return tie.parent === t.owner;
 			const run = (b.pending?.runs ?? b.runs).find(r => r.id === tie.child);
 			if (!pair) return tie.parent === t.owner && (!run || b.owners[run.first]?.id === t.owner);
+			if (as === 'reviewer' && !pair.reviewer) {
+				// A claim can reach first contact before Maestro acknowledges the start. see() commits the exact child in the gate.
+				const launch = t.gate.launch, source = current(b);
+				return !b.pending && !run && !!launch && launch.state !== 'vacant' && (!launch.child || launch.child === tie.child) &&
+					tie.parent === source.id && canonical(activity(source.file, tie.child)) === tie.activityFile && launched(source.file, t.reviewer, tie.child);
+			}
 			if (pair[as] !== tie.child || !run) return false;
 			return knownFile(b, run.first, tie.child, tie.activityFile) || (!!b.pending?.to && canonical(activity(b.pending.to.file, tie.child)) === tie.activityFile);
 		},
@@ -146,7 +169,7 @@ export function threadBoards(dir: string, all: () => ThreadInfo[], open: () => T
 			const b = owners.get(t.owner), pair = b && (b.pending?.pairs ?? b.pairs).find(p => match(p, t));
 			if (!b || !pair) return false;
 			const id = pair[as], run = (b.pending?.runs ?? b.runs).find(r => r.id === id);
-			if (!run) return false;
+			if (!id || !run) return false;
 			const chain = [...b.owners.slice(run.first), ...(b.pending?.to ? [b.pending.to] : [])];
 			for (const o of chain.reverse()) {
 				const file = activity(o.file, id);

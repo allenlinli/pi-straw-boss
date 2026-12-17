@@ -43,7 +43,7 @@ export function reviewDispatch<T extends ReviewThread>(d: ThreadsDeps, all: Map<
 		if (!review) return;
 		const launch = t.gate.launch, uncertain = launch?.state === "claimed";
 		if (uncertain && d.now() - launch.at < 60_000) return;
-		const key = deliveryId(id(t), `${epoch.get(t) ?? ""}:${uncertain ? `unconfirmed:${launch.claim}` : review}`);
+		const key = deliveryId(id(t), `${boards.controller(t)}:${epoch.get(t) ?? ""}:${uncertain ? `unconfirmed:${launch.claim}` : review}`);
 		const last = told.get(t), reminded = last?.key === key;
 		if (reminded && (uncertain || last.reminded || d.now() - last.at < 60_000)) return;
 		const text = uncertain ? `${t.id}: ${p.reason}. Check board_read {thread:"${t.id}"}; do not start a replacement.` :

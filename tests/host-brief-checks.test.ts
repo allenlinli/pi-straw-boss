@@ -138,6 +138,25 @@ test("no phase lookup for a foreign, unbound, closed, runner or uid-less item", 
 	assert.equal(calls, 0);
 });
 
+for (const name of ["subagent", "subagent_resume"]) test(`${name} cannot use a retired host after waiting for the ledger`, async () => {
+	const f = fakePi("test"), api = simpleApi(f.pi, { persistentRole: () => false });
+	const phase = Promise.withResolvers<unknown>(), file = join(scratch, `${name}.jsonl`);
+	writeFileSync(file, JSON.stringify({ type: "session", cwd: scratch }) + "\n");
+	Object.assign(f.ctx.sessionManager, { getSessionId: () => session, getSessionFile: () => join(scratch, "source.jsonl"), getBranch: () => [entry([bound])] });
+	let asked = false, dispatched = false;
+	api.registerTool({ name, parameters: {}, execute: () => { dispatched = true; return { content: [] }; } } as never);
+	f.pi.events.on("todo:check", req => { (req as { out?: unknown }).out = staticCheck(); });
+	f.pi.events.on("todo:phase", req => { asked = true; (req as { out?: unknown }).out = phase.promise; });
+	await f.emit("session_start");
+	const params = name === "subagent" ? { task: "Implement." } : { sessionPath: file, message: "Resume." };
+	const call = f.tools[0]!.tool!.execute("call", { ...params, item: uid }, undefined, undefined, f.ctx);
+	assert.ok(asked);
+	await f.emit("session_shutdown", { reason: "new", targetSessionFile: join(scratch, "next.jsonl") });
+	phase.resolve(answer(report));
+	await assert.rejects(Promise.resolve(call), /does not control the subagent host/);
+	assert.equal(dispatched, false);
+});
+
 test("a slow phase reply costs at most one second and cannot replace a later launch's check", async t => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const late = Promise.withResolvers<unknown>();

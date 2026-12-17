@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 7705d851 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 50f9ebbb -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -3186,6 +3186,12 @@ server 還會再回答 `watch-read` 一個版本（舊版的監控者子智慧�
 **聊天者資格**。子智慧體證明是哪個主智慧體派它出來的方式，和 0.80.0 的監控者相同（`src/server/childtie.ts`）：它的 `PI_SUBAGENT_SESSION`、`PI_SUBAGENT_ID` 與 `PI_SUBAGENT_ACTIVITY_FILE` 必須對得上那個主智慧體 artifacts 資料夾裡的一個啟動或接續腳本，而腳本的名稱（pi-herdr-agents 對交給 `subagent` 的 `name` 做的 `safeName`）必須是這個串的 worker 或 reviewer。同一個主智慧體的其他子智慧體、別的主智慧體的子智慧體，以及執行已結束的子智慧體都會被拒絕。控制 socket 不帶對方的身分憑證，所以同一個使用者的程序仍能對這一個串貼出假訊息。
 
 **子智慧體的工具**。sb 在每個子智慧體裡註冊 `thread_post` 與 `thread_wait`，不論在不在 Herdr 裡，預設不啟用。子智慧體第一次執行、第一次呼叫模型之前，會問 server 自己是不是成員（`thread-member`）：成員的啟用工具集會加入這兩個工具，其他子智慧體則會把它們拿掉，即使 `roles/reviewer.md` 的 `tools:` 列寫了它們。這個答案在整個 session 都有效，所以第一次呼叫之後工具清單不會再變。`thread_post({ thread, to, tag, text, refs? })` 貼文；server 寫上編號 `#n`、時間，以及 `from`，也就是連結證明的那個成員。`thread_wait({ thread, since? })` 會立刻回傳 `since`（預設是上一次等待結束的地方）之後點名呼叫者的貼文，或回傳 `closed: { by, tag, at }`。若沒有未讀貼文，worker 在第一次請求審查前等待，工具會立刻回傳 `guide`，提醒它先完成驗證再要求審查。排隊的測試要等測試本身的完成通知。若雙方都在等貼文，不論誰先等，貼了 `review` 就由 reviewer 收到 `guide`，貼了 `fix` 則由 worker 收到。貼 `note` 不換回合。合理的等待由 server 每次保留最多 45 秒，子智慧體再問一次，最長 50 分鐘。每次重新輪詢都會動到活動檔，所以 pi-herdr-agents 的卡住提醒保持安靜；中止或有訊息抵達會結束它，server 沒回應就再問（`src/holdpoll.ts`，也就是監控者的 `watch_read` 跑的那個迴圈）。等待中的子智慧體不花 token。
+
+**等待期間監控結束**。下次 server 回應或請求逾時（55 秒）時，`thread_wait` 會先列出貼文、關串消息或行動提示，再回報呼叫者自己的監控狀態。
+通知若已在等候，子智慧體只查一次審查串，不再長時間等待。
+從最近一次啟動、輸出或訊號算起，若五分鐘沒有動靜，工具會提醒一次「監控狀態未知」，此時命令可能還在執行。
+同一個監控稍後結束，呼叫者仍會收到通知；之後若收到 `onDone` 訊息，指的也是同一次執行。
+請核對原來的程序、收據或紀錄，確認是同一份工作和版本。若結果或造成的變更仍不明，請回報主智慧體，不要重跑命令。
 
 **server 守的規則**。只有 worker 能貼 `review` 給 reviewer（附上分支、head commit 與 worktree 路徑）；只有 reviewer 能貼 `fix` 給 worker 或貼 `done` 表示核准。每個 `fix` 是一輪修正；超過 `rounds` 的 `fix` 會被拒絕，server 以「N repair rounds used」把串關成 `blocked`。`done`（reviewer 的核准）或 `blocked`（任一成員）會關閉這個串，之後的貼文一律拒絕。2 小時沒有貼文、配對後滿 24 小時，或某個成員的執行在沒有關閉的情況下結束（它的活動檔寫著 done 或已消失），都會以一則來自 `sb` 的貼文把串關成 `blocked` 並寫明原因。`main` 只能和 `done` 或 `blocked` 一起被點名；點名只是路由，成員的等待只回傳點名它的貼文，不含它自己的。文字是 1 到 4,000 個純文字字元，每個串最多 200 則貼文。
 

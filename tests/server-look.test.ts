@@ -204,7 +204,7 @@ test("sbr-F001: an upgrade that starts a server no newer than the one it replace
 	assert.equal(a.notices.filter((n) => /not newer/.test(n.text)).length, 1);
 });
 
-test("sbr-NEW-4: a failed upgrade is not asked for again while the record's version and the package's stay the same, however much time passes; a new package version asks again", async () => {
+test("sbr-NEW-4: a failed upgrade is not asked for again while the record's version and the package's stay the same, however much time passes; a new package version asks again", async (t) => {
 	const s = await sw.start({ version: "0.44.0" });
 	await s.handle.ready;
 	let clock = Date.now();
@@ -223,8 +223,24 @@ test("sbr-NEW-4: a failed upgrade is not asked for again while the record's vers
 	clock += 61_000;
 	await sleep(300);
 	assert.equal(sw.spawned.length, 1, "a minute later it still does not restart the server");
+	const before = a.notices.length; // The first upgrade's expected "not newer" says nothing about the second.
 	disk("0.46.0");
-	await until(() => sw.spawned.length === 2, "a new package version asks again");
+	try {
+		await until(() => sw.spawned.length === 2, "a new package version asks again");
+	} catch (error) {
+		// Only fixed labels and counts: notices can quote errors, and the record holds secrets.
+		const notices = a.notices.slice(Math.max(before, a.notices.length - 5)).map(({ text }) => {
+			if (text.includes("refused the restart")) return "restart-refused";
+			if (/no answer within|nothing answered the hello within/.test(text)) return "control-timeout";
+			if (text.includes("could not upgrade")) return "upgrade-failed";
+			if (/slow to answer|has not answered/.test(text)) return "server-slow";
+			if (/was not looked at|another pi-intercom scope|another Herdr socket/.test(text)) return "look-refused";
+			return "other";
+		});
+		const record = sw.record();
+		t.diagnostic(`0.46.0 retry: spawns=${sw.spawned.length} live=${!!record && sw.live.has(record.pid)} restarting=${!!record?.restarting} lock=${existsSync(fileOf(sw.slot, "lock"))} new notices=${notices.join(",") || "none"}`);
+		throw error;
+	}
 });
 
 // --- /boss server ---

@@ -15,7 +15,8 @@ import { underLoad } from "./load.ts";
 /** Set on a reply, `[AFTER]` runs once the reply has been written: a server that answers a stop or a restart leaves after it, not before. It is not part of what is sent. */
 export const AFTER = Symbol("after");
 export interface Reply { ok: boolean; error?: string; [AFTER]?: () => void; [key: string]: unknown }
-export type Request = { cmd: string } & Record<string, unknown>;
+export const DISCONNECTED = Symbol("control socket disconnected");
+export type Request = { cmd: string; [DISCONNECTED]?: AbortSignal } & Record<string, unknown>;
 /** The longest frame a connection may carry; a longer one is refused. */
 export const MAX_FRAME = 1024 * 1024;
 const HELLO_MS = 5000, IDLE_MS = 60_000, REFUSED_LOG_MS = 60_000;
@@ -85,8 +86,10 @@ export function listenControl({ endpoint, secret, hello, handle, refused, idleMs
 		}
 	};
 	const server: Server = createServer((conn) => {
+		const disconnected = new AbortController();
 		sockets.add(conn);
-		conn.on("close", () => sockets.delete(conn));
+		conn.on("end", () => disconnected.abort());
+		conn.on("close", () => { disconnected.abort(); sockets.delete(conn); });
 		conn.on("error", () => {});
 		// Idle means no request in flight: a `landed` or `received` check may fetch a base for minutes, and closing its connection loses the answer while the check goes on (0.80.15 web).
 		let buffer = "", state: "new" | "challenged" | "authed" | "closed" = "new", clientNonce = "", work: Promise<void> = Promise.resolve(), inFlight = 0;
@@ -131,7 +134,7 @@ export function listenControl({ endpoint, secret, hello, handle, refused, idleMs
 					conn.write(`${JSON.stringify({ ok: true, ...hello() })}\n`);
 					continue;
 				}
-				// Requests on one connection are answered in order, each with one line.
+				Object.defineProperty(frame, DISCONNECTED, { value: disconnected.signal });
 				inFlight++;
 				work = work.then(async () => {
 					let reply: Reply;
@@ -194,14 +197,10 @@ export class ControlError extends Error {
 	}
 }
 
-/**
- * One exchange with a server (protocol 2, the top of this file): `hello` with a nonce, then, once the answer has proved that its sender knows the secret, `auth` with this side's proof and the
- * request when there is one. The secret is never sent. Resolves with the hello's facts and the request's answer. Rejects with a ControlError: `no-server` when nothing listens, `refused` when the
- * peer closed the connection without an answer or did not prove itself (nothing was written but the hello), `protocol` when it says it speaks another handshake, `timeout`. A failure with `sent`
- * set came after the request was written.
- */
-export function callControl(endpoint: string, secret: string, request: Request | undefined, timeoutMs = 10_000, helloMs = HELLO_MS, sendBy?: { at: number; now: () => number }): Promise<{ hello: Reply; reply?: Reply }> {
+/** One authenticated exchange. Aborting closes the socket; `sent` still means the operation might have run. */
+export function callControl(endpoint: string, secret: string, request: Request | undefined, timeoutMs = 10_000, helloMs = HELLO_MS, sendBy?: { at: number; now: () => number }, signal?: AbortSignal): Promise<{ hello: Reply; reply?: Reply }> {
 	return new Promise((resolve, reject) => {
+		if (signal?.aborted) return reject(new ControlError("error", "Operation aborted"));
 		const want = request ? 2 : 1, got: Reply[] = [];
 		let buffer = "", done = false, sent = false, proven = false, lines = 0;
 		const clientNonce = randomBytes(16).toString("hex");
@@ -210,13 +209,15 @@ export function callControl(endpoint: string, secret: string, request: Request |
 			if (done) return;
 			done = true;
 			clearTimeout(early);
+			signal?.removeEventListener("abort", abort);
 			conn.destroy();
 			if (error) reject(error);
 			else resolve({ hello: got[0]!, ...(got[1] ? { reply: got[1] } : {}) });
 		};
-		// Until the answer has proved itself, a peer that says nothing is given the hello's few seconds and not the command's whole wait (a squatter that never answers is no reason to wait a minute).
+		const abort = () => finish(new ControlError("error", "Operation aborted", sent));
 		const early = setTimeout(() => finish(new ControlError("timeout", `nothing answered the hello within ${Math.min(timeoutMs, helloMs) / 1000} s`)), Math.min(timeoutMs, helloMs));
 		early.unref();
+		signal?.addEventListener("abort", abort, { once: true });
 		conn.on("connect", () => conn.write(`${JSON.stringify({ cmd: "hello", v: PROTOCOL, nonce: clientNonce })}\n`));
 		conn.on("data", (chunk: string) => {
 			buffer += chunk;
@@ -243,7 +244,6 @@ export function callControl(endpoint: string, secret: string, request: Request |
 					if (!serverNonce || frame.v !== PROTOCOL || !secretMatches(frame.proof, proofOf(secret, "server", clientNonce, serverNonce))) return finish(new ControlError("refused", "the answer does not prove that its sender knows the secret"));
 					proven = true;
 					clearTimeout(early);
-					// `sendBy`: the time the request must go by, read right before the write (a challenge after it, ahead of any timer here, sends nothing: hellopatience.ts, re-review F005).
 					if (request && sendBy && sendBy.now() > sendBy.at) return finish(new ControlError("timeout", "the server answered its hello after the time to send the request"));
 					sent = Boolean(request);
 					conn.write(`${JSON.stringify({ cmd: "auth", proof: proofOf(secret, "client", clientNonce, serverNonce) })}\n${request ? `${JSON.stringify(request)}\n` : ""}`);

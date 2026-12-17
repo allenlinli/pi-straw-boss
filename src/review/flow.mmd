@@ -1,0 +1,8 @@
+stateDiagram-v2
+    [*] --> vacant
+    vacant --> claimed: claim
+    vacant --> running: observed
+    claimed --> running: observed
+    claimed --> claimed: uncertain
+    claimed --> running: started
+    claimed --> vacant: release

@@ -157,6 +157,21 @@ for (const name of ["subagent", "subagent_resume"]) test(`${name} cannot use a r
 	assert.equal(dispatched, false);
 });
 
+test("a review claim arriving after host retirement releases the claim without starting Maestro", async () => {
+	const f = fakePi("test"), api = simpleApi(f.pi, { persistentRole: () => false });
+	const claim = Promise.withResolvers<unknown>();
+	let dispatched = false, released = false;
+	api.registerTool({ name: "subagent", parameters: {}, execute: () => { dispatched = true; return { content: [] }; } } as never);
+	f.pi.events.on("straw-boss:review-launch", req => { (req as { answer?: unknown }).answer = claim.promise; });
+	await f.emit("session_start");
+	const call = f.tools[0]!.tool!.execute("call", { task: "Review.", review: "T1#1" }, undefined, undefined, f.ctx);
+	await f.emit("session_shutdown", { reason: "reload" });
+	claim.resolve({ finish: async ({ failed }: { failed: boolean }) => { released = failed; } });
+	await assert.rejects(Promise.resolve(call), /does not control the subagent host/);
+	assert.equal(dispatched, false);
+	assert.equal(released, true);
+});
+
 test("a slow phase reply costs at most one second and cannot replace a later launch's check", async t => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const late = Promise.withResolvers<unknown>();

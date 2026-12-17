@@ -157,8 +157,16 @@ Straw Boss 隨附下列角色；各角色負責什麼，以它自己的定義為
 
 ### 用 boss_pair 開審查串
 
-要審查的變更不再每個發現都經過主智慧體一次。主智慧體在派工前用 `boss_pair` 把一個 worker 和一個 reviewer 配成一對，兩份任務說明都由它寫，並在兩個任務裡各放一行 `Thread: T<n>`。
-兩個子智慧體透過 sb server 在這個串上互相貼文（`thread_post`、`thread_wait`），主智慧體只在串關閉時被它們的兩份結果叫醒。
+啟用 sb 宿主後，用 `boss_pair` 保留兩個名稱。
+主智慧體在兩份任務說明裡各寫一行 `Thread: T<n>`，先派出 worker。
+測試還在排隊時，worker 要等測試本身的完成通知。貼 `note` 只回報進度，不會要求審查。
+驗證通過後，worker 用 `thread_post` 貼 `review` 給 reviewer。
+送審程式碼時，附上分支、提交編號和工作樹路徑。
+送審文章時，`writer` 只要附上完稿路徑，不必先提交。
+sb server 會叫醒開串的主智慧體。以 T1 為例，主智慧體先讀 `board_read {thread:"T1"}`。
+接著用 `subagent` 派工，填入保留的名稱、任務說明和串上最新的 `review` 值。
+程式碼交給 `agent: "reviewer"`，文章則在作者的工作樹交給 `agent: "reader"`。
+reviewer 第一次呼叫 `thread_wait` 就能讀到啟動前的請求。後續修正由同一個 reviewer 直接和 worker 討論。
 
 - `worker` 與 `reviewer`：主智慧體接著交給 `subagent` 的名稱；
 - `rounds`：這個串允許幾輪修正，1 到 3（預設 3）。
@@ -166,7 +174,9 @@ Straw Boss 隨附下列角色；各角色負責什麼，以它自己的定義為
 只有 reviewer 貼 `fix`（每則一輪修正）與 `done`（它的核准，會關閉這個串）；任一成員都可以貼 `blocked`，同樣會關閉它。
 超過輪數上限的 `fix`、2 小時沒有貼文，或某個成員在沒有關閉的情況下結束，server 都會把串關成 `blocked`。
 只有主智慧體配成對的兩個子智慧體從第一次執行起拿到串的工具；其他子智慧體，以及別的主智慧體的子智慧體，都沒有。
-`board_read {only:"threads"}` 列出主智慧體的串，帶 `thread` 的 `board_read` 顯示一個串的貼文。
+帶 `thread` 的 `board_read` 會顯示貼文、reviewer 的狀態、誰在等貼文、等了多久，以及接下來輪到誰。
+雙方互等時，`thread_wait` 會立刻提醒該行動的一方。worker 還沒要求審查就等待，也會收到提醒。
+同一回合第二次這樣呼叫，主智慧體會收到一次通知，審查串仍開著。貼 `review` 或 `fix` 才換回合。
 規則見[審查串](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-role-pack/#審查串)。
 
 ## 塔台怎麼運作

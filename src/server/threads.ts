@@ -1,13 +1,16 @@
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { safeName, type Tie } from "./childtie.ts";
 import { ITEM, type LedgerEvent } from "./ledger.ts";
 import type { Reply } from "./socket.ts";
-import { threadBoards } from './threadboard.ts';
+import { threadBoards } from "./threadboard.ts";
+import { moveLaunch, type Gate } from "../review/flow.ts";
+import type { ReviewThread } from "../review/progress.ts";
+import { reviewDispatch, reviewOf } from "./reviewdispatch.ts";
+import { reviewWaits, type Waiter, type WaitQuery } from "./reviewwait.ts";
 
-// Review threads (docs/specs/2026-11-23-lite-b2-d-e-f.md §2; boss decisions d_where=sb, d_attach=main_pairs, d_rounds=per_thread): a main pairs a worker and a reviewer with `boss_pair` before it dispatches them, and the two children talk on
-// thread T<n> with `thread_post` and `thread_wait` (src/threadtools.ts) until the reviewer approves (`done`), either member gives up (`blocked`), or the server closes it. The server numbers the posts, keeps the round cap, and closes
-// the thread; it never sends the main anything. Both children's `thread_wait` return `closed`, they write their final reports and end, and pi-herdr-agents delivers the two results: that is the main's only wake.
+// The thread owns the posts and close. reviewdispatch wakes the owning main for a launch or repeated wrong wait;
+// only the main can start the reviewer, through the guarded host (docs/specs/2026-12-16-deferred-review).
 //
 // Rules: only the reviewer posts `fix` (one repair round each) and `done`; only the worker posts `review`; a `fix` past `rounds` is refused and closes the thread `blocked` ("N repair rounds used"). `done` or `blocked` closes it, and every
 // later post is refused. No post for 2 hours, a member whose run ended (its activity file says done or is gone), or 24 hours since the pair close it `blocked` with the reason. `main` may be named only with `done` or `blocked`. Mentions
@@ -26,9 +29,8 @@ export type To = Member | "main";
 export interface Post { n: number; at: number; from: Member | "sb"; to: To[]; tag: Tag; text: string; refs?: number[] }
 export interface Closed { by: Member | "sb"; tag: "done" | "blocked"; at: number; time: number; reason?: string }
 export type ClosedAs = "done" | "blocked" | "abandoned";
-interface Meta { id: string; owner: string; worker: string; reviewer: string; rounds: number; created: number; seen: Partial<Record<Member, string>>; item?: string; closed?: number; closedAs?: ClosedAs }
-interface Thread extends Meta { folder: string; posts: Post[]; waits: Set<Waiter> }
-interface Waiter { as: Member; since: number; done(reply: Reply): void }
+interface Meta { gate: Gate; id: string; owner: string; worker: string; reviewer: string; rounds: number; created: number; seen: Partial<Record<Member, string>>; item?: string; closed?: number; closedAs?: ClosedAs }
+interface Thread extends Meta, ReviewThread { folder: string; waits: Set<Waiter> }
 export interface PostQuery { thread: string; to: unknown; tag: unknown; text: unknown; refs?: unknown }
 
 export interface ThreadsDeps {
@@ -40,6 +42,8 @@ export interface ThreadsDeps {
 	/** Whether a member's run ended (childtie.ts `childEnded`). */
 	ended(activityFile: string): boolean;
 	holdMs?: number;
+	notify?(owner: string, text: string, key: string, current: () => boolean): Promise<boolean>;
+	recorded?(t: ReviewThread): Tie | undefined;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 	/** An event of the ledger (ledger.ts); threadsops.ts writes it. */
 	note?(e: LedgerEvent): void;
@@ -61,12 +65,23 @@ export function createThreads(d: ThreadsDeps) {
 	};
 	const rows = () => [...all.values()];
 	const boards = threadBoards(d.dir, rows, () => rows().filter(t => !closedOf(t)));
+	const thread = (meta: Meta, folder: string, posts: Post[]): Thread => ({
+		...meta, gate: meta.gate ?? {}, seen: meta.seen ?? {}, folder, posts, waits: new Set(),
+		get transferredReviewer() { return boards.reviewer(this); },
+	});
 	const fixes = (t: Thread) => t.posts.filter((p) => p.tag === "fix").length;
 	const lastAt = (t: Thread) => t.posts.at(-1)?.at ?? t.created;
-	const summary = (t: Thread) => ({ thread: t.id, ref: key(t.folder, t.id), worker: t.worker, reviewer: t.reviewer, rounds: t.rounds, fixes: fixes(t), posts: t.posts.length, created: t.created, ...(t.item ? { item: t.item } : {}), ...(closedOf(t) ? { closed: closedOf(t) } : { open: true }) });
+	// Retain a positive observation for retry, even if its file disappears. Only a durable save changes the launch record.
+	const unsaved = new WeakMap<Thread, Tie>();
+	const summary = (t: Thread) => {
+		const progress = waits.status(t), pending = unsaved.has(t);
+		if (pending) progress.reason = "reviewer observed but save failed; sb will retry the save, do not start a replacement";
+		const review = pending || t.gate.launch?.state === "claimed" ? undefined : reviewOf(t);
+		return { progress, review, thread: t.id, ref: key(t.folder, t.id), worker: t.worker, reviewer: t.reviewer, rounds: t.rounds, fixes: fixes(t), posts: t.posts.length, created: t.created, ...(t.item ? { item: t.item } : {}), ...(closedOf(t) ? { closed: closedOf(t) } : { open: true }) };
+	};
 	const files = (t: Pick<Thread, "folder" | "id">) => ({ meta: join(d.dir, t.folder, `${t.id}.json`), posts: join(d.dir, t.folder, `${t.id}.jsonl`) });
 	const saveMeta = (t: Thread) => {
-		const { meta } = files(t), body: Meta = { id: t.id, owner: t.owner, worker: t.worker, reviewer: t.reviewer, rounds: t.rounds, created: t.created, seen: t.seen, ...(t.item ? { item: t.item } : {}), ...(t.closed !== undefined ? { closed: t.closed, closedAs: t.closedAs } : {}) };
+		const { meta } = files(t), body: Meta = { gate: t.gate, id: t.id, owner: t.owner, worker: t.worker, reviewer: t.reviewer, rounds: t.rounds, created: t.created, seen: t.seen, ...(t.item ? { item: t.item } : {}), ...(t.closed !== undefined ? { closed: t.closed, closedAs: t.closedAs } : {}) };
 		mkdirSync(join(d.dir, t.folder), { recursive: true, mode: 0o700 });
 		writeFileSync(`${meta}.tmp`, JSON.stringify({ version: 1, ...body }), { mode: 0o600 });
 		renameSync(`${meta}.tmp`, meta);
@@ -105,23 +120,51 @@ export function createThreads(d: ThreadsDeps) {
 		closing(t, as);
 		wake(t);
 	};
-	/** Remembers the activity file a member speaks with, so its end is seen. */
-	const see = (t: Thread, as: Member, tie: Tie) => {
-		if (t.seen[as] === tie.activityFile) return;
-		t.seen[as] = tie.activityFile;
-		try { saveMeta(t); } catch (error) { d.log?.("thread-save-failed", { thread: t.id, error: (error as Error).message }); }
+	const check = (t: Thread, reportingBlock = false) => {
+		if (closedOf(t)) return;
+		const recorded = unsaved.get(t) ?? d.recorded?.(t);
+		if (recorded && boards.member(t, recorded, "reviewer")) see(t, "reviewer", recorded);
+		if (d.now() - t.created >= TTL_MS) return close(t, `open for ${span(TTL_MS)}, the thread's limit`);
+		if (d.now() - lastAt(t) >= IDLE_MS) return close(t, `no post for ${span(IDLE_MS)}`);
+		// Let a surviving member report the block itself before the next sweep closes the thread.
+		if (reportingBlock) return;
+		for (const as of MEMBERS) {
+			const file = t.seen[as];
+			if (file && d.ended(file) && !boards.replacing(t, as, file)) return close(t, `the ${as} ${t[as]} ended without a close`);
+		}
+	};
+	const dispatch = reviewDispatch(d, all, saveMeta, check, close, boards);
+	const waits = reviewWaits<Thread>(d, holdMs, saveMeta, dispatch.notify);
+	/** A verified first contact also reconciles a lost launch acknowledgement. */
+	const see = (t: Thread, as: Member, tie: Tie): boolean => {
+		if (closedOf(t)) return true;
+		const launch = t.gate.launch;
+		if (as === "reviewer" && ((t.seen.reviewer && t.seen.reviewer !== tie.activityFile && t.transferredReviewer !== tie.child) || (launch && launch.state !== "vacant" && launch.child && launch.child !== tie.child))) return false;
+		if (t.seen[as] === tie.activityFile) return true;
+		const before = t.seen;
+		t.seen = { ...before, [as]: tie.activityFile };
+		try {
+			if (as !== "reviewer" || !moveLaunch(t.gate, { kind: "observed", child: tie.child }, () => saveMeta(t))) saveMeta(t);
+		} catch (error) {
+			t.seen = before; // moveLaunch rolled back the other half of the same write.
+			if (as === "reviewer") unsaved.set(t, tie);
+			throw error;
+		}
+		if (as === "reviewer") unsaved.delete(t);
+		return true;
 	};
 	const participant = (t: Thread, tie: Tie) => {
 		const as = memberOf(t, tie.name);
 		return as && boards.member(t, tie, as) ? as : undefined;
 	};
-	const tied = (tie: Tie, thread: unknown): { t: Thread; as: Member } | Reply => {
+	const tied = (tie: Tie, thread: unknown, reportingBlock = false): { t: Thread; as: Member } | Reply => {
 		if (typeof thread !== "string" || !ID.test(thread)) return no("thread is T<n>, as your task gives it");
 		const t = rows().find(x => x.id === thread && participant(x, tie)) ?? rows().find(x => x.owner === tie.parent && x.id === thread);
 		if (!t) return no(`no thread ${thread} of the session that dispatched you`);
 		const as = participant(t, tie);
 		if (!as) return no(`you (${tie.name}) are not a member of ${thread}: its worker is ${t.worker}, its reviewer ${t.reviewer}`);
-		see(t, as, tie);
+		check(t, reportingBlock);
+		if (!see(t, as, tie)) return no("another reviewer already started on this thread");
 		return { t, as };
 	};
 
@@ -141,7 +184,7 @@ export function createThreads(d: ThreadsDeps) {
 					for (const line of lines) {
 						try { const p = JSON.parse(line) as Post; if (p.n === posts.length + 1) posts.push(p); } catch { /* the empty tail, or a line cut by a crash */ }
 					}
-					all.set(key(folder, meta.id), { ...meta, seen: meta.seen ?? {}, folder, posts, waits: new Set() });
+					all.set(key(folder, meta.id), thread(meta, folder, posts));
 				} catch (error) {
 					d.log?.("thread-load-failed", { file: `${folder}/${name}`, error: (error as Error).message });
 				}
@@ -151,6 +194,7 @@ export function createThreads(d: ThreadsDeps) {
 
 	const api = {
 		board: boards.apply,
+		launch: dispatch.launch,
 		/** A main's `boss_pair`: thread T<n> of `owner` with the two names as pi-herdr-agents will write them. */
 		pair(q: { owner: string; worker: string; reviewer: string; rounds?: number; item?: string; boardKey?: unknown }): Reply {
 			if (!boards.allowed(q.owner, q.boardKey)) return no('this main does not control the review board');
@@ -163,9 +207,13 @@ export function createThreads(d: ThreadsDeps) {
 			if (mine.length >= PER_OWNER) return no(`at most ${PER_OWNER} open threads per main: wait for one to close`);
 			const taken = mine.find((t) => memberOf(t, worker) || memberOf(t, reviewer));
 			if (taken) return no(`${memberOf(taken, worker) ? worker : reviewer} is a member of open thread ${taken.id}: give each pair new names`);
-			const n = 1 + Math.max(0, ...rows().filter(t => t.folder === folder || boards.owns(q.owner, t)).map(t => Number(t.id.slice(1))));
-			const t: Thread = { id: `T${n}`, owner: q.owner, worker, reviewer, rounds, created: d.now(), seen: {}, ...(q.item ? { item: q.item } : {}), folder, posts: [], waits: new Set() };
-			try { saveMeta(t); } catch (error) { return no(`the thread could not be written: ${(error as Error).message}`); }
+			let n = 1 + Math.max(0, ...rows().filter(t => t.folder === folder || boards.owns(q.owner, t)).map(t => Number(t.id.slice(1))));
+			const t = thread({ gate: {}, id: `T${n}`, owner: q.owner, worker, reviewer, rounds, created: d.now(), seen: {}, ...(q.item ? { item: q.item } : {}) }, folder, []);
+			try {
+				// A restart between removals can leave posts without their owner. Never reuse that history.
+				while (lstatSync(files(t).posts, { throwIfNoEntry: false })) t.id = `T${++n}`;
+				saveMeta(t);
+			} catch (error) { return no(`the thread could not be written: ${(error as Error).message}`); }
 			all.set(key(folder, t.id), t);
 			d.log?.("thread-paired", { thread: t.id, owner: q.owner.slice(0, 8), rounds });
 			d.note?.({ kind: "thread_open", id: t.id, session: q.owner, ...(q.item ? { item: q.item } : {}) });
@@ -176,11 +224,12 @@ export function createThreads(d: ThreadsDeps) {
 			const t = rows().find(x => !closedOf(x) && participant(x, tie));
 			if (!t) return { ok: true, member: null };
 			const as = memberOf(t, tie.name)!;
-			see(t, as, tie);
+			check(t);
+			if (closedOf(t) || !see(t, as, tie)) return { ok: true, member: null };
 			return { ok: true, member: { thread: t.id, as, rounds: t.rounds } };
 		},
 		post(tie: Tie, q: PostQuery): Reply {
-			const got = tied(tie, q.thread);
+			const got = tied(tie, q.thread, q.tag === "blocked");
 			if ("ok" in got) return got;
 			const { t, as } = got, closed = closedOf(t);
 			if (closed) return no(`${t.id} is closed (${closed.tag} by ${closed.by} at #${closed.at}${closed.reason ? `: ${closed.reason}` : ""}): write your final report and end`);
@@ -194,6 +243,8 @@ export function createThreads(d: ThreadsDeps) {
 			if (refs !== undefined && (!Array.isArray(refs) || refs.length > 20 || refs.some((r) => !Number.isInteger(r) || r < 1 || r > t.posts.length))) return no(`refs are post numbers #1 to #${t.posts.length}`);
 			if ((tag === "fix" || tag === "done") && as !== "reviewer") return no(`only the reviewer posts ${tag}; post review when your work is ready for it`);
 			if (tag === "review" && as !== "worker") return no("only the worker posts review; the reviewer answers with fix or done");
+			if (tag === "review" && !to.includes("reviewer")) return no("address review to the reviewer");
+			if (tag === "fix" && !to.includes("worker")) return no("address fix to the worker");
 			if (t.posts.length >= MAX_POSTS - 1 && tag !== "done" && tag !== "blocked") return no(`${t.id} holds ${t.posts.length} posts: post done or blocked`);
 			if (tag === "fix" && fixes(t) >= t.rounds) {
 				close(t, `${t.rounds} repair round${t.rounds > 1 ? "s" : ""} used`, "blocked");
@@ -202,22 +253,18 @@ export function createThreads(d: ThreadsDeps) {
 			const post = append(t, { from: as, to: to as To[], tag, text: q.text, ...(refs?.length ? { refs: refs as number[] } : {}) });
 			if (tag === "done" || tag === "blocked") (d.log?.("thread-closed", { thread: t.id, owner: t.owner.slice(0, 8), by: as, tag }), closing(t, tag));
 			wake(t);
+			if (tag === "review") dispatch.notify(t);
 			const after = closedOf(t);
 			return { ok: true, thread: t.id, n: post.n, ...(after ? { closed: after } : {}), ...(tag === "fix" ? { round: fixes(t), rounds: t.rounds } : {}) };
 		},
 		/** A child's long poll: the posts that name it after `since`, or `closed`, at once; else held until one comes or the hold ends (`unchanged`). */
-		wait(tie: Tie, q: { thread: unknown; since?: unknown }): Promise<Reply> {
+		wait(tie: Tie, q: WaitQuery): Promise<Reply> {
 			const got = tied(tie, q.thread);
 			if ("ok" in got) return Promise.resolve(got);
 			const { t, as } = got, since = typeof q.since === "number" && Number.isInteger(q.since) && q.since >= 0 ? q.since : 0;
 			const now = answer(t, as, since);
 			if (now) return Promise.resolve(now);
-			return new Promise<Reply>((resolve) => {
-				let cancel = () => {};
-				const w: Waiter = { as, since, done: (reply) => { t.waits.delete(w); cancel(); resolve(reply); } };
-				t.waits.add(w);
-				cancel = d.timer(holdMs, () => w.done({ ok: true, state: "unchanged", thread: t.id, posts: [], since: Math.max(since, t.posts.length) }));
-			});
+			return waits.hold(t, as, Math.min(since, t.posts.length), q);
 		},
 		/** A main's read: its own `T<n>`, or `<owner8>/T<n>` of another main on this computer (a successor reads its predecessor's). The newest posts within 16 KB. */
 		read(owner: string, ref: string, boardKey?: unknown): Reply {
@@ -227,7 +274,7 @@ export function createThreads(d: ThreadsDeps) {
 			const posts = [...t.posts];
 			let cut = 0;
 			while (posts.length > 1 && JSON.stringify(posts).length > READ_BYTES) (posts.shift(), cut++);
-			return { ok: true, ...summary(t), list: posts, ...(cut ? { cut } : {}) };
+			return { ok: true, ...summary(t), ...((!boards.allowed(owner, boardKey) || !boards.owns(owner, t)) && { review: undefined }), list: posts, ...(cut ? { cut } : {}) };
 		},
 		/** A main's threads, open first. */
 		list(owner: string, boardKey?: unknown): Reply {
@@ -239,20 +286,17 @@ export function createThreads(d: ThreadsDeps) {
 		sweep(): void {
 			const now = d.now();
 			for (const t of all.values()) {
-				const closed = closedOf(t);
-				if (closed) {
+				try {
+					const closed = closedOf(t);
+					if (!closed) { check(t); dispatch.notify(t); continue; }
 					if (now - closed.time >= KEEP_MS && !t.waits.size) {
+						// Remove the load entry before its proof of closure. Keep the closed row until both are gone.
+						const { meta, posts } = files(t);
+						rmSync(meta, { force: true });
+						rmSync(posts, { force: true });
 						all.delete(key(t.folder, t.id));
-						for (const f of Object.values(files(t))) rmSync(f, { force: true });
 					}
-					continue;
-				}
-				if (now - t.created >= TTL_MS) close(t, `open for ${span(TTL_MS)}, the thread's limit`);
-				else if (now - lastAt(t) >= IDLE_MS) close(t, `no post for ${span(IDLE_MS)}`);
-				else for (const as of MEMBERS) {
-					const file = t.seen[as];
-					if (file && d.ended(file) && !boards.replacing(t, as, file)) { close(t, `the ${as} ${t[as]} ended without a close`); break; }
-				}
+				} catch (error) { d.log?.("thread-sweep-failed", { thread: t.id, owner: t.owner.slice(0, 8), error: String(error) }); }
 			}
 		},
 		start(): () => void {
@@ -264,6 +308,7 @@ export function createThreads(d: ThreadsDeps) {
 			cancel = d.timer(SWEEP_MS, tick);
 			return () => {
 				stopped = true;
+				dispatch.stop();
 				cancel();
 				for (const t of all.values()) for (const w of [...t.waits]) w.done({ ok: false, error: "the sb server is stopping; ask again" });
 			};

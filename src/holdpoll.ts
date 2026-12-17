@@ -13,7 +13,7 @@ const ABORTED = "Operation aborted";
 
 export interface HoldPollDeps {
 	/** One request to the live sb server; undefined when none runs or it does not answer in `timeoutMs`. */
-	call(request: Record<string, unknown>, timeoutMs: number): Promise<Reply | undefined>;
+	call(request: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<Reply | undefined>;
 	now(): number;
 	sleep(ms: number): Promise<void>;
 }
@@ -49,7 +49,7 @@ export async function holdPoll<C>(d: HoldPollDeps, o: HoldPoll<C>): Promise<Held
 		if (signal?.aborted) throw new Error(ABORTED);
 		if (polls) o.onUpdate?.(polls, trouble);
 		const left = end - d.now(), began = d.now();
-		const reply = await Promise.race([d.call(o.request(cursor), Math.min(REQUEST_MS, left)).catch(() => undefined), aborted]);
+		const reply = await Promise.race([d.call(o.request(cursor), Math.min(REQUEST_MS, left), signal).catch(() => undefined), aborted]);
 		if (reply?.ok) {
 			if (o.ends(reply)) return { reply, last: reply, cursor, expired: false };
 			[last, trouble, cursor] = [reply, undefined, o.next(reply, cursor)];

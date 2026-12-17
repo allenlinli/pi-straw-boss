@@ -3,15 +3,14 @@ import type { Ask } from "./host.ts";
 import { framed } from "./threadtools.ts";
 import type { Kit } from "./state.ts";
 import { createPreflight } from "./preflight.ts";
-import { boardKey } from './transfer/board-record.ts';
-
-// `boss_pair` (docs/specs/2026-11-23-lite-b2-d-e-f.md §2.3; boss decisions d_attach=main_pairs, d_rounds=per_thread): a main pairs a worker and a reviewer on a review thread before it dispatches them, and writes both briefs. The sb
-// server opens T<n> for this session. Only the two children's results wake the main. `board_read thread` reads the posts here.
-
-export const PAIR_DESCRIPTION = "Pair worker and reviewer on T<n>, then dispatch both via subagent under these names. Write both briefs, each with `Thread: T<n>`. Only final results wake you at thread close; don't relay.";
-
-export function createBossPair({ pi, s, me, role }: Kit, d: { ask?: Ask; remote(): boolean }) {
-	const owner = () => ({ owner: me(), boardKey: role() === 'main' ? boardKey(me(), s.file, s.at) : undefined });
+import { boardKey } from "./transfer/board-record.ts";
+import { registerReview } from "./review/host.ts";
+import { progressLine, type Progress } from "./review/progress.ts";
+export const PAIR_DESCRIPTION = "Reserve both names. Write both briefs with `Thread: T<n>`. Start the worker only. On review notice, use subagent with the current revision for the reviewer; don't relay repairs.";
+export function createBossPair(kit: Kit, d: { ask?: Ask; remote(): boolean }) {
+	const { pi, s, me, role } = kit, preflight = createPreflight();
+	const owner = () => ({ owner: me(), boardKey: role() === "main" ? boardKey(me(), s.file, s.at) : undefined });
+	const host = d.ask && kit.cfg && registerReview(kit, d.ask, d.remote);
 	const ask = async (request: Record<string, unknown>, start: "auto" | "never" = "auto") => {
 		if (!d.ask) throw new Error("No sb server answers this session");
 		const reply = await d.ask(request, { start });
@@ -23,9 +22,9 @@ export function createBossPair({ pi, s, me, role }: Kit, d: { ask?: Ask; remote(
 		if (s.isTower || role() === "tower") throw new Error("A tower does not pair: a main pairs the worker and the reviewer it dispatches");
 		if (role() !== "main" && role() !== "train") throw new Error("Only a tab's main or a train pairs and reads review threads; call boss_promote first if your work grows");
 	};
-	const preflight = createPreflight(); // the pair's todo, looked at before the thread opens (preflight.ts)
 	return {
 		addTool() {
+			host?.recover();
 			pi.registerTool({
 				name: "boss_pair", label: "boss_pair", description: PAIR_DESCRIPTION,
 				parameters: Type.Object({
@@ -35,10 +34,12 @@ export function createBossPair({ pi, s, me, role }: Kit, d: { ask?: Ask; remote(
 				}),
 				execute: async (_id, { worker, reviewer, rounds, item }, _signal, _onUpdate, ctx) => {
 					refuse("open");
+					host?.requireActive();
 					const checked = preflight.check(item, ctx);
 					if (checked?.refusal) throw new Error(checked.refusal);
 					const r = await ask({ cmd: "thread-pair", ...owner(), worker, reviewer, ...(rounds !== undefined ? { rounds } : {}), ...(item !== undefined ? { item } : {}) });
-					const text = `Thread ${r.thread}: worker ${JSON.stringify(worker)}, reviewer ${JSON.stringify(reviewer)}, up to ${r.rounds} repair round${r.rounds === 1 ? "" : "s"}. Dispatch both now with subagent under these names, each task with the line "Thread: ${r.thread}". Their two results come when the thread closes; do not relay between them. board_read thread ${r.thread} shows the posts.${checked?.warnings.length ? `\n${checked.warnings.join("\n")}` : ""}`;
+					host?.paired(String(r.reviewer));
+					const text = `Thread ${r.thread}: worker ${JSON.stringify(worker)}, reviewer ${JSON.stringify(reviewer)}, up to ${r.rounds} repair round${r.rounds === 1 ? "" : "s"}. Dispatch only the worker now with subagent. Write both briefs with the line "Thread: ${r.thread}". On review notice, check board_read thread ${r.thread} and launch the reviewer with the current review revision. Do not relay repairs.${checked?.warnings.length ? `\n${checked.warnings.join("\n")}` : ""}`;
 					return { content: [{ type: "text" as const, text }], details: { thread: r.thread, worker: r.worker, reviewer: r.reviewer, rounds: r.rounds, ...(r.item ? { item: r.item } : {}) } };
 				},
 			});
@@ -49,7 +50,7 @@ export function createBossPair({ pi, s, me, role }: Kit, d: { ask?: Ask; remote(
 			const r = await ask({ cmd: "thread-read", ...owner(), thread: ref });
 			const posts = (r.list ?? []) as Parameters<typeof framed>[1], closed = r.closed as { by: string; tag: string; at: number; reason?: string } | undefined;
 			const head = `Thread ${r.ref}: worker ${r.worker}, reviewer ${r.reviewer}, ${r.fixes}/${r.rounds} repair rounds, ${r.posts} post${r.posts === 1 ? "" : "s"}${r.cut ? ` (the oldest ${r.cut} not shown)` : ""}; ${closed ? `closed: ${closed.tag} by ${closed.by} at #${closed.at}` : "open"}.`;
-			return { text: [head, posts.length ? framed(String(r.thread), posts) : "No post yet."].join("\n"), details: { ...r, ok: undefined } };
+			return { text: [head, ...(r.progress ? [progressLine(String(r.thread), r.progress as Progress)] : []), ...(r.review ? [`subagent review: ${r.review}`] : []), posts.length ? framed(String(r.thread), posts) : "No post yet."].join("\n"), details: { ...r, ok: undefined } };
 		},
 		async list(): Promise<unknown[] | undefined> {
 			if (!d.ask || s.remoteOrigin || d.remote() || (role() !== "main" && role() !== "train")) return undefined;

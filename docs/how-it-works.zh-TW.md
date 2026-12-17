@@ -752,7 +752,7 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 讀取時先去掉控制字元、格式字元和頭尾空白，只接受英文字母、數字、`-`、`_`、`#`、`/` 和 `.`，最多保留 40 個字元。編號為空或含其他字元，就不加欄位。
 工單編號只留在這台電腦：一行送給隊友時只有主智慧體的名稱和完成數，`presence` 也不傳看板條目（0.134.0 之前，分享的 `board_set` 清單可以帶編號）。
 
-`board_read` 預設用 `level:"list"`，每位主智慧體一行 JSON，列出名稱、種類、狀態、目前的工作與已完成數／總數。`counts` 只列等待、帳本紀錄與可見審查串的筆數，不含內文。聊天者仍只拿到 `towers`。
+`board_read` 預設用 `level:"list"`，每位主智慧體一行 JSON，列出名稱、種類、狀態、目前的工作與已完成數／總數。`counts` 列出工作池與等待的筆數。審查串另用 `thread` 讀取。聊天者仍只拿到 `towers`。
 `level:"query"` 只列符合條件的行：`name` 與 `topic` 比對部分文字，`repo` 比對程式庫名稱，`ticket` 比對工單編號。多個條件須同時符合，比對不分大小寫。單給 `ticket` 仍是查工單負責人。
 `level:"detail"` 加 `name` 讀取一列明細，可填完整名稱、session id（或至少八個字元且能唯一辨識的前綴），或隊友條目 id。`thread` 讀一個審查串；`only:"waits"` 讀等待清單，`wait` 只讀一筆。下列其他區段也用 `only` 指定：`towers`、`threads`、`logbook`、`capacity`、`jobs`、`pool`、`held` 或 `holds`。
 `note` 說明遠端條目是資料。完整的 `local` 列包含每個運作中主智慧體的工作區、分頁、名稱、`kind`、狀態、`now`、`items`、`lineChangedSecondsAgo`（看板文字距上次變更的秒數，不是主智慧體多久沒工作）；沒有條目的運作中主智慧體只顯示它的名稱和分頁；閒置主智慧體的舊條目帶 `stale: true`，值守主智慧體的不會；`kind` 是 `coordinator`、`integrator` 或 `standing`，取自主智慧體的 `sb_duty`，和 `tower_list` 讀到的相同，火車、已結束的條目，以及沒有發布種類的主智慧體為 null；隊友的列沒有種類。設有 Straw Link 時，`remote` 列出隊友裝置（每個隊友裝置一列：`origin: "remote"`、團隊在這台電腦上的名稱、裝置的 id、短 id 和**取自名冊的**標籤、`online`、`boardSecondsAgo`，以及它的條目）。`only:"towers"` 取得 `towers`（0.83.0 之前 `boss_status` 給的內容：這個 session、這個工作區與它的塔台、主塔台與自動模式、每個分頁的主智慧體與種類，以及其他工作區的塔台；在遠端輪次裡和 `tower_list` 一樣限定範圍並清理），`only:"logbook"` 則取得 `logbook`（遠端輪次裡沒有：`recent` 是這個工作區最近一天的里程碑與報備，新的在前，`elsewhere` 是其他工作區仍有效的報備；見[帳本](#帳本)）。`scope` 是 `local`、`remote` 或 `all`；`device` 讀一個隊友（和 `tower_send` 的解析方式相同，所以未知或有歧義的名稱是一個錯誤，並列出候選者），並略過本機的部分。盒子有回報主智慧體的活動時間時，控制端的遠端看板列與 `link:<short>` 監看都會顯示 `activeMinutesAgo`，用控制端的時鐘計算距離最後活動過了幾個整分鐘。經過的分鐘數改變不會重送看板，也不會喚醒監看。遠端文字保留它的字元，但會失去控制和格式字元，並再截斷一次。
@@ -3231,24 +3231,24 @@ server 還會再回答 `watch-read` 一個版本（舊版的監控者子智慧�
 
 ### 審查串
 
-要審查的變更在審查串上進行（0.84.0，[規格](specs/2026-11-23-lite-b2-d-e-f.md) §2）：主智慧體在派工前用 `boss_pair` 把一個 worker 和一個 reviewer 配成一對，兩份任務說明都由它寫；兩個子智慧體透過 sb server 在 `T<n>` 串上互相貼文，主智慧體只在串關閉時被它們的兩份結果叫醒。過去 r 輪修正要花主智慧體 2r+3 個回合，每個發現都由它轉述；現在只要一到兩個。
+`boss_pair` 在 `T<n>` 上保留 worker 和 reviewer 的名稱。主智慧體先派出 worker，等它貼了 `review`，sb server 才叫醒開串的主智慧體派出 reviewer。之後兩個子智慧體直接在串上討論修正（[規格](specs/2026-12-16-deferred-review/spec.md)）。
 
 <details>
 <summary>Details</summary>
 
-**`boss_pair({ worker, reviewer, rounds?, item? })`**。名稱就是主智慧體接著交給 `subagent` 的名稱；`rounds` 是這個串允許幾輪修正，1 到 3（預設 3）；`item` 指明這一對負責的工作項目，是 todo 的 uid 或 `<session8>#<id>`，[事件帳本](#事件帳本)與 pi-evals 靠它把串對到項目上。server 開出 `T<n>`，每個主智慧體各自編號，主智慧體派出兩個子智慧體，各自的任務裡都有一行 `Thread: T<n>`；兩個可以並行，誰先都行。聊天者與塔台、隊友的輪次、已是同一個主智慧體某個未關閉串聊天者的名稱，以及每個主智慧體超過 8 個未關閉的串，都會被拒絕。這個工具在加入時和網的工具一起註冊，所以主智慧體從 session 開始就有它。
+**`boss_pair({ worker, reviewer, rounds?, item? })`**。名稱就是主智慧體接著交給 `subagent` 的名稱；`rounds` 是這個串允許幾輪修正，1 到 3（預設 3）；`item` 指明這一對負責的工作項目，是 todo 的 uid 或 `<session8>#<id>`，[事件帳本](#事件帳本)與 pi-evals 靠它把串對到項目上。server 為每個主智慧體的審查串各自編號 `T<n>`。兩份任務說明裡都要有一行 `Thread: T<n>`。主智慧體用 `board_read` 讀取請求，將最新的 `review` 值連同保留的 reviewer 名稱和角色交給 `subagent`。太早派工會回傳 `deferred`，不啟動子智慧體、不開窗格、不排隊等名額，也不計一次執行。配對前要先啟用 sb 宿主，可用 `/boss doctor` 檢查。聊天者、塔台和隊友的輪次不能開串。同一個主智慧體最多同時開 8 個串，名稱不能和還沒關閉的串重複。這個工具在加入時和網的工具一起註冊，所以主智慧體從 session 開始就有它。
 
 **聊天者資格**。子智慧體證明是哪個主智慧體派它出來的方式，和 0.80.0 的監控者相同（`src/server/childtie.ts`）：它的 `PI_SUBAGENT_SESSION`、`PI_SUBAGENT_ID` 與 `PI_SUBAGENT_ACTIVITY_FILE` 必須對得上那個主智慧體 artifacts 資料夾裡的一個啟動或接續腳本，而腳本的名稱（pi-herdr-agents 對交給 `subagent` 的 `name` 做的 `safeName`）必須是這個串的 worker 或 reviewer。同一個主智慧體的其他子智慧體、別的主智慧體的子智慧體，以及執行已結束的子智慧體都會被拒絕。控制 socket 不帶對方的身分憑證，所以同一個使用者的程序仍能對這一個串貼出假訊息。
 
-**子智慧體的工具**。sb 在每個子智慧體裡註冊 `thread_post` 與 `thread_wait`，不論在不在 Herdr 裡，預設不啟用。子智慧體第一次執行、第一次呼叫模型之前，會問 server 自己是不是成員（`thread-member`）：成員的啟用工具集會加入這兩個工具，其他子智慧體則會把它們拿掉，即使 `roles/reviewer.md` 的 `tools:` 列寫了它們。這個答案在整個 session 都有效，所以第一次呼叫之後工具清單不會再變。`thread_post({ thread, to, tag, text, refs? })` 貼文；server 寫上編號 `#n`、時間，以及 `from`，也就是連結證明的那個成員。`thread_wait({ thread, since? })` 會立刻回傳 `since`（預設是上一次等待結束的地方）之後點名呼叫者的貼文，或回傳 `closed: { by, tag, at }`；否則 server 最多扣住 45 秒，子智慧體再問一次，最長 50 分鐘。每次重新輪詢都會動到活動檔，所以 pi-herdr-agents 的卡住提醒保持安靜；中止或有訊息抵達會結束它，server 沒回應就再問（`src/holdpoll.ts`，也就是監控者的 `watch_read` 跑的那個迴圈）。等待中的子智慧體不花 token。
+**子智慧體的工具**。sb 在每個子智慧體裡註冊 `thread_post` 與 `thread_wait`，不論在不在 Herdr 裡，預設不啟用。子智慧體第一次執行、第一次呼叫模型之前，會問 server 自己是不是成員（`thread-member`）：成員的啟用工具集會加入這兩個工具，其他子智慧體則會把它們拿掉，即使角色的 `tools:` 列有這兩個工具也一樣，例如 `reviewer`、`writer` 和 `reader`。這個答案在整個 session 都有效，所以第一次呼叫之後工具清單不會再變。`thread_post({ thread, to, tag, text, refs? })` 貼文；server 寫上編號 `#n`、時間，以及 `from`，也就是連結證明的那個成員。`thread_wait({ thread, since? })` 會立刻回傳 `since`（預設是上一次等待結束的地方）之後點名呼叫者的貼文，或回傳 `closed: { by, tag, at }`。若沒有未讀貼文，worker 在第一次請求審查前等待，工具會立刻回傳 `guide`，提醒它先完成驗證再要求審查。排隊的測試要等測試本身的完成通知。若雙方都在等貼文，不論誰先等，貼了 `review` 就由 reviewer 收到 `guide`，貼了 `fix` 則由 worker 收到。貼 `note` 不換回合。合理的等待由 server 每次保留最多 45 秒，子智慧體再問一次，最長 50 分鐘。每次重新輪詢都會動到活動檔，所以 pi-herdr-agents 的卡住提醒保持安靜；中止或有訊息抵達會結束它，server 沒回應就再問（`src/holdpoll.ts`，也就是監控者的 `watch_read` 跑的那個迴圈）。等待中的子智慧體不花 token。
 
-**server 守的規則**。只有 worker 貼 `review`（附上分支、head commit 與 worktree 路徑）；只有 reviewer 貼 `fix` 與 `done`。每個 `fix` 是一輪修正；超過 `rounds` 的 `fix` 會被拒絕，server 以「N repair rounds used」把串關成 `blocked`。`done`（reviewer 的核准）或 `blocked`（任一成員）會關閉這個串，之後的貼文一律拒絕。2 小時沒有貼文、配對後滿 24 小時，或某個成員的執行在沒有關閉的情況下結束（它的活動檔寫著 done 或已消失），都會以一則來自 `sb` 的貼文把串關成 `blocked` 並寫明原因。`main` 只能和 `done` 或 `blocked` 一起被點名；點名只是路由，成員的等待只回傳點名它的貼文，不含它自己的。文字是 1 到 4,000 個純文字字元，每個串最多 200 則貼文。
+**server 守的規則**。只有 worker 能貼 `review` 給 reviewer。送審程式碼時，附上分支、最新提交編號和工作樹路徑。送審文章時，`writer` 只要附上完稿路徑，即使檔案沒有改動或改動還沒提交也能送審。主智慧體在同一個工作樹派出 `reader`。只有 reviewer 能貼 `fix` 給 worker 或貼 `done` 表示核准。每個 `fix` 是一輪修正；超過 `rounds` 的 `fix` 會被拒絕，server 以「N repair rounds used」把串關成 `blocked`。`done`（reviewer 的核准）或 `blocked`（任一成員）會關閉這個串，之後的貼文一律拒絕。2 小時沒有貼文、配對後滿 24 小時，或某個成員的執行在沒有關閉的情況下結束（它的活動檔寫著 done 或已消失），都會以一則來自 `sb` 的貼文把串關成 `blocked` 並寫明原因。`main` 只能和 `done` 或 `blocked` 一起被點名；點名只是路由，成員的等待只回傳點名它的貼文，不含它自己的。文字是 1 到 4,000 個純文字字元，每個串最多 200 則貼文。
 
-**主智慧體的喚醒**。串關閉時，兩個成員的 `thread_wait` 都回傳 `closed`；各自寫下最終報告，以 `#n` 引用貼文，然後結束，pi-herdr-agents 就像對任何子智慧體一樣送出兩份結果。server 自己不送主智慧體任何東西，所以復活的主智慧體（同一個 session id）仍擁有它的串，並透過[孤立的子智慧體](#孤立的子智慧體)拾取結果；交接也不改變什麼：接手者讀舊主智慧體的串，不會多出新的喚醒路徑。需要決定的子智慧體先貼 `blocked`，讓對方停止等待，再呼叫 `caller_ping`。
+**主智慧體的喚醒**。同一回合第二次不該等卻呼叫等待工具時，主智慧體會收到一次通知，審查串仍開著。同一次呼叫重送不算。server 會重送沒送達的審查請求。送達一分鐘後還沒人接手，server 會再提醒一次，重啟後也會找回未處理的請求。通知送達不代表 reviewer 已經啟動。若引擎在派送前拒絕啟動，宿主會在主智慧體的工作階段記下這次失敗。若解除保留的通知遺失，宿主可依紀錄重送。若已派送卻沒收到回覆，server 會保留這次請求。即使 server 重啟，或宿主的執行清單上沒有這個子智慧體，也不能據此補派。若 reviewer 已經結束卻沒留下結論，必須重新配對。收到 `closed` 時，各成員在最終報告中以 `#n` 引用貼文，然後結束。需要主智慧體決定時，先貼 `blocked`，再呼叫 `caller_ping`。
 
-**閱讀**。`board_read {only:"threads"}` 在 `threads` 區段列出主智慧體的串（未關閉的在前，最多 10 個），`board_read({ thread: "T<n>" })` 給出一個串的貼文，最新的在最後、16 KB 以內，裝在一個每行都以 `| ` 開頭的框裡，所以子智慧體的文字不會被當成 sb 的；`<owner8>/T<n>` 讀這台電腦上另一個主智慧體的串（接手者讀前任的）。隊友的輪次不能讀。
+**閱讀**。`board_read({ thread: "T<n>" })` 和工具進度會顯示 reviewer 的狀態、誰在等貼文、原因、等了多久，以及接下來輪到誰。其他活動一律視為未知。看板也會顯示串上的貼文，最新的在最後、16 KB 以內，裝在一個每行都以 `| ` 開頭的框裡，所以子智慧體的文字不會被當成 sb 的；`<owner8>/T<n>` 讀這台電腦上另一個主智慧體的串（接手者讀前任的）。隊友的輪次不能讀。
 
-**儲存**。server 資料夾裡的 `threads/<owner8>/T<n>.jsonl` 存放貼文（只附加，權限 600），`T<n>.json` 存放擁有者、成員、輪數、成員的活動檔與 `item`，關閉之後再加上 `closed`（毫秒）與 `closedAs`（`done`、`blocked` 或 `abandoned`）。輪數、最後一則貼文與關閉都從貼文讀回，所以 server 重啟後每個串都還在；已關閉的串在關閉 7 天後刪除檔案。
+**儲存**。server 資料夾裡的 `threads/<owner8>/T<n>.jsonl` 存放貼文（只附加，權限 600），`T<n>.json` 存放擁有者、成員、輪數、成員的活動檔與 `item`，並在 `gate` 記下啟動與重複等待的紀錄，關閉之後再加上 `closed`（毫秒）與 `closedAs`（`done`、`blocked` 或 `abandoned`）。輪數、最後一則貼文與關閉都從貼文讀回，所以 server 重啟後每個串都還在；已關閉的串在關閉 7 天後刪除檔案。
 
 </details>
 
@@ -4799,7 +4799,7 @@ Straw Boss 給智慧體一組工具（`boss_*`、`tower_*`、`call_tower`、`boa
 |---|---|---|
 | `boss_promote` | 已加入且不是塔台的 session | 成為這個分頁的主智慧體；分頁已有存活的主智慧體時會被拒絕。`topic`（名稱、範圍、repos）提議它的主題，由塔台記下（見[主智慧體的主題](#主智慧體的主題)）。 |
 | `boss_watch` | 分頁的主智慧體與火車（聊天者、塔台、隊友的輪次，以及塔台執行關閉時都不行） | 請 sb server 盯著網裡的一個單位（`key`、`quiet`、`idle`、`until`、`stop`；不給鍵就列出盯守），每有變化就用一行字叫醒你：每個盯守每分鐘最多一則、只送最新狀態、每小時 12 則，你在工作時等這一輪結束再送（見[盯守](#盯守)）。 |
-| `boss_pair` | 分頁的主智慧體與火車（聊天者、塔台與隊友的輪次都不行） | 派工前把一個 worker 和一個 reviewer 配到審查串 `T<n>` 上（`worker`、`reviewer`、`rounds` 1 到 3，預設 3，以及可選的工作項目 `item`：todo 的 uid 或 `<session8>#<id>`）；兩者在串上對話，主智慧體只在串關閉時被兩份結果叫醒（見[審查串](#審查串)）。 |
+| `boss_pair` | 分頁的主智慧體與火車（聊天者、塔台與隊友的輪次都不行） | 派工前把一個 worker 和一個 reviewer 配到審查串 `T<n>` 上（`worker`、`reviewer`、`rounds` 1 到 3，預設 3，以及可選的工作項目 `item`：todo 的 uid 或 `<session8>#<id>`）；主智慧體先派出 worker，等它第一次貼 `review` 才派出 reviewer（見[審查串](#審查串)）。 |
 | `boss_open_main` | 僅塔台 | 在塔台的工作區開一個新分頁，以新的 pi 作為它的主智慧體，交給它一個沒有任何 session 擁有的請求，每個請求一次（見[開啟主智慧體](#開啟主智慧體)）。帶 `role: "train"` 時開啟火車；在 sb server 的執行裡帶 `role: "integrator"` 時，把車廂單送給專案唯一的整合員，沒有在跑的就開一個，當成塔台自己的主智慧體。`topic`（名稱、範圍、repos）是新主智慧體的主題，塔台在交接之前記下（預設：標籤與它開啟所在的資料夾）。 |
 | `boss_close_main` | 僅塔台 | 要求這個工作區的主智慧體（依 intercom 名稱或 session id）像 `/boss close` 那樣 quit：這個塔台開啟的、交接過且接班者已活著的，或已送出收工里程碑（`boss_wrap`）且之後沒再做事的（下一輪、自己關閉失敗，或不是同一個 pi 在同一窗格的啟動，例如 `pi --session`，都會清掉這個標記），不論是誰開的。帶 `pane` 時關掉一個死掉的智慧體窗格（pi 不在、停在空的 shell、沒有 session），只關窗格（分頁空了由 Herdr 關掉）；兩者都不帶時列出這些窗格。對老闆開啟又沒有交接的主智慧體、另一個工作區的主智慧體、Herdr 回報在工作中的，以及正在進行一輪、有排隊訊息、有對話框、有 monitor 或有子智慧體在跑的，以及沒有交接的值守主智慧體（只有老闆能關），都會被拒絕；有活著的 pi、塔台的、另一個工作區的，或正在開啟或救回的窗格也會被拒絕（見[關閉開啟的主智慧體](#關閉開啟的主智慧體)與[關閉交接過的主智慧體與死掉的智慧體窗格](#關閉交接過的主智慧體與死掉的智慧體窗格)）。 |
 | `boss_close_wrapped` | 值守主智慧體 | 要求這台裝置上任一工作區、已送出收工里程碑（`boss_wrap`）卻還開著的主智慧體 quit，走 `boss_close_main` 用的同一條關閉通道（老闆 2026-12-02）。沒送過里程碑的，以及正在進行一輪、有排隊訊息、有對話框、有 monitor 或有子智慧體在跑的，都會被拒絕。跟網路工具一起註冊，只對值守主智慧體啟用。 |

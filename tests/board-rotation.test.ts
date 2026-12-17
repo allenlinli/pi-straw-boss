@@ -14,9 +14,16 @@ import { slotOf } from '../src/server/record.ts';
 import { createKit, type Config } from '../src/state.ts';
 import { createBoard } from '../src/transfer/board.ts';
 import { createBossPair } from '../src/bosspair.ts';
+import { boardKey } from '../src/transfer/board-record.ts';
+import { reviewPermit } from '../src/review/host.ts';
+import { HOST_STATE_KEY, hostState, setHostState } from '../src/host/state.ts';
+import { fakePi } from './host-fake.ts';
 import type { Ask } from '../src/host.ts';
 
 function world(t: TestContext) {
+	const old = hostState(), notices: string[] = [];
+	setHostState({ state: 'active', from: 'board test' });
+	t.after(() => { if (old) setHostState(old); else Reflect.deleteProperty(globalThis, HOST_STATE_KEY); });
 	const root = realpathSync(mkdtempSync(join(tmpdir(), 'sb-board-'))), sessions = join(root, 'sessions'), folder = join(sessions, 'project');
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const at = { paneId: 'w:p1', tabId: 'w:t1', workspaceId: 'w' };
@@ -32,12 +39,12 @@ function world(t: TestContext) {
 		return { session, activityFile, child: id };
 	};
 	const dir = join(slotOf(root, {}).dir, 'threads');
-	const make = () => createThreads({ dir, now: Date.now, ended: childEnded, timer: () => () => {} });
+	const make = () => createThreads({ dir, now: Date.now, ended: childEnded, timer: () => () => {}, async notify(owner) { notices.push(owner); return true; } });
 	let threads = make(), stop = threads.start();
 	t.after(() => stop());
 	const ask = (q: Record<string, unknown>) => threadReply(threads, q as Request, sessions)!;
 	const kit = (owner: typeof a) => {
-		const k = createKit({} as never, { stateDir: root, env: { PI_INTERCOM_SESSION_ID: owner.id } } as unknown as Config);
+		const k = createKit(fakePi('board').pi, { stateDir: root, env: { PI_INTERCOM_SESSION_ID: owner.id } } as unknown as Config);
 		Object.assign(k.s, { at: { ...at }, file: owner.file, joined: true, isMain: true });
 		return k;
 	};
@@ -50,8 +57,44 @@ function world(t: TestContext) {
 		return { k, receipt: { ...change, to }, board: createBoard(k, ask), pair: createBossPair(k, { ask, remote: () => false }) };
 	};
 	const pair = (owner = a) => ask({ cmd: 'thread-pair', owner: owner.id, worker: 'build', reviewer: 'check' });
-	return { a, b, c, at, pane, launch, dir, ask, kit, w, r, attempt, pair, successor, restart() { stop(); threads = make(); stop = threads.start(); } };
+	return { a, b, c, at, pane, launch, dir, ask, kit, w, r, attempt, pair, successor, notices, restart() { stop(); threads = make(); stop = threads.start(); } };
 }
+
+test('review checks follow board custody and never authorize a second launch for an inherited reviewer', async t => {
+	const { a, b, at, kit, ask, pair, attempt, successor, w, notices } = world(t);
+	await pair();
+	const start = attempt(), next = successor(start, b), check = { cmd: 'thread-launch', op: 'check', name: 'check' };
+	await createBoard(kit(a), ask).prepare(start);
+	assert.equal((await ask({ ...check, owner: a.id })).ok, false, 'the board is frozen');
+	await next.board.claim(next.receipt);
+	await next.board.activate(next.receipt);
+	assert.equal((await ask({ ...check, owner: a.id })).ok, false, 'retired owner');
+	assert.equal((await ask({ ...check, owner: b.id })).ok, false, 'no receipt');
+	const key = boardKey(b.id, b.file, at);
+	assert.ok(key);
+	assert.equal((await ask({ cmd: 'thread-post', ...w, thread: 'T1', tag: 'review', text: 'ready', to: ['reviewer'] })).ok, true);
+	assert.deepEqual(notices, [], 'the transferred reviewer is already launched even before first contact');
+	assert.match((await next.pair.read('T1')).text, /reviewer running/);
+	assert.match(String((await ask({ ...check, owner: b.id, boardKey: key })).error), /already running/);
+	await assert.rejects(async () => reviewPermit(next.k.pi, 'duplicate', 'check', false, undefined), /fresh admission/);
+	assert.equal((await ask({ cmd: 'thread-pair', owner: b.id, boardKey: key, worker: 'new', reviewer: 'reader' })).thread, 'T2');
+	assert.equal((await ask({ ...check, owner: b.id, boardKey: key, name: 'reader' })).state, 'deferred');
+});
+
+test('a repeated wrong wait alerts only the controller and the same transferred reviewer can resume from its new activity path', async t => {
+	const { a, b, kit, ask, pair, attempt, successor, launch, w, r, notices } = world(t);
+	await pair();
+	assert.ok((await ask({ cmd: 'thread-member', ...r })).member);
+	const start = attempt(), next = successor(start, b);
+	await createBoard(kit(a), ask).prepare(start);
+	await next.board.claim(next.receipt);
+	await next.board.activate(next.receipt);
+	for (const call of ['one', 'two']) assert.equal((await ask({ cmd: 'thread-wait', ...w, thread: 'T1', call })).state, 'guide');
+	assert.deepEqual(notices, [b.id]);
+	const same = launch(b, r.child, 'check', 'again');
+	writeFileSync(r.activityFile, JSON.stringify({ runningChildId: r.child, phase: 'done' }));
+	assert.equal((await ask({ cmd: 'thread-post', ...same, thread: 'T1', tag: 'done', text: 'OK', to: ['main'] })).n, 1);
+});
 
 test('a server cannot transfer a thread on a bare socket request or a guessed operation id', async t => {
 	const { ask, a, b, attempt } = world(t);

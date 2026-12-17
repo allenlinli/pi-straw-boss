@@ -7,8 +7,9 @@ import { canonical } from '../history.ts';
 import { boardPath, here, intentPath, pointer, same, sameTerminal, store, uuid, type Attempt, type Board, type Intent, type Inventory, type Pair } from '../transfer/board-record.ts';
 import { safeName, type Tie } from './childtie.ts';
 import type { Reply } from './socket.ts';
+import type { Gate } from '../review/flow.ts';
 
-interface ThreadInfo { owner: string; id: string; created: number; worker: string; reviewer: string; seen: { worker?: string; reviewer?: string } }
+interface ThreadInfo { owner: string; id: string; created: number; worker: string; reviewer: string; gate: Gate; seen: { worker?: string; reviewer?: string } }
 const match = (p: Pair, t: ThreadInfo) => p.owner === t.owner && p.thread === t.id && p.created === t.created;
 const current = (b: Board) => b.owners.at(-1)!;
 const mine = (b: Board, t: ThreadInfo) => t.owner === current(b).id || b.pairs.some(p => match(p, t));
@@ -35,6 +36,8 @@ function inventory(b: Board, a: Attempt, all: ThreadInfo[], open: ThreadInfo[]):
 			const id = choices.length === 1 ? choices[0]!.id : terminal;
 			const first = terminal ? b.owners.findIndex(o => o.id === t.owner) : runs.find(r => r.id === id)?.first;
 			requireBoard(id && first !== undefined && b.owners[first]?.id === t.owner && (!prior || prior[as] === id), `unaccounted ${t.id} ${as}`);
+			const launch = t.gate.launch;
+			if (as === 'reviewer' && launch && launch.state !== 'vacant' && launch.child) requireBoard(launch.child === id, `wrong ${t.id} reviewer`);
 			// Before the first post there may be no activity file yet. A terminal member, by contrast, needs the actual recorded tie and a final activity record.
 			requireBoard(launched(b.owners[first]!.file, t[as], id) && (!seen || knownFile(b, first, id, seen)), `unverified ${t.id} ${as} launch`);
 			return id;
@@ -116,6 +119,14 @@ export function threadBoards(dir: string, all: () => ThreadInfo[], open: () => T
 		allowed(owner: string, key?: unknown) {
 			const b = owners.get(owner);
 			return !b || (!b.pending && current(b).id === owner && b.key === key);
+		},
+		controller(t: ThreadInfo) {
+			const b = owners.get(t.owner);
+			return !b ? t.owner : !b.pending && mine(b, t) ? current(b).id : undefined;
+		},
+		reviewer(t: ThreadInfo) {
+			const b = owners.get(t.owner);
+			return (b?.pending?.pairs ?? b?.pairs)?.find(p => match(p, t))?.reviewer;
 		},
 		owns(owner: string, t: ThreadInfo) {
 			const b = owners.get(owner);

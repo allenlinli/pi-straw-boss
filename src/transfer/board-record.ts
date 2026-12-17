@@ -54,6 +54,15 @@ export function boardKey(owner: string, file?: string, at?: Place): string | und
 		if (b?.active && !b.pending && sameTerminal(b.place, at) && same(b.active.to, { id: owner, file })) return b.key;
 	} catch { /* no receipt: the server refuses a transferred owner without its key */ }
 }
+/** The successor must also check inherited reviewer names. Only the server can authorize a launch. */
+export function inheritedPairs(owner: string, file?: string): readonly Pair[] {
+	if (!file) return [];
+	try {
+		const b = lookup(file);
+		if (b?.active && same(b.active.to, { id: owner, file })) return b.pairs;
+	} catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+	return [];
+}
 function launchFolders(parent: Pane, file: string) {
 	try {
 		const b = lookup(file);

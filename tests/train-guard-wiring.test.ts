@@ -255,7 +255,7 @@ test("a pi in a train's old shell that is no train settles as none once Herdr an
 		await stray.fire("session_start", { reason: "startup" });
 		await until(() => world.herdr.gated > 0, "Herdr to hold the pane list");
 		assert.match((await call(stray, "todo", { action: "create", subject: "x" }))?.reason ?? "", UNSETTLED, "while unsettled");
-		assert.match((await call(stray, "MonitorCreate", { command: "npm test" }))?.reason ?? "", UNSETTLED, "while unsettled");
+		assert.match((await call(stray, "MonitorCreate", { command: "npm test", description: "tests" }))?.reason ?? "", UNSETTLED, "while unsettled");
 	} finally {
 		world.herdr.paneListGate = undefined;
 		gate.resolve();

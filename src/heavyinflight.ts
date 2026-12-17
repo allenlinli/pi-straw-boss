@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, futimesSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { closeSync, constants, fstatSync, futimesSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { clean } from "./boardtext.ts";
 import { HEARTBEAT_MS, heavyDirOf, type HeavyLog, type HeavyRequest, inWake, pidAlive, STALE_MS, stateReadings, WAKE_MS, WAKE_ROW_MS, wakeMark } from "./heavyslots.ts";
-import { lockDirOf } from "./server/trainlock.ts";
+import { lockDirOf, takeLock } from "./server/trainlock.ts";
 
 // pi-todo-ledger CONTRACT.md, todo:attempt v1. Only the joiner needs its launch receipts; neither they nor the original input go to disk.
 type ParentItem = { uid: string; own: false; parentFile: string };
@@ -56,16 +56,20 @@ function read(file: string) {
 		return { raw: readFileSync(fd, "utf8"), at: info.mtimeMs };
 	} finally { if (fd !== undefined) closeSync(fd); }
 }
-/** Move aside before deleting, and put back a concurrent replacement or a holder that beat since the stale read. */
-function free(file: string, raw: string, staleAt?: number) {
-	const aside = `${file}.${nonce()}.gone`;
+/** A late release must never move a successor out of the way, even briefly. Every remover of this generation
+ * takes the same crash-recoverable lock before checking the public name. Only an unlink of that exact body
+ * can open the name to linkSync, and the remover does nothing more to the name after that unlink. */
+function free(file: string, raw: string, staleAt?: number): "busy" | undefined {
+	const name = createHash("sha256").update(raw).digest("hex").slice(0, 32);
 	try {
 		if (read(file)?.raw !== raw) return;
-		renameSync(file, aside);
-		const moved = read(aside);
-		if (moved?.raw !== raw || (staleAt !== undefined && moved.at !== staleAt)) linkSync(aside, file);
-	} catch { /* another contender moved it, or the next look will retry */ }
-	finally { remove(aside); }
+		const lock = takeLock(dirname(file), name, { train: "inflight", step: 0 }, { startOf: pid => pid === process.pid ? String(performance.timeOrigin) : undefined });
+		if (!lock.ok) return "busy";
+		try {
+			const current = read(file);
+			if (current?.raw === raw && (staleAt === undefined || current.at === staleAt)) unlinkSync(file);
+		} finally { lock.release(); }
+	} catch { /* already gone, or unavailable */ }
 }
 
 /** Keep the descriptor of the linked inode, so even a late timer cannot refresh a replacement's lease. */
@@ -83,7 +87,7 @@ function hold(file: string, raw: string, fd: number, beat: () => void): Reservat
 }
 
 /** A refusal is not a tool result. Incompatible requests and unreadable tables proceed independently, without taking over a live claim. */
-export function reserve(stateDir: string, a: Attempt, req: HeavyRequest, now: () => number, log: HeavyLog): Reservation | undefined {
+export function reserve(stateDir: string, a: Attempt, req: HeavyRequest, now: () => number, log: HeavyLog): Reservation | "busy" | undefined {
 	const dir = heavyDirOf(lockDirOf(stateDir)), folder = join(dir, "inflight");
 	const { session, sessionFile, toolCallId, tool, checkout, head, core } = a;
 	const key = createHash("sha256").update(`${checkout}\0${head}\0${core}`).digest("hex").slice(0, 32);
@@ -109,7 +113,7 @@ export function reserve(stateDir: string, a: Attempt, req: HeavyRequest, now: ()
 			if (!seen) return;
 			const owner = ownerOf(seen.raw, key), wall = now(), age = wall - seen.at;
 			if (!owner || owner.checkout !== checkout || owner.head !== head || owner.core !== core || !pidAlive(owner.pid) || age < -WAKE_MS || (age > STALE_MS && !waking(dir, stateDir, wall))) {
-				free(file, seen.raw, seen.at);
+				if (free(file, seen.raw, seen.at) === "busy") return "busy";
 				continue;
 			}
 			const uid = sharedItem(owner, a);

@@ -77,8 +77,8 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		const req = requestOf(ctx, found, input.command), plain = !GATE.test(input.command) && !WRAPPED.test(input.command);
 		if (event.toolName === "MonitorCreate" && (input.herdrPaneId !== undefined || !plain)) return undefined;
 		const wrapper = event.toolName === "MonitorCreate" ? heavyRunCommand(d.node ?? process.execPath, d.cli ?? serverCli(), req, input.command) : undefined;
-		const blocked = flights.start(event, plain && !d.train?.() ? attempt : undefined, req, wrapper);
-		if (blocked) return blocked;
+		const decision = flights.start(event, plain && !d.train?.() ? attempt : undefined, req, wrapper);
+		if (decision) { const blocked = await decision; if (blocked) return blocked; }
 		if (wrapper) return void (input.command = wrapper, flights.rewritten());
 		let held: Held | undefined = [...refs.keys()][0], line: string | undefined;
 		if (held) refs.set(held, refs.get(held)! + 1);

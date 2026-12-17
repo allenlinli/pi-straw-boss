@@ -29,10 +29,27 @@ export function checkFlights(bus: Bus | undefined, stateDir: string, now: () => 
 		} catch { /* replaced session */ }
 	}
 	function start(call: Call, attempt: Attempt | undefined, req: HeavyRequest, wrapper?: string) {
-		const lease = attempt && !req.bypass ? reserve(stateDir, attempt, req, now, log) : undefined;
-		if (lease?.block) return lease;
-		// Even a non-witnessed monitor can make another call's start ambiguous.
-		if (lease || wrapper) pending.set(call.toolCallId, { lease, wrapper, parent: call.parentToolCallId });
+		const id = call.toolCallId, p: Pending = { wrapper, parent: call.parentToolCallId };
+		const record = (lease?: Reservation) => {
+			if (lease?.block) { pending.delete(id); return lease; }
+			// Even a non-witnessed monitor can make another call's start ambiguous.
+			if (lease || wrapper) { p.lease = lease; pending.set(id, p); }
+			else pending.delete(id);
+		};
+		if (!attempt || req.bypass) return record();
+		const claim = () => reserve(stateDir, attempt, req, now, log), first = claim();
+		if (first !== "busy") return record(first);
+		// Yield only to another remover's file operations, never to the owner's check or to a slot waiter.
+		pending.set(id, p);
+		return (async () => {
+			for (const ms of [1, 4, 16, 64]) {
+				await new Promise<void>(resolve => setTimeout(resolve, ms));
+				if (pending.get(id) !== p) return;
+				const next = claim();
+				if (next !== "busy") return record(next);
+			}
+			return record(); // unavailable registry: independent execution
+		})();
 	}
 	function finish(id: string) {
 		running.get(id)?.release();

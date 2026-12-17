@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { fork, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { HEARTBEAT_MS, STALE_MS, WAKE_MS } from "../src/heavyslots.ts";
@@ -185,6 +186,59 @@ test("dead, stale, malformed and forged entries give no credit; a late release c
 	assert.equal((await b.call("replacement")).result, undefined);
 	await a.end("original");
 	assert.equal((await b.call("probe")).result?.block, true);
+});
+
+test("F001: takeover between a stale owner's read and removal never hides the new owner from a third contender", async t => {
+	const w = world(t), stale = w.guard(), a = w.guard(), b = w.guard();
+	await stale.call("S", {}, "MonitorCreate");
+	w.clock.wall += STALE_MS + 100;
+	const fs = createRequire(import.meta.url)("node:fs") as typeof import("node:fs");
+	const read = fs.readFileSync, rename = fs.renameSync, unlink = fs.unlinkSync;
+	let first: ReturnType<typeof a.call> | undefined, second: ReturnType<typeof b.call> | undefined, paused = false;
+	// Pause S after its first read. A completes its takeover. If S now removes A's public name, B enters in that gap.
+	const gap = (file: unknown) => { if (file === w.file && first && !second) second = b.call("B", {}, "MonitorCreate"); };
+	t.mock.method(fs, "readFileSync", (file: number, enc: "utf8") => {
+		const raw = read(file, enc);
+		if (!paused && raw.includes('"toolCallId":"S"')) {
+			paused = true;
+			first = a.call("A", {}, "MonitorCreate");
+		}
+		return raw;
+	});
+	t.mock.method(fs, "renameSync", (src: string, dst: string) => { rename(src, dst); gap(src); });
+	t.mock.method(fs, "unlinkSync", (path: string) => { unlink(path); gap(path); });
+	syncBuiltinESMExports();
+	try { await stale.end("S", true, "MonitorCreate"); }
+	finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+	assert.ok(first, "the stale release must actually overlap takeover");
+	second ??= b.call("B", {}, "MonitorCreate");
+	const batch = await Promise.all([first, second]);
+	assert.equal(batch.filter(x => !x.result?.block).length, 1, "the overlapping release must not admit both A and B");
+	assert.equal(JSON.parse(readFileSync(w.file, "utf8")).toolCallId, batch[0].result?.block ? "B" : "A");
+});
+
+test("F001: contenders reaching a remover's critical section retry, and a crashed remover cannot strand a stale claim", async t => {
+	const w = world(t), s = w.guard(), a = w.guard(), b = w.guard();
+	await s.call("S", {}, "MonitorCreate");
+	w.clock.wall += STALE_MS + 100;
+	const fs = createRequire(import.meta.url)("node:fs") as typeof import("node:fs"), unlink = fs.unlinkSync;
+	const batch: ReturnType<typeof a.call>[] = [];
+	t.mock.method(fs, "unlinkSync", (path: string) => {
+		if (path === w.file && !batch.length) batch.push(a.call("A", {}, "MonitorCreate"), b.call("B", {}, "MonitorCreate"));
+		unlink(path);
+	});
+	syncBuiltinESMExports();
+	try { await s.end("S", true, "MonitorCreate"); }
+	finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+	assert.equal(batch.length, 2);
+	assert.equal((await Promise.all(batch)).filter(x => !x.result?.block).length, 1);
+	const lock = createHash("sha256").update(readFileSync(w.file)).digest("hex").slice(0, 32);
+	const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+	writeFileSync(join(w.file, "..", lock + ".lock"), JSON.stringify({ train: "inflight", step: 0, pid: dead, since: new Date(w.clock.wall).toISOString() }));
+	w.clock.wall += STALE_MS + 100;
+	assert.equal((await s.call("after-crash", {}, "MonitorCreate")).result, undefined);
+	assert.equal(JSON.parse(readFileSync(w.file, "utf8")).toolCallId, "after-crash");
+	assert.deepEqual(w.files(), [key + ".json"]);
 });
 
 test("a live heartbeat keeps the owner; after stale takeover only the new owner's lifetime matters (seed 117)", async t => {

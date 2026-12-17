@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { channel } from "node:diagnostics_channel";
+import fs, { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { KILLS_DIR } from "../src/procs/killguard.ts";
 import { run } from "../src/server/cli.ts";
 import { slotOf } from "../src/server/record.ts";
 import { trainStatus } from "../src/server/traincmds.ts";
@@ -1628,23 +1631,84 @@ test("RR-F005: the refusal for too many trainboards names a remedy that lowers t
 	assert.doesNotMatch(message, /clear old trains/, "`train clear` only appends to a board; it removes nothing");
 });
 
-test("RR-F006: a stop of a command that ignores SIGTERM, on a real clock, ends inside MonitorStop's 5 s: SIGKILL at the grace, the line out, the lock free", async () => {
+test("RR-F006: a stop of a command that ignores SIGTERM, on a real clock, ends inside MonitorStop's 5 s: SIGKILL at the grace, the line out, the lock free", async (t) => {
 	const w = world();
 	const pids = join(w.work, "pids");
 	const real = { now: Date.now, sleep: (ms: number) => new Promise<void>((done) => setTimeout(done, ms)) };
-	const g = start(w, step(w, 1, { run: `trap '' TERM; sleep 300 & echo "$$ $!" > '${pids}'; wait` }, { lock: "heavy" }), { clock: real });
+	const ms: Record<string, number | null> = {
+		SIGTERMGuardRead: null, SIGTERMCall: null, SIGTERMReturn: null, SIGKILLGuardRead: null, SIGKILLCall: null, SIGKILLReturn: null,
+		unpairedGuardRead: null, shellExitEvent: null, groupProbeError: null, unlinkCall: null, unlinkReturn: null, outcome: null, done: null,
+	};
+	let began: number | undefined, status: string | undefined, child: ChildProcess | undefined, g: Gate;
+	const elapsed = () => began === undefined ? null : Date.now() - began;
+	const out = (line: string) => {
+		status = JSON.parse(line).monitorOutcome?.status;
+		if (status !== undefined) ms.outcome = elapsed();
+	};
+	const children = channel("child_process");
+	const capture = (event: unknown) => { child = (event as { process: ChildProcess }).process; };
+	children.subscribe(capture);
+	try {
+		g = start(w, step(w, 1, { run: `trap '' TERM; sleep 300 & echo "$$ $!" > '${pids}'; wait` }, { lock: "heavy" }), { clock: real, out });
+	} finally { children.unsubscribe(capture); }
 	killAtCleanup(pids);
 	await until(() => existsSync(pids) && readFileSync(pids, "utf8").includes(" ") && holderOf(w.lockDir, "heavy"), "the command under its lock");
-	const [shell, sleeper] = pidsOf(pids), stalls = stallWatch(), began = Date.now();
-	g.leave("SIGTERM");
-	assert.equal(await g.done, 143);
-	const took = Date.now() - began;
-	stalls.stop();
-	assert.equal(last(g).monitorOutcome.status, "stopped");
-	assert.ok(took >= 3900, `the command had its grace: ${took} ms`);
-	assert.ok(took < 5000 - 500 + stalls.worst(), `from SIGTERM to the outcome line: ${took} ms (this process stood still for ${stalls.worst()} ms)`);
-	assert.ok(gone(shell) && gone(sleeper), "the group is gone when the line is out");
-	assert.equal(holderOf(w.lockDir, "heavy"), undefined);
+	const [shell, sleeper] = pidsOf(pids);
+	if (child?.pid === shell) child.once("exit", () => { ms.shellExitEvent = elapsed(); });
+
+	// Observe the default guarded path. The interval from the ownership read to process.kill includes the guard's probes, not necessarily just their cost.
+	const note = join(ROOT, KILLS_DIR, String(shell)), lock = join(w.lockDir, "heavy.lock");
+	const read = fs.readFileSync, unlink = fs.unlinkSync, kill = process.kill;
+	try {
+		fs.readFileSync = new Proxy(read, { apply(fn, self, args) {
+			if (args[0] === note) ms.unpairedGuardRead = elapsed();
+			return Reflect.apply(fn, self, args);
+		} });
+		fs.unlinkSync = (path) => {
+			if (path !== lock) return unlink(path);
+			ms.unlinkCall = elapsed();
+			unlink(path);
+			ms.unlinkReturn = elapsed();
+		};
+		process.kill = (pid, signal) => {
+			if (pid !== -shell) return kill(pid, signal);
+			if (signal === 0) {
+				try { return kill(pid, signal); } catch (error) { ms.groupProbeError ??= elapsed(); throw error; }
+			}
+			if (signal !== "SIGTERM" && signal !== "SIGKILL") return kill(pid, signal);
+			ms[`${signal}GuardRead`] = ms.unpairedGuardRead;
+			ms.unpairedGuardRead = null;
+			ms[`${signal}Call`] = elapsed();
+			const sent = kill(pid, signal);
+			ms[`${signal}Return`] = elapsed();
+			return sent;
+		};
+		syncBuiltinESMExports();
+
+		let took: number;
+		const stalls = stallWatch();
+		began = Date.now();
+		try {
+			g.leave("SIGTERM");
+			const code = await g.done;
+			ms.done = elapsed();
+			assert.equal(code, 143);
+			took = Date.now() - began;
+		} finally { stalls.stop(); }
+		assert.equal(status, "stopped");
+		assert.ok(took >= 3900, `the command had its grace: ${took} ms`);
+		assert.ok(took < 5000 - 500 + stalls.worst(), `from SIGTERM to the outcome line: ${took} ms (this process stood still for ${stalls.worst()} ms)`);
+		assert.ok(gone(shell) && gone(sleeper), "the group is gone when the line is out");
+		assert.equal(holderOf(w.lockDir, "heavy"), undefined);
+	} catch (error) {
+		t.diagnostic(`stop evidence: ms since leave (null = not observed): ${JSON.stringify(ms)}`);
+		throw error;
+	} finally {
+		process.kill = kill;
+		fs.readFileSync = read;
+		fs.unlinkSync = unlink;
+		syncBuiltinESMExports();
+	}
 });
 
 test("RR-F006: when SIGKILL does not end the group, the stop waits 0.5 s more and no longer", async () => {

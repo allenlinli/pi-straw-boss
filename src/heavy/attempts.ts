@@ -1,4 +1,4 @@
-import { attemptOf, type Reservation, reserve } from "../heavyinflight.ts";
+import { attemptOf, type Reservation, reservations } from "../heavyinflight.ts";
 import type { HeavyLog, HeavyRequest } from "../heavyslots.ts";
 
 interface Bus { on(event: string, handler: (data: unknown) => void): unknown }
@@ -11,7 +11,7 @@ interface Pending { lease?: Lease; wrapper?: string; parent?: string; monitor?: 
 /** The ledger announces the unwrapped input in its earlier tool_call handler. Only that call can consume it. */
 export function checkFlights(bus: Bus | undefined, stateDir: string, now: () => number, log: HeavyLog, warnOrder: () => void) {
 	const announced = new Map<string, Attempt>(), pending = new Map<string, Pending>(), running = new Map<string, Lease>();
-	const seen = new Set<string>(); // Like the ledger, never bind a replayed monitor start to a later call.
+	const reserve = reservations(stateDir, now, log), seen = new Set<string>(); // As in the ledger, never bind a replayed monitor start to a later call.
 	// pi runs handlers in load order. Only a ledger loaded too late to read the original input sends todo:ready to this listener.
 	let ledgerAfter = false, warned = false;
 	bus?.on("todo:ready", () => { ledgerAfter = true; announced.clear(); });
@@ -37,7 +37,7 @@ export function checkFlights(bus: Bus | undefined, stateDir: string, now: () => 
 			else pending.delete(id);
 		};
 		if (!attempt || req.bypass) return record();
-		const claim = () => reserve(stateDir, attempt, req, now, log), first = claim();
+		const claim = () => reserve(attempt, req), first = claim();
 		if (!first || !("retry" in first)) return record(first);
 		// Yield only to another remover's file operations, never to the owner's check or to a slot waiter.
 		pending.set(id, p);

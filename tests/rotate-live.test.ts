@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { registerHost, controlsHost } from '../src/host/rotation.ts';
+import { createThreads } from '../src/server/threads.ts';
+import { threadReply } from '../src/server/threadsops.ts';
+import { childEnded } from '../src/server/childtie.ts';
+import { slotOf } from '../src/server/record.ts';
+import type { Request } from '../src/server/socket.ts';
+import type { Ask } from '../src/host.ts';
+import { fakePi } from './host-fake.ts';
 import { join } from 'node:path';
 import type { SessionManager } from '@earendil-works/pi-coding-agent';
 import { HOST_STATE_KEY, setHostState } from '../src/host/state.ts';
@@ -21,7 +29,7 @@ const ctx = (a: Agent) => (a as unknown as { ctx: { sessionManager: SessionManag
 const blocked = async (a: Agent) => (await a.fireResult('tool_call', { toolName: 'write', input: {} }) as { block?: boolean } | undefined)?.block === true;
 const told = (a: Agent) => a.sent.filter(m => m.customType === 'straw-boss-rotate');
 
-async function fixture(options: { monitor?: boolean; missing?: string; empty?: boolean; cancel?: boolean; children?: boolean; fail?: string; wake?: (a: Agent) => void; beforePrepare?: (a: Agent) => void } = {}) {
+async function fixture(options: { adapters?: { ask: Ask; load(a: Agent): ReturnType<typeof fakePi> }; monitor?: boolean; missing?: string; empty?: boolean; cancel?: boolean; children?: boolean; fail?: string; wake?: (a: Agent) => void; beforePrepare?: (a: Agent) => void } = {}) {
 	setHostState({ state: 'active', from: 'test' });
 	const events: string[] = [], ids = new Set<string>(), runs = options.empty ? [] : [run];
 	const from = { id: 'first', file: join(w.stateDir, 'before_first.jsonl') };
@@ -46,7 +54,7 @@ async function fixture(options: { monitor?: boolean; missing?: string; empty?: b
 		},
 	};
 	function make(address: typeof from) {
-		const a = w.agent({ id: address.id, pane: 'wA:p1', tab: 'wA:t1', deps: { rotation, ask: async () => ({ ok: true, watches: [] }) } });
+		const a = w.agent({ id: address.id, pane: 'wA:p1', tab: 'wA:t1', deps: options.adapters ? { ask: options.adapters.ask } : { rotation, ask: async () => ({ ok: true, watches: [] }) } });
 		a.file = address.file;
 		if (options.missing !== 'monitor') monitor(a, q => {
 			if (q.op === 'probe') return options.monitor ? active : { ok: true, active: false };
@@ -72,7 +80,8 @@ async function fixture(options: { monitor?: boolean; missing?: string; empty?: b
 		return a;
 	}
 	const m = make(from);
-	await m.start(); await m.promote();
+	const source = options.adapters?.load(m);
+	await m.start(); await source?.emit('session_start'); await m.promote();
 	let next: Agent | undefined, early = false, frozen = false, late: unknown;
 	Object.assign(ctx(m), {
 		waitForIdle: async () => {},
@@ -81,13 +90,15 @@ async function fixture(options: { monitor?: boolean; missing?: string; empty?: b
 			if (options.cancel) return { cancelled: true };
 			late = await m.fireResult('input', { text: 'Stop and read this first', source: 'interactive' });
 			await m.stop('new');
-			const n = next = make(to);
+			await source?.emit('session_shutdown', { reason: 'new', targetSessionFile: to.file });
+			const n = next = make(to), destination = options.adapters?.load(n);
 			const sm = Object.assign(ctx(n).sessionManager, {
 				getHeader: () => ({ id: to.id, parentSession: from.file }),
 				appendCustomEntry: (customType: string, data: unknown) => void n.entries.push({ customType, data }),
 			});
 			await setup(sm);
 			await n.fire('session_start', { reason: 'new', previousSessionFile: from.file });
+			await destination?.emit('session_start', { reason: 'new', previousSessionFile: from.file });
 			await w.quiet(); early = await blocked(n);
 			await n.fire('resources_discover', { reason: 'startup' }); await w.quiet();
 			return { cancelled: false };
@@ -100,6 +111,59 @@ async function fixture(options: { monitor?: boolean; missing?: string; empty?: b
 			await w.quiet(); return { next: next!, early, frozen, late };
 		} };
 }
+
+test('the entry binds its own host and board on both loads, not the main extension API', async t => {
+	const dir = join(slotOf(w.stateDir, {}).dir, 'threads');
+	const threads = createThreads({ dir, now: Date.now, ended: childEnded, timer: () => () => {} });
+	const stop = threads.start(), runtime = Symbol.for('pi-subagents/runtime'), rotation = Symbol.for('pi-straw-boss/host-rotation/v1');
+	const row = { ...run, sessionFile: join(w.stateDir, 'child.jsonl'), launchScriptFile: join(w.stateDir, 'artifacts', 'first', 'subagent-scripts', 'work-kid-1.sh'), lifecycle: { delivery: 'pending' } };
+	Reflect.set(globalThis, runtime, { runningSubagents: new Map([[run.id, row]]) });
+	t.after(() => { stop(); Reflect.deleteProperty(globalThis, runtime); Reflect.deleteProperty(globalThis, rotation); });
+	const operations: unknown[] = [];
+	const f = await fixture({ adapters: {
+		async ask(q) {
+			if (q.cmd !== 'thread-board') return { ok: true, watches: [] };
+			const reply = await threadReply(threads, q as Request, w.stateDir);
+			assert.ok(reply); operations.push(reply.op); return reply;
+		},
+		load(a) {
+			const host = fakePi('standalone host entry');
+			Object.assign(ctx(a).sessionManager, { getSessionDir: () => w.stateDir });
+			Object.assign(host.ctx, { sessionManager: ctx(a).sessionManager });
+			if (a.id === 'first') a.transcript.push({ type: 'message', message: { role: 'toolResult', toolName: 'subagent', details: row } });
+			registerHost(host.pi, { busy: () => false, send: host.pi.sendMessage, resume() {}, moveKept() {} });
+			return host;
+		},
+	} });
+	const { next } = await f.rotate();
+	assert.deepEqual(operations, ['prepare', 'claim', 'activate']);
+	assert.equal(controlsHost(ctx(f.m).sessionManager), false);
+	assert.equal(controlsHost(ctx(next).sessionManager), true);
+	assert.equal(told(next).length, 1);
+});
+
+test('a parked child blocks rotation even if no process remains', async () => {
+	const { m } = await fixture({ empty: true });
+	const dir = join(w.stateDir, 'artifacts', m.id);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, 'straw-boss-park.json'), JSON.stringify({ parked: [{ name: 'work', session: '/example/run' }] }));
+	await assert.rejects(m.tool('boss_rotate', params), /parked work/);
+	assert.equal(m.userSent.length, 0);
+});
+
+test('rotation advice answers only for the current eligible main, without starting a turn or transfer', async () => {
+	const { m, events, rotate } = await fixture();
+	const advice = (a: Agent, sessionId = a.id) => {
+		const answers: boolean[] = [];
+		a.emit('straw-boss:rotation-advisory', { v: 1, sessionId, reply: (ok: boolean) => answers.push(ok) });
+		return answers;
+	};
+	assert.deepEqual(advice(m), [true]);
+	assert.ok(!advice(m, 'unrelated').includes(true));
+	assert.deepEqual(events, []); assert.equal(m.userSent.length, 0);
+	const { next } = await rotate();
+	assert.ok(!advice(m).includes(true)); assert.deepEqual(advice(next), [true]);
+});
 
 for (const withMonitor of [true, false]) test(`one attempt fences early tools and activates only after all receipts (monitor ${withMonitor})`, async () => {
 	const f = await fixture({ monitor: withMonitor });

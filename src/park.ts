@@ -58,12 +58,10 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 	const { current, one, children, stop, busy } = parkingQueue(pi, deps);
 	const worktree = deps.worktree ?? gitTop, now = deps.now ?? Date.now, tell = deps.tell ?? (() => {});
 	const fileOf = (session = current()) => ((f) => (f ? join(artifacts(f), RECORD) : undefined))(session?.getSessionFile());
-	const read = (session = current()): Parked[] => {
-		const f = fileOf(session);
+	const read = (f = fileOf()): Parked[] => {
 		try { return f ? ((JSON.parse(readFileSync(f, "utf8")) as { parked?: Parked[] }).parked ?? []).filter((e) => typeof e?.session === "string" && typeof e.name === "string") : []; } catch { return []; }
 	};
-	const write = (entries: Parked[], session = current()) => {
-		const f = fileOf(session);
+	const write = (entries: Parked[], f = fileOf()) => {
 		if (!f) return;
 		if (!entries.length) return void rmSync(f, { force: true });
 		mkdirSync(join(f, ".."), { recursive: true });
@@ -76,7 +74,8 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 		const report: ParkReport = { op: "park", count: 0, names: [], skipped: [], failed: [] };
 		const kids = children(session);
 		if (!kids.length) return report;
-		if (!fileOf(session)) return { ...report, failed: ["this session has no session file to keep the park record in"] };
+		const record = fileOf(session);
+		if (!record) return { ...report, failed: ["this session has no session file to keep the park record in"] };
 		const at = new Date(now()).toISOString();
 		const made = await Promise.all(kids.map(async (k): Promise<Parked> => {
 			const item = itemOf(k.id, session), cwd = headerCwd(k.sessionFile), tree = k.worktree ?? (cwd ? await worktree(cwd) : undefined);
@@ -84,10 +83,10 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 		}));
 		if (!controls()) return refused("park");
 		const sessions = new Set(made.map((e) => e.session));
-		write([...read(session).filter((e) => !sessions.has(e.session)), ...made], session); // the record first: a park cut off after this still knows what to resume
+		write([...read(record).filter((e) => !sessions.has(e.session)), ...made], record); // the record first: a park cut off after this still knows what to resume
 		markParked(made.map((e) => e.id));
 		const results = await Promise.all(made.map(async (e) => ({ e, r: await stop(e.id, session, controls) })));
-		if (!controls()) return refused("park");
+		// The cancels have already been issued. Settle only this park's original record, even after shutdown.
 		const finished = new Set<string>(), dropped = new Set<string>(), mine = (x: Parked, ids: Set<string>) => ids.has(x.id) && sessions.has(x.session);
 		for (const { e, r } of results) {
 			const status = r.details?.status;
@@ -97,13 +96,13 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 			else (unmarkParked(e.id), report.failed.push(`${e.name} (${r.details?.error ?? "the cancel did not answer"})`), dropped.add(e.id));
 		}
 		// Read again: a resume may have taken an entry out meanwhile (the tool_result below); only this park's own changes are applied.
-		write(read(session).filter((x) => !mine(x, dropped)).map((x) => (mine(x, finished) ? { ...x, finished: true as const } : x)), session);
+		write(read(record).filter((x) => !mine(x, dropped)).map((x) => (mine(x, finished) ? { ...x, finished: true as const } : x)), record);
 		return report;
 	});
 
 	const unpark = (source = current()): Promise<ParkReport> => one("unpark", source, async (session, controls) => {
 		const report: ParkReport = { op: "unpark", count: 0, names: [], skipped: [], failed: [] };
-		const entries = read(session), live = new Set(children(session).map((k) => k.sessionFile)), asked: Parked[] = [], at = new Date(now()).toISOString();
+		const record = fileOf(session), entries = read(record), live = new Set(children(session).map((k) => k.sessionFile)), asked: Parked[] = [], at = new Date(now()).toISOString();
 		const kept = entries.flatMap((e): Parked[] => {
 			if (e.finished) return (report.skipped.push(`${e.name} (it had already finished)`), []);
 			if (live.has(e.session)) return (report.skipped.push(`${e.name} (it runs again)`), []);
@@ -112,7 +111,7 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 			return (asked.push(next), report.count++, report.names.push(e.name), [next]);
 		});
 		if (!controls()) return refused("unpark");
-		write(kept, session);
+		write(kept, record);
 		if (asked.length) steerKept(pi, { customType: UNPARK_TYPE, content: unparkPrompt(asked), display: true, details: { sessions: asked.map((e) => e.session) } }, { triggerTurn: true, deliverAs: "steer" });
 		return report;
 	});

@@ -182,6 +182,18 @@ With `towerRuns.headless` on (off by default in 0.85.0), a run is pi in RPC mode
 A workspace nobody works in gets no tab, and a notice the head forwards there waits quietly for the next run.
 You still talk to a main in its own pane as before; the head's viewer is for zen or lazy mode, where `@<workspace> <text>` reaches a tower directly.
 
+### Where to find an event run
+
+Open the run on the workspace tower’s card to read its transcript.
+New automatic event runs no longer fill pi’s default session list: the server starts pi with `--session-dir` set to `tower-sessions/<workspace>/<run>` under its own state folder.
+Your conversations, head tower runs and ally runs keep their usual locations.
+If you join an event in progress, its transcript stays in the run folder.
+
+The server keeps the latest 50 run records per workspace and any older unfinished runs.
+When a record expires, the server deletes its transcript only if it can verify that the run finished successfully, nobody joined it, and the file belongs to that run alone, is unchanged and is no longer in use.
+It never moves or deletes older transcripts in pi’s default folder.
+To see which of those files the remaining records name, run `node dist/server/cli.mjs tower-inventory` from the package folder.
+
 ## Talking
 
 To message another main on the same computer, a main can copy the recipient’s `session` from the `local` list in `board_read` into `of`.

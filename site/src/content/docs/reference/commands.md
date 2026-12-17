@@ -199,6 +199,7 @@ See [The role pack](/pi-straw-boss/docs/reference/how-it-works/the-role-pack/).
 | --- | --- |
 | `cli.mjs attention` | Read `attention.json` without the owner socket. Prints `active`, `clear`, or `unknown` in JSON; a stale or missing snapshot gives `unknown`. |
 | `cli.mjs status`, `cli.mjs logs` | The server's state, and its log. |
+| `cli.mjs tower-inventory` | List files in pi’s default sessions folder that this server’s retained tower records still reference. The JSON groups runs by file, including shared files. It reads no conversation text and changes nothing. |
 | `cli.mjs worktrees prune [--json] [--apply]` | List idle linked Git worktrees and the reason each other checkout stays. `--apply` rechecks candidates before removal and reports Git refusals without forcing either the worktree or the branch deletion. |
 | `cli.mjs queue --workspace ID (--dry-run \| --quarantine SNAPSHOT \| --restore SNAPSHOT)` | [Review a tower queue](/pi-straw-boss/docs/guide/tower-queue/). Preview first. Use the same optional `--ids ID,ID` on preview and quarantine. Only the local owner can quarantine or restore, with the server stopped. Restore parks the batch for review. |
 | `cli.mjs prune --dry-run` | Count which stale records, ended train files, and missing tower folders the server would prune. Writes nothing to the state directory. |

@@ -80,7 +80,7 @@ pi install npm:pi-straw-boss
 | `/boss server` | sb server：每台電腦一個的背景程序，負責執行塔台和提供網頁。 |
 | `/boss roles-check [資料夾]` | 把每個角色 `tools:` 列的工具名稱，和這個 session 的工具比對。 |
 | `/boss park`、`/boss unpark` | 機器負載過大時停放主智慧體的子智慧體，之後再恢復（`all`：每個主智慧體）。 |
-| `/boss wrap` | 候選版限定（`0.180.0` 未包含）：關閉前，選擇把未完成的個人待辦存入本機 `ttt` 待辦區，或留在原對話。 |
+| `/boss wrap` | 候選版限定（`0.180.0` 未包含）：關閉前，選擇把未完成的個人待辦存入專案的本機 `ttt` 看板（Backlog），或留在原對話。 |
 
 所有工具和指令見[指令](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/reference/commands/)。
 

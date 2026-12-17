@@ -43,7 +43,8 @@ Use the [waiting-only preview](#pause-work-without-offering-it-to-anyone) for th
 
 Suppose you have a draft to finish, a review waiting for a reply and a follow-up that depends on the review.
 To close the main now, enter `/boss wrap` at the pi prompt after the current turn ends.
-Choose a destination or type either command directly; choosing a destination does not approve closing.
+Choose a destination in the prompt, or enter one of these commands directly (Tab completes it).
+Choosing a destination does not approve closing.
 
 - `/boss wrap save` moves all three to the project's local `ttt` backlog, including the draft you could work on now.
   The records keep progress, checks, evidence, waits and deadlines, with dependencies pointing to the new record IDs.

@@ -31,13 +31,15 @@ interface State {
 	used: Set<string>;
 	proofs: Map<string, Launch>;
 	accepted: Set<string>;
+	/** Ends retired by Maestro while the controller is away, or refused synchronously by pi after activation. */
+	owed: Map<string, Parameters<Send>>;
 	retired: WeakSet<ExtensionAPI>;
 	steering: number;
 }
 // Shared by the main and the separately loaded host entry, across pi's teardown and re-import. No event-bus message creates an offer or binds a successor.
 const SLOT = Symbol.for('pi-straw-boss/host-rotation/v1');
 const state = (): State => ((globalThis as unknown as Record<symbol, State | undefined>)[SLOT] ??= {
-	used: new Set(), proofs: new Map(), accepted: new Set(), retired: new WeakSet(), steering: 0,
+	used: new Set(), proofs: new Map(), accepted: new Set(), owed: new Map(), retired: new WeakSet(), steering: 0,
 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function identity(sm: HostManager): Identity | undefined {
@@ -89,15 +91,38 @@ export function registerHost(pi: ExtensionAPI, hooks: Hooks): Send {
 		s.current = {pi, ctx, identity:here, ...hooks};
 		if (p?.stage.kind === 'bound' && event.reason === 'new' && event.previousSessionFile === p.from.file && same(here, p.stage.to))
 			p.stage = {kind:'verified', to:p.stage.to};
-		if (!p && s.active && !same(here, s.active.to) && hostRows()?.size === 0) {
+		if (!p && s.active && !same(here, s.active.to) && hostRows()?.size === 0 && !s.owed.size) {
 			s.active = undefined;
 			s.proofs.clear();
 		}
 	});
+	// An ordinary /new, fork or /resume does not move custody. Some Maestro versions nevertheless retire the row before calling the new API.
+	// Keep its end here until the exact owner returns. Then use the normal surface (including the ledger event and pi's message_end receipt).
+	let retrying = false;
+	const retry = () => {
+		if (retrying || !s.owed.size || !controlsHost(undefined, pi)) return;
+		retrying = true;
+		try {
+			for (const [id, args] of s.owed) {
+				try { hooks.send(...args); } catch { return; }
+				s.owed.delete(id);
+			}
+		} finally { retrying = false; }
+	};
+	pi.on('resources_discover', retry);
+	pi.on('agent_settled', event => { if (!event.aborted) retry(); });
 	pi.on('session_shutdown', (event, ctx) => {
 		s.retired.add(pi);
 		if (s.current?.pi !== pi) return;
 		const p = s.pending;
+		if (!p && s.active && live(s.current, s.active.to)) {
+			// Include runs launched by this controller since its rotation, not just the inherited ones.
+			const owned = launches(ctx.sessionManager, s.proofs);
+			for (const [id,row] of hostRows() ?? []) {
+				const proof = owned.get(id);
+				if (proof && matchesLaunch(proof,row)) s.proofs.set(id,proof);
+			}
+		}
 		if (p?.source === pi && p.stage.kind === 'prepared' && event.reason === 'new' && live(s.current, p.from) && same(identity(ctx.sessionManager),p.from))
 			p.stage = {kind:'detached', target:event.targetSessionFile};
 		s.current = undefined;
@@ -113,12 +138,20 @@ export function registerHost(pi: ExtensionAPI, hooks: Hooks): Send {
 			if (!s.accepted.has(end.id) && !p.outbox.has(end.id)) p.outbox.set(end.id,[message,options]);
 			return;
 		}
+		if (end && s.active && s.current?.pi === pi && !s.retired.has(pi)) {
+			const proof = s.proofs.get(end.id);
+			if (proof) {
+				requireHost(!end.name || end.name === proof.name, 'wrong run name');
+				if (s.accepted.has(end.id)) return;
+				s.owed.set(end.id,[message,options]);
+				s.accepted.add(end.id);
+				retry();
+				return;
+			}
+		}
 		requireHost(controlsHost(undefined,pi));
 		if (end && s.accepted.has(end.id)) return;
-		const proof = end && s.proofs.get(end.id);
-		if (proof) requireHost(!end.name || end.name === proof.name, 'wrong run name');
 		hooks.send(message,options);
-		if (proof) s.accepted.add(proof.id);
 	};
 }
 
@@ -140,6 +173,7 @@ export function prepareHost(attempt: HostAttempt) {
 		return binder(pending);
 	}
 	requireHost(controlsHost(current.ctx.sessionManager,current.pi) && UUID.test(transferId) && !s.used.has(transferId.toLowerCase()), 'wrong owner or stale attempt');
+	requireHost(!s.owed.size, 'a retired child still owes this controller a result');
 	requireHost(!s.steering && !current.busy(), 'a steer or resume fallback is in flight');
 	const rows = hostRows(), proofs = new Map<string,Launch>();
 	requireHost(rows && rows.size === runs.length, 'run inventory changed');

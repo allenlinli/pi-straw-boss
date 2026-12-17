@@ -102,9 +102,34 @@ test('two rotations retain the original run and a model fallback under the inter
 	row.launchScriptFile = script('b','worker');
 	const other = load('other'); other.entries.push(...a.entries); await c.shutdown('other'); await other.start('c');
 	assert.equal((await other.steer('worker')).status,'refused');
-	assert.throws(()=>other.api.sendMessage(end('worker')));
+	assert.throws(()=>other.api.sendMessage(end('forged')));
 	await assert.rejects(other.call('subagent_cancel',{name:'queued'}));
 	assert.deepEqual(commands,['worker','worker','cancel','worker']);
+});
+
+test('an ordinary switch after activation keeps Maestro ends until the exact controller returns',async()=>{
+	const {a,b,c,rows,attempt,load} = world('worker'); await a.start();
+	const p = attempt(), r = {...p,to:b.identity}, offer = prepareHost(p);
+	await a.shutdown('b'); offer.bind(b.sm); await b.start('a'); claimHost(r); activateHost(r);
+	const fresh = {...rows.get('worker')!, id:'fresh', sessionFile:'/child/fresh', launchScriptFile:script('b','fresh')};
+	rows.set(fresh.id,fresh); b.entries.push({type:'message',message:{role:'toolResult',toolName:'subagent',details:fresh}});
+	await b.shutdown('c'); await c.start('b');
+	const {createDelivery} = await import('@weihung1017/maestro/pi/subagents/delivery');
+	const deliver = createDelivery({runtime:{runningSubagents:rows, liveApi:c.api} as never, updateWidget(){},startPersistentStopTimeout(){}}).deliverPiCompletion;
+	for (const row of [...rows.values()]) {
+		await deliver(row as never, {run:{},name:row.name,summary:'finished',sessionFile:row.sessionFile,elapsed:1,exitCode:0} as never, {id:row.id,name:row.name,prompt:'review',role:'worker'} as never, {} as never);
+		assert.ok(!rows.has(row.id),'Maestro has retired this row');
+		c.api.sendMessage(end(row.id)); // delayed duplicate from the same live API
+	}
+	await c.emit('agent_settled',{aborted:false}); assert.deepEqual([...c.events,...c.sent],[]);
+	await c.shutdown('b');
+	const wrong = load('b'); wrong.identity.file = '/copy'; await wrong.start('c'); await wrong.emit('resources_discover');
+	assert.deepEqual([...wrong.events,...wrong.sent],[]);
+	const back = load('b'); await back.emit('session_start',{reason:'resume',previousSessionFile:wrong.identity.file});
+	await back.emit('resources_discover'); await back.emit('resources_discover');
+	assert.deepEqual(back.events,['worker','fresh']); assert.equal(back.sent.length,2);
+	for (const m of back.sent) await back.emit('message_end',{message:{role:'custom',...m as object}});
+	await back.emit('agent_settled',{aborted:false}); assert.equal(back.sent.length,2);
 });
 
 test('send failure during activation retries only the unsent suffix, preserving the question and event ids',async()=>{

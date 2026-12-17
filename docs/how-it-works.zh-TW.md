@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 7b8bd233 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 08969acb -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -669,7 +669,7 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 
 範圍縮小（管理員被降級、`box` 調成 `team`）會讓 session 縮小，而監看和終端機在它們的單位離開範圍時結束。停止某個團隊的持有者（被移除、分岔、離開）會立刻關閉控制端關於它的 session。
 
-**歷史**。盒子的伺服器保留 `link/operate-ledger.jsonl`（權限 600，只追加，沒有內容）：每個看過的單位，記它的擁有者、派出者、角色、清理過的名稱、工作區標籤和 session 檔案路徑（路徑絕不離開盒子），保留 30 天，最多 2,000 列。政策授予 operate 期間，盒子每 30 秒讀它自己的網，所以在無人觀察時開始又結束的執行，仍然有一列。`GET api/transcripts` 列出 session 範圍內、檔案仍然存在的列；`api/history`、`api/entry` 和 `api/image` 接受由帳本解析的 `t<id>` 鍵，絕不接受請求裡的路徑，而且只讀 pi 的 session 資料夾裡的一般 `.jsonl`。
+**歷史**。盒子的伺服器保留 `link/operate-ledger.jsonl`（權限 600，只追加，沒有內容）：每個看過的單位，記它的擁有者、派出者、角色、清理過的名稱、工作區標籤和 session 檔案路徑（路徑絕不離開盒子），保留 30 天，最多 2,000 列。政策授予 operate 期間，盒子每 30 秒讀它自己的網，所以在無人觀察時開始又結束的執行，仍然有一列。`GET api/transcripts` 列出權限範圍內已結束、檔案仍可讀取的執行。`api/history`、`api/entry` 和 `api/image` 用 `t<id>` 鍵向帳本查詢，不接受請求提供的路徑。一般 session 只讀 pi 的 session 資料夾內的 `.jsonl` 一般檔案。工作區塔台自動執行時，檔案存放在 `tower-sessions/`，帳本另記工作區、執行與 session 編號。盒子每次讀取都會核對現有的執行紀錄。核對不過，就停止讀取，不會改讀 pi 資料夾裡的檔案。
 
 </details>
 
@@ -2548,14 +2548,14 @@ Herdr 會重用已關閉工作區的 id，所以記錄只在它的工作區還�
 
 #### Session 檔
 
-伺服器只讀它剛讀取的網中單位的 session 檔（已加入的 session、塔台、透過它們的 pane 或啟動腳本找到的子智慧體，以及基地的其他 pi pane）；路徑絕不來自瀏覽器。檔案只從執行 pi 的 pane 讀取，只讀 pi 的 sessions 目錄之下的 `.jsonl`（`PI_CODING_AGENT_DIR` 或 `~/.pi/agent` 中的 `sessions/`，兩側的 symlink 都已解析），而對 intercom session，只有在檔案是以那個 session 命名時才讀，所以在 `/new` 期間讀取的網不會把舊 session 和下一個檔案配成一對；被監看的 session 的檔案改變時，會重新 attach 到新檔案。
+伺服器從網取得 session 檔的路徑，不接受瀏覽器提供的路徑。一般 session 只讀 pi 的 sessions 目錄下的 `.jsonl`（`PI_CODING_AGENT_DIR` 或 `~/.pi/agent` 裡的 `sessions/`，目錄和檔案都會解析 symlink）。從 pane 取得檔案時，該 pane 必須正在執行 pi。intercom session 的檔名還得帶有該 session 的編號，以免在 `/new` 期間把舊 session 配到下一份檔案。目錄限制只有一個例外：工作區塔台自動執行事件時，塔台和唯讀的執行卡片都能顯示 `tower-sessions/` 裡的檔案，前提是工作區、執行紀錄和伺服器核發的 session 編號都對得上。
 
 <details>
 <summary>細節</summary>
 
 檔案以 1 MB 為單位，依每一行的頭尾位元組建立索引，記憶體裡只留索引；要送出的頁面則依位移讀取項目。建立索引、附加和讀取依序一次執行一個，所以 pi 在第一次建立索引期間寫入的項目會等它，而讀取絕不使用已被取代的檔案的索引。被重寫的檔案或分支移動會重設頁面。讀不到的第一頁會在下一次網讀取時再試。
 
-離開網的單位仍可讀取十分鐘，如果有的話，附上通往該 pane 新 session 的連結。session 檔開啟時，在最後一步不跟隨 symlink（`O_NOFOLLOW`）：在網解析它的路徑之後被換成連結的檔案不會被讀取。在平台沒有 `O_NOFOLLOW` 的地方（Windows），會在開啟之前才檢查連結，這在檢查與開啟之間留下一個短暫的空窗；能在 pi 的 sessions 目錄中換檔案的同一使用者的行程可以利用它，讓 GUI 顯示該目錄之下另一個 `.jsonl`，而讀到結果的只有使用者和他已配對的裝置。存放在其他地方的 session（`--session-dir`、`PI_CODING_AGENT_SESSION_DIR`，或 pi 的 `sessionDir` 設定）顯示在地圖上，但沒有歷史，也不能對它打字。
+離開網的單位仍可讀取十分鐘，如果有的話，附上通往該 pane 新 session 的連結。session 檔開啟時，在最後一步不跟隨 symlink（`O_NOFOLLOW`）：在網解析它的路徑之後被換成連結的檔案不會被讀取。在平台沒有 `O_NOFOLLOW` 的地方（Windows），會在開啟之前才檢查連結，這在檢查與開啟之間留下一個短暫的空窗；能在 pi 的 sessions 目錄中換檔案的同一使用者的行程可以利用它，讓 GUI 顯示該目錄之下另一個 `.jsonl`，而讀到結果的只有使用者和他已配對的裝置。讀取 `tower-sessions/` 裡的檔案時，伺服器會用現有的執行紀錄核對實際開啟的檔案。若紀錄裡有結束時留下的檔案識別與異動資訊，也一併核對。只要核對不過或執行紀錄已淘汰，即使還不到十分鐘，監看也會停止讀取。若監看的 session 換到另一份可讀的檔案，就接著讀新檔。其他存放在 pi 目錄外的 session（`--session-dir`、`PI_CODING_AGENT_SESSION_DIR`，或 pi 的 `sessionDir` 設定）會顯示在地圖上，但沒有歷史，也不能對它打字。
 
 </details>
 
@@ -4197,7 +4197,7 @@ flowchart TD
 
 塔台服務開啟時（預設），送給塔台身分的事件會喚醒常駐 pane 裡的一個 pi（[規格](specs/2026-10-26-sb-backend.md)，**The wake protocol**、**Tower tools in a run**）。每個工作區同時只有一個本機 run，整台機器最多 `towerRuns.max` 個（預設 4）；一陣事件只會啟動一個執行（喚醒前等 1 秒；塔台開啟的主智慧體的完成報告最多等 30 秒，見[主智慧體呼叫塔台時](#主智慧體呼叫塔台時)）。`boss` 事件（GUI 的輸入框、`/boss tower <prompt>`）優先處理。
 
-**啟動。** 每次執行前，server 都會對 pane 所在的資料夾跑設定檢查（`assertSettingsSafe`），被拒絕就什麼都不啟動：事件留在佇列裡，塔台卡片顯示一則錯誤通知，下一次嘗試跟著下一個事件來，最多每分鐘一次。server 會在 pane 裡執行 `pi --name "tower run · <label> · <run8>" --sb-run <run id> --tools <the run's tools>`，不帶任何 Straw Boss 環境變數，並記錄這個 run的 PID 與啟動時間。老闆對話會在 `--tools` 之前加上 `--session <file>`；隊友 run 不帶 `--tools` 啟動（見下方**本機 run沒有 shell**）。每個 run（頭塔台的也算）還會帶上 `--no-skills --no-context-files -e <Maestro's isolated-context.js>`（Maestro 的 isolated-context 擴充） 啟動，也就是 `isolated` 角色的啟動方式（`src/server/runcontext.ts`）：老闆 agent 資料夾裡的 skill 與 `AGENTS.md` 都不會進到塔台，run 所在資料夾及其上層的 `AGENTS.md` 則會載回。
+**啟動。** 每次執行前，server 都會對 pane 所在的資料夾跑設定檢查（`assertSettingsSafe`），被拒絕就什麼都不啟動：事件留在佇列裡，塔台卡片顯示一則錯誤通知，下一次嘗試跟著下一個事件來，最多每分鐘一次。server 會在 pane 裡執行 `pi --name "tower run · <label> · <run8>" --sb-run <run id> --tools <the run's tools>`，不帶任何 Straw Boss 環境變數，並記錄這個 run 的 PID 與啟動時間。工作區塔台每次開始新的自動執行時，伺服器會用 `--session-dir` 指定該伺服器資料夾下的 `tower-sessions/<workspace>/<run>`，並用 `--session-id` 指定新的 session 編號。接續老闆對話時，會在 `--tools` 之前加上 `--session <file>`；隊友 run 不帶 `--tools` 啟動（見下方**本機 run 沒有 shell**）。老闆對話、總塔台和隊友的執行紀錄仍存放在原處。當一筆紀錄超出最近 50 筆而遭淘汰時，伺服器只會刪除順利結束、無人加入的自動執行對話檔，還得確認檔案沒有異動、沒有人使用，也沒有其他伺服器或工作區的紀錄共用。pi 資料夾裡的舊檔一律保留。每個 run（頭塔台的也算）還會帶上 `--no-skills --no-context-files -e <Maestro's isolated-context.js>`（Maestro 的 isolated-context 擴充） 啟動，也就是 `isolated` 角色的啟動方式（`src/server/runcontext.ts`）：老闆 agent 資料夾裡的 skill 與 `AGENTS.md` 都不會進到塔台，run 所在資料夾及其上層的 `AGENTS.md` 則會載回。
 
 </details>
 

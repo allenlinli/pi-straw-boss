@@ -64,6 +64,21 @@ test("a foreign pane still blocks; a pane whose proof failed, a failed close and
 	w.close();
 });
 
+test("a resume needs control before reading the inventory and after the last pane lookup", async t => {
+	const w = world(), s = w.run("lost");
+	t.after(w.close);
+	let active = false, reads = 0;
+	const r = w.make({active: () => active, tracked: () => { reads++; return new Set(); }, run: async args => {
+		active = false;
+		return w.herdr.runFor("wA:p1")(args);
+	}});
+	assert.equal((await r.call({sessionPath: s}))?.block, true);
+	assert.equal(reads, 0);
+	active = true;
+	assert.equal((await r.call({sessionPath: s}))?.block, true);
+	assert.equal(reads, 1);
+});
+
 test("the loop rule blocks a resume and never a new launch", async () => {
 	const w = world(), s = w.run("r3");
 	const at = (ms: number) => new Date(w.clock.now() - ms).toISOString();

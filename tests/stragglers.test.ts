@@ -78,6 +78,40 @@ test("a main restarted with a gone run is told once, after two looks a minute ap
 	w.close();
 });
 
+test("a look losing control during the session list cannot note a tracked terminal", async t => {
+	const w = world(), main = w.mainFile("aaaa0010"), { session } = w.run("aaaa0010", "kid", "scout");
+	t.after(w.close);
+	Object.assign(w.herdr.addPane("wA:p9", "wA:t1"), { agent_session: { value: session }, terminal_id: "old" });
+	let active = true, lists = 0;
+	const look = w.make(main, { active: () => active, children: () => [{id: "kid", name: "scout", sessionFile: session}],
+		sessions: async () => { if (++lists === 2) active = false; return []; } });
+	await look.start();
+	assert.equal(active, false);
+	assert.deepEqual(readRecord(main).notes, {});
+	active = true;
+	await look.poll();
+	assert.equal(readRecord(main).notes.kid?.terminal, "old");
+});
+
+test("a look losing control during pane proof neither writes nor sends an offer, and can retry after abort", async t => {
+	const w = world(), main = w.mainFile("aaaa0011"), r = w.run("aaaa0011", "idle", "scout", { autoExit: false });
+	t.after(w.close);
+	Object.assign(w.herdr.addPane("wA:p9", "wA:t1"), { agent_status: "idle", agent_session: { value: r.session }, processes: [{name: "bash", argv: ["bash", r.script]}] });
+	let active = true, first = true;
+	const look = w.make(main, { active: () => active, run: async args => {
+		if (first && args[1] === "process-info") { first = false; active = false; }
+		return w.herdr.runFor("wA:p1")(args);
+	} });
+	await look.start();
+	assert.equal(active, false);
+	assert.deepEqual(readRecord(main).runs, {});
+	assert.deepEqual([...w.sent, ...w.told, ...w.notes, ...w.events], []);
+	active = true;
+	await look.poll();
+	assert.equal(w.sent.length, 1);
+	assert.equal(readRecord(main).runs.idle?.state, "offered");
+});
+
 test("a .exit is delivered encoded, with subagent:run-end emitted once", async () => {
 	const w = world(), main = w.mainFile("aaaa0002"), r = w.run("aaaa0002", "r2", "scout-a");
 	writeFileSync(r.session, `${JSON.stringify({ type: "message", timestamp: new Date(w.clock.now() - 10 * 60_000).toISOString(), message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "found it\n\x1b[31mred" }] } })}\n`, { flag: "a" });

@@ -53,6 +53,28 @@ test("the record is on disk before the first stop; a tracked run is cancelled an
 	w.close();
 });
 
+test("a transfer during git discovery leaves the first record alone and issues no stops", async t => {
+	const w = world(), kid = w.run("git", "tracked"), own = w.run("idle", "idle-own", { id: "wA:p4", shape: "script" });
+	t.after(w.close);
+	writeFileSync(kid.run.session, `${JSON.stringify({type: "session", cwd: w.dir})}\n`);
+	let active = true;
+	await w.make([kid, own], { active: () => active, git: async () => { active = false; return undefined; } }).run();
+	assert.equal(active, false);
+	assert.deepEqual([...w.order, ...w.herdr.closed], []);
+	assert.equal(parkedResult({customType: "subagent_result", details: {id: "git", error: "cancelled"}}), undefined);
+	assert.deepEqual(readCloseout(closeoutPath(w.state, w.file))?.runs, []);
+});
+
+test("a cancel already requested before control changes cannot finalize the close-out afterwards", async t => {
+	const w = world();
+	t.after(w.close);
+	let active = true;
+	await w.make([w.run("stopping", "tracked")], { active: () => active, cancel: async () => { active = false; return { details: { status: "confirmed" } }; } }).run();
+	assert.equal(active, false);
+	assert.deepEqual(readRecord(w.file).runs, {});
+	assert.equal(readCloseout(closeoutPath(w.state, w.file))?.step, "closing");
+});
+
 test("a main with a successor, one that handed over, one with no open run, and a member write nothing", async () => {
 	const w = world(), open = [w.run("r1", "tracked")];
 	assert.equal(await w.make(open, { successor: () => true }).run(), "none");

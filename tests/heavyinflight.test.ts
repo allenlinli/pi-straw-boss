@@ -6,6 +6,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { capDir, writeDevice } from "../src/capacity.ts";
 import { HEARTBEAT_MS, STALE_MS, WAKE_MS } from "../src/heavyslots.ts";
 import { takeLock } from "../src/server/trainlock.ts";
 import { checkout, child, head, own, parent, rig } from "./heavyinflight-rig.ts";
@@ -86,6 +87,24 @@ test("only the launching parent can join its direct child on that uid; other con
 	assert.equal((await owner.call("child")).result, undefined, "child never joins parent");
 });
 
+test("a join needs coverage and authority for every item, in either order", async t => {
+	const w = world(t), a = parent.serves[0], b = { ...a, uid: "t_zzzzzzzzzz" };
+	const owner = w.guard(child), p = w.guard(parent);
+	await owner.call("only-a");
+	for (const serves of [[a, b], [b, a]]) {
+		assert.equal((await p.call("both", { serves })).result, undefined, "parent still needs B");
+		await p.end("both");
+	}
+	assert.equal((await p.call("just-a")).result?.block, true);
+	await owner.end("only-a");
+	await owner.call("both", { serves: [child.serves[0], { ...child.serves[0], uid: b.uid }] });
+	assert.equal((await p.call("no-receipt-b", { serves: [a, { ...b, children: [] }] })).result, undefined);
+	assert.equal((await p.call("covered", { serves: [b, a] })).result?.block, true);
+	await owner.end("both");
+	await p.call("same-session-a");
+	assert.equal((await p.call("same-session-ab", { serves: [a, b] })).result, undefined);
+});
+
 test("checkout, HEAD, core and uid all matter; boss turns and towers neither join nor reserve", async t => {
 	const w = world(t), g = w.guard();
 	for (const bypass of ["boss", "tower", "train"] as const) {
@@ -126,6 +145,19 @@ test("a queued check owns its reservation before taking a slot; Escape and an in
 		await h.fire(event, { toolCallId: event, isError: true });
 		assert.deepEqual(w.files(), []);
 	}
+});
+
+for (const mode of ["off", "unreadable"]) test(`a bash check running without a slot stays reserved until its end: ${mode}`, async t => {
+	const w = world(t), g = w.guard(), other = w.guard(), take = g.table.take;
+	t.mock.method(g.table, "take", async (...args: Parameters<typeof take>) => {
+		if (mode === "unreadable") throw new Error("slot table unavailable");
+		g.mode.slots = 0; // between the config read and the table's next look
+		return take(...args);
+	});
+	assert.deepEqual(await g.call("without-slot"), { result: undefined, command: "npm test" });
+	assert.equal((await other.call("duplicate")).result?.block, true);
+	await g.end("without-slot", true);
+	assert.equal((await other.call("retry")).result, undefined);
 });
 
 test("a monitor stays reserved across turns until its own finish, including cancellation; failed or untied starts cannot strand it", async t => {
@@ -188,6 +220,29 @@ test("dead, stale, malformed and forged entries give no credit; a late release c
 	assert.equal((await b.call("replacement")).result, undefined);
 	await a.end("original");
 	assert.equal((await b.call("probe")).result?.block, true);
+});
+
+test("before the first slot look or beat after sleep, a stale device row protects a live reservation once, never a dead one", async t => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const w = world(t), g = w.guard(), peer = w.guard();
+	await g.call("asleep", {}, "MonitorCreate");
+	writeDevice(capDir(join(w.base, "board")), { v: 1, at: w.clock.wall, points: 0, load1: 0, cores: 4, ready: 0, open: 0, unattended: false, mains: [] });
+	w.clock.wall += 50 * 60_000;
+	assert.equal(existsSync(w.wake), false);
+	assert.equal((await peer.call("first", {}, "MonitorCreate")).result?.block, true);
+	assert.equal(existsSync(w.wake), true, "the next slot look sees this wake too");
+	w.clock.wall += WAKE_MS - 1;
+	assert.equal((await peer.call("during", {}, "MonitorCreate")).result?.block, true);
+	const raw = readFileSync(w.file, "utf8"), dead = spawnSync(process.execPath, ["-e", ""]).pid;
+	writeFileSync(w.file, JSON.stringify({ ...JSON.parse(raw), pid: dead }));
+	utimesSync(w.file, w.clock.wall / 1000, w.clock.wall / 1000);
+	assert.equal((await peer.call("recover", {}, "MonitorCreate")).result, undefined, "dead even during wake");
+	await peer.end("recover", true, "MonitorCreate");
+	writeFileSync(w.file, raw);
+	const old = (w.clock.wall - STALE_MS - 1) / 1000;
+	utimesSync(w.file, old, old);
+	w.clock.wall++;
+	assert.equal((await peer.call("after", {}, "MonitorCreate")).result, undefined, "the same row cannot renew the grace period");
 });
 
 test("F001: takeover between a stale owner's read and removal never hides the new owner from a third contender", async t => {

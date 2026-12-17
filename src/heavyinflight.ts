@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, futimesSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { clean } from "./boardtext.ts";
-import { HEARTBEAT_MS, heavyDirOf, type HeavyLog, type HeavyRequest, inWake, pidAlive, STALE_MS, stateReadings, WAKE_MS, WAKE_ROW_MS, wakeMark } from "./heavyslots.ts";
+import { HEARTBEAT_MS, heavyDirOf, type HeavyLog, type HeavyRequest, lookInWake, pidAlive, STALE_MS, stateReadings, WAKE_MS, WAKE_ROW_MS } from "./heavyslots.ts";
 import { lockDirOf } from "./server/trainlock.ts";
 
 // pi-todo-ledger CONTRACT.md, todo:attempt v1. Only the joiner needs its launch receipts; neither they nor the original input go to disk.
@@ -37,14 +37,13 @@ function ownerOf(raw: string, key: string): Owner | undefined {
 	if (v?.key === key && typeof v.pid === "number" && Number.isSafeInteger(v.pid) && v.pid > 0 && text(v.token) && typeof v.name === "string" && typeof v.label === "string" && text(v.since) && Number.isFinite(Date.parse(v.since)) && check(v)) return v as Owner;
 }
 
-/** The only direction across sessions is from the child that owns the run to the parent that launched it on this item. */
-function sharedItem(owner: Owner, joiner: Attempt): string | undefined {
-	for (const j of joiner.serves) for (const o of owner.serves) {
-		if (j.uid !== o.uid) continue;
-		if (owner.session === joiner.session) {
-			if (!owner.sessionFile || !joiner.sessionFile || owner.sessionFile === joiner.sessionFile) return j.uid;
-		} else if (j.own && !o.own && joiner.sessionFile === o.parentFile && owner.sessionFile && j.children.includes(owner.sessionFile)) return j.uid;
-	}
+/** A refusal suppresses the whole call. Across sessions, every item needs its own receipt for this child. */
+function covers(owner: Owner, joiner: Attempt): boolean {
+	return joiner.serves.every(j => owner.serves.some(o => {
+		if (j.uid !== o.uid) return false;
+		if (owner.session === joiner.session) return !owner.sessionFile || !joiner.sessionFile || owner.sessionFile === joiner.sessionFile;
+		return j.own && !o.own && joiner.sessionFile === o.parentFile && owner.sessionFile && j.children.includes(owner.sessionFile);
+	}));
 }
 
 const nonce = () => randomBytes(12).toString("hex");
@@ -122,8 +121,8 @@ export function reserve(stateDir: string, a: Attempt, req: HeavyRequest, now: ()
 			if (!seen) return;
 			const row = ownerOf(seen.raw, key), wall = now(), age = wall - seen.at;
 			const owner = row && row.checkout === checkout && row.head === head && row.core === core ? row : undefined;
-			const uid = owner && sharedItem(owner, a);
-			if (!owner || !pidAlive(owner.pid) || age < -WAKE_MS || (age > STALE_MS && !waking(dir, stateDir, wall))) {
+			const uid = owner && covers(owner, a) && a.serves[0].uid;
+			if (!owner || !pidAlive(owner.pid) || age < -WAKE_MS || (age > STALE_MS && !waking(dir, stateDir, wall, key, log))) {
 				if (free(file, seen.raw, seen.at) === "busy") {
 					if (!uid) return;
 					return { retry: { block: true, reason: `sb: not run: the previous reservation for todo ${uid} on ${head.slice(0, 7)} is being removed. No result; retry this check.` } };
@@ -142,9 +141,7 @@ export function reserve(stateDir: string, a: Attempt, req: HeavyRequest, now: ()
 	}
 }
 
-function waking(dir: string, stateDir: string, wall: number) {
-	const mark = wakeMark(dir, wall);
-	if (mark === undefined) return false;
+function waking(dir: string, stateDir: string, wall: number, key: string, log: HeavyLog) {
 	const reads = stateReadings(stateDir, () => wall);
-	return inWake(wall, mark, reads.slots(WAKE_ROW_MS).rowAt, reads.writer);
+	return lookInWake({ dir, log, writer: reads.writer }, wall, reads.slots(WAKE_ROW_MS).rowAt, key);
 }

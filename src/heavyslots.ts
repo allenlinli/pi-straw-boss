@@ -100,10 +100,21 @@ export const pidAlive = (pid: number) => {
 };
 const mtimeOf = (file: string) => { try { return statSync(file).mtimeMs; } catch { return undefined; } };
 /** A mark up to a minute ahead counts as now after a clock rollback. */
-export const wakeMark = (dir: string, wall: number) => { const m = mtimeOf(join(dir, WAKE)); return m !== undefined && m - wall > WAKE_MS ? undefined : m; };
-export function inWake(wall: number, mark: number | undefined, rowAt: number | undefined, writer?: () => boolean): boolean {
-	if (mark === undefined) return false;
-	return wall - mark < WAKE_MS || (wall - mark < WAKE_MAX_MS && !(rowAt !== undefined && rowAt > mark) && !!writer?.());
+const wakeMark = (dir: string, wall: number) => { const m = mtimeOf(join(dir, WAKE)); return m !== undefined && m - wall > WAKE_MS ? undefined : m; };
+type WakeDeps = Pick<TableDeps, "dir" | "writer" | "log">;
+function markWake(d: WakeDeps, wall: number, facts: Record<string, Fact>) {
+	d.log?.("heavy-wake", facts);
+	const file = join(d.dir, WAKE);
+	try { if ((wakeMark(d.dir, wall) ?? -Infinity) < wall) (writeFileSync(file, "", { mode: 0o600 }), utimesSync(file, wall / 1000, wall / 1000)); } catch { /* unmarked */ }
+}
+/** A reservation can be the first look after sleep, before any slot request. Mark an old row only once, even if the server is gone. */
+export function lookInWake(d: WakeDeps, wall: number, rowAt: number | undefined, firstId?: string): boolean {
+	let mark = wakeMark(d.dir, wall);
+	if (firstId && rowAt !== undefined && wall - rowAt > DEVICE_FRESH_MS && wall - rowAt <= WAKE_ROW_MS && (mark === undefined || mark <= rowAt)) {
+		markWake(d, wall, { id: firstId, rowAgeMs: wall - rowAt, why: "row" });
+		mark = wakeMark(d.dir, wall);
+	}
+	return mark !== undefined && (wall - mark < WAKE_MS || (wall - mark < WAKE_MAX_MS && !(rowAt !== undefined && rowAt > mark) && !!d.writer?.()));
 }
 const nameOf = (h: { name: string; label: string }) => h.name || h.label;
 /** `1st`, `2nd`, `11th`: a waiter's place. */
@@ -118,12 +129,6 @@ export function openTable(d: TableDeps) {
 	const touch = (file: string) => { const t = now() / 1000; utimesSync(file, t, t); };
 	const live = (pid: number, file: string, pass: Pass) => { const at = mtimeOf(file); return at !== undefined && (pass === "wake" || now() - at <= STALE_MS) && alive(pid); };
 	const stamp = (): Stamp => ({ wall: now(), mono: mono() }), gapOf = (from: Stamp, to: Stamp) => Math.max(to.wall - from.wall, to.mono - from.mono);
-	const markFile = join(dir, WAKE), markAt = (wall: number) => wakeMark(dir, wall);
-	/** Marks the machine's wake at `wall` (a mark moves back only from over `WAKE_MS` ahead); a mark that cannot be written leaves the looks as outside a wake. */
-	const markWake = (wall: number, facts: Record<string, Fact>) => {
-		log("heavy-wake", facts);
-		try { if (!((markAt(wall) ?? -Infinity) >= wall)) (writeFileSync(markFile, "", { mode: 0o600 }), utimesSync(markFile, wall / 1000, wall / 1000)); } catch { /* unmarked */ }
-	};
 
 	/** The live holders by slot; with `evict`, a dead one's file is moved aside, checked to be the body judged dead, and removed (a live one moved by a race is linked back). */
 	function holders(pass: Pass): Holder[] {
@@ -210,7 +215,7 @@ export function openTable(d: TableDeps) {
 			if (released) return;
 			const at = stamp(), gap = gapOf(beatAt, at);
 			heldAwake += awakeStep(beatAt, at, d.heartbeatMs ?? HEARTBEAT_MS);
-			if ((beatAt = at), gap > (d.heartbeatMs ?? HEARTBEAT_MS) + WAKE_MS) markWake(at.wall, { id: body.id, slot: k, gapMs: Math.round(gap), why: "beat" });
+			if ((beatAt = at), gap > (d.heartbeatMs ?? HEARTBEAT_MS) + WAKE_MS) markWake(d, at.wall, { id: body.id, slot: k, gapMs: Math.round(gap), why: "beat" });
 			if (!lost && read(file) !== raw) (lost = true), log("heavy-lost", { id: body.id, slot: k, why: "taken" });
 			if (lost) return void (relink(k, raw, body.id) && ((lost = false), log("heavy-retaken", { id: body.id, slot: k })));
 			try { touch(file); } catch { /* the next beat tries again */ }
@@ -236,16 +241,11 @@ export function openTable(d: TableDeps) {
 		const who = { v: 1 as const, id, pid, session: req.session, ...(req.matched && { matched: req.matched, unit: req.unit ?? req.session }), name: req.name, label: req.label, class: req.class, tier: req.tier, head: req.head, ...(req.tree ? { tree: req.tree } : {}) };
 		const leave = () => { try { unlinkSync(waitFile); } catch { /* not waiting */ } };
 		let last: Stamp | undefined, awake = 0; // this ticket's previous look, and the awake time of its wait
-		/** Whether a look at `at` falls in the machine's wake, once it marked its own gap since `last` or, as a first look, a device row (`read`, up to 6 h) over 5 minutes old. */
 		const waking = (at: Stamp, read: SlotCount) => {
 			const first = !last, gap = last ? gapOf(last, at) : 0;
 			if (last) awake += awakeStep(last, at, POLL_MS + JITTER_MS);
-			if ((last = at), gap > POLL_MS + JITTER_MS + WAKE_MS) markWake(at.wall, { id, gapMs: Math.round(gap), why: "look" });
-			let mark = markAt(at.wall);
-			// With or without a holder that missed its beats; a missing row marks nothing, and nothing marks again over a mark newer than the row, so a server that is gone gives one quiet minute.
-			const rowAge = read.rowAt === undefined ? undefined : at.wall - read.rowAt;
-			if (first && rowAge !== undefined && rowAge > DEVICE_FRESH_MS && rowAge <= WAKE_ROW_MS && !(mark !== undefined && mark > read.rowAt!)) (markWake(at.wall, { id, rowAgeMs: rowAge, why: "row" }), (mark = markAt(at.wall)));
-			return inWake(at.wall, mark, read.rowAt, d.writer);
+			if ((last = at), gap > POLL_MS + JITTER_MS + WAKE_MS) markWake(d, at.wall, { id, gapMs: Math.round(gap), why: "look" });
+			return lookInWake(d, at.wall, read.rowAt, first ? id : undefined);
 		};
 		/** The waiter's file, written whole under another name and renamed into place, or refreshed. */
 		const enter = () => {

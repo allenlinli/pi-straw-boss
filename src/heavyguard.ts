@@ -91,7 +91,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			} finally {
 				if (seen.first) status(ctx, undefined);
 			}
-			if (!held) return void flights.end(event.toolCallId); // Escape, table unavailable or slots turned off (review F003)
+			if (!held) { if (ctx.signal?.aborted) flights.end(event.toolCallId); return; } // With slots off or unavailable, bash still runs.
 			refs.set(held, 1);
 			if (seen.first) line = waitedLine(held.waitedMs, seen.first);
 		}

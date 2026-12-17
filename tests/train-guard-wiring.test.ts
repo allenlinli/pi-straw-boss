@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { recordPath } from "../src/roles.ts";
+import { cliCommand } from "../src/server/version.ts";
 import { registerTrainGuard, signsOfTrain } from "../src/trainguard.ts";
 import { until, World, type Agent, type AgentOptions } from "./fakes.ts";
 import { sb } from "./train-fixtures.ts";
@@ -137,7 +138,8 @@ test("a train's run starts with the train's own prompt, not the main's", async (
 	assert.match(text, /^You are a train\b/m);
 	assert.match(text, /not a tab main/);
 	assert.match(text, /`train:` manifest/);
-	assert.doesNotMatch(text, /You are (?:a|the) main agent|dispatch/i);
+	// The checkout path in the CLI command can itself contain “dispatch”.
+	assert.doesNotMatch(text.replaceAll(cliCommand(), "{{cli}}"), /You are (?:a|the) main agent|dispatch/i);
 });
 
 test("with the merge train off, nothing is registered: no handler, no guard", () => {

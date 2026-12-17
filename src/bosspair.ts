@@ -55,8 +55,7 @@ export function createBossPair(kit: Kit, d: { ask?: Ask; remote(): boolean }) {
 		async list(): Promise<unknown[] | undefined> {
 			if (!d.ask || s.remoteOrigin || d.remote() || (role() !== "main" && role() !== "train")) return undefined;
 			const r = await d.ask({ cmd: "thread-list", ...owner() }, { start: "never" }).catch(() => undefined);
-			const rows = r?.ok && Array.isArray(r.threads) ? r.threads.slice(0, 10) : [];
-			return rows.length ? rows : undefined;
+			return r?.ok && Array.isArray(r.threads) && r.threads.length ? r.threads.slice(0, 10) : undefined;
 		},
 	};
 }

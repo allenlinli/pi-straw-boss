@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Heavy, heavyOf, matched } from "./heavy.ts";
+import { checkFlights } from "./heavy/attempts.ts";
 import { capExports, capLine, capsOf } from "./heavycaps.ts";
 import { type HeavyConfig, heavyDirOf, heavyLog, type HeavyLog, type HeavyRequest, type Held, openTable, ordinal, readHeavyConfig, stateReadings, type Table, type Waiting } from "./heavyslots.ts";
 import { readJobThreads } from "./host/jobenv.ts";
@@ -31,9 +32,9 @@ const names = (list: readonly string[]) => (!list.length ? "none" : list.length 
 export const waitedLine = (ms: number, a: Waiting) => `sb: waited ${span(ms)} for a heavy slot (${a.count.level}: ${a.count.inForce} of ${a.count.total} slots; ahead: ${names(a.ahead)}).`;
 
 interface GuardPi { on: ExtensionAPI["on"]; getSessionName?(): string | undefined; events?: { on(event: string, handler: (data: unknown) => void): unknown } }
-interface Ctx { cwd?: string; signal?: AbortSignal | undefined; ui?: { setStatus?(key: string, text: string | undefined): void }; sessionManager?: { getSessionId(): string } }
+interface Ctx { cwd?: string; signal?: AbortSignal | undefined; ui?: { setStatus?(key: string, text: string | undefined): void }; sessionManager?: { getSessionId(): string; getSessionFile?(): string | undefined } }
 export interface HeavyGuardDeps {
-	env: NodeJS.ProcessEnv; stateDir: string; bossTurn(): boolean; tower(): boolean;
+	env: NodeJS.ProcessEnv; stateDir: string; bossTurn(): boolean; tower(): boolean; train?(): boolean;
 	/** For tests: the table, the config, the clock, the poll's sleep, the wrapper's node and cli paths, the job threads (`capacity.jobThreads`) and the log. */
 	table?: Table; config?(): HeavyConfig; now?(): number; sleep?(ms: number): Promise<void>; node?: string; cli?: string; threads?(): number; log?: HeavyLog;
 	/** Says `LEDGER_ORDER` once, at the first command rewritten after pi-todo-ledger was heard loading after sb. */
@@ -48,13 +49,15 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 	const refs = new Map<Held, number>(), log = d.log ?? heavyLog(d.stateDir, d.env), calls = new Map<string, { held: Held; line?: string; parent?: string }>();
 	const status = (ctx: Ctx, text: string | undefined) => { try { ctx.ui?.setStatus?.(STATUS, text); } catch { /* no UI */ } };
 	const drop = (held: Held) => { const n = (refs.get(held) ?? 1) - 1; if (n > 0) refs.set(held, n); else (refs.delete(held), held.release()); };
-	const end = (id: string) => {
+	const flights = checkFlights(pi.events, d.stateDir, now, log, () => d.warn?.(LEDGER_ORDER));
+	const end = (id: string, failed = false) => {
+		flights.end(id, failed);
 		const call = calls.get(id);
 		if (call) (calls.delete(id), drop(call.held));
 		for (const [other, c] of calls) if (c.parent === id) (calls.delete(other), drop(c.held)); // the calls a tool made end with it, whether or not they ran
 		return call;
 	};
-	const endAll = () => { for (const id of [...calls.keys()]) end(id); }; // never held across a turn
+	const endAll = (shutdown: boolean) => { flights.clear(shutdown); for (const id of [...calls.keys()]) end(id); };
 
 	const requestOf = (ctx: Ctx, found: Heavy, command: string): HeavyRequest => {
 		let session = d.env.PI_SUBAGENT_ID || "session";
@@ -63,23 +66,20 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		return { session, matched: matched(found), unit: d.env.PI_SUBAGENT_ID ?? session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), ...(bypass ? { bypass } : {}) };
 	};
 
-	// pi runs `tool_call` handlers in load order and this one rewrites the call's own input in place: pi-todo-ledger's handler must come first to read the command the agent wrote. Its `todo:ready`,
-	// sent as it loads, reaches this listener only when it loaded after sb (CONTRACT.md, "sb's wrapper forms").
-	let ledgerAfter = false, warned = false;
-	pi.events?.on("todo:ready", () => void (ledgerAfter = true));
-	const rewritten = () => void (ledgerAfter && !warned && ((warned = true), d.warn?.(LEDGER_ORDER)));
+	// Reserve a ledger check before waiting for a slot. A refused sibling never takes a slot or runs a command.
 	pi.on("tool_call", async (event, ctx: Ctx) => {
 		if (event.toolName !== "bash" && event.toolName !== "MonitorCreate") return undefined;
-		const input = event.input as Record<string, unknown>;
+		const input = event.input as Record<string, unknown>, attempt = flights.read(event, ctx.sessionManager, input?.command);
 		if (typeof input?.command !== "string" || d.env.SB_HEAVY_HELD) return undefined;
 		let found: Heavy | undefined, cfg: HeavyConfig;
 		try { cfg = config(); found = cfg.slots > 0 ? heavyOf(input.command, cfg.rules) : undefined; } catch { return undefined; }
 		if (!found) return undefined;
-		const req = requestOf(ctx, found, input.command);
-		if (event.toolName === "MonitorCreate") {
-			if (input.herdrPaneId === undefined && !GATE.test(input.command) && !WRAPPED.test(input.command)) (input.command = heavyRunCommand(d.node ?? process.execPath, d.cli ?? serverCli(), req, input.command), rewritten());
-			return undefined;
-		}
+		const req = requestOf(ctx, found, input.command), plain = !GATE.test(input.command) && !WRAPPED.test(input.command);
+		if (event.toolName === "MonitorCreate" && (input.herdrPaneId !== undefined || !plain)) return undefined;
+		const wrapper = event.toolName === "MonitorCreate" ? heavyRunCommand(d.node ?? process.execPath, d.cli ?? serverCli(), req, input.command) : undefined;
+		const blocked = flights.start(event, plain && !d.train?.() ? attempt : undefined, req, wrapper);
+		if (blocked) return blocked;
+		if (wrapper) return void (input.command = wrapper, flights.rewritten());
 		let held: Held | undefined = [...refs.keys()][0], line: string | undefined;
 		if (held) refs.set(held, refs.get(held)! + 1);
 		else {
@@ -91,7 +91,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			} finally {
 				if (seen.first) status(ctx, undefined);
 			}
-			if (!held) return undefined; // Escape: pi reports the abort; or the slots were turned off meanwhile: it runs with none (review F003)
+			if (!held) return void flights.end(event.toolCallId); // Escape, table unavailable or slots turned off (review F003)
 			refs.set(held, 1);
 			if (seen.first) line = waitedLine(held.waitedMs, seen.first);
 		}
@@ -101,20 +101,20 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		const capped = caps && capLine(caps), lines = [line, capped].filter(Boolean).join("\n");
 		calls.set(event.toolCallId, { held, ...(lines ? { line: lines } : {}), ...(event.parentToolCallId ? { parent: event.parentToolCallId } : {}) });
 		input.command = [`export SB_HEAVY_HELD=${held.k} SB_HEAVY_ID=${held.id}`, ...(capped ? [capExports(caps!)] : []), input.command].join("\n"); // the same object pi hands the tool: CONTRACT.md's bash form
-		rewritten();
+		flights.rewritten();
 		return undefined;
 	});
 	pi.on("tool_result", (event) => {
-		const call = end(event.toolCallId);
+		const call = end(event.toolCallId, event.isError);
 		if (!call?.line) return undefined;
 		const content = [...event.content], i = content.findIndex((c) => c.type === "text"), first = content[i];
 		if (first?.type === "text") content[i] = { ...first, text: `${call.line}\n${first.text}` };
 		else content.unshift({ type: "text", text: call.line });
 		return { content, ...(event.structuredContent !== undefined ? { structuredContent: event.structuredContent } : {}) }; // pi drops it when the content alone is replaced (review F004)
 	});
-	pi.on("tool_execution_end", (event) => void end(event.toolCallId));
-	pi.on("agent_end", endAll);
-	pi.on("session_shutdown", endAll);
+	pi.on("tool_execution_end", (event) => void end(event.toolCallId, event.isError));
+	pi.on("agent_end", () => endAll(false));
+	pi.on("session_shutdown", () => endAll(true));
 }
 
 /** A session's run mode (runmode.ts), as the guard reads it. */
@@ -124,5 +124,5 @@ export const towerRun = (run: RunLike | undefined) => Boolean(run?.active() && r
 /** The guard of a session: the boss's turn is L2's (`registerPriority`; in a child only a witnessed terminal submit), a tower is a tower session or a tower run (`towerRun`). `run` is created before this is
  * registered, so its `tool_call` refusals come first and a call it refuses never waits for a slot. */
 export function registerHeavy(kit: Kit, proof?: TurnProof, run?: RunLike): void {
-	heavyGuard(kit.pi, { env: kit.cfg.env, stateDir: kit.guiDir, bossTurn: () => proof?.(undefined) === "boss-turn", tower: () => Boolean(kit.s.isTower || towerRun(run)), warn: (text) => kit.tell(text, "warning") });
+	heavyGuard(kit.pi, { env: kit.cfg.env, stateDir: kit.guiDir, bossTurn: () => proof?.(undefined) === "boss-turn", train: () => Boolean(kit.s.isTrain), tower: () => Boolean(kit.s.isTower || towerRun(run)), warn: (text) => kit.tell(text, "warning") });
 }

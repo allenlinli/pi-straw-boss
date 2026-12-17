@@ -94,14 +94,17 @@ const text = (v: unknown, max = 200) => typeof v === "string" && v.length <= max
 const common = (b: Record<string, unknown>) => b.v === 1 && text(b.id, 64) && Number.isSafeInteger(b.pid) && (b.pid as number) > 0 && text(b.session) && text(b.name) && text(b.label) && CLASSES.includes(b.class as string) && isTier(b.tier) && text(b.head);
 const isBody = (b: unknown): b is Body => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && ((b as Body).cap === undefined || (Number.isSafeInteger((b as Body).cap) && (b as Body).cap! > 0)) && text((b as Body).since, 40) && [undefined, "boss", "tower"].includes((b as Body).bypass) && [undefined, "marked"].includes((b as Body).tree);
 const isWaiter = (b: unknown): b is Waiter => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && Number.isFinite((b as Waiter).queuedAt);
-const pidAlive = (pid: number) => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "EPERM";
-	}
+export const pidAlive = (pid: number) => {
+	try { return process.kill(pid, 0); }
+	catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
 };
+const mtimeOf = (file: string) => { try { return statSync(file).mtimeMs; } catch { return undefined; } };
+/** A mark up to a minute ahead counts as now after a clock rollback. */
+export const wakeMark = (dir: string, wall: number) => { const m = mtimeOf(join(dir, WAKE)); return m !== undefined && m - wall > WAKE_MS ? undefined : m; };
+export function inWake(wall: number, mark: number | undefined, rowAt: number | undefined, writer?: () => boolean): boolean {
+	if (mark === undefined) return false;
+	return wall - mark < WAKE_MS || (wall - mark < WAKE_MAX_MS && !(rowAt !== undefined && rowAt > mark) && !!writer?.());
+}
 const nameOf = (h: { name: string; label: string }) => h.name || h.label;
 /** `1st`, `2nd`, `11th`: a waiter's place. */
 export const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
@@ -111,13 +114,11 @@ export function openTable(d: TableDeps) {
 	const now = d.now ?? Date.now, mono = d.mono ?? (() => performance.now()), alive = d.alive ?? pidAlive, log = d.log ?? (() => {}), dir = d.dir, waitDir = join(dir, "wait");
 	const read = (file: string) => { try { return readFileSync(file, "utf8"); } catch { return undefined; } };
 	const parse = (raw: string | undefined): unknown => { try { return raw === undefined ? undefined : JSON.parse(raw); } catch { return undefined; } };
-	const mtimeOf = (file: string) => { try { return statSync(file).mtimeMs; } catch { return undefined; } };
 	const list = (folder: string) => { try { return readdirSync(folder); } catch { return []; } };
 	const touch = (file: string) => { const t = now() / 1000; utimesSync(file, t, t); };
 	const live = (pid: number, file: string, pass: Pass) => { const at = mtimeOf(file); return at !== undefined && (pass === "wake" || now() - at <= STALE_MS) && alive(pid); };
 	const stamp = (): Stamp => ({ wall: now(), mono: mono() }), gapOf = (from: Stamp, to: Stamp) => Math.max(to.wall - from.wall, to.mono - from.mono);
-	/** The wake's mark as a look at `wall` reads it: one up to `WAKE_MS` ahead is the wake's start (a clock stepped back after it, review F004); one further ahead is none. */
-	const markFile = join(dir, WAKE), markAt = (wall: number) => { const m = mtimeOf(markFile); return m !== undefined && m - wall > WAKE_MS ? undefined : m; };
+	const markFile = join(dir, WAKE), markAt = (wall: number) => wakeMark(dir, wall);
 	/** Marks the machine's wake at `wall` (a mark moves back only from over `WAKE_MS` ahead); a mark that cannot be written leaves the looks as outside a wake. */
 	const markWake = (wall: number, facts: Record<string, Fact>) => {
 		log("heavy-wake", facts);
@@ -244,8 +245,7 @@ export function openTable(d: TableDeps) {
 			// With or without a holder that missed its beats; a missing row marks nothing, and nothing marks again over a mark newer than the row, so a server that is gone gives one quiet minute.
 			const rowAge = read.rowAt === undefined ? undefined : at.wall - read.rowAt;
 			if (first && rowAge !== undefined && rowAge > DEVICE_FRESH_MS && rowAge <= WAKE_ROW_MS && !(mark !== undefined && mark > read.rowAt!)) (markWake(at.wall, { id, rowAgeMs: rowAge, why: "row" }), (mark = markAt(at.wall)));
-			const age = mark === undefined ? Infinity : Math.max(0, at.wall - mark);
-			return age < WAKE_MS || (age < WAKE_MAX_MS && !(read.rowAt !== undefined && read.rowAt > mark!) && (d.writer?.() ?? false));
+			return inWake(at.wall, mark, read.rowAt, d.writer);
 		};
 		/** The waiter's file, written whole under another name and renamed into place, or refreshed. */
 		const enter = () => {

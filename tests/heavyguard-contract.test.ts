@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { heavyGuard, LEDGER_ORDER } from "../src/heavyguard.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { runHeavy } from "../src/server/heavycli.ts";
+import { head, own, rig } from "./heavyinflight-rig.ts";
 
 // pi-todo-ledger's CONTRACT.md, "Witnessed runs" → "sb's wrapper forms" (version 1): the ledger reads a heavy command sb rewrote only in these two forms, which sb's tests pin. The guard rewrites the
 // call's own input object in place (pi hands the tool that same object), and its `tool_call` handler must run after the ledger's, so the ledger reads the command the agent wrote.
@@ -54,6 +55,33 @@ test("CONTRACT.md's bash form: sb rewrites the call's own input to the held line
 		assert.equal(m[1], command, "the command the agent wrote, after the exports");
 		if (level === "red") assert.match(String(input.command), /\nexport [A-Z0-9_]+=/, "a capped run carries its exports in the form");
 		await g.end();
+	}
+});
+
+test("todo:attempt v1 must identify this tool, call, original input, session and a served task on a bound head", async t => {
+	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "hge-")), g = rig(base);
+	t.after(async () => { await g.shutdown(); rmSync(base, { recursive: true, force: true }); });
+	await g.call("first", { core: "npm test" }, "MonitorCreate", "cd /work/web && npm test > /dev/null");
+	const invalid = [null, { v: 2 }, { session: "someone" }, { sessionFile: "/wrong" }, { tool: "MonitorCreate" }, { toolCallId: "not-this" }, { command: "npm test -- other" },
+		{ core: "" }, { checkout: "" }, { head: head.slice(0, 7) }, { serves: [] }, { serves: [{ ...own, children: undefined }] }, { serves: [{ ...own, own: false }] },
+		{ serves: [{ ...own, uid: "" }] }, { serves: [{ ...own, children: [null] }] }, { serves: [own, null] }];
+	for (const [i, over] of invalid.entries()) {
+		assert.equal((await g.call(`c${i}`, over)).result, undefined, JSON.stringify(over));
+		await g.end(`c${i}`);
+	}
+	assert.equal((await g.call("eligible")).result?.block, true, "same checkout and ledger core, independent of sb's intercom id");
+	assert.equal((await g.call("eligible", null)).result, undefined, "the event was consumed once");
+	g.emit("todo:ready", { v: 1 });
+	assert.equal((await g.call("late")).result, undefined, "wrong load order");
+});
+
+test("heavy slots alone never merge commands, light work, nested work, wrappers or train gates", async t => {
+	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "hgl-")), g = rig(base);
+	t.after(async () => { await g.shutdown(); rmSync(base, { recursive: true, force: true }); });
+	for (const [i, command] of ["npm test", "git status", "npm test && cli train gate --spec path", "npm test && cli heavy run --class test", "npm test"].entries()) {
+		if (i === 4) g.env.SB_HEAVY_HELD = "1";
+		for (const n of [1, 2]) assert.equal((await g.call(`${i}-${n}`, i ? {} : null, "MonitorCreate", command)).result, undefined);
+		await g.fire("agent_end", {});
 	}
 });
 

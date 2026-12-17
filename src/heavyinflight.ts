@@ -14,7 +14,8 @@ interface Check {
 }
 interface Attempt extends Check { command: string; serves: ({ uid: string; own: true; children: string[] } | ParentItem)[] }
 interface Owner extends Check { key: string; pid: number; name: string; label: string; since: string; token: string }
-export type Reservation = { block: true; reason: string } | { block: false; release(): void };
+interface Refusal { block: true; reason: string }
+export type Reservation = Refusal | { block: false; release(): void };
 
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown): v is string => typeof v === "string" && !!v.trim() && !v.includes("\0");
@@ -89,7 +90,7 @@ function hold(file: string, raw: string, fd: number, beat: () => void): Reservat
 }
 
 /** A refusal is not a tool result. Incompatible requests and unreadable tables proceed independently, without taking over a live claim. */
-export function reserve(stateDir: string, a: Attempt, req: HeavyRequest, now: () => number, log: HeavyLog): Reservation | "busy" | undefined {
+export function reserve(stateDir: string, a: Attempt, req: HeavyRequest, now: () => number, log: HeavyLog): Reservation | { retry: Refusal } | undefined {
 	const dir = heavyDirOf(lockDirOf(stateDir)), folder = join(dir, "inflight");
 	const { session, sessionFile, toolCallId, tool, checkout, head, core } = a;
 	const key = createHash("sha256").update(`${checkout}\0${head}\0${core}`).digest("hex").slice(0, 32);
@@ -113,12 +114,16 @@ export function reserve(stateDir: string, a: Attempt, req: HeavyRequest, now: ()
 			let seen;
 			try { seen = read(file); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") continue; return; }
 			if (!seen) return;
-			const owner = ownerOf(seen.raw, key), wall = now(), age = wall - seen.at;
-			if (!owner || owner.checkout !== checkout || owner.head !== head || owner.core !== core || !pidAlive(owner.pid) || age < -WAKE_MS || (age > STALE_MS && !waking(dir, stateDir, wall))) {
-				if (free(file, seen.raw, seen.at) === "busy") return "busy";
+			const row = ownerOf(seen.raw, key), wall = now(), age = wall - seen.at;
+			const owner = row && row.checkout === checkout && row.head === head && row.core === core ? row : undefined;
+			const uid = owner && sharedItem(owner, a);
+			if (!owner || !pidAlive(owner.pid) || age < -WAKE_MS || (age > STALE_MS && !waking(dir, stateDir, wall))) {
+				if (free(file, seen.raw, seen.at) === "busy") {
+					if (!uid) return;
+					return { retry: { block: true, reason: `sb: not run: the previous reservation for todo ${uid} on ${head.slice(0, 7)} is being removed. No result; retry this check.` } };
+				}
 				continue;
 			}
-			const uid = sharedItem(owner, a);
 			if (!uid) return;
 			const relation = session === owner.session ? "same session" : `child launched on todo ${uid}`;
 			const since = new Date(owner.since).toTimeString().slice(0, 5);

@@ -28,7 +28,7 @@ export function checkFlights(bus: Bus | undefined, stateDir: string, now: () => 
 			if (a.session === session.getSessionId() && (!session.getSessionFile || a.sessionFile === session.getSessionFile())) return a;
 		} catch { /* replaced session */ }
 	}
-	function start(call: Call, attempt: Attempt | undefined, req: HeavyRequest, wrapper?: string) {
+	function start(call: Call, attempt: Attempt | undefined, req: HeavyRequest, wrapper?: string, signal?: AbortSignal) {
 		const id = call.toolCallId, p: Pending = { wrapper, parent: call.parentToolCallId };
 		const record = (lease?: Reservation) => {
 			if (lease?.block) { pending.delete(id); return lease; }
@@ -38,17 +38,18 @@ export function checkFlights(bus: Bus | undefined, stateDir: string, now: () => 
 		};
 		if (!attempt || req.bypass) return record();
 		const claim = () => reserve(stateDir, attempt, req, now, log), first = claim();
-		if (first !== "busy") return record(first);
+		if (!first || !("retry" in first)) return record(first);
 		// Yield only to another remover's file operations, never to the owner's check or to a slot waiter.
 		pending.set(id, p);
 		return (async () => {
 			for (const ms of [1, 4, 16, 64]) {
 				await new Promise<void>(resolve => setTimeout(resolve, ms));
-				if (pending.get(id) !== p) return;
+				if (pending.get(id) !== p) return first.retry;
+				if (signal?.aborted) return record(first.retry);
 				const next = claim();
-				if (next !== "busy") return record(next);
+				if (!next || !("retry" in next)) return record(next);
 			}
-			return record(); // unavailable registry: independent execution
+			return record(first.retry); // a busy, compatible remover gives no execution or credit
 		})();
 	}
 	function finish(id: string) {

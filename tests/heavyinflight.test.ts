@@ -6,6 +6,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { HEARTBEAT_MS, STALE_MS, WAKE_MS } from "../src/heavyslots.ts";
+import { takeLock } from "../src/server/trainlock.ts";
 import { checkout, child, head, own, parent, rig } from "./heavyinflight-rig.ts";
 
 const key = createHash("sha256").update(`${checkout}\0${head}\0npm test`).digest("hex").slice(0, 32);
@@ -239,6 +240,46 @@ test("F001: contenders reaching a remover's critical section retry, and a crashe
 	assert.equal((await s.call("after-crash", {}, "MonitorCreate")).result, undefined);
 	assert.equal(JSON.parse(readFileSync(w.file, "utf8")).toolCallId, "after-crash");
 	assert.deepEqual(w.files(), [key + ".json"]);
+});
+
+test("F001: a stalled live remover is not permission for two unreserved executions; only eligible requests back off", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const w = world(t), s = w.guard(), a = w.guard(), b = w.guard();
+	await s.call("S", {}, "MonitorCreate");
+	const name = createHash("sha256").update(readFileSync(w.file)).digest("hex").slice(0, 32);
+	const lock = takeLock(join(w.file, ".."), name, { train: "inflight", step: 0, started: String(performance.timeOrigin) });
+	assert.ok(lock.ok);
+	w.clock.wall += STALE_MS + 100;
+	try {
+		const contenders = [a.call("A", {}, "MonitorCreate"), b.call("B", {}, "MonitorCreate"), w.guard(child).call("other", {}, "MonitorCreate")];
+		for (let i = 0; i < 8; i++) { t.mock.timers.tick(1000); await Promise.resolve(); }
+		const [first, second, other] = await Promise.all(contenders);
+		assert.equal(other.result, undefined, "no authority across unrelated sessions");
+		for (const response of [first, second]) {
+			assert.equal(response.result?.block, true, "a stalled remover cannot authorize unreserved execution");
+			assert.match(response.result!.reason, /^sb: not run: .*retry/i);
+			assert.equal(response.command, "npm test");
+		}
+	} finally { lock.release(); }
+	const retry = await Promise.all([a.call("retry-a", {}, "MonitorCreate"), b.call("retry-b", {}, "MonitorCreate")]);
+	assert.equal(retry.filter(x => !x.result?.block).length, 1);
+});
+
+test("F001: abort and shutdown during retirement never publish a delayed request", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const w = world(t), s = w.guard(), a = w.guard(), b = w.guard(), stop = new AbortController();
+	await s.call("S", {}, "MonitorCreate");
+	const name = createHash("sha256").update(readFileSync(w.file)).digest("hex").slice(0, 32);
+	const lock = takeLock(join(w.file, ".."), name, { train: "inflight", step: 0, started: String(performance.timeOrigin) });
+	assert.ok(lock.ok);
+	w.clock.wall += STALE_MS + 100;
+	const aborting = a.call("abort", {}, "MonitorCreate", "npm test", stop.signal), closing = b.call("shutdown", {}, "MonitorCreate");
+	stop.abort();
+	await b.shutdown();
+	lock.release();
+	t.mock.timers.tick(1000);
+	for (const response of await Promise.all([aborting, closing])) assert.equal(response.result?.block, true);
+	assert.equal(JSON.parse(readFileSync(w.file, "utf8")).toolCallId, "S");
 });
 
 test("a live heartbeat keeps the owner; after stale takeover only the new owner's lifetime matters (seed 117)", async t => {

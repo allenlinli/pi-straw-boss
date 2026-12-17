@@ -24,6 +24,10 @@ It shows its chat, the messages queued for its next turn, its todo list, its bac
 When a main's todos carry a plan (a dependency, an owner, a defer, or a graph name), its todo box draws them as steps by dependency, each with its state in words, its owner (a link to that agent's session, with **Focus** to bring its pane forward), what it comes after, and what it waits on until when.
 The whole checklist folds under the plan, so finished tasks, points, anchors, and the last run stay a tap away. The head page's work board draws the same plan for each main. In either the board checklist or the plan, a chip such as `PROJ-123` beside a todo is its ticket id. The board does not read the ticket itself.
 
+If you move task #3 before #1 in pi-todo-ledger and #3 needs #4, the checklist shows #4, #3, #1, #2.
+The plan keeps that order within each step.
+If #4 is waiting for a reply and nothing is running, the board skips #4 and the blocked #3 and suggests #1, provided it can start.
+
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-plan-board.png" width="57%" alt="A main's plan on the head page's work board: its open todos in steps by dependency, each with its state in words, its owner with a link and Focus, what it comes after, and what it waits on until when"> <img src="/pi-straw-boss/docs/img/gui-plan-session.png" width="41%" alt="The same plan in the session page's todo box, with the whole checklist folded under it"></p>
 
 Type into the session from its composer; a file pasted, dropped, or picked with **+** (20 MB at most) is stored in a private temp folder and its path goes into the message.

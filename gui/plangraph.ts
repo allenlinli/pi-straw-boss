@@ -31,7 +31,7 @@ export const graphed = (p: Plan | undefined, now: number): p is Plan => Boolean(
 /** A session's todo list as a plan, its text as the session page shows it. */
 export const planOfTodos = (list: readonly Todo[] | null | undefined): Plan | undefined => (list?.length ? planOf(list, (t) => t) : undefined);
 
-/** The layers: depth 0 for a node that waits on no shown node, else one more than its deepest shown blocker (a cycle counts as no blocker); in progress first, then by id, inside a layer. */
+/** The layers: depth 0 for a node that waits on no shown node, else one more than its deepest shown blocker (a cycle counts as no blocker). Keep the plan's order within each layer. */
 export function layersOf(nodes: readonly PlanNode[]): PlanNode[][] {
 	const byId = new Map(nodes.map((n) => [n.id, n])), depth = new Map<number, number>();
 	const of = (n: PlanNode, seen: Set<number>): number => {
@@ -45,7 +45,7 @@ export function layersOf(nodes: readonly PlanNode[]): PlanNode[][] {
 	};
 	const layers: PlanNode[][] = [];
 	for (const n of nodes) (layers[of(n, new Set())] ??= []).push(n);
-	return layers.filter(Boolean).map((l) => l.sort((a, b) => (a.status === b.status ? a.id - b.id : a.status === "in_progress" ? -1 : 1)));
+	return layers.filter(Boolean);
 }
 
 const GRAPH: Record<string, () => string> = { "single-loop": m.graph_single, "fan-out/fan-in": m.graph_fan, "orchestrator-worker": m.graph_orch };

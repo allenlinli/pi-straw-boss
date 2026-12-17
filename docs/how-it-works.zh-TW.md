@@ -710,7 +710,7 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 <details>
 <summary>細節</summary>
 
-這一行放在主智慧體的產能檔裡（`line`，附上它最後變動的時間 `at`），附上 todo 清單中已完成和全部任務的 `count` 與主智慧體的名稱（`who`）；隊友只拿到名稱和完成數。 這一行也帶著它的 `plan`（`src/boardplan.ts`）：未完成的 todo，進行中的在前，最多 20 項，其餘只記數量（`cut`）；每項有 id、主旨（如同清單項目一樣清洗）、狀態、`owner`、負責它的 Herdr 子智慧體（`agent`：pi-todo-ledger 的 `metadata.herdr.id`，也就是網上那個子智慧體的 key，只在 `metadata.herdr.name` 仍是負責者時保留，因為只改負責者的更新會留下舊的綁定；從不放窗格 id）、它要接在哪些未完成 todo 之後（`after`），以及它的延後條件（`wait`：`metadata.waitsOn` 和 `metadata.until`），還有計畫的 graph。讀取端會再檢查一次（`cleanPlan`）；較舊的主智慧體寫的檔案沒有它，照舊讀取，較舊的讀取端則略過它。計畫和 `src` 一樣只留在本機：盟友拿不到任何一部分。主塔台頁面的工作板在計畫比清單說得更多時（有依賴、負責者、延後條件或 graph 名稱），用依賴分層的圖取代該條目的清單；session 頁面的 todo 區也照 session 自己的清單這樣畫，被操作的 box 也一樣（它的 todo 保留 `owner`、改寫成 key 的 `agent`、`blockedBy`、`graph`、`waitsOn` 和 `until`），並把完整清單收合在圖下方，已完成的任務、點數、驗收條件和最近一次執行紀錄點一下就看得到；網上找得到的負責者（`src/planowner.ts`：用 run id；在 session 頁面也可用名稱，但只找該主智慧體底下名稱完全相同的那一個子智慧體，從不找別的主智慧體、被操作的 box（它的 todo 經過 operate 清理）、截到 64 字元的負責者或工作板上截短的標籤，同名兩個時也不猜）連到它的 session 並有「切過去」，已離開網路的標示為已離開。
+這一行放在主智慧體的產能檔裡（`line`，附上它最後變動的時間 `at`），附上 todo 清單中已完成和全部任務的 `count` 與主智慧體的名稱（`who`）；隊友只拿到名稱和完成數。 這一行也帶著它的 `plan`（`src/boardplan.ts`）：未完成的 todo 依清單順序排列，最多 20 項，其餘只記數量（`cut`）；每項有 id、主旨（如同清單項目一樣清洗）、狀態、`owner`、負責它的 Herdr 子智慧體（`agent`：pi-todo-ledger 的 `metadata.herdr.id`，也就是網上那個子智慧體的 key，只在 `metadata.herdr.name` 仍是負責者時保留，因為只改負責者的更新會留下舊的綁定；從不放窗格 id）、它要接在哪些未完成 todo 之後（`after`），以及它的延後條件（`wait`：`metadata.waitsOn` 和 `metadata.until`），還有計畫的 graph。讀取端會再檢查一次（`cleanPlan`）；較舊的主智慧體寫的檔案沒有它，照舊讀取，較舊的讀取端則略過它。計畫和 `src` 一樣只留在本機：盟友拿不到任何一部分。主塔台頁面的工作板在計畫比清單說得更多時（有依賴、負責者、延後條件或 graph 名稱），用依賴分層的圖取代該條目的清單；session 頁面的 todo 區也照 session 自己的清單這樣畫，被操作的 box 也一樣（它的 todo 保留 `owner`、改寫成 key 的 `agent`、`blockedBy`、`graph`、`waitsOn` 和 `until`），並把完整清單收合在圖下方，已完成的任務、點數、驗收條件和最近一次執行紀錄點一下就看得到；網上找得到的負責者（`src/planowner.ts`：用 run id；在 session 頁面也可用名稱，但只找該主智慧體底下名稱完全相同的那一個子智慧體，從不找別的主智慧體、被操作的 box（它的 todo 經過 operate 清理）、截到 64 字元的負責者或工作板上截短的標籤，同名兩個時也不猜）連到它的 session 並有「切過去」，已離開網路的標示為已離開。
 
 </details>
 
@@ -725,7 +725,15 @@ relay 給 live 流量自己的限制（每位寄件者和團隊每分鐘 1,200 �
 <details>
 <summary>細節</summary>
 
-`now` 是 `<name>: <task in progress>`（它的 `activeForm`，否則是它的 subject），否則是 `<name>: next <first pending>`，否則是 `<name>: done (n/n)`；沒有 todo 清單就沒有條目，只有名稱不算工作（工作消失後它會留在看板上）；沒有名稱時，那一行沒有前綴。完成的清單（`done (n/n)`）寫一次，30 分鐘後消失：之後沒有讀者會顯示它。項目是任務，進行中的排最前，其次是依 id 順序的待處理，再來是已完成的（id 最高的在先），最多 8 個。`boss_rename` 會立刻重新填入那一行。
+預設情況下，`now` 是 `<name>: <task in progress>`（它的 `activeForm`，否則是它的 subject），否則是 `<name>: next <first pending>`，否則是 `<name>: done (n/n)`；沒有 todo 清單就沒有條目，只有名稱不算工作（工作消失後它會留在看板上）；沒有名稱時，那一行沒有前綴。完成的清單（`done (n/n)`）寫一次，30 分鐘後消失：之後沒有讀者會顯示它。項目是任務，進行中的排最前，其次是依 id 順序的待處理，再來是已完成的（id 最高的在先），最多 8 個。`boss_rename` 會立刻重新填入那一行。
+
+未完成的 todo 中，只要有一項的 `order` 是有限數值，清單和計畫就依 pi-todo-ledger 儲存的順序排列，同順位的按編號排，沒指定位置的按編號排在最後。
+sb 會依同一順序把尚未完成的前置工作排到該項 todo 前面，往前逐層追溯，每項只列一次。
+排好之後，session 清單才取前 200 項，計畫取前 20 項未完成的工作，看板取前 8 項。
+摘要仍優先顯示進行中的工作。
+沒有工作進行時，`next` 會指出第一項前置工作都已完成、沒有設定 `waitsOn`、也沒有用 `until` 延到日後的待辦，即使它排在顯示範圍之外。
+還有工作卻沒有一項能開始時，摘要顯示 `waiting`。
+插隊不影響列車步驟或啟動佇列。
 
 - **清理**。文字在截到看板上限之前，先被清理（NFKC、移除格式字元）並擦除（沒有東西會被拒絕，因為不是模型為看板寫的）：session 工作資料夾內的絕對路徑變成相對於它的路徑；其他任何路徑（POSIX、`~/`、`$HOME/`、`%USERPROFILE%\`、`C:\`、UNC，或離開資料夾的 `../`）變成 `…`；URL 變成它的主機（有 userinfo 或沒有主機時是 `…`）；電子郵件地址和密鑰形狀的 token（`sk-`、`ghp_`/`gho_`、`glpat-`、`xox?-`、`AKIA`、JWT、`npm_`、`sk_live_`/`rk_live_`/`pk_live_`、32 個以上的十六進位字元，不論有沒有 `0x`、兩種大小寫都有的 32 個以上字母和數字的連續字串、`Password=`/`Pwd=` 和它的值）變成 `…`。
 

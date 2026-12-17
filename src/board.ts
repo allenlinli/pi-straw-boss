@@ -52,7 +52,7 @@ export function cleanPlan(raw: unknown): Plan | undefined {
 		if (!id(n?.id) || !t || (n.status !== "pending" && n.status !== "in_progress")) return [];
 		return [{ id: n.id, t, ...ticketField(n.ticket), status: n.status, ...(owner ? { owner } : {}), ...(owner && (n as { ownerCut?: unknown }).ownerCut === true ? { ownerCut: true as const } : {}), ...(agent ? { agent } : {}), ...(after.length ? { after } : {}), ...(on || until ? { wait: { ...(on ? { on } : {}), ...(until ? { until } : {}) } } : {}) }];
 	});
-	return nodes.length ? { nodes, ...(isGraph(p.graph) ? { graph: p.graph } : {}), ...(id(p.cut) && p.cut > 0 && p.cut <= 200 ? { cut: p.cut } : {}) } : undefined;
+	return nodes.length ? { nodes, ...(isGraph(p.graph) ? { graph: p.graph } : {}), ...(id(p.cut) && p.cut > 0 && p.cut <= 1_000_000 ? { cut: p.cut } : {}) } : undefined;
 }
 
 export const safeSession = (session: string) => SAFE_SESSION.test(session);

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { HEARTBEAT_MS, STALE_MS, WAKE_MS } from "../src/heavyslots.ts";
 import { takeLock } from "../src/server/trainlock.ts";
@@ -234,23 +235,39 @@ test("F001: contenders reaching a remover's critical section retry, and a crashe
 	assert.equal(batch.length, 2);
 	assert.equal((await Promise.all(batch)).filter(x => !x.result?.block).length, 1);
 	const lock = createHash("sha256").update(readFileSync(w.file)).digest("hex").slice(0, 32);
-	const dead = spawnSync(process.execPath, ["-e", ""]).pid;
-	writeFileSync(join(w.file, "..", lock + ".lock"), JSON.stringify({ train: "inflight", step: 0, pid: dead, since: new Date(w.clock.wall).toISOString() }));
+	const marker = join(w.file, "..", lock + ".db");
+	const crashed = spawnSync(process.execPath, ["-e", `const db = new (require('node:sqlite').DatabaseSync)(process.argv[1]); db.exec('BEGIN IMMEDIATE'); process.exit(7);`, marker]);
+	assert.equal(crashed.status, 7);
+	assert.ok(existsSync(marker));
 	w.clock.wall += STALE_MS + 100;
 	assert.equal((await s.call("after-crash", {}, "MonitorCreate")).result, undefined);
 	assert.equal(JSON.parse(readFileSync(w.file, "utf8")).toolCallId, "after-crash");
 	assert.deepEqual(w.files(), [key + ".json"]);
 });
 
+function holdRemoval(file: string) {
+	const name = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 32);
+	const db = new DatabaseSync(join(file, "..", name + ".db"));
+	db.exec("BEGIN IMMEDIATE");
+	return { release: () => db.close() };
+}
+
 test("F001: a stalled live remover is not permission for two unreserved executions; only eligible requests back off", async t => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const w = world(t), s = w.guard(), a = w.guard(), b = w.guard();
 	await s.call("S", {}, "MonitorCreate");
-	const name = createHash("sha256").update(readFileSync(w.file)).digest("hex").slice(0, 32);
-	const lock = takeLock(join(w.file, ".."), name, { train: "inflight", step: 0, started: String(performance.timeOrigin) });
-	assert.ok(lock.ok);
+	const lock = holdRemoval(w.file);
 	w.clock.wall += STALE_MS + 100;
 	try {
+		const peer = spawnSync(process.execPath, ["--input-type=module", "-e", `
+			import { rig } from "./tests/heavyinflight-rig.ts";
+			const g = rig(process.argv[1], undefined, () => Number(process.argv[2]));
+			const { result } = await g.call("peer", {}, "MonitorCreate");
+			await g.shutdown();
+			console.log(result?.reason);
+		`, w.base, String(w.clock.wall)], { encoding: "utf8" });
+		assert.equal(peer.status, 0, peer.stderr);
+		assert.match(peer.stdout, /^sb: not run: .*retry/i, "a separate process also sees the live OS lock");
 		const contenders = [a.call("A", {}, "MonitorCreate"), b.call("B", {}, "MonitorCreate"), w.guard(child).call("other", {}, "MonitorCreate")];
 		for (let i = 0; i < 8; i++) { t.mock.timers.tick(1000); await Promise.resolve(); }
 		const [first, second, other] = await Promise.all(contenders);
@@ -265,13 +282,33 @@ test("F001: a stalled live remover is not permission for two unreserved executio
 	assert.equal(retry.filter(x => !x.result?.block).length, 1);
 });
 
+test("F003: a removal marker with a recycled live pid cannot wedge a stale reservation", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+	const w = world(t), s = w.guard(), a = w.guard(), b = w.guard();
+	await s.call("S", {}, "MonitorCreate");
+	const name = createHash("sha256").update(readFileSync(w.file)).digest("hex").slice(0, 32);
+	const lock = takeLock(join(w.file, ".."), name, { train: "inflight", step: 0, pid: process.ppid, started: "former incarnation" }, { now: () => w.clock.wall });
+	assert.ok(lock.ok);
+	try {
+		const busy = holdRemoval(w.file);
+		try { await s.end("S", true, "MonitorCreate"); }
+		finally { busy.release(); }
+		assert.ok(existsSync(w.file), "a genuine competing remover delayed S's release");
+		w.clock.wall += 30 * STALE_MS;
+		const requests = [a.call("A", {}, "MonitorCreate"), b.call("B", {}, "MonitorCreate")];
+		for (let i = 0; i < 8; i++) { t.mock.timers.tick(1000); await Promise.resolve(); }
+		const results = await Promise.all(requests);
+		assert.equal(results.filter(x => !x.result?.block).length, 1, "PID liveness cannot stand in for ownership of the removal lock");
+		assert.deepEqual(Object.keys(results.find(x => x.result?.block)!.result!).sort(), ["block", "reason"]);
+		assert.equal(JSON.parse(readFileSync(w.file, "utf8")).toolCallId, results[0].result?.block ? "B" : "A");
+	} finally { lock.release(); }
+});
+
 test("F001: abort and shutdown during retirement never publish a delayed request", async t => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const w = world(t), s = w.guard(), a = w.guard(), b = w.guard(), stop = new AbortController();
 	await s.call("S", {}, "MonitorCreate");
-	const name = createHash("sha256").update(readFileSync(w.file)).digest("hex").slice(0, 32);
-	const lock = takeLock(join(w.file, ".."), name, { train: "inflight", step: 0, started: String(performance.timeOrigin) });
-	assert.ok(lock.ok);
+	const lock = holdRemoval(w.file);
 	w.clock.wall += STALE_MS + 100;
 	const aborting = a.call("abort", {}, "MonitorCreate", "npm test", stop.signal), closing = b.call("shutdown", {}, "MonitorCreate");
 	stop.abort();

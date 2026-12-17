@@ -844,7 +844,8 @@ For both calls, pi-todo-ledger must send `todo:attempt` for the same todo, clean
 The first call must belong to the same session or to a child this session launched directly on that todo.
 Siblings run independently, as do train gates, towers and the boss's own turns.
 Commands that may redirect input also run separately: `make -f - test < a.mk` and `make -f - test < b.mk` read different makefiles.
-With no matching notification, sb applies only the usual slot rules.
+The process that removes a reservation holds a file lock through `node:sqlite`. The operating system releases the lock if the process exits.
+With no matching notification or no `node:sqlite` support, sb applies only the usual slot rules.
 
 The board activity and the main's watch notification show the queue position and the match, for example `queued for heavy slot 2 of 3 (matched: dotnet test)`. While a child waits for a heavy slot, sb shows its place in the queue instead of reporting a stall or asking it to finish. Every 50 minutes it tells the parent which child is still waiting, its place and how long it has waited. The message keeps the parent's one-hour prompt cache warm; no action is needed. If the main's own command is queued, the capacity watch does not report it stale. It sends the 50-minute note only to that main, and only when its pane is no longer working and the command is still queued. A brief gap in queue readings does not restart the clock for the same ticket. When the wait ends, the idle clock starts over, even if the command has not printed anything yet.
 

@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, futimesSync, linkSync, mkdirSync, open
 import { dirname, isAbsolute, join } from "node:path";
 import { clean } from "./boardtext.ts";
 import { HEARTBEAT_MS, heavyDirOf, type HeavyLog, type HeavyRequest, inWake, pidAlive, STALE_MS, stateReadings, WAKE_MS, WAKE_ROW_MS, wakeMark } from "./heavyslots.ts";
-import { lockDirOf, takeLock } from "./server/trainlock.ts";
+import { lockDirOf } from "./server/trainlock.ts";
 
 // pi-todo-ledger CONTRACT.md, todo:attempt v1. Only the joiner needs its launch receipts; neither they nor the original input go to disk.
 type ParentItem = { uid: string; own: false; parentFile: string };
@@ -59,19 +59,25 @@ function read(file: string) {
 		return { raw: readFileSync(fd, "utf8"), at: info.mtimeMs };
 	} finally { if (fd !== undefined) closeSync(fd); }
 }
-/** A late release must never move a successor out of the way, even briefly. Every remover of this generation
- * takes the same crash-recoverable lock before checking the public name. Only an unlink of that exact body
- * can open the name to linkSync, and the remover does nothing more to the name after that unlink. */
+/** Serialize the re-read and unlink with SQLite's OS writer lock. No rows, writes or waits: only an open
+ * transaction can exclude another remover, never a leftover file or a recycled pid. A paused remover keeps
+ * the lock; a dead one cannot. Retire the lock file only after this nonce is gone from the public name. */
 function free(file: string, raw: string, staleAt?: number): "busy" | undefined {
-	const name = createHash("sha256").update(raw).digest("hex").slice(0, 32);
+	const marker = join(dirname(file), createHash("sha256").update(raw).digest("hex").slice(0, 32) + ".db");
 	try {
 		if (read(file)?.raw !== raw) return;
-		const lock = takeLock(dirname(file), name, { train: "inflight", step: 0 }, { startOf: pid => pid === process.pid ? String(performance.timeOrigin) : undefined });
-		if (!lock.ok) return "busy";
+		const { DatabaseSync } = process.getBuiltinModule("node:sqlite"), lock = new DatabaseSync(marker);
+		let retired = false;
 		try {
+			lock.exec("BEGIN IMMEDIATE");
 			const current = read(file);
-			if (current?.raw === raw && (staleAt === undefined || current.at === staleAt)) unlinkSync(file);
-		} finally { lock.release(); }
+			if (!current || (current.raw === raw && staleAt !== undefined && current.at !== staleAt)) return;
+			if (current.raw === raw) unlinkSync(file);
+			retired = true;
+		} catch (e) {
+			if ((e as { errcode?: number }).errcode === 5) return "busy"; // SQLITE_BUSY
+			if ((e as NodeJS.ErrnoException).code === "ENOENT") retired = true;
+		} finally { lock.close(); if (retired) remove(marker); }
 	} catch { /* already gone, or unavailable */ }
 }
 
@@ -97,7 +103,7 @@ export function reserve(stateDir: string, a: Attempt, req: HeavyRequest, now: ()
 	const token = nonce(), file = join(folder, `${key}.json`), temp = join(folder, `.${token}.tmp`);
 	const serves = a.serves.map((s): Item => s.own ? { uid: s.uid, own: true } : { uid: s.uid, own: false, parentFile: s.parentFile });
 	const raw = JSON.stringify({ v: 1, key, token, pid: process.pid, session, sessionFile, toolCallId, tool, name: req.name, label: req.label, checkout, head, core, serves, since: new Date(now()).toISOString() } satisfies Owner);
-	if (Buffer.byteLength(raw) > MAX_BYTES) return;
+	if (Buffer.byteLength(raw) > MAX_BYTES || !process.getBuiltinModule?.("node:sqlite")) return;
 	let fd: number | undefined, held = false;
 	try {
 		mkdirSync(folder, { recursive: true, mode: 0o700 });

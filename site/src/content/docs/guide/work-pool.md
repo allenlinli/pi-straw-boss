@@ -38,7 +38,7 @@ The boss still decides on posts that are due, have no deadline or wait only on l
 
 ## Where to keep unfinished work
 
-**Candidate feature, not in `0.180.0`:** `/boss wrap` and `boss_wrap` with `mode` work in a persisted coordinator or integrator session with a verifiable pi-todo-ledger list.
+`/boss wrap` and `boss_wrap` with `mode` work in a persisted coordinator or integrator session with a verifiable pi-todo-ledger list.
 Use the [waiting-only preview](#pause-work-without-offering-it-to-anyone) for the earlier backlog flow.
 
 Suppose you have a draft to finish, a review waiting for a reply and a follow-up that depends on the review.

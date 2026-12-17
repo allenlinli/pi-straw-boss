@@ -35,6 +35,11 @@ Windows 支援還在實驗階段。
 | [pi-todo-ledger](https://www.npmjs.com/package/pi-todo-ledger) | 提供計畫圖所需的待辦、記錄綁定分支的檢查執行，並顯示列車車廂及待答問題。在 `settings.json` 的 `packages` 中把它放在 `pi-straw-boss` 前面，讓它在 sb 改寫重型工作指令前先讀到原指令。調整後重新載入。 |
 | [@juicesharp/rpiv-todo](https://www.npmjs.com/package/@juicesharp/rpiv-todo) 2.13 或更新版本 | 沒有 pi-todo-ledger 時，作為 GUI 待辦清單的備援來源。 |
 
+啟用 sb 的子代理宿主後，若要用 `boss_rotate` 即時移交，請載入 pi-todo-ledger 0.22.0 和 [pi-todo-monitor](https://www.npmjs.com/package/pi-todo-monitor) 0.2.0，即使沒有子代理或監控在執行也一樣。
+舊版 `pi-loop-monitor` 0.2.8 仍會把結束狀態回報給 `thread_wait`，但無法移交執行中的工作。
+切換前，請等舊監控執行完畢，依 `pi list` 顯示的來源移除 `pi-loop-monitor`，再安裝 `pi-todo-monitor` 並執行 `/reload`。
+兩套監控會註冊同名工具，不能同時載入。
+
 任何擴充套件的 `select` 與 `confirm` 也都可以從 GUI 回答，不必改動那個擴充套件。
 不論在 pi 或在 GUI 裡，先回答的算數。
 `input`、`editor` 與 `custom` 對話框完全不碰：它們在 GUI 裡以唯讀顯示，點一下就能切到終端機。

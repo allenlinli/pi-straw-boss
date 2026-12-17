@@ -38,14 +38,14 @@ A worker's written report helps the main find the result; it cannot stand in for
 Keep a required failing run and a review verdict separate from the passing command.
 The main still runs the combined check it kept for itself.
 
-**Candidate behavior, not in the `0.180.0` release:** on launch or resume, sb asks a compatible ledger for current instructions for the child's checkout.
+On launch or resume, sb asks a compatible ledger for current instructions for the child's checkout.
 Skip a command marked `green on head` only while the checkout stays clean and on that commit.
 If no valid instructions come back within one second, the brief keeps the original check; an empty list of missing checks alone does not clear it.
 A compatible ledger can also recognize [checks already under way](#when-a-check-is-already-running).
 
 ### When a check is already running
 
-In the candidate, sb can refuse a duplicate heavy `bash` or `MonitorCreate` call before it starts.
+sb can refuse a duplicate heavy `bash` or `MonitorCreate` call before it starts.
 The commands must match on the same checkout and commit, and one run must be able to supply evidence for every todo the refused call would serve: either in the same session or in a child the main launched on those todos.
 Unrelated work and train gates do not share a check this way.
 

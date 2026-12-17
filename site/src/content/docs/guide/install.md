@@ -35,6 +35,11 @@ When one is installed, Straw Boss picks it up; without it, the rest works as bef
 | [pi-todo-ledger](https://www.npmjs.com/package/pi-todo-ledger) | Supplies todos for plan graphs, witnesses runs for bound checks, and shows train cars and questions waiting on you. List it before `pi-straw-boss` in `settings.json` `packages` so it sees commands before sb wraps them for heavy slots. Reload after changing the order. |
 | [@juicesharp/rpiv-todo](https://www.npmjs.com/package/@juicesharp/rpiv-todo) 2.13 or newer | Fallback source for the GUI todo list when pi-todo-ledger is absent. |
 
+For live `boss_rotate` with sb's subagent host, load both pi-todo-ledger 0.22.0 and [pi-todo-monitor](https://www.npmjs.com/package/pi-todo-monitor) 0.2.0, even if no child or monitor is running.
+The older `pi-loop-monitor` 0.2.8 still reports exits to `thread_wait`, but it cannot transfer running jobs.
+Before switching, let the old monitors finish, remove `pi-loop-monitor` using the source shown by `pi list`, then install `pi-todo-monitor` and run `/reload`.
+Never load both monitor packages: they register the same tools.
+
 Any extension's `select` and `confirm` can be answered from the GUI too, with no change to that extension.
 The first answer, in pi or in the GUI, wins.
 `input`, `editor`, and `custom` dialogs are never touched: they show read-only in the GUI, with the terminal one tap away.

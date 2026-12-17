@@ -41,6 +41,15 @@ function world({ kids = 0, loops = false, refusal = undefined as string | undefi
 	return { w, kit, make, fire, run, sent, messages, notices, guiDir, handlers };
 }
 
+test('a pending rotation fences the reload pass and a command already queued before prepare', async () => {
+	const w = world(), self = w.make();
+	assert.equal((await self.ask(ask, calm)).accepted, true);
+	w.kit.s.fence = { reason: 'rotation pending' };
+	assert.equal((await self.ask(ask, calm)).accepted, false);
+	await w.run(w.sent[0]!);
+	assert.equal(w.w.reloads, 0);
+});
+
 test("each guard in process refuses the ask with its reason, and nothing is queued", async () => {
 	const cases: [string, Parameters<typeof world>[0], Partial<InProcess>, boolean, string][] = [
 		["a turn runs", {}, { busy: true }, false, "busy"],

@@ -32,21 +32,22 @@ export interface Channel {
 }
 export interface SendResult { requestId?: string; status: string; code?: string; detail?: string }
 /** `duty*`: the main's kind and why it has it, written whole at each switch (docs/specs/2026-11-09-agent-kinds.md §2: entries merge field by field, so every entry carries all four). */
-export interface Saved { tower?: boolean; openedBy?: string | null; openedPane?: string; train?: TrainId; duty?: MainKind; dutyFrom?: MainKind | null; dutyWhy?: string; dutyAt?: number; /** When a tower revived this session (docs/specs/2026-11-23-tower-revive.md §6): its inherited subagents are looked at from every start after. */ revived?: number; /** The successor this main opened with boss_handover (handover.ts): its pane, while it lives, refuses a second one. */ successor?: { pane: string; tab: string; at: number; /** Its session id: the role record's `handedOver` mark (roles.ts). */ main?: string; /** When the successor's own extension said it took over (rotclose.ts): this main closes itself once nothing of it runs. */ took?: number; /** When the tower was told this main still could not close 6 hours after (rotclose.ts): it waits no longer. */ blockedTold?: number }; /** A successor: the main that handed over to it (its pane's `sb_handover_from`), until that main heard it took over (rotclose.ts). */ handoverFrom?: string | null; /** When boss_wrap's milestone reached the tower (wrapup.ts): the workspace's tower or the device's standing main may close this main from then on (closemain.ts; boss 2026-12-02). */ wrapped?: number | null; poolWrapAsked?: string; /** A session a rotation started in its predecessor's pane (rotate.ts), until it claimed the role and took its first message (rotatestart.ts). */ rotation?: Rotation | null; /** When this session first made an sb call (engaged.ts): the idle nudge goes only to an engaged main (boss 2026-12-05). */ engaged?: number }
+export interface PendingHandoff { from: string; file?: string | null; to: string; pane: string; tab: string; handoff: string; through: number; preparing?: true; transferId?: string; returned?: string; delivered?: boolean; todos: ReturnType<typeof import('./handovertodo.ts').writeHandoverTodos> }
+export interface Saved { manualThrough?: number; pendingTransfer?: PendingHandoff | null; pendingRotation?: { from: string; file: string; transferId: string; live?: true } | null; tower?: boolean; openedBy?: string | null; openedPane?: string; train?: TrainId; duty?: MainKind; dutyFrom?: MainKind | null; dutyWhy?: string; dutyAt?: number; /** When a tower revived this session (docs/specs/2026-11-23-tower-revive.md §6): its inherited subagents are looked at from every start after. */ revived?: number; /** The successor this main opened with boss_handover (handover.ts): its pane, while it lives, refuses a second one. */ successor?: { pane: string; tab: string; at: number; transferId?: string; /** Its session id: the role record's `handedOver` mark (roles.ts). */ main?: string; /** When the successor's own extension said it took over (rotclose.ts): this main closes itself once nothing of it runs. */ took?: number; /** When the tower was told this main still could not close 6 hours after (rotclose.ts): it waits no longer. */ blockedTold?: number }; /** A successor: the main that handed over to it (its pane's `sb_handover_from`), until that main heard it took over (rotclose.ts). */ handoverFrom?: string | null; /** When boss_wrap's milestone reached the tower (wrapup.ts): the workspace's tower or the device's standing main may close this main from then on (closemain.ts; boss 2026-12-02). */ wrapped?: number | null; poolWrapAsked?: string; /** A session a rotation started in its predecessor's pane (rotate.ts), until it claimed the role and took its first message (rotatestart.ts). */ rotation?: Rotation | null; /** When this session first made an sb call (engaged.ts): the idle nudge goes only to an engaged main (boss 2026-12-05). */ engaged?: number }
 /** What a rotation's `setup` writes into the new session (docs/specs/2026-11-30-boss-rotate.md): the session it replaces, where, when, and the first message. */
-export interface Rotation { from: string; name: string; file?: string; pane: string; tab: string; at: number; prompt: string }
+export interface Rotation { from: string; name: string; file?: string; pane: string; tab: string; at: number; prompt: string; transferId?: string; to?: string; live?: true }
 export type Role = "tower" | "main" | "member" | "train";
 export type Scope = "tab" | "workspace" | "towers" | "all";
 /**
  * `run` is the CLI for every command; left out, Herdr's listings, `pane current`, and `report-metadata` go over the socket instead (`socketRun`) and `world` is one `session.snapshot`. `world` is the dashboard's and the GUI's reading of panes and workspaces.
  * `integrationMs` is how long after its start a session checks that Herdr's pi integration is in place (integration.ts); `joinRetryMs` is the waits between a session's asks when its start could not place it or join the net (the last one repeats; session.ts); `adoptMs` is how often a session looks after the sb server; `ask` is how it reaches the server's GUI (host.ts; the control socket by default, through the look); `startRead` is where the recorded server's start time is read from (handover.ts; the process's own cache by default).
  */
-export interface Deps { run?: HerdrRun; world?: HerdrWorld; api?: HerdrApi; call?: HerdrCall; copy?: (text: string) => Promise<void>; env?: NodeJS.ProcessEnv; sleep?: Sleep; promptDir?: string; openUrl?: (url: string) => Promise<void>; watch?: HerdrWatch; stateDir?: string; autoTower?: boolean; nudgeMs?: number; version?: string; guardMs?: number; couple?: boolean; events?: HerdrEvents; detectMs?: number; now?: () => number; later?: (pid: number, args: string[]) => void; adoptMs?: number; restoreMs?: number; integrationMs?: number; joinRetryMs?: number[]; link?: LinkDeps; server?: ServerLookDeps | null; ask?: Ask; startRead?: StartRead; runSide?: RunSideDeps; face?: FaceSeams; /** The session's working folder, where its project's apps.json is read (`process.cwd()`). */ cwd?: () => string; /** Runs the idle wrap-up's look (wrapup.ts) on its schedule, once a minute by default, and returns its stop; a test calls the look itself. */ idleLook?: (look: () => Promise<void>) => () => void }
+export interface Deps { rotation?: import('./transfer/participants.ts').RotationParticipants; run?: HerdrRun; world?: HerdrWorld; api?: HerdrApi; call?: HerdrCall; copy?: (text: string) => Promise<void>; env?: NodeJS.ProcessEnv; sleep?: Sleep; promptDir?: string; openUrl?: (url: string) => Promise<void>; watch?: HerdrWatch; stateDir?: string; autoTower?: boolean; nudgeMs?: number; version?: string; guardMs?: number; couple?: boolean; events?: HerdrEvents; detectMs?: number; now?: () => number; later?: (pid: number, args: string[]) => void; adoptMs?: number; restoreMs?: number; integrationMs?: number; joinRetryMs?: number[]; link?: LinkDeps; server?: ServerLookDeps | null; ask?: Ask; startRead?: StartRead; runSide?: RunSideDeps; face?: FaceSeams; /** The session's working folder, where its project's apps.json is read (`process.cwd()`). */ cwd?: () => string; /** Runs the idle wrap-up's look (wrapup.ts) on its schedule, once a minute by default, and returns its stop; a test calls the look itself. */ idleLook?: (look: () => Promise<void>) => () => void }
 /** The dependencies with their defaults filled in; `server` (how a session looks after the sb server, server-look.ts) is null in a session that does not: a test world. */
-export type Config = Required<Omit<Deps, "stateDir" | "link" | "server" | "ask" | "startRead" | "runSide" | "face" | "idleLook">> & Pick<Deps, "stateDir" | "link" | "server" | "ask" | "startRead" | "runSide" | "face" | "idleLook">;
+export type Config = Required<Omit<Deps, "rotation" | "stateDir" | "link" | "server" | "ask" | "startRead" | "runSide" | "face" | "idleLook">> & Pick<Deps, "rotation" | "stateDir" | "link" | "server" | "ask" | "startRead" | "runSide" | "face" | "idleLook">;
 
 export interface State {
-	// What this session is.
+	fence?: { reason: string; id?: string; durable?: true; receiving?: boolean; starting?: boolean; barrier?: Promise<void>; switching?: true; retry?: () => Promise<void> };
 	isTower: boolean;
 	joined: boolean;
 	isMain: boolean;
@@ -61,6 +62,7 @@ export interface State {
 	holdsTower: boolean;
 	/** This main stepped down for boss_rotate's new session (membership.ts `resign`): its guard crowns no one meanwhile; a rotation that fails before pi's teardown clears it and claims again. */
 	rotating?: boolean;
+	handing?: boolean; // prevents a competing rotation or close while opening the successor
 	/** Why this session cannot join: it sits in a sub workspace, or Herdr could not say whether it does. */
 	barred: string | undefined;
 	/** While the sub workspace check has no definitive answer: asks Herdr again (or joins the one in flight) and settles `barred`. A caller that needs the net waits for it first (membership.ts). */
@@ -108,7 +110,7 @@ export interface State {
 
 /** What every module is built from: the pi API, the configuration, the state, and the three things all of them ask. */
 export interface Kit {
-	pi: ExtensionAPI;
+	pi: ExtensionAPI; rotation?: Deps['rotation'];
 	cfg: Config;
 	s: State;
 	guiDir: string;
@@ -136,7 +138,7 @@ export function createKit(pi: ExtensionAPI, cfg: Config): Kit {
 		return s.isMain ? "main" : "member";
 	};
 	return {
-		pi, cfg, s, me, role,
+		pi, cfg, s, me, role, rotation: cfg.rotation,
 		guiDir: cfg.stateDir ?? join(env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "straw-boss"),
 		tell: (text, level = "info") => s.ui?.notify(text, level),
 	};

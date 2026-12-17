@@ -2,7 +2,8 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, ren
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFileExe } from "./exe.mjs";
-import { type CancelResult, type HostChild, hostCancel, hostChildren, markParked, onParkedEnd, unmarkParked } from "./host/park.ts";
+import { markParked, onParkedEnd, unmarkParked } from "./host/park.ts";
+import { parkingQueue, refused, type ParkHost, type Session, type ParkReport } from "./transfer/parking.ts";
 import { steerKept } from "./host/result-delivery.ts";
 import { artifacts } from "./netdata.ts";
 import { todosOfBranch } from "./todo.ts";
@@ -20,11 +21,9 @@ const RECORD = "straw-boss-park.json", GIT_MS = 3000, MAX_LIST = 32;
 
 /** One parked child. `finished`: it had reached its end before the cancel, so an unpark skips it. `asked`: when an unpark asked the model to resume it. */
 export interface Parked { id: string; name: string; session: string; cwd?: string; worktree?: string; agent?: string; item?: string; autoExit?: false; at: string; finished?: true; asked?: string }
-/** What a park or an unpark did, as `/boss park all` hears it from each main: the children parked (or whose resume was asked), those skipped, those that failed, each by name. */
-export interface ParkReport { op: "park" | "unpark"; count: number; names: string[]; skipped: string[]; failed: string[] }
+export type { ParkReport };
 type Op = ParkReport["op"];
-interface Session { getSessionFile(): string | undefined; getSessionId(): string; getBranch(): readonly unknown[] }
-export interface ParkDeps { children?(): HostChild[]; cancel?(id: string): Promise<CancelResult>; worktree?(cwd: string): Promise<string | undefined>; now?(): number; tell?(text: string, level?: "info" | "warning" | "error"): void }
+export interface ParkDeps extends ParkHost { worktree?(cwd: string): Promise<string | undefined>; now?(): number; tell?(text: string, level?: "info" | "warning" | "error"): void }
 
 /** The top of the git checkout `cwd` is in, or none (no git, no checkout, or no answer in time). */
 const gitTop = (cwd: string) => new Promise<string | undefined>((done) => execFileExe("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { encoding: "utf8", deadline: GIT_MS, windowsHide: true }, (error, out) => done(error ? undefined : out.trim() || undefined)));
@@ -56,15 +55,13 @@ export function unparkPrompt(entries: Parked[]): string {
 }
 
 export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
-	const children = deps.children ?? hostChildren, cancel = deps.cancel ?? hostCancel, worktree = deps.worktree ?? gitTop, now = deps.now ?? Date.now, tell = deps.tell ?? (() => {});
-	let sm: Session | undefined, queue: Promise<unknown> = Promise.resolve();
-	const fileOf = (session = sm) => ((f) => (f ? join(artifacts(f), RECORD) : undefined))(session?.getSessionFile());
-	const read = (session = sm): Parked[] => {
-		const f = fileOf(session);
+	const { current, one, children, stop, busy } = parkingQueue(pi, deps);
+	const worktree = deps.worktree ?? gitTop, now = deps.now ?? Date.now, tell = deps.tell ?? (() => {});
+	const fileOf = (session = current()) => ((f) => (f ? join(artifacts(f), RECORD) : undefined))(session?.getSessionFile());
+	const read = (f = fileOf()): Parked[] => {
 		try { return f ? ((JSON.parse(readFileSync(f, "utf8")) as { parked?: Parked[] }).parked ?? []).filter((e) => typeof e?.session === "string" && typeof e.name === "string") : []; } catch { return []; }
 	};
-	const write = (entries: Parked[], session = sm) => {
-		const f = fileOf(session);
+	const write = (entries: Parked[], f = fileOf()) => {
 		if (!f) return;
 		if (!entries.length) return void rmSync(f, { force: true });
 		mkdirSync(join(f, ".."), { recursive: true });
@@ -73,22 +70,23 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 	};
 	/** The todo a run is bound to (pi-todo-ledger's `metadata.herdr`): its uid, else `<session8>#<id>`. */
 	const itemOf = (id: string, session: Session) => ((t) => (t ? (t.uid ?? `${session.getSessionId().slice(0, 8)}#${t.id}`) : undefined))(todosOfBranch(session.getBranch())?.find((x) => x.runs?.includes(id) || x.agent === id));
-	const one = <T>(fn: () => Promise<T>): Promise<T> => { const next = queue.then(fn, fn); queue = next.catch(() => {}); return next; };
-
-	const park = (session = sm): Promise<ParkReport> => one(async () => {
+	const park = (source = current()): Promise<ParkReport> => one("park", source, async (session, controls) => {
 		const report: ParkReport = { op: "park", count: 0, names: [], skipped: [], failed: [] };
-		const kids = children();
+		const kids = children(session);
 		if (!kids.length) return report;
-		if (!fileOf(session)) return { ...report, failed: ["this session has no session file to keep the park record in"] };
+		const record = fileOf(session);
+		if (!record) return { ...report, failed: ["this session has no session file to keep the park record in"] };
 		const at = new Date(now()).toISOString();
 		const made = await Promise.all(kids.map(async (k): Promise<Parked> => {
-			const cwd = headerCwd(k.sessionFile), tree = k.worktree ?? (cwd ? await worktree(cwd) : undefined), item = itemOf(k.id, session!);
+			const item = itemOf(k.id, session), cwd = headerCwd(k.sessionFile), tree = k.worktree ?? (cwd ? await worktree(cwd) : undefined);
 			return { id: k.id, name: k.name, session: k.sessionFile, ...(cwd ? { cwd } : {}), ...(tree ? { worktree: tree } : {}), ...(k.agent ? { agent: k.agent } : {}), ...(item ? { item } : {}), ...(k.interactive ? { autoExit: false as const } : {}), at };
 		}));
+		if (!controls()) return refused("park");
 		const sessions = new Set(made.map((e) => e.session));
-		write([...read(session).filter((e) => !sessions.has(e.session)), ...made], session); // the record first: a park cut off after this still knows what to resume
+		write([...read(record).filter((e) => !sessions.has(e.session)), ...made], record); // the record first: a park cut off after this still knows what to resume
 		markParked(made.map((e) => e.id));
-		const results = await Promise.all(made.map(async (e) => ({ e, r: await Promise.resolve().then(() => cancel(e.id)).catch((error: unknown): CancelResult => ({ details: { error: error instanceof Error ? error.message : String(error) } })) })));
+		const results = await Promise.all(made.map(async (e) => ({ e, r: await stop(e.id, session, controls) })));
+		// The cancels have already been issued. Settle only this park's original record, even after shutdown.
 		const finished = new Set<string>(), dropped = new Set<string>(), mine = (x: Parked, ids: Set<string>) => ids.has(x.id) && sessions.has(x.session);
 		for (const { e, r } of results) {
 			const status = r.details?.status;
@@ -98,13 +96,13 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 			else (unmarkParked(e.id), report.failed.push(`${e.name} (${r.details?.error ?? "the cancel did not answer"})`), dropped.add(e.id));
 		}
 		// Read again: a resume may have taken an entry out meanwhile (the tool_result below); only this park's own changes are applied.
-		write(read(session).filter((x) => !mine(x, dropped)).map((x) => (mine(x, finished) ? { ...x, finished: true as const } : x)), session);
+		write(read(record).filter((x) => !mine(x, dropped)).map((x) => (mine(x, finished) ? { ...x, finished: true as const } : x)), record);
 		return report;
 	});
 
-	const unpark = (session = sm): Promise<ParkReport> => one(async () => {
+	const unpark = (source = current()): Promise<ParkReport> => one("unpark", source, async (session, controls) => {
 		const report: ParkReport = { op: "unpark", count: 0, names: [], skipped: [], failed: [] };
-		const entries = read(session), live = new Set(children().map((k) => k.sessionFile)), asked: Parked[] = [], at = new Date(now()).toISOString();
+		const record = fileOf(session), entries = read(record), live = new Set(children(session).map((k) => k.sessionFile)), asked: Parked[] = [], at = new Date(now()).toISOString();
 		const kept = entries.flatMap((e): Parked[] => {
 			if (e.finished) return (report.skipped.push(`${e.name} (it had already finished)`), []);
 			if (live.has(e.session)) return (report.skipped.push(`${e.name} (it runs again)`), []);
@@ -112,12 +110,12 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 			const next = { ...e, asked: at };
 			return (asked.push(next), report.count++, report.names.push(e.name), [next]);
 		});
-		write(kept, session);
+		if (!controls()) return refused("unpark");
+		write(kept, record);
 		if (asked.length) steerKept(pi, { customType: UNPARK_TYPE, content: unparkPrompt(asked), display: true, details: { sessions: asked.map((e) => e.session) } }, { triggerTurn: true, deliverAs: "steer" });
 		return report;
 	});
 
-	pi.on("session_start", (_event, ctx) => void (sm = ctx.sessionManager));
 	// A parked run that ended by itself (its cancel was unconfirmed): it finished, so an unpark skips it (host/park.ts).
 	onParkedEnd((id) => ((entries) => entries.some((e) => e.id === id && !e.finished) && write(entries.map((e) => (e.id === id ? { ...e, finished: true as const } : e))))(read()));
 	// A resume of a parked session: started, it leaves the record; refused or failed, it stays, and the boss hears why.
@@ -130,7 +128,7 @@ export function createParking(pi: ExtensionAPI, deps: ParkDeps = {}) {
 		tell(`Straw Boss: the parked subagent ${hit.name} was not resumed${typeof d?.error === "string" ? ` (${d.error})` : ""}; it stays parked, and /boss unpark asks again.`, "warning");
 	});
 	return {
-		park, unpark, parked: () => read(),
+		park, unpark, parked: () => read(), busy: () => busy() || read().some((e) => !e.finished),
 		/** A park or an unpark asked of this main (the bridge's `park`, for `/boss park all`): done here, and said in this main's own pane too. */
 		run: async (op: Op): Promise<ParkReport> => ((r) => (tell(parkText(r), r.failed.length ? "warning" : "info"), r))(await (op === "park" ? park() : unpark())),
 	};

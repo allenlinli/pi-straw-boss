@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { runEndOf } from "./run-end.ts";
+import { controlsHost, transferredRun, type HostReceipt } from './rotation.ts';
 
 // A run's end reaches its parent once (docs/how-it-works.md#the-subagent-host). Maestro hands each `subagent_result` and `subagent_ping` to pi with a turn, as a
 // steer; while the parent runs a turn, pi holds it in the agent's queue, and pi's TUI empties that queue on every abort it starts (Escape, an extension's
@@ -24,13 +25,12 @@ import { runEndOf } from "./run-end.ts";
 // `MAX_KEPT` the oldest go; each pass that drops any logs one line.
 //
 // A kept message belongs to the session pi had when it was sent (review R-F002). The store outlives a session switch in the same process, so at each session start
-// it goes on only into that session (a `/reload`) or its rotation successor, the session boss_rotate starts with pi's `newSession` naming the old file as its parent;
-// a `/resume`, a fork or a plain `/new` does not get it, and it waits for its own session to come back, or for the caps above (review RV-F004).
+// it goes on only into that session (a `/reload`) or a successor explicitly activated by the rotation controller. A parent header is not a receipt.
 
 type Send = ExtensionAPI["sendMessage"];
 type Message = Parameters<Send>[0];
 type Options = Parameters<Send>[1];
-interface Kept { message: Message; options: Options; /** The session id and file it was sent into: unknown for one an older load kept. */ session?: string; file?: string; /** When it was kept; an older load kept none, and its first sighting stands in. */ at?: number; /** Kept while the run was aborting, after the TUI emptied the queue: still queued, never stored by `quiet`; the next run clears it. */ aborting?: boolean }
+interface Kept { message: Message; options: Options; transferred?: true; /** The session id and file it was sent into: unknown for one an older load kept. */ session?: string; file?: string; /** When it was kept; an older load kept none, and its first sighting stands in. */ at?: number; /** Kept while the run was aborting, after the TUI emptied the queue: still queued, never stored by `quiet`; the next run clears it. */ aborting?: boolean }
 
 const SLOT = Symbol.for("pi-straw-boss/host-result-delivery/v1");
 /** The messages this process keeps, by `keyOf`. A `/reload` builds the host again and its new load takes them over, as Maestro's runtime outlives it. */
@@ -42,16 +42,23 @@ const keyOf = (m: { customType?: string; content?: unknown; details?: unknown })
 	return end ? `${end.kind}:${end.id}` : `${m.customType}\n${JSON.stringify([m.content ?? null, m.details ?? null])}`;
 };
 /** The session a context stands for; none for a context pi retired with its session. */
-function sessionOf(c: ExtensionContext | undefined): { id: string; file?: string; parent?: string } | undefined {
+function sessionOf(c: ExtensionContext | undefined): { id: string; file?: string } | undefined {
 	if (!c) return undefined;
 	try {
 		const sm = c.sessionManager;
-		return { id: sm.getSessionId(), file: sm.getSessionFile(), parent: sm.getHeader()?.parentSession };
+		return { id: sm.getSessionId(), file: sm.getSessionFile() };
 	} catch {
 		return undefined;
 	}
 }
-const mine = (kept: Kept, id: string | undefined): boolean => kept.session === undefined || kept.session === id;
+const mine = (kept: Kept, here: ReturnType<typeof sessionOf>): boolean => kept.session === undefined || (kept.session === here?.id && kept.file === here?.file);
+export function moveKept(from: HostReceipt['from'], to: HostReceipt['to']): void {
+	for (const kept of keptEnds().values()) {
+		if (kept.session !== from.id || kept.file !== from.file) continue;
+		Object.assign(kept, { session: to.id, file: to.file, transferred: true });
+		delete kept.aborting;
+	}
+}
 /** One log line for messages the store let go, which nothing will deliver. */
 function dropped(count: number, why: string): void {
 	if (count) console.warn(`[pi-straw-boss] dropped ${count} kept subagent message${count === 1 ? "" : "s"}: ${why}`);
@@ -95,76 +102,79 @@ export function resultDelivery(pi: ExtensionAPI, deps: DeliveryDeps = {}): Resul
 	const later = deps.later ?? ((fn: () => void) => void setTimeout(fn, QUIET_MS).unref()), now = deps.now ?? Date.now;
 	/** Drops what is too old, then the oldest past the count, with one line for each. */
 	const prune = () => {
+		if (!controlsHost(undefined, pi)) return;
 		const kept = keptEnds(), t = now();
 		let old = 0;
 		for (const [key, entry] of kept) {
+			if (entry.transferred) continue;
 			entry.at ??= t;
 			if (t - entry.at > KEEP_MS) (kept.delete(key), old++);
 		}
 		dropped(old, `kept over ${KEEP_MS / 3_600_000} h`);
-		const over = [...kept].sort(([, x], [, y]) => x.at! - y.at!).slice(0, Math.max(0, kept.size - MAX_KEPT));
+		const ordinary = [...kept].filter(([,entry]) => !entry.transferred);
+		const over = ordinary.sort(([, x], [, y]) => x.at! - y.at!).slice(0, Math.max(0, ordinary.length - MAX_KEPT));
 		for (const [key] of over) kept.delete(key);
 		dropped(over.length, `more than ${MAX_KEPT} kept`);
 	};
 	let ctx: ExtensionContext | undefined, moves = 0;
 	for (const name of MOVES) pi.on(name as "agent_start", () => void moves++);
-	pi.on("session_start", (event, c) => {
+	pi.on("session_start", (_event, c) => {
 		ctx = c;
-		const here = sessionOf(c);
-		if (!here) return;
-		// Another session's message follows only into its rotation successor; the rest wait for their own session's return, or for the caps (review RV-F004).
-		for (const kept of keptEnds().values())
-			if (!mine(kept, here.id) && event.reason === "new" && here.parent && kept.file === here.parent) Object.assign(kept, { session: here.id, file: here.file });
-		prune();
+		if (controlsHost(c.sessionManager, pi)) prune();
 	});
 	pi.on("agent_start", (_event, c) => {
 		ctx = c;
-		for (const entry of keptEnds().values()) delete entry.aborting; // this run delivers the queue it was left, or a TUI abort empties it
+		if (!controlsHost(c.sessionManager, pi)) return;
+		const here = sessionOf(c);
+		for (const entry of keptEnds().values()) if (mine(entry, here)) delete entry.aborting; // this run delivers the queue it was left, or a TUI abort empties it
 	});
-	pi.on("message_end", (event) => {
+	pi.on("message_end", (event, c) => {
 		const m = event.message as { role?: string; customType?: string; content?: unknown; details?: unknown };
-		if (m.role === "custom" && keptEnds().size) keptEnds().delete(keyOf(m));
+		if (m.role !== 'custom' || !keptEnds().size) return;
+		const key = keyOf(m), entry = keptEnds().get(key);
+		if (entry && mine(entry, sessionOf(c))) keptEnds().delete(key);
 	});
 	/** The TUI's aborted settle, `QUIET_MS` on: this session's kept messages go into the transcript, with no turn, if nothing moved and pi is idle. */
 	const quiet = (at: number, c: ExtensionContext) => {
-		let id: string | undefined;
+		let here: ReturnType<typeof sessionOf>;
 		try {
-			if (at !== moves || !c.isIdle()) return;
-			id = sessionOf(c)?.id;
+			if (at !== moves || !c.isIdle() || !controlsHost(c.sessionManager, pi)) return;
+			here = sessionOf(c);
 		} catch {
 			return; // a context retired with its session: the next session start decides
 		}
-		if (!id) return;
+		if (!here) return;
 		const kept = keptEnds();
 		for (const [key, entry] of [...kept]) {
-			if (!mine(entry, id) || entry.aborting) continue;
+			if (!mine(entry, here) || entry.aborting) continue;
 			pi.sendMessage(entry.message, { triggerTurn: false }); // pi, idle, stores it at once and reports it to no extension
 			kept.delete(key);
 		}
 	};
 	pi.on("agent_settled", (event, c) => {
+		if (!controlsHost(c.sessionManager, pi)) return;
 		if (event.aborted) {
 			const at = ++moves;
 			if (c.mode === "tui" && keptEnds().size) later(() => quiet(at, c));
 			return;
 		}
 		prune();
-		const kept = keptEnds(), id = sessionOf(c)?.id;
+		const kept = keptEnds(), here = sessionOf(c);
 		// pi defers a send with a turn made while it settles, and starts that turn once every handler has run. One that throws stays kept for the next settle.
 		for (const [key, entry] of [...kept]) {
-			if (!mine(entry, id)) continue;
+			if (!mine(entry, here)) continue;
 			pi.sendMessage(entry.message, entry.options);
-			kept.delete(key);
+			if (!entry.transferred) kept.delete(key); // transferred messages wait for message_end, even after a replay
 		}
 	});
 	const hold = (message: Message, options: Options) => {
-		const here = sessionOf(ctx), key = keyOf(message), kept = keptEnds();
+		const here = sessionOf(ctx), key = keyOf(message), kept = keptEnds(), end = runEndOf(message);
 		let aborting = false;
 		try {
 			aborting = ctx?.signal?.aborted === true; // the run's own signal, live: aborted once the TUI emptied the queue and aborted
 		} catch { /* a context retired with its session */ }
 		kept.delete(key); // a message sent again is as new as its last send
-		kept.set(key, { message, options, at: now(), ...(aborting ? { aborting } : {}), ...(here ? { session: here.id, ...(here.file ? { file: here.file } : {}) } : {}) });
+		kept.set(key, { message, options, at: now(), ...(end && transferredRun(end.id) ? {transferred:true} : {}), ...(aborting ? { aborting } : {}), ...(here ? { session: here.id, ...(here.file ? { file: here.file } : {}) } : {}) });
 		prune();
 	};
 	const delivery: ResultDelivery = {

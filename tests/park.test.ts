@@ -40,20 +40,78 @@ function main({ tasks = [] as Record<string, unknown>[] } = {}) {
 	const branch: unknown[] = tasks.length ? [{ type: "custom", customType: "todo/v1", data: { v: 1, tasks, nextId: tasks.length + 1 } }] : [];
 	const session = { getSessionFile: () => join(dir, `2026-12-01T00-00-00_${id}.jsonl`), getSessionId: () => id, getBranch: () => branch };
 	const pi = { on: (e: string, h: (e: unknown, ctx: unknown) => unknown) => void handlers.set(e, [...(handlers.get(e) ?? []), h]), sendMessage: (message: never, options: unknown) => void sent.push({ message, options }) } as unknown as ExtensionAPI;
-	const w = { kids: [] as HostChild[], cancels: [] as string[], answer: (_id: string): CancelResult => ({ details: { status: "confirmed" } }), seenRecord: [] as Parked[][] };
+	const w = { controls: true, worktree: async (cwd: string) => cwd, kids: [] as HostChild[], cancels: [] as string[], answer: (_id: string): CancelResult => ({ details: { status: "confirmed" } }), seenRecord: [] as Parked[][] };
 	const record = () => join(dir, "artifacts", id, "straw-boss-park.json");
 	const parked = (): Parked[] => (existsSync(record()) ? JSON.parse(readFileSync(record(), "utf8")).parked : []);
 	const parking = createParking(pi, {
+		controls: (source) => source === session && w.controls,
 		children: () => w.kids,
 		cancel: (run) => (w.cancels.push(run), w.seenRecord.push(parked()), Promise.resolve(w.answer(run))), // not async: an answer that throws, throws at once, as hostCancel did (F001)
-		worktree: async (cwd) => cwd,
+		worktree: (cwd) => w.worktree(cwd),
 		now: () => Date.parse("2026-12-01T05:00:00Z"),
 		tell: (text, level) => void told.push({ text, level }),
 	});
 	for (const h of handlers.get("session_start") ?? []) h({ type: "session_start" }, { sessionManager: session });
 	const resumed = (sessionPath: string, details: Record<string, unknown>, isError = false) => { for (const h of handlers.get("tool_result") ?? []) h({ toolName: "subagent_resume", toolCallId: "c", input: { sessionPath }, details, isError, content: [] }, {}); };
-	return { parking, w, sent, told, session, record, parked, resumed, branch };
+	const shutdown = () => { for (const h of handlers.get("session_shutdown") ?? []) h({ reason: "new" }, { sessionManager: session }); };
+	return { parking, w, sent, told, session, record, parked, resumed, branch, shutdown };
 }
+
+test("park loses control while resolving a worktree: no stale record, mark or cancel", async () => {
+	const m = main(), id = "old-park", file = childFile();
+	m.w.kids = [{ id, name: "worker", sessionFile: file }];
+	m.w.worktree = async (cwd) => { m.shutdown(); return cwd; };
+	const result = await m.parking.park();
+	assert.deepEqual(m.w.cancels, []);
+	assert.equal(existsSync(m.record()), false);
+	assert.equal(parkedResult({ customType: "subagent_result", details: { id, error: "cancelled" } }), undefined);
+	assert.match(result.failed.join(), /control/);
+});
+
+test("park checks ownership again before writing and reports pending work before git answers", async () => {
+	const m = main();
+	m.w.kids = [{ id: "freeze-park", name: "worker", sessionFile: childFile() }];
+	m.w.worktree = async (cwd) => { m.w.controls = false; return cwd; };
+	const pending = m.parking.park();
+	assert.equal(m.parking.busy(), true);
+	assert.match((await pending).failed.join(), /control/);
+	assert.equal(m.parking.busy(), false);
+	assert.deepEqual(m.w.cancels, []);
+	assert.equal(existsSync(m.record()), false);
+});
+
+test("a shutdown during cancellation still settles the original park record and reports the actual outcomes", async () => {
+	const m = main();
+	m.w.kids = ["done", "bad", "ok"].map(name => ({ id: `late-${name}`, name, sessionFile: childFile() }));
+	const successor = join(scratch, "next_park-successor.jsonl");
+	m.w.answer = id => {
+		if (id === "late-done") return { details: { status: "already-terminal" } };
+		if (id === "late-bad") return { details: { error: "not cancelled" } };
+		m.shutdown();
+		m.session.getSessionFile = () => successor;
+		return { details: { status: "confirmed" } };
+	};
+	const r = await m.parking.park();
+	assert.deepEqual([r.count, r.names, r.failed, r.skipped], [1, ["ok"], ["bad (not cancelled)"], ["done (it had already finished)"]]);
+	assert.deepEqual(m.parked().map(e => [e.name, !!e.finished]), [["done", true], ["ok", false]]);
+	assert.equal(existsSync(join(scratch, "artifacts", "park-successor", "straw-boss-park.json")), false);
+	for (const id of ["late-done", "late-bad"]) assert.equal(parkedResult({ customType: "subagent_result", details: { id, error: "cancelled" } }), undefined);
+});
+
+test("a queued unpark cannot send a resume after shutdown or alter the original record", async () => {
+	const m = main();
+	m.w.kids = [{ id: "old-resume", name: "worker", sessionFile: childFile() }];
+	await m.parking.park();
+	assert.equal(m.parking.busy(), true, "parked work belongs to the old session");
+	const original = m.parked();
+	m.w.kids = [];
+	const pending = m.parking.unpark();
+	m.shutdown();
+	const result = await pending;
+	assert.equal(m.sent.length, 0);
+	assert.deepEqual(m.parked(), original);
+	assert.match(result.failed.join(), /control/);
+});
 
 test("park writes the record first, then cancels each child through the host's cancel; the worktree and the todo are in the record", async () => {
 	const file = childFile("/work/feat-x");

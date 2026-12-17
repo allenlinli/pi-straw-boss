@@ -2,13 +2,11 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } fr
 import { basename, dirname, join } from "node:path";
 import { type Duty, dutyOfAgent } from "./duty.ts";
 import type { Pane, Session } from "./herdr.ts";
+import { boardRows } from './transfer/board-record.ts';
 
 // The tower dashboard's data, without its screen: the marks, the rows, and the subagents a session launched. It imports no pi-tui,
 // typebox, or pi-coding-agent (tests/pure-imports.test.ts walks the graph), so the server can load it where pi is not on disk.
-// Data sources, all read-only:
-//  - pi-herdr-agents subagents: a child's activity file lives at <sessions dir>/artifacts/<parent session id>/
-//    subagent-activity/<child id>.json, and its pane's session file is named `<timestamp>_<child id>-<8 hex>-<8 hex>-<4 hex>.jsonl` (pi-herdr-agents makes it so).
-//    The parent pane's own session file names the artifacts directory, so children group under the session that launched them.
+// A child's activity stays in its launcher's artifacts/subagent-activity. boardRows also checks the live controller's receipt.
 
 /** `commanding`: itself idle while a subagent of it works or waits, or a monitor of it runs (see `commanding`). */
 export type Mark = "working" | "waiting" | "idle" | "done" | "error" | "unknown" | "commanding";
@@ -212,12 +210,12 @@ const shape = (cands: Candidate[], limit: number): Row[] => cands.map(({ row }) 
 
 /** Every launch of a session that a pane runs or that was active in the last 10 minutes. */
 function candidates(parent: Pane | undefined, all: Pane[], now: number, displaySurfaces = false): Candidate[] {
-	const file = parent?.agent_session?.value;
-	if (!file) return [];
+	return boardRows(parent, (file, only) => localCandidates(file, all, now, displaySurfaces, only));
+}
+function localCandidates(file: string, all: Pane[], now: number, displaySurfaces: boolean, only?: Set<string>): Candidate[] {
 	const dir = artifacts(file), scriptDir = join(dir, "subagent-scripts"), launched = listed(scriptDir).filter((f) => f.endsWith(".sh")), steerDir = join(dir, "subagent-steers"), steered = new Set(listed(steerDir));
 	const folder = scriptsOf(scriptDir, launched), read = (f: string) => scriptRead(folder, join(scriptDir, f));
 	// A first launch's script is named `<name>-<id>.sh`; a resume's is `<name>-resume-<ts>.sh` and names a new id inside only (pi-herdr-agents launch-resume.ts), so it is found by what it carries.
-	// Only the resumes are read for that, once while the folder lists the same names.
 	const resumeIndex = () => {
 		if (!folder.resumes) {
 			const index = new Map<string, Resume>();
@@ -250,8 +248,8 @@ function candidates(parent: Pane | undefined, all: Pane[], now: number, displayS
 		}
 		return undefined;
 	};
-	// A child is kept when a pane runs it or it was active in the last 10 minutes; its launch script is read only then, so a parent's old launches cost a stat each.
 	const activityDir = join(dir, "subagent-activity"), ids = new Set(listed(activityDir).map(name => name.replace(/\.json$/, "")));
+	if (only) for (const id of only) if (launchOf(id)?.launch?.id === id) ids.add(id);
 	if (!resumes.size && !ids.size) return [];
 	const surfaces = resumes.size ? new Map(all.map(p => [p.pane_id, p])) : undefined;
 	const liveResume = (launch: Launch) => {
@@ -262,10 +260,12 @@ function candidates(parent: Pane | undefined, all: Pane[], now: number, displayS
 	for (const [id, { launch, started }] of resumes) if (!ids.has(id) && (liveResume(launch) || (displaySurfaces && now - started < RECENT_MS))) ids.add(id);
 	const rows = [...ids]
 		.flatMap(id => {
-			const path = join(activityDir, `${id}.json`), resume = resumes.get(id), launch = resume?.launch;
-			const matched = launch?.surface ? liveResume(launch) : paneOfChild(all, id) ?? paneOfSession(all, launch?.session);
+			if (only && !only.has(id)) return [];
+			const path = join(activityDir, `${id}.json`), resume = resumes.get(id), launch = only ? launchOf(id)?.launch : resume?.launch;
+			if (only && (launch?.id !== id || !launch.session)) return [];
+			const matched = only ? paneOfSession(all, launch?.session) : launch?.surface ? liveResume(launch) : paneOfChild(all, id) ?? paneOfSession(all, launch?.session);
 			let at: number;
-			try { at = statSync(path).mtimeMs; } catch { if (!resume) return []; at = resume.started; }
+			try { at = statSync(path).mtimeMs; } catch { if (!resume && !(only && matched)) return []; at = resume?.started ?? now; }
 			if (!matched && now - at >= RECENT_MS) return []; // avoid reading old launches
 			const found = launchOf(id), surface = found?.launch?.surface;
 			// The old transcript's filename still names A's run. Its launch script did not acquire B's pane.
@@ -275,7 +275,7 @@ function candidates(parent: Pane | undefined, all: Pane[], now: number, displayS
 		.map(({ id, path, at, found, pane, resumeAt }) => {
 			const activity = readJson(path), launch = found?.launch;
 			// A child whose pane is gone, or back at a shell prompt, has finished.
-			const live: Mark = pane?.agent === "pi" ? markOf(pane.agent_status) : "done";
+			const live: Mark = pane?.agent !== 'pi' ? 'done' : only && activity.phase === 'waiting' && pane.agent_status === 'idle' ? 'waiting' : markOf(pane.agent_status);
 			const recordedDone = activity.phase === "done" && !(launch?.persistent && (live === "working" || live === "commanding")); // a persistent specialist stays available after done and its recorder stops writing: its phase stays done while a later subagent_send task runs
 			const mark: Mark = recordedDone && (live === "working" || live === "commanding") ? "done" : live; // a pi pane still working after the child recorded done is winding down: the map, the drawer's tag and the badge follow `ended`
 			// Only a pi pane's session file is the child's transcript; a reused pane running another agent is not read.

@@ -243,12 +243,12 @@ async function keptThen(reason: string, b: string, parent?: string) {
 	return f.sent.map((s) => (s.message.details as { id: string }).id);
 }
 
-// (b) R-F002: a kept message belongs to the session it was sent into, or to that session's rotation successor (boss_rotate: pi's newSession with the old file as parent).
-test("a kept steer goes to its own session after a /reload and to a boss_rotate successor; a /resume, a fork or a plain /new does not get it, and it waits for its own session (RV-F004)", async (t) => {
+// (b) R-F002: only an explicit host transfer can move a kept message (host-rotation.test.ts).
+test("a kept steer follows a /reload but not a parent header, /resume, fork or plain /new (RV-F004)", async (t) => {
 	t.after(() => keptEnds().clear());
 	const warn = t.mock.method(console, "warn", () => {});
 	assert.deepEqual(await keptThen("reload", "a"), ["o1"], "a /reload is the same session");
-	assert.deepEqual(await keptThen("new", "b", "/s/a.jsonl"), ["o1"], "boss_rotate's successor owns its work");
+	assert.deepEqual(await keptThen("new", "b", "/s/a.jsonl"), [], "a parent header alone is not a receipt");
 	assert.deepEqual(await keptThen("resume", "c"), [], "an unrelated /resume gets nothing");
 	assert.equal(keptEnds().size, 1, "it stays kept for its own session");
 	assert.deepEqual(await keptThen("fork", "d", "/s/a.jsonl"), [], "a fork is not the session's successor");

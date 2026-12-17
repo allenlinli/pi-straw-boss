@@ -1,4 +1,5 @@
 import type { NormalEnd } from "./closing.ts";
+import { retirement } from './transfer/receipt.ts';
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Control } from "./closemain.ts";
@@ -19,7 +20,7 @@ const RESULTS = new Set(["subagent_result", "subagent_ping"]), QUOTE_MAX = 6000;
 export interface RotDeps {
 	control: Pick<Control, "register" | "onTook" | "notify">;
 	/** What still runs (wrapup.ts `running`): a dialog, a monitor, a loop, a watch, a subagent. */
-	running(): Promise<string[]>;
+	running(transferred?: boolean): Promise<string[]>;
 	reach: Pick<Reach, "send" | "callTower">;
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	/** A teammate's turn (link): its send is no takeover (RV6-F002). */
@@ -39,7 +40,8 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 	d.control.onTook((from) => {
 		const h = s.saved.successor;
 		if (s.isTower || !h?.main || h.main !== from) return false;
-		if (h.took === undefined) (h.took = cfg.now(), save({ successor: h }));
+		if (h.took !== undefined) return true;
+		h.took = cfg.now(); save({ successor: h });
 		try { moveHolds(join(guiDir, "link"), cfg.now(), me(), from); } catch { /* no holds file: nothing held */ } // the boxes this main held are its successor's (docs/specs/2026-11-26-device-hold.md)
 		heard = true;
 		return true;
@@ -74,7 +76,8 @@ export function createRotationClose({ pi, cfg, s, me, guiDir }: Kit, d: RotDeps)
 			const h = handed();
 			if (!h || !(heard || reloaded) || s.isTower || s.closing) return false;
 			if (h.blockedTold !== undefined) return true; // it waited 6 hours and the tower knows: no close
-			const why = [...(ctx.isIdle() ? [] : ["a turn is running"]), ...(ctx.hasPendingMessages() ? ["messages wait in its queue"] : []), ...(await d.running())];
+			const why = await d.running(!!h.transferId), blocked = await retirement({ s, pi, cfg, me });
+			if (blocked || !ctx.isIdle() || ctx.hasPendingMessages()) why.push(blocked || (!ctx.isIdle() ? 'a turn is running' : 'messages wait in its queue'));
 			if (!why.length) {
 				const refused = d.closeSelf(false, "handover"); // a normal end: no close-out (closing.ts)
 				if (!refused) return true;

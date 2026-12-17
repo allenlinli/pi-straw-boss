@@ -36,7 +36,7 @@ export function readWaitIndex(raw: Record<string, unknown>): WaitIndex {
 export function waitIndexer(prior: TodoKey[] = [], priorWaits:WaitIndex['waits']=[]) {
 	let times = new Map(priorWaits.map(w => [ident(w), w]));
 	let seen: Set<string> | undefined;
-	return (snapshot: unknown,now=Date.now()): WaitIndex => {
+	return (snapshot: unknown, now = Date.now(), manualThrough = 0): WaitIndex => {
 		const raw = (snapshot as { tasks?: unknown } | undefined)?.tasks;
 		const ended = new Map<string, TodoKey>(), waits: NonNullable<WaitIndex['waits']> = [], waitTodos: TodoKey[] = [];
 		const recent = new Map(prior.map(t => [ident(t), t]));
@@ -50,7 +50,8 @@ export function waitIndexer(prior: TodoKey[] = [], priorWaits:WaitIndex['waits']
 				if (recent.has(ident(key))) recent.set(ident(key), local);
 			} else if (x.status === 'completed' || x.status === 'deleted') ended.set(ident(key), key);
 			else if (x.status === 'pending' || x.status === 'in_progress') {
-				const list = waitLinks(x.metadata?.waitsOn), at = untilOf(x.metadata?.until), old = times.get(ident(key));
+				const candidate = waitLinks(x.metadata?.waitsOn), at = untilOf(x.metadata?.until), old = times.get(ident(key));
+				const list = key.id <= manualThrough && candidate && 'inferred' in candidate ? undefined : candidate;
 				const timed = at !== undefined && (timeBlocked(at, now) || old?.until === at);
 				if (key.uid) waitTodos.push(key);
 				if (list || timed) waits.push({ ...key, links: [], ...list, ...linkTimes(list?.links ?? [], old?.since, now), ...(x.metadata?.pool?.item && { poolCopy: true as const }), ...(timed && { until: at }) });

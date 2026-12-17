@@ -16,6 +16,7 @@ import { stampedLoad, stampedOnFailure, type StampSources } from "./load-stamp.t
 import { simpleApi } from "./surface.ts";
 import { resultDelivery } from "./result-delivery.ts";
 import { registerSteer } from "./steer.ts";
+import { controlsHost } from './rotation.ts';
 import { createNudger, readNudgeSettings, sharedNudgeStore } from "./nudge.ts";
 import { localeOf } from "../locale.ts";
 
@@ -69,6 +70,7 @@ export const __test__ = extension.__test__;
 export default function sbHost(pi: ExtensionAPI): void {
 	const api = simpleApi(pi, {
 		registerSteer: () => registerSteer(pi),
+		resumeNotices: () => resumeNotices(api),
 		roleCwd: (agent) => ((cwd) => (typeof cwd === "string" && cwd ? cwd : undefined))((loadAgentDefaults(agent, pi) as { cwd?: unknown } | null)?.cwd),
 		persistentRole: (agent, params) => {
 			const defs = loadAgentDefaults(agent, pi);
@@ -79,6 +81,6 @@ export default function sbHost(pi: ExtensionAPI): void {
 	stampedLoad(() => {
 		extension(api);
 		registerRows(api);
-		api.on("session_start", () => resumeNotices(api));
+		api.on("session_start", (_event, ctx) => { if (controlsHost(ctx.sessionManager, pi)) resumeNotices(api); });
 	}, stampSources);
 }

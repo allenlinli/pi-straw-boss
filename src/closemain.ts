@@ -8,6 +8,7 @@ import { type HandedOver, readRecords } from "./roles.ts";
 import { type Kit, REGISTER } from "./state.ts";
 import { TRAIN } from "./trainrole.ts";
 import type { AbortProof } from "./train/preflight.ts";
+import { acceptHandoff, retirement } from './transfer/receipt.ts';
 
 // The main judges its own close (docs/specs/2026-11-23-tower-close-panes.md). Intercom's capable audience, not the GUI bridge; the broker's sender id is self-reported, a same-user trust boundary.
 // Each request names one `to` and `reqId`; the result goes back to the sender with the same `reqId` and `accepted`.
@@ -75,13 +76,13 @@ interface Closed { text: string; main: string; name: string; closed: boolean }
  */
 export type CloseMain = (query: string, opts?: { interrupt?: boolean; wrapped?: boolean; retire?: AbortProof }) => Promise<Closed>;
 /** What an `interrupt` needs of the main's session: whether a turn runs, what an abort does not end (a dialog, a monitor), and the abort itself. */
-export interface Turn { running(): boolean; blockers(): string | undefined; abort(): void }
+export interface Turn { running(): boolean; blockers(transferred?: boolean): string | undefined; abort(): void }
 
 /** `closeSelf` quits this session as /boss close does; `check` says why it cannot close safely now (the bridge's check: a turn, a queue, a dialog, a monitor); `turn` lets an `interrupt` abort a turn (a tower service has none and never receives one). */
-export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, check, turn, acceptsAbort }: { closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined; check(): string | undefined; turn?: Turn; acceptsAbort?(proof: unknown): boolean }) {
+export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, check, turn, acceptsAbort }: { closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined; check(transferred?: boolean): string | undefined; turn?: Turn; acceptsAbort?(proof: unknown): boolean }) {
 	const { run, sleep } = cfg;
 	let channel: { publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void } | undefined;
-	const answers = new Map<string, Answer>();
+	const answers = new Map<string, { from: string; type: string; result?: Answer }>();
 	let onWatch: ((from: string, payload: Record<string, unknown>) => Promise<boolean>) | undefined, onTook: ((from: string) => boolean) | undefined;
 	const send = (payload: Record<string, unknown>) => channel?.publish({ version: 1, ...payload }, { audience: "capable" });
 
@@ -100,18 +101,19 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		// A main that sent its wrap milestone (its own `wrapped` entry) is done: its workspace's tower or the device's standing main may close it, whoever opened it (boss 2026-12-02).
 		if (!tower && !(await standingAsks(from, all))) return no("the request is not from the tower of this workspace or a standing main of this device");
 		if (!tower && !s.saved.wrapped) return no("it has sent no wrap milestone, and a standing main closes only a main that did");
-		// A main that handed over (its own `successor` entry, written once the successor took the handoff) has stepped down: its workspace's tower may close it, whoever opened it.
+		const blocked = await retirement({ s, cfg, pi, me }, all);
+		if (blocked) return no(blocked);
 		if (!mine?.tokens?.sb_opened_by && !s.saved.successor?.main && !s.saved.wrapped) return no("no tower opened this main, so only the boss closes it");
 		const running = subagents(mine, all, cfg.now()).filter((row) => !row.ended).length;
 		const subs = running && `${running} subagent${running > 1 ? "s are" : " is"} running`;
 		// An interrupt aborts the turn in flight, and only that: a dialog, a monitor or a subagent is work the abort does not end, so they still refuse. A queue that survives the abort (pi's TUI clears it; an RPC or SDK abort does not) is another busy answer at the next ask.
 		if (interrupt && turn?.running()) {
-			const others = [turn.blockers(), subs].filter(Boolean).join(", ");
+			const others = [turn.blockers(!!s.saved?.successor?.transferId), subs].filter(Boolean).join(", ");
 			if (others) return { reason: others, busy: true };
 			turn.abort();
 			return { reason: "its turn was interrupted; it quits once it is idle", busy: true };
 		}
-		const busy = [check(), subs].filter(Boolean).join(", ");
+		const busy = [check(!!s.saved?.successor?.transferId), subs].filter(Boolean).join(", ");
 		return busy ? { reason: busy, busy: true } : undefined;
 	};
 	const answer = async (from: string, reqId: string, interrupt: boolean, retire?: unknown) => {
@@ -127,17 +129,19 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		if (p.type === "retire-train" && p.to === me() && p.proof) void answer(from, p.reqId, false, p.proof);
 		if (p.type === "watch" && p.to === me()) void (onWatch?.(from, p) ?? Promise.resolve(false)).catch(() => false).then((accepted) => send({ type: "watch-result", to: from, reqId: p.reqId, accepted }));
 		if (p.type === "took-over" && p.to === me()) send({ type: "took-over-result", to: from, reqId: p.reqId, accepted: onTook?.(from) === true });
-		if ((p.type === "close-main-result" || p.type === "watch-result" || p.type === "took-over-result") && p.to === me() && typeof p.accepted === "boolean") answers.set(p.reqId, { from, accepted: p.accepted, ...(typeof p.reason === "string" ? { reason: p.reason.slice(0, 300) } : {}), ...(p.busy === true ? { busy: true } : {}) });
+		if (p.type === 'take-handoff' && p.to === me()) send({ type: 'take-handoff-result', to: from, reqId: p.reqId, ...acceptHandoff({ s, cfg, pi, me }, from, p.active, p.through) });
+		const a = answers.get(p.reqId);
+		if (a && !a.result && a.type === p.type && a.from === from && p.to === me() && typeof p.accepted === 'boolean') a.result = { from, accepted: p.accepted, ...(typeof p.reason === 'string' && { reason: p.reason.slice(0, 300) }), ...(p.busy === true && { busy: true }) };
 	};
 
-	/** The ask: the answer of the session asked, or none within ASK_MS (an older pi-straw-boss never registered the channel). */
-	const ask = async (main: string, interrupt: boolean, proof?: AbortProof) => {
-		const reqId = randomUUID().slice(0, 12);
-		send({ type: proof ? "retire-train" : "close-main", to: main, reqId, proof, ...(interrupt ? { interrupt: true } : {}) });
-		const got = await waitFor(sleep, () => (answers.get(reqId)?.from === main ? answers.get(reqId) : undefined), ASK_MS, 100);
-		answers.delete(reqId);
-		return got;
+	// A reply counts once, for its exact request, kind and sender. Late frames have no slot to fill.
+	const query = async (to: string, type: string, payload: object) => {
+		const reqId = randomUUID();
+		answers.set(reqId, { from: to, type: type === 'retire-train' ? 'close-main-result' : `${type}-result` });
+		try { send({ type, to, reqId, ...payload }); return await waitFor(sleep, () => answers.get(reqId)?.result, ASK_MS, 100); }
+		finally { answers.delete(reqId); }
 	};
+	const ask = (main: string, interrupt: boolean, proof?: AbortProof) => query(main, proof ? 'retire-train' : 'close-main', { proof, ...(interrupt ? { interrupt: true } : {}) });
 
 	const dead = createDeadPanes({ run, sessions: () => s.c.listSessions(), here: () => ({ workspace: s.at.workspaceId, pane: s.at.paneId }), stateDir: guiDir, now: cfg.now });
 	return {
@@ -176,14 +180,10 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		onWatch: (handler: NonNullable<typeof onWatch>) => void (onWatch = handler),
 		/** The old main's side of a takeover (rotclose.ts): whether `from` is its successor, which this main then closes itself for. */
 		onTook: (handler: NonNullable<typeof onTook>) => void (onTook = handler),
-		/** The tower identity's side: a watch line to a main, and whether it took it within ASK_MS; `type` took-over: a successor's word to the main that handed over to it. */
-		async notify(to: string, payload: { text: string; key: string; state: string } | Record<string, never>, type = "watch"): Promise<boolean> {
-			if (!channel) return false;
-			const reqId = randomUUID().slice(0, 12);
-			send({ type, to, reqId, ...payload });
-			const got = await waitFor(sleep, () => (answers.get(reqId)?.from === to ? answers.get(reqId) : undefined), ASK_MS, 100);
-			answers.delete(reqId);
-			return got?.accepted === true;
+		async notify(to: string, payload: { text: string; key: string; state: string } | { active: boolean; through: number } | Record<string, never>, type = 'watch'): Promise<boolean> {
+			const reply = channel && await query(to, type, payload);
+			if (type === 'take-handoff' && reply?.reason && !reply.accepted) throw new Error(`Unresolved handover: ${reply.reason}`);
+			return reply?.accepted === true;
 		},
 		/** The tower's side: the dead agent panes of this workspace (deadpane.ts), and the close of one. */
 		deadPanes: () => dead.list(),

@@ -57,7 +57,9 @@ import { registerRunTrust } from "./trust/runtrust.ts";
 import { registerThreadTools } from "./threadtools.ts";
 import { createWrapUp } from "./wrapup.ts";
 import { createRotationClose } from "./rotclose.ts";
-import { createRotate } from "./rotate.ts";
+import { createMainRotation } from './transfer/main.ts';
+import { controlsHost } from './host/rotation.ts';
+import { registerRotationFence } from './transfer/fence.ts';
 import { registerDoctor } from "./doctorlive.ts";
 import { createTopics } from "./topicmain.ts";
 import { registerTopicGate } from "./topicgate.ts";
@@ -83,17 +85,16 @@ import { linkSetUp, registerJobTool, viaServer } from "./link/jobtool.ts";
 import { registerChatterPromotion } from "./chatter.ts";
 
 export type { Deps } from "./state.ts";
-
 const NUDGE_MS = 15_000;
 const DETECT_MS = 1_000;
 const ADOPT_MS = 2_000;
 const INTEGRATION_MS = 20_000;
 const JOIN_RETRY_MS = [1_000, 2_000, 5_000, 15_000];
 
-export function createStrawBoss({ run: given, world: reading, api = herdrApi(), call = herdrCall(), copy = copyText, env = process.env, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), promptDir = fileURLToPath(new URL("../prompts", import.meta.url)), openUrl = openBrowser, watch = herdrWatch(), stateDir, autoTower = true, nudgeMs = NUDGE_MS, version = VERSION, guardMs = GUARD_MS, couple = true, events = herdrEvents(), detectMs = DETECT_MS, now = Date.now, later = afterExit, adoptMs = ADOPT_MS, restoreMs = RESTORE_WAIT_MS, integrationMs = INTEGRATION_MS, joinRetryMs = JOIN_RETRY_MS, link, server = given ? null : {}, ask, startRead, runSide, face, cwd = () => process.cwd(), idleLook }: Deps = {}) {
+export function createStrawBoss({ rotation, run: given, world: reading, api = herdrApi(), call = herdrCall(), copy = copyText, env = process.env, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), promptDir = fileURLToPath(new URL("../prompts", import.meta.url)), openUrl = openBrowser, watch = herdrWatch(), stateDir, autoTower = true, nudgeMs = NUDGE_MS, version = VERSION, guardMs = GUARD_MS, couple = true, events = herdrEvents(), detectMs = DETECT_MS, now = Date.now, later = afterExit, adoptMs = ADOPT_MS, restoreMs = RESTORE_WAIT_MS, integrationMs = INTEGRATION_MS, joinRetryMs = JOIN_RETRY_MS, link, server = given ? null : {}, ask, startRead, runSide, face, cwd = () => process.cwd(), idleLook }: Deps = {}) {
 	// A run that is not injected is the real CLI, with its listings over the socket; an injected one answers everything itself, listings included.
 	const run = given ?? socketRun(herdrRun, call), world = reading ?? (given ? worldOf(given) : herdrWorld(call));
-	const cfg: Config = { run, world, api, call, copy, env, sleep, promptDir, openUrl, watch, stateDir, autoTower, nudgeMs, version, guardMs, couple, events, detectMs, now, later, adoptMs, restoreMs, integrationMs, joinRetryMs, link, server, ask, startRead, runSide, face, cwd, idleLook };
+	const cfg: Config = { rotation, run, world, api, call, copy, env, sleep, promptDir, openUrl, watch, stateDir, autoTower, nudgeMs, version, guardMs, couple, events, detectMs, now, later, adoptMs, restoreMs, integrationMs, joinRetryMs, link, server, ask, startRead, runSide, face, cwd, idleLook };
 	return function strawBoss(pi: ExtensionAPI): void {
 		// Pane-less children still get thread and pool hooks. Headless tower runs load only their run hooks.
 		const childPool = env.PI_SUBAGENT_ID && !env.STRAW_BOSS_RUN_NONCE;
@@ -102,7 +103,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		if (!env.HERDR_PANE_ID) return void (env.STRAW_BOSS_RUN_NONCE && headlessRun(pi, cfg));
 		const kit = createKit(pi, cfg), { s, guiDir } = kit;
 		const roles = createRoles(kit);
-		if (!env.PI_SUBAGENT_ID) registerTrainSigns(kit, roles); // before even the bridge: pi awaits each session_start handler
+		if (!env.PI_SUBAGENT_ID) { registerTrainSigns(kit, roles); registerRotationFence(kit); } // before even the bridge: pi awaits each session_start handler
 		// Closing is this session's own: the GUI asks its bridge, /boss close asks here, and only a session that runs this extension can (not a subagent).
 		let closeSelf: ((keepPane: boolean, normal?: import("./closing.ts").NormalEnd) => string | undefined) | undefined;
 		// Dialogs go to the GUI in the sb server, whose gui.json (in this session's slot of the state directory) names its intercom session; no hub runs in a session.
@@ -125,7 +126,7 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		if (env.PI_SUBAGENT_ID && linkSetUp(cfg.stateDir ?? guiDir, env)) registerJobTool({ pi, env, remote: () => false, ask: viaServer(serverAsk(kit), kit.me) }); // link_job (link/jobtool.ts): a subagent asks the server as its parent would
 		if (env.PI_SUBAGENT_ID) return void (registerDoctor(pi, doctorDeps), registerChildKind(pi, env), registerChildPoolGuard(pi), registerDelegated(pi, guiDir, env.PI_SUBAGENT_ID, env.SB_TIER), auto.attach(), registerHookGuard(kit), registerHeavy(kit, priorityProof)); // a child records its role for the net (childkind.ts); its worker launches pass the red gate (workercap.ts); its heavy commands take slots (heavyguard.ts)
 		// A pi the sb server started for a tower run (runmode.ts) decides first, at session_start: when it is a run, nothing of the net starts.
-		parking = createParking(pi, { tell: kit.tell });
+		parking = createParking(pi, { tell: kit.tell, controls: sm => controlsHost(sm) });
 		warmStart(); // Windows tells a process's start time through PowerShell, 2 to 3 s: read this one's now, in the background, so the records written later carry it
 		reload?.register(); // the reload pass's own session_start (reloadself.ts), after the train's sign
 		resultDelivery(pi); // sb's own steers whose loss leaves the model without a result or a required action are kept until pi delivers them (host/result-delivery.ts); after the train's sign, which must be the first session_start handler
@@ -164,20 +165,20 @@ export function createStrawBoss({ run: given, world: reading, api = herdrApi(), 
 		// `look` (above) starts and upgrades the sb server (src/server/) and is the way to it; a session that is no part of that has none.
 		const pair = createBossPair(kit, { ask: cfg.ask ?? look?.ask, remote: () => Boolean(link.remoteScope()) }); // boss_pair and board_read's review threads (bosspair.ts)
 		const capFill = createCapFill(kit); // a main's capacity facts for the board, and its snoozes (capfill.ts)
-		const tools = createTools(kit, { ...reach, mainDuty, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, { ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto }), bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
+		const tools = createTools(kit, { ...reach, mainDuty, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), accept: (to, active, through) => control.notify(to, { active, through }, 'take-handoff'), blockers: transferring => bridge.turn?.blockers(transferring), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, { ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto }), bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
 		const capAdjust = createCapAdjustTool({ pi, standing: () => kit.role() === "main" && !s.isTower && !runMode.active() && mainDuty.now() === "standing" && link.inUse() && link.attended(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // a box's worker cap moved by a standing main (capadjusttool.ts)
 		if (link.inUse()) registerJobTool({ pi, env, remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // link_job (link/jobtool.ts), only where Straw Link is set up
 		const netTools = () => (tools.addNetTools(), doctor.addTool(), pool.addTool(), capAdjust.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
 		closeSelf = createClosing(kit, mainCloseout(kit, () => host.sessions())); // a main closed for good stops its unfinished subagent runs with it (closeout.ts)
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn, acceptsAbort: proof => trainGuard?.acceptsAbort(proof) === true });
-		const wrap = createWrapUp(kit, { reach, closeSelf, here: host.here, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: () => bridge.turn?.blockers(), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
+		const wrap = createWrapUp(kit, { reach, closeSelf, here: host.here, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
 			if (!s.isTrain) return rot.look(c);
 			if (!s.closing && c.isIdle() && !c.hasPendingMessages()) trainGuard?.remind(c, content => pi.sendMessage({ customType: "straw-boss-train-step", content, display: true }, { triggerTurn: true }));
 			return true;
 		} }); // idle wrap-up and boss_wrap (wrapup.ts)
-		const rot = createRotationClose(kit, { control, running: () => wrap.running(), reach, closeSelf, remote: () => Boolean(link.remoteScope()) }); // an old main closes itself once its successor took over (rotclose.ts)
-		const rotate = createRotate(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks }); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
+		const rot = createRotationClose(kit, { control, running: transferred => wrap.running(transferred), reach, closeSelf, remote: () => Boolean(link.remoteScope()) }); // an old main closes itself once its successor took over (rotclose.ts)
+		const rotate = createMainRotation(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks, parkingBusy: () => parking?.busy() ?? false }, cfg.ask ?? look?.ask); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
 		const watch = createBossWatch(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
 		const ward = createWard(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()) }); // sb_ward (wardtool.ts)
 		registerChatterPromotion(kit, { promote: membership.promote, runActive: () => runMode.active(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), migrate: () => mainDuty.migrate(pi.getSessionName()), kind: () => mainDuty.now() }); // a chatter's first todo makes it the tab's main (chatter.ts), before the plan hint reads that result

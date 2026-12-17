@@ -11,7 +11,7 @@ import type { Kit } from "./state.ts";
 
 export interface ProbeDeps {
 	/** What a stop would lose that an abort does not end (bridge.ts): an open dialog, a running monitor. */
-	blockers(): string | undefined;
+	blockers(transferring?: boolean): string | undefined;
 	ask?: Ask;
 	/** pi-loop-monitor's folder (`~/.pi/loops`). */
 	loopsDir?: string;
@@ -25,16 +25,16 @@ export function createProbe({ cfg, s, me }: Pick<Kit, "cfg" | "s" | "me">, d: Pr
 		return { watches, all };
 	};
 	/** The verdict on gathered facts, with the sync blockers (a dialog or monitor, a loop) read now, after every await. `pane`: a pane Herdr shows blocked counts; `sure`: a watch list that does not answer counts too (T4 review F002), and so does a pane list that fails or lacks this pane. */
-	const verdict = ({ watches, all }: Awaited<ReturnType<typeof gather>>, pane: boolean, sure: boolean): string[] => {
+	const verdict = ({ watches, all }: Awaited<ReturnType<typeof gather>>, pane: boolean, sure: boolean, transferring = false, verified?: ReadonlySet<string>): string[] => {
 		const out: string[] = [];
-		const b = d.blockers();
+		const b = d.blockers(transferring);
 		if (b) out.push(b);
-		if (armedLoop(d.loopsDir ?? join(homedir(), ".pi", "loops"), me(), cfg.now())) out.push("a loop is active");
+		if (!transferring && armedLoop(d.loopsDir ?? join(homedir(), ".pi", "loops"), me(), cfg.now())) out.push("a loop is active");
 		if (watches?.ok && Array.isArray(watches.watches) && watches.watches.length) out.push(`${watches.watches.length} boss_watch watch${watches.watches.length > 1 ? "es run" : " runs"} (boss_watch stop ends one)`);
 		else if (sure && !(watches?.ok && Array.isArray(watches.watches))) out.push("the watch list does not answer");
 		const mine = all?.find((p) => p.pane_id === s.at?.paneId);
 		if (sure && !mine) out.push("Herdr's pane list did not answer or lacks this pane"); // its subagents are unknown (RV6-F001)
-		const kids = all ? subagents(mine, all, cfg.now()).filter((r) => !r.ended).length : 0;
+		const kids = all ? subagents(mine, all, cfg.now(), Infinity).filter((r) => !r.ended && !(r.id && verified?.has(r.id))).length : 0;
 		if (kids) out.push(`${kids} subagent${kids > 1 ? "s are" : " is"} running`);
 		if (pane && mine?.agent_status === "blocked") out.push("this pane waits on a dialog");
 		return out;
@@ -44,12 +44,12 @@ export function createProbe({ cfg, s, me }: Pick<Kit, "cfg" | "s" | "me">, d: Pr
 		/** The idle nudge: a read that fails counts as nothing there. */
 		nudge: () => why(true, false),
 		/** The standing main's wake and the old main's close: a read that fails counts as running. */
-		strict: () => why(true, true),
+		strict: async (transferred = false) => verdict(await gather(), true, true, transferred),
 		/** boss_wrap's checks: its own dialog is the pane's, so a blocked pane does not count. */
 		wrap: () => why(false, false),
 		/** strict in two halves, for a caller that must act with no await after its verdict (boss_rotate): `gather` awaits, `verdict` does not. */
 		gather,
-		verdict: (facts: Awaited<ReturnType<typeof gather>>) => verdict(facts, true, true),
+		verdict: (facts: Awaited<ReturnType<typeof gather>>, transferring = false, verified?: ReadonlySet<string>) => verdict(facts, true, true, transferring, verified),
 	};
 }
 export type Probe = ReturnType<typeof createProbe>;

@@ -13,11 +13,11 @@ import { tabLabel } from "./tablabel.ts";
 import { heldHere, holderName } from "./hold.ts";
 import { reopenClosed } from "./closeout.ts";
 import { heldLine } from "./moments.ts";
-import { carryLines } from "./carry.ts";
+import { instructions } from './transfer/text.ts';
 import { forkPanes, forksDir, readFork } from "./fork.ts";
 import { MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
 import type { OpenerEnv, Revived, ReviveRequest } from "./opener.ts";
-import { type DeadRow, deathKey, failedIn, gatherDead, keyOf, MAX_REVIVES, pick, readLedger, REVIVABLE, REVIVE_TOKEN, ReviveRefused, REARM_TEXT, reviveHandoff, revivedIn, roleRefusal, sessionHeader, sessionNotes, sessionsDir, takeLock, updateLedger } from "./revive.ts";
+import { type DeadRow, deathKey, failedIn, gatherDead, keyOf, MAX_REVIVES, pick, readLedger, REVIVABLE, REVIVE_TOKEN, ReviveRefused, reviveHandoff, revivedIn, roleRefusal, sessionHeader, sessionNotes, sessionsDir, takeLock, updateLedger } from "./revive.ts";
 
 // The two openings a tower's and a main's own: the revive of a dead main or train (docs/specs/2026-11-23-tower-revive.md §4), which the opener runs on its queue (opener.ts `revive`), and a main's
 // successor (§8, tools.ts `boss_handover`). Both make a tab the way an open does (createTab, the one-time claim, startPi, the wait for the pi's role) and close it when they fail.
@@ -178,17 +178,15 @@ export interface SuccessorEnv {
 	/** Hands the old main's topic to its successor (topicmain.ts `inherit`), once it joined and before the handoff reaches it, so its first turn is held to the topic the tower recorded and derives none; a throw stops the handover. */
 	inherit?(main: string): void;
 	/** Told the successor's id as soon as it joined, before anything is handed to it: the todo carry and the heir mark (carry.ts) are written then; a throw stops the handover. */
-	heir?(main: string): void;
+	heir?(main: string, tab: string, pane: string): void;
 }
-export interface SuccessorRequest { from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; openedBy?: string }
+export interface SuccessorRequest { monitors?: boolean; waits?: string; from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; openedBy?: string }
 export interface Successor { tab: string; pane: string; main: string; name: string }
 
 /** The successor's first prompt: the handoff file to read, and who handed over. Facts only; the session-rotation rule says the rest. */
 export const successorPrompt = (r: SuccessorRequest) => [
 	`Straw Boss: main ${r.from.name} (session ${r.from.id}) opened this tab for you with boss_handover and handed its work over to you; its reason: ${r.reason}.`,
-	...carryLines({ ...(r.todosPath ? { todosPath: r.todosPath } : {}), ...(r.fromFile ? { fromFile: r.fromFile } : {}), carry: r.carry ?? Boolean(r.todosPath) }, "the old main's"),
-	`Read the handoff file ${r.handoff} now and follow it as your session-rotation rule describes: take up the handoff todo and file it names, recreate the monitors and loops it lists, and keep its replies owed.`,
-	...(r.duty === "standing" ? [REARM_TEXT] : []),
+	...instructions(r, 'handover'),
 	`Your kind is already ${r.duty ?? "coordinator"} and your name is the old main's. Then tell ${r.from.name} with call_peer (to: caller) that you took over; it gives up its role after that.`,
 ].join("\n");
 
@@ -209,7 +207,7 @@ export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Pro
 			return tokens?.sb_role === "main" ? (await env.sessions()).find((s) => s.herdrLocation?.paneId === paneId && s.id !== r.from.id) : undefined;
 		}, MAIN_WAIT_MS, 500, env.trustDir ? { dir: env.trustDir, pane: paneId } : undefined);
 		if (!main) throw new Error(`The pi in pane ${paneId} did not become the main agent of its tab within ${MAIN_WAIT_MS / 1000} s`);
-		env.heir?.(main.id);
+		env.heir?.(main.id, tabId, paneId);
 		// A topic that cannot be written for the successor stops the handover (review F002): a successor without the tower's record would guess its own.
 		try { env.inherit?.(main.id); } catch (error) { throw new Error(`Your topic could not be handed to the successor (${(error as Error).message}), so the handover stopped and its pane was closed; nothing was handed over. Try again, or tell the tower.`); }
 		const sent = await env.send(main.id, successorPrompt(r));

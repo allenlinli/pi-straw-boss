@@ -2,6 +2,8 @@
 // (surface.ts) share it across a `/reload` without importing each other: the host's own cancel (Maestro's `subagent_cancel`, captured as the surface registers it), the runs a park cancelled,
 // and the one change a parked run's cancelled result gets before it goes to the model: it says it was parked by the boss, and it wakes nobody.
 
+import { controlsHost, type HostManager } from './rotation.ts';
+
 const SLOT = Symbol.for("pi-straw-boss/host-park");
 const REGISTRY = Symbol.for("pi-subagents/runtime");
 
@@ -15,7 +17,8 @@ const slot = (): Slot => ((globalThis as unknown as Record<symbol, Slot | undefi
 /** The host's cancel, set by the surface each time it registers `subagent_cancel` (a reload registers it again). */
 export const setHostCancel = (cancel: (id: string) => Promise<CancelResult>): void => void (slot().cancel = cancel);
 /** Cancels the run `id` through the host's own `subagent_cancel`, or rejects when the host registered none in this process. */
-export async function hostCancel(id: string): Promise<CancelResult> {
+export async function hostCancel(id: string, manager?: HostManager): Promise<CancelResult> {
+	if (!controlsHost(manager)) throw new Error('This session does not control the subagent host.');
 	const cancel = slot().cancel;
 	if (!cancel) throw new Error("sb's subagent host is not active in this pi, so it has no subagent to cancel");
 	return cancel(id);
@@ -24,7 +27,8 @@ export async function hostCancel(id: string): Promise<CancelResult> {
 /** A child this process's host still runs, as a park records it. */
 export interface HostChild { id: string; name: string; sessionFile: string; agent?: string; interactive?: true; worktree?: string }
 /** The children the host runs for this process, persistent specialists left out; none when no host loaded the registry. */
-export function hostChildren(): HostChild[] {
+export function hostChildren(manager?: HostManager): HostChild[] {
+	if (!controlsHost(manager)) return [];
 	const map = (globalThis as unknown as Record<symbol, { runningSubagents?: unknown } | undefined>)[REGISTRY]?.runningSubagents;
 	if (!(map instanceof Map)) return [];
 	return [...map.values()].flatMap((r): HostChild[] => {

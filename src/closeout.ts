@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CLOSEOUT_MS, type CloseoutMain, type CloseoutRecord, type CloseoutRun, closedForGood, OPEN, outcomeText, reopenRefusal, adoptRefusal, mainName, type Stop, stopFor } from "./closeoutrule.ts";
+import { CLOSEOUT_MS, type CloseoutMain, type CloseoutRecord, type CloseoutRun, closedForGood, OPEN, reopenRefusal, adoptRefusal, mainName, type Stop, stopFor } from "./closeoutrule.ts";
 import { OpenLimitError } from "./openlimits.ts";
 import { execFileExe } from "./exe.mjs";
-import { type HerdrRun, type Pane, panes, type Session, type Sleep, waitFor } from "./herdr.ts";
+import type { Pane, Session } from "./herdr.ts";
 import { ReviveRefused, takeLock } from "./revive.ts";
-import { type CancelResult, type HostChild, hostCancel, hostChildren, markClosedOut } from "./host/park.ts";
+import { type HostChild, markClosedOut } from "./host/park.ts";
+import { type StopDeps, stopRun } from "./host/run-stop.ts";
+import { hostCaller } from "./host/caller.ts";
 import { hostOwnsRuns } from "./host/state.ts";
 import type { Todo } from "./items.ts";
 import { itemOf, stragglers, type Surveyed } from "./stragglers.ts";
@@ -22,7 +24,7 @@ import { withTopicLock } from "./topic.ts";
 // to be the run's own by `herdr pane close`, a foreign pane never); then each run's straggler record says `closed-out`, and the close-out record `closed`. Nothing is sent from here: the sb server's
 // sweep tells the tower (server/deadwatch.ts). The rules are closeoutrule.ts's.
 
-const GIT_MS = 3000, PANE_MS = 5000;
+const GIT_MS = 3000;
 export const closeoutsDir = (stateDir: string) => join(stateDir, "closeouts");
 export const closeoutKey = (file: string) => createHash("sha256").update(file).digest("hex").slice(0, 32);
 export const closeoutPath = (stateDir: string, file: string) => join(closeoutsDir(stateDir), `${closeoutKey(file)}.json`);
@@ -56,9 +58,7 @@ export function changeCloseout<T>(path: string, change: (r: CloseoutRecord | und
 	return withTopicLock(path, () => change(readCloseout(path)));
 }
 
-export interface CloseoutDeps {
-	run: HerdrRun;
-	sleep: Sleep;
+export interface CloseoutDeps extends StopDeps {
 	now(): number;
 	stateDir: string;
 	/** The closing main as its record names it, or undefined when this session is no main. */
@@ -67,13 +67,10 @@ export interface CloseoutDeps {
 	/** The role record as it is now (roles.ts), and whether the session handed over (`successor`). */
 	roleRecord(): { handedOver?: unknown } | undefined;
 	successor(): boolean;
-	survey(): Promise<Surveyed[]>;
+	survey(): Promise<Surveyed[] | undefined>;
 	children(): HostChild[];
 	todos(): Todo[] | undefined;
 	itemOf(todos: Todo[] | undefined, id: string): string | undefined;
-	/** Marks runs closed out in the host's slot (host/park.ts), and cancels one through the host. */
-	mark(ids: string[]): void;
-	cancel(id: string): Promise<CancelResult>;
 	git?(cwd: string, args: string[]): Promise<string | undefined>;
 	/** Set while the close-out started and its first record is not on disk: the shutdown keeps the role record then (session.ts). */
 	started?(on: boolean): void;
@@ -85,6 +82,7 @@ const gitRun = (cwd: string, args: string[]) => new Promise<string | undefined>(
 export function createCloseout(d: CloseoutDeps) {
 	const git = d.git ?? gitRun;
 	async function run(): Promise<"none" | "closed"> {
+		if (!d.active()) return "none";
 		const main = d.main();
 		if (!main || d.role() !== "main" || d.roleRecord()?.handedOver || d.successor()) return "none";
 		const path = closeoutPath(d.stateDir, main.file), key = closeoutKey(main.file), at = d.now();
@@ -92,8 +90,9 @@ export function createCloseout(d: CloseoutDeps) {
 		d.started?.(true);
 		writeCloseout(path, { v: 1, at, step: "closing", main, role: d.roleRecord() ?? null, lineage: [main.file], runs: [] });
 		d.started?.(false);
-		const surveyed = await d.survey(), kids = d.children();
-		for (const k of kids) if (!surveyed.some((x) => x.run.id === k.id)) surveyed.push({ run: { id: k.id, launcher: main.file, session: k.sessionFile, name: k.name, ...(k.agent ? { agent: k.agent } : {}), autoExit: !k.interactive, persistent: false, activityMs: d.now(), resume: false, script: "" }, verdict: { state: "tracked", reason: "Maestro tracks it" }, panes: [] });
+		const surveyed = await d.survey();
+		if (!surveyed || !d.active()) return "none";
+		for (const k of d.children()) if (!surveyed.some((x) => x.run.id === k.id)) surveyed.push({ run: { id: k.id, launcher: main.file, session: k.sessionFile, name: k.name, ...(k.agent ? { agent: k.agent } : {}), autoExit: !k.interactive, persistent: false, activityMs: d.now(), resume: false, script: "" }, verdict: { state: "tracked", reason: "Maestro tracks it" }, panes: [] });
 		const open = surveyed.filter((x) => OPEN.includes(x.verdict.state));
 		if (!closedForGood({ role: "main", handedOver: false, successor: false, openRuns: open.length })) return (rmSync(path, { force: true }), "none");
 		const todos = d.todos();
@@ -103,25 +102,13 @@ export function createCloseout(d: CloseoutDeps) {
 			const stop = stopFor(x.verdict.state, Boolean(own)), pane = stop === "close-pane" ? (own?.pane ?? x.verdict.adopt) : x.panes[0]?.pane;
 			return { id: r.id, name: r.name, ...(r.agent ? { agent: r.agent } : {}), ...(item ? { item } : {}), ...(subject ? { subject } : {}), session: r.session, ...(cwd ? { cwd } : {}), ...(worktree ? { worktree } : {}), ...(branch ? { branch } : {}), ...(r.autoExit ? {} : { autoExit: false as const }), state: x.verdict.state, ...(pane ? { pane } : {}), stop, launcher: r.launcher };
 		}));
+		if (!d.active()) return "none";
 		const plainRuns = () => runs.map(({ stop: _s, launcher: _l, ...x }) => x);
 		const tickets = (todos ?? []).flatMap((t) => (t.ticket && t.status !== "completed" ? [{ id: t.ticket, todo: t.id, status: t.status }] : [])).slice(0, 64); // for the owner lookup (docs/specs/2026-12-09-owner-lookup.md)
 		const record: CloseoutRecord = { v: 1, at, step: "closing", main, role: d.roleRecord() ?? null, lineage: [...new Set(open.map((x) => x.run.launcher))], runs: plainRuns(), ...(tickets.length ? { tickets } : {}) };
 		writeCloseout(path, record); // the record first: a close-out cut off after this is still told
-		d.mark(runs.filter((r) => r.stop === "cancel").map((r) => r.id));
-		await Promise.all(runs.map(async (r) => {
-			try {
-				if (r.stop === "cancel") {
-					const res = await d.cancel(r.id), status = res.details?.status;
-					r.outcome = status === "confirmed" || status === "requested" || status === "already-terminal" ? outcomeText("cancel", true) : outcomeText("cancel", res.details?.error ?? `the cancel answered ${status ?? "nothing"}`);
-				} else if (r.stop === "close-pane" && r.pane) {
-					await d.run(["pane", "close", r.pane]);
-					const gone = await waitFor(d.sleep, async () => !(await panes(d.run).catch(() => [])).some((p) => p.pane_id === r.pane), PANE_MS, 250);
-					r.outcome = gone ? outcomeText("close-pane", true) : outcomeText("close-pane", `pane ${r.pane} was still open after 5 s`);
-				} else r.outcome = outcomeText("none", true, r.state === "foreign" ? r.pane : undefined);
-			} catch (error) {
-				r.outcome = outcomeText(r.stop, (error as Error).message);
-			}
-		}));
+		const retained = await Promise.all(runs.map(r => stopRun(d, r)));
+		if (!d.active() || retained.includes(false)) return "none";
 		const when = new Date(d.now()).toISOString();
 		for (const r of runs) updateRecord(r.launcher, (rec) => void (rec.runs[r.id] = { file: r.session, name: r.name, state: "closed-out", at: when, closeout: key, ...(r.pane ? { pane: r.pane } : {}) }));
 		writeCloseout(path, { ...record, step: "closed", runs: plainRuns() });
@@ -133,15 +120,22 @@ export function createCloseout(d: CloseoutDeps) {
 /** The close-out of this session as index.ts wires it into its close (closing.ts): only a main under sb's own host has one. */
 export function mainCloseout(kit: Kit, sessions: () => Promise<Session[]>): () => Promise<unknown> {
 	const { pi, cfg, s, guiDir } = kit;
-	const branch = () => s.branch?.() ?? [];
-	const adopted = adoption(guiDir, () => s.file, branch, cfg.now); // an adopter's heads, and its own closed-out runs (SR-F004)
-	const survey = () => stragglers({ heads: adopted.heads, mine: adopted.mine, run: cfg.run, now: cfg.now, stateDir: guiDir, file: () => s.file, entries: branch, sessions, children: hostChildren, todos: () => todosOfBranch(branch()), deliver: () => {}, tell: () => {}, note: () => {}, emit: () => {} }).survey();
-	const main = (): CloseoutMain | undefined => (s.file && s.at?.workspaceId ? { session: idOfFile(s.file), file: s.file, name: mainName([pi.getSessionName(), s.ownName, s.info.tab], idOfFile(s.file)), ...(s.duty ? { kind: s.duty } : {}), workspace: s.at.workspaceId, ...(s.info.workspace ? { workspaceLabel: s.info.workspace } : {}), ...(s.at.tabId ? { tab: s.at.tabId } : {}), cwd: cfg.cwd(), ...(s.openedBy ? { openedBy: s.openedBy } : {}) } : undefined);
-	const close = createCloseout({
-		run: cfg.run, sleep: cfg.sleep, now: cfg.now, stateDir: guiDir, main, role: kit.role, roleRecord: () => (s.file ? loadRecord(recordPath(guiDir, s.file)) : undefined), successor: () => Boolean(s.saved.successor),
-		survey, children: hostChildren, todos: () => todosOfBranch(branch()), itemOf: (todos, id) => itemOf(todos, id, s.file ? idOfFile(s.file) : ""), mark: markClosedOut, cancel: hostCancel, started: (on) => void (s.closing && (s.closing.keepRole = on || undefined)),
+	let close: ReturnType<typeof createCloseout> | undefined;
+	pi.on("session_start", (_event, ctx) => {
+		const sm = ctx.sessionManager, file = sm.getSessionFile(), session = file ? idOfFile(file) : "";
+		const caller = hostCaller(sm, () => close === mine && hostOwnsRuns());
+		const branch = () => sm.getBranch(), todos = () => todosOfBranch(branch());
+		const adopted = adoption(guiDir, () => file, branch, cfg.now);
+		const survey = () => stragglers({ ...caller, heads: adopted.heads, mine: adopted.mine, run: cfg.run, now: cfg.now, stateDir: guiDir, file: () => file, entries: branch, sessions, todos, deliver: () => {}, tell: () => {}, note: () => {}, emit: () => {} }).survey();
+		const main = (): CloseoutMain | undefined => (file && s.at?.workspaceId ? { session, file, name: mainName([pi.getSessionName(), s.ownName, s.info.tab], session), ...(s.duty ? { kind: s.duty } : {}), workspace: s.at.workspaceId, ...(s.info.workspace ? { workspaceLabel: s.info.workspace } : {}), ...(s.at.tabId ? { tab: s.at.tabId } : {}), cwd: cfg.cwd(), ...(s.openedBy ? { openedBy: s.openedBy } : {}) } : undefined);
+		const mine = createCloseout({
+			...caller, run: cfg.run, sleep: cfg.sleep, now: cfg.now, stateDir: guiDir, main, role: kit.role, roleRecord: () => (file ? loadRecord(recordPath(guiDir, file)) : undefined), successor: () => Boolean(s.saved.successor),
+			survey, todos, itemOf: (list, id) => itemOf(list, id, session), mark: markClosedOut, started: (on) => void (s.closing && (s.closing.keepRole = on || undefined)),
+		});
+		close = mine;
 	});
-	return () => (hostOwnsRuns() ? close.run() : Promise.resolve("none"));
+	pi.on("session_shutdown", () => void (close = undefined));
+	return async () => close?.run() ?? "none";
 }
 
 /**

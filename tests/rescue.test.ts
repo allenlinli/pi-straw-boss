@@ -34,7 +34,7 @@ function world() {
 		r.runs[rid] = { file: session, name: "w", state: "offered", at: "t", to: id, ...(pane ? { pane } : {}) };
 		r.notes[rid] = { pane: "wA:p4", terminal: "t-old" };
 	});
-	const make = (o: Partial<RescueDeps> = {}) => createRescue({ run: herdr.runFor("wA:p1"), sleep: clock.sleep, now: clock.now, stateDir: join(dir, "state"), file: () => main, tracked: () => new Set(), tell: (t) => void told.push(t), windows: false, ...o });
+	const make = (o: Partial<RescueDeps> = {}) => createRescue({ run: herdr.runFor("wA:p1"), sleep: clock.sleep, now: clock.now, stateDir: join(dir, "state"), file: () => main, active: () => true, tracked: () => new Set(), tell: (t) => void told.push(t), windows: false, ...o });
 	return { dir, main, herdr, clock, told, run, restoredPane, offer, make, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -62,6 +62,21 @@ test("a foreign pane still blocks; a pane whose proof failed, a failed close and
 	assert.match((await stuck.call({ sessionPath: s }))!.reason, /still open after 5 s/);
 	assert.deepEqual(w.herdr.closed, []);
 	w.close();
+});
+
+test("a resume needs control before reading the inventory and after the last pane lookup", async t => {
+	const w = world(), s = w.run("lost");
+	t.after(w.close);
+	let active = false, reads = 0;
+	const r = w.make({active: () => active, tracked: () => { reads++; return new Set(); }, run: async args => {
+		active = false;
+		return w.herdr.runFor("wA:p1")(args);
+	}});
+	assert.equal((await r.call({sessionPath: s}))?.block, true);
+	assert.equal(reads, 0);
+	active = true;
+	assert.equal((await r.call({sessionPath: s}))?.block, true);
+	assert.equal(reads, 1);
 });
 
 test("the loop rule blocks a resume and never a new launch", async () => {

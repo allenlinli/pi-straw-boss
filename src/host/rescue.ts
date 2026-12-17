@@ -5,7 +5,7 @@ import { artifacts } from "../netdata.ts";
 import { loopRule, type Rescue, RESCUE_HEAD, restoreProof } from "../straggler.ts";
 import { readRecord, type StragglerRecord, updateRecord } from "../stragglerrecord.ts";
 import { lineageOf, runsOf } from "../stragglerscan.ts";
-import { shapeOf } from "../stragglers.ts";
+import { shapeOf } from "./run-stop.ts";
 
 // The rescue call (docs/specs/2026-12-01-straggler-rescue.md §3): sb's side of a `subagent_resume`. Before it runs, the two-pis guard (two pis on one session file corrupt it), widened so a pane a
 // notice offered for adoption (`restored`, `idle-own`) is closed first, after its proof is checked again; the loop guard; and an adopter's import guard (closeout.ts). After it, the records:
@@ -13,6 +13,7 @@ import { shapeOf } from "../stragglers.ts";
 
 const CLOSE_MS = 5000;
 const IDLE = ["idle", "done"];
+export const NO_CONTROL = { block: true, reason: "This session does not control the subagent host." } as const;
 export const LOOP_REFUSAL = "sb: it stopped twice right after a rescue; launch a new run with its task instead.";
 export const foreignRefusal = (pane: string) => `sb: pane ${pane} runs that session file now, and two pis on one file corrupt it: do not resume it. Wait for its result, or ask it over intercom.`;
 
@@ -24,6 +25,8 @@ export interface RescueDeps {
 	file(): string | undefined;
 	/** The heads an adopter took over, each with its lineage (closeout.ts). */
 	heads?(): string[];
+	/** Recheck after Herdr replies, before either adopting a pane or allowing the resume. */
+	active(): boolean;
 	/** The ids of the runs Maestro tracks now. */
 	tracked(): Set<string>;
 	/** The transcript entries of this session: a rescue that reported counts for no loop. */
@@ -70,6 +73,7 @@ export function createRescue(d: RescueDeps) {
 
 	/** The block of a `subagent_resume` call, or undefined to let it through. */
 	async function call(input: unknown): Promise<{ block: true; reason: string } | undefined> {
+		if (!d.active()) return NO_CONTROL;
 		const path = (input as { sessionPath?: unknown } | undefined)?.sessionPath;
 		if (typeof path !== "string") return undefined;
 		// The refusals that close nothing come first: a pane is never closed for a call that is refused after (SR-F007).
@@ -78,14 +82,18 @@ export function createRescue(d: RescueDeps) {
 		const refused = d.importRefusal?.(path);
 		if (refused) return { block: true, reason: refused };
 		const all = await panes(d.run).catch(() => [] as Pane[]), holders = all.filter((p) => p.agent_session?.value === path);
+		if (!d.active()) return NO_CONTROL;
 		const files = holders.length ? lineage() : [];
 		for (const holder of holders) {
 			const offered = holders.length === 1 ? offeredOn(files, path, holder.pane_id) : undefined;
 			if (!offered) return { block: true, reason: foreignRefusal(holder.pane_id) };
 			if (!(await proven(offered.launcher, offered.id, holder, readRecord(offered.launcher)))) return { block: true, reason: `sb: pane ${holder.pane_id} runs that session file and no longer shows the proof that it is the run's own idle pane (a plain pi alone in a new terminal, or its own script, idle), so it is not closed: do not resume it now.` };
+			if (!d.active()) return NO_CONTROL;
 			updateRecord(offered.launcher, (r) => void (r.runs[offered.id] = { ...offered.entry, state: "adopting", at: new Date(d.now()).toISOString() }));
 			try { await d.run(["pane", "close", holder.pane_id]); } catch (error) { return { block: true, reason: `sb: could not close pane ${holder.pane_id}, which runs that session file: ${(error as Error).message}. Do not resume it while it runs.` }; }
+			if (!d.active()) return NO_CONTROL;
 			const gone = await waitFor(d.sleep, async () => !(await panes(d.run).catch(() => all)).some((p) => p.pane_id === holder.pane_id), CLOSE_MS, 250);
+			if (!d.active()) return NO_CONTROL;
 			if (!gone) return { block: true, reason: `sb: pane ${holder.pane_id} was asked to close and is still open after 5 s; two pis on one file corrupt it, so do not resume it yet.` };
 		}
 		return undefined;
@@ -93,7 +101,7 @@ export function createRescue(d: RescueDeps) {
 
 	/** After a `subagent_resume`: a started rescue marks the lineage's offered runs on that file `rescued` and notes the rescue for the loop rule; a failed one leaves them offered. */
 	function result(event: { toolName: string; input: unknown; details?: unknown; isError?: boolean }): void {
-		if (event.toolName !== "subagent_resume") return;
+		if (event.toolName !== "subagent_resume" || !d.active()) return;
 		const { sessionPath: path, message } = (event.input ?? {}) as { sessionPath?: unknown; message?: unknown }, det = event.details as { id?: unknown; error?: unknown } | undefined, own = d.file();
 		if (typeof path !== "string" || !own) return;
 		const at = new Date(d.now()).toISOString(), ok = !event.isError && typeof det?.id === "string" && det.error === undefined, files = lineage();
@@ -112,5 +120,5 @@ export function createRescue(d: RescueDeps) {
 		const own = d.file(), run = own && l.id ? runsOf(own, d.now()).find((r) => r.id === l.id) : undefined;
 		return { ...(run && !run.autoExit ? { autoExit: false as const } : {}), ...(loopRule(rescuesOf(lineage(), l.file, d.tracked(), reportedIn(d.entries?.() ?? [])), d.now()) ? { looping: true } : {}) };
 	}
-	return { call, result, lostFacts };
+	return { call, result, lostFacts, active: d.active };
 }

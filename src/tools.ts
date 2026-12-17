@@ -18,16 +18,16 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { prepareMain, residentFacts } from "./host/main-model.ts";
 import { INTEGRATOR } from "./integrator.ts";
 import { foldName } from "./namefold.ts";
-import { openSuccessor, opener } from "./opener.ts";
-import { markHandedOver } from "./roles.ts";
+import { opener } from "./opener.ts";
+import { handoff as deliverHandoff, type Delivery } from './transfer/handoff.ts';
 import { gatherDead, ReviveRefused, revivedText, rowLine, sessionsDir } from "./revive.ts";
 import { closedOutLines } from "./closeout.ts";
 import type { Reach } from "./reach.ts";
 import type { ServerLook } from "./server-look.ts";
-import { ENTRY, type Kit } from "./state.ts";
+import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { handoverSnapshot, owesList, writeHandoverTodos } from "./handovertodo.ts";
-import { clearHeir, endCarry, writeCarry, writeHeir } from "./carry.ts";
+import { manualWaits } from './transfer/waits.ts';
 import { ticketHandoff } from "./teamwork.ts";
 import { todosOf } from "./items.ts";
 import { integrationOff } from "./trainswitch.ts";
@@ -83,7 +83,7 @@ export const closeParameters = () => Type.Object({
 	pane: Type.Optional(Type.String({ description: "A dead agent pane's Herdr id (as the list shows it, e.g. w1:p3)." })),
 });
 /** The tools the agent calls: what a joined session has (status, call_tower, broadcast, rename, promote), and the tower's boss_open_main. */
-export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, link, server, retryTower, towerCall, capFill, pair, waitAsk, bossAsk, topics, forks }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { mainDuty: MainDuty; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; /** The stale reminder's snoozes, and the board line a rename moves (capfill.ts). */ capFill: Pick<CapFill, "snooze" | "refresh">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4]; /** A promotion's topic proposal, and the topic a successor inherits (topicmain.ts). */ topics?: Pick<Topics, "propose" | "inherit">; /** The forks a successor takes over (forkmain.ts). */ forks?: { inherit(to: string, ctx?: unknown): Promise<string> } }) {
+export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, accept, blockers, link, server, retryTower, towerCall, capFill, pair, waitAsk, bossAsk, topics, forks }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { mainDuty: MainDuty; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; accept?: Delivery['accept']; blockers?: Delivery['blockers']; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; /** The stale reminder's snoozes, and the board line a rename moves (capfill.ts). */ capFill: Pick<CapFill, "snooze" | "refresh">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4]; /** A promotion's topic proposal, and the topic a successor inherits (topicmain.ts). */ topics?: Pick<Topics, "propose" | "inherit">; /** The forks a successor takes over (forkmain.ts). */ forks?: { inherit(to: string, ctx?: unknown): Promise<string> } }) {
 	const tool = <P extends TSchema>(name: string, description: string, parameters: P, body: (params: Static<P>, signal?: AbortSignal, ctx?: ExtensionContext, id?: string) => Promise<{ text: string; details?: unknown }>) =>
 		pi.registerTool({
 			name, label: name, description, parameters, ...(name === "call_tower" ? { prepareArguments: (args: unknown) => prepareTowerCall(args) as Static<P> } : {}),
@@ -103,7 +103,6 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 	let shared: ReturnType<typeof opener> | undefined;
 	const towerOpener = () => (shared ??= opener({ run: cfg.run, sleep: cfg.sleep, workspaceId: s.at.workspaceId, cwd: process.cwd(), sessions: () => s.c.listSessions(), send: (to, message) => post(to, message, "handoff", "main", true), tower: () => ({ id: me(), name: s.ownName || me() }), trustDir: trustDir(guiDir), integrationOff: () => integrationOff(cfg.env, guiDir), stateDir: guiDir, sessionsRoot: sessionsDir(cfg.env) }));
 	/** A handover of this main under way (RVR-F006): set before the successor's tab is made, so a second call in parallel is refused before either await. */
-	let handing = false;
 	return {
 		addNetTools() {
 			callTowerTool(tool, Boolean(towerCall || role() === "tower"), callTower, link, bossAsk);
@@ -242,8 +241,8 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					let regular = false;
 					try { regular = lstatSync(path).isFile(); } catch { /* missing */ }
 					if (!regular) throw new Error(`The handoff file ${path} does not exist (or is no regular file): write it first`);
-					if (handing) throw new Error("A handover of this main is under way: one at a time. Wait for its result.");
-					handing = true;
+					if (s.handing) throw new Error("A handover of this main is under way: one at a time. Wait for its result.");
+					s.handing = true;
 					try {
 						const held = s.saved.successor;
 						if (held) {
@@ -252,27 +251,25 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 							if (net.ps.some((p) => p.pane_id === held.pane && p.agent)) throw new Error(`Your successor in pane ${held.pane} (tab ${held.tab}) is still live: one at a time. Tell it by intercom, or wait until it took over.`);
 						}
 						const name = pi.getSessionName() || s.ownName || me().slice(0, 8);
-						let reminder = "", todos: ReturnType<typeof writeHandoverTodos>;
-						try {
+						let reminder = "", manual = manualWaits(undefined), todos: ReturnType<typeof writeHandoverTodos>;
+						const pending = s.saved.pendingTransfer;
+						if (pending) { todos = pending.todos; manual.through = pending.through; }
+						else try {
 							const snapshot = snapshotOfBranch(s.branch());
+							manual = manualWaits(snapshot);
 							reminder = advice(snapshot);
 							todos = writeHandoverTodos(path, snapshot);
 						} catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
-						let heir: string | undefined; // the successor's id once it joined: its todo carry (carry.ts), taken back when the open fails; a failed export still owes the list by the session file (G2)
-						const carry = owesList(todos), heirOf = (id: string) => void ((heir = id), writeHeir(guiDir, me(), id, cfg.now()), carry && writeCarry(guiDir, id, { from: me(), ...(s.file ? { fromFile: s.file } : {}), ...(todos.written ? { todosPath: todos.path } : {}), at: cfg.now() }));
-						const next = await openSuccessor({ stateDir: guiDir, run: cfg.run, sleep: cfg.sleep, workspaceId: s.at.workspaceId, cwd, sessions: () => s.c.listSessions(), send: (to, message) => post(to, message, "handoff", "main", true), trustDir: trustDir(guiDir), inherit: (next) => void topics?.inherit(next), heir: heirOf }, { from: { id: me(), name }, handoff: path, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry, reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) }).catch((error) => { if (heir) (endCarry(guiDir, heir), clearHeir(guiDir, me())); throw error; });
+						const next = await deliverHandoff({ pi, s, guiDir, me, cfg }, {
+							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next),
+						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) });
 						const forked = (await forks?.inherit(next.main, ctx)) || ""; // the handoff was delivered: the forks change owner at the handover's commit point, never before (fork-review-F008)
-						pi.appendEntry(ENTRY, { successor: (s.saved.successor = { pane: next.pane, tab: next.tab, at: cfg.now(), main: next.main }) });
 						noteLedger(guiDir, { kind: "handover", id: next.main, session: me(), workspace: s.at.workspaceId }, cfg.now(), (text) => tell(text, "warning")); // the ledger's `handover` (server/ledger.ts): the successor's id
-						// RVR-F004: the successor took the handoff, so this main's record says so: a later Herdr close of this tab raises no main_died, and no tower revives it.
-						if (s.file) try { markHandedOver(guiDir, s.file, { at: s.saved.successor.at, to: next.main, tab: next.tab, pane: next.pane }); clearHeir(guiDir, me()); } catch { /* the entry above keeps it for the next record this session writes; the heir mark stays meanwhile (G5) */ }
-						// The workspace's tower closes this main once its successor is live (docs/specs/2026-11-23-tower-close-panes.md §4): it listens for that ask now, and the tower hears of the handover as a milestone that names its successor (`handed-to=`), which its gate queues as an event (quiet-F007), so it need not poll.
-						try { listen(); } catch { /* no pi-intercom channel: the tower's ask goes unanswered and says so; the handover itself stands */ }
 						const told = await openTower(undefined, false).then((tower) => post(tower.id, handedNotice(name, me(), next), "call_tower", "tower", false, undefined, "milestone", { handedTo: next.main })).then((r) => r.status === "sent", () => false);
 						const closer = told ? "your workspace's tower was told too" : "no tower of this workspace took the notice";
-						return { text: `Opened your successor in tab ${next.tab} (session ${next.main}) and handed it ${path}. ${todos.written ? `Wrote ${todos.count} tasks to ${todos.path}.` : `No todos file written (0 tasks exported): ${todos.reason}.`} When it tells you it took over, give up your role as your rule says: boss_duty coordinator (if you are standing or integrator), boss_rename to "old ${name} (handed over to ${next.main.slice(0, 8)})", stop your monitors and loops, and end your turn. Its takeover reaches sb too: sb then closes this session and its pane once nothing of yours runs (no subagent, monitor, loop, watch, dialog, or queued message), under auto mode too, and sends a subagent result that reaches you meanwhile to your successor itself; do not ask the boss to close you (${closer}).${forked && ` ${forked}`}${reminder}`, details: { ...next, towerTold: told, todos } };
+						return { text: `Opened your successor in tab ${next.tab} (session ${next.main}) and handed it ${path}. ${todos.written ? `Wrote ${todos.count} tasks to ${todos.path}.` : `No todos file written (0 tasks exported): ${todos.reason}.`} When it tells you it took over, give up your role as your rule says: boss_duty coordinator (if you are standing or integrator), boss_rename to "old ${name} (handed over to ${next.main.slice(0, 8)})", leave transferred monitors and loops alone, and end your turn. Its takeover reaches sb too: sb then closes this session and its pane once nothing of yours runs (no subagent, monitor, loop, watch, dialog, or queued message), under auto mode too, and sends a subagent result that reaches you meanwhile to your successor itself; do not ask the boss to close you (${closer}).${forked && ` ${forked}`}${reminder}`, details: { ...next, towerTold: told, todos } };
 					} finally {
-						handing = false;
+						s.handing = false;
 					}
 				});
 		},

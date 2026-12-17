@@ -36,6 +36,14 @@ test('only known candidates count in the denominator of a prose wait', async () 
 	await createPoolWatch(w.deps).tick([], [{ ...w.cap, waits: [{ id: 38, inferred: true, links: ['car:817d7ebf1', 'car:cafeface', 'train:2026-12-09-a'] }] }]);
 	assert.match(w.told[0]!.text, /1 of 1.*clear waitsOn/);
 });
+test('a stale capacity row cannot hand a guess from prose to the successor, but keeps the explicit deadline', async () => {
+	const w = rig(); w.end(0, 'landed');
+	writeHeir(w.dir, waiter, successor, w.deps.now()); w.live.add(successor);
+	await createPoolWatch(w.deps).tick([], [{ ...w.cap, waits: [{ id: 38, inferred: true, links: ['car:817d7ebf1'], until: w.deps.now() - 5 }] }]);
+	assert.deepEqual(w.told.map(t => t.to), [successor]);
+	assert.match(w.told[0]!.text, /time reached/);
+	assert.doesNotMatch(w.told[0]!.text, /clear waitsOn/);
+});
 test('12/10: each landing of another coordinator’s car wakes #38 once, including after rotation and restart', async () => {
 	const w = rig(), watch = createPoolWatch(w.deps);
 	await watch.tick([], [w.cap]); w.end(0, 'landed'); await Promise.all([watch.kick(), watch.kick()]);

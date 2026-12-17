@@ -2,12 +2,13 @@ import { resolve } from "node:path";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { encodeHostValue, HOST_ERROR_CHARS } from "@weihung1017/maestro/core/host-text";
 import { freshLaunchPlan, record } from "./resume-launch.ts";
+import { controlsHost } from './rotation.ts';
 import { resumeMark, resumeTranscript, transcriptError, type ResumeMark } from "./resume-transcript.ts";
 
 type Send = ExtensionAPI['sendMessage'];
 type Ctx = Parameters<ToolDefinition['execute']>[4];
 type Json = Record<string, unknown>;
-interface Resume { callId: string; mark: ResumeMark; input: Json; ctx: Ctx; parent: string }
+interface Resume { callId: string; mark: ResumeMark; input: Json; ctx: Ctx; parent: string; file?: string; name?: unknown }
 const deliveryError = (e: unknown) => console.warn("[pi-straw-boss] could not deliver resume outcome:", e);
 const started = (d: unknown): d is Json & {id: string} => record(d) && d.status === "started" && typeof d.id === "string" && !!d.id && !d.launchFailure;
 
@@ -15,6 +16,7 @@ const started = (d: unknown): d is Json & {id: string} => record(d) && d.status 
 function starting() {
 	const opening = new Set<{matches(d: Json): boolean; held: ((owner: string) => void)[]}>();
 	return {
+		busy: () => opening.size > 0,
 		open(owner: string, matches: (d: Json) => boolean) {
 			const slot = {matches, held: [] as ((owner: string) => void)[]}; opening.add(slot);
 			return () => { opening.delete(slot); for (const send of slot.held) send(owner); };
@@ -30,8 +32,9 @@ function starting() {
 export function resumeFallback(pi: ExtensionAPI, deliver: (...args: [...Parameters<Send>, deferred?: boolean]) => void) {
 	// Once Maestro has returned, a throwing send is ours to retry, in the same parent only.
 	const retry = new Map<() => void, string>();
+	let checking = 0;
 	pi.on('agent_settled', (event, ctx) => {
-		if (!event.aborted) for (const [send, owner] of retry) if (ctx.sessionManager.getSessionId() === owner) { send(); retry.delete(send); }
+		if (!event.aborted && controlsHost(ctx.sessionManager, pi)) for (const [send, owner] of retry) if (ctx.sessionManager.getSessionId() === owner) { send(); retry.delete(send); }
 	});
 	const deferred = (owner: string, ...args: Parameters<Send>) => {
 		const send = () => deliver(args[0], args[1], true);
@@ -52,7 +55,7 @@ export function resumeFallback(pi: ExtensionAPI, deliver: (...args: [...Paramete
 		if (!mark) return;
 		const parent = ctx.sessionManager.getSessionId(), release = opening.open(parent, d => typeof d.sessionFile === "string" && resolve(d.sessionFile) === mark.file);
 		return (ack: unknown) => {
-			if (started(ack)) resumed.set(ack.id, { callId, mark, input, ctx, parent });
+			if (started(ack)) resumed.set(ack.id, { callId, mark, input, ctx, parent, file:ctx.sessionManager.getSessionFile(), name:ack.name });
 			release();
 		};
 	}
@@ -64,7 +67,7 @@ export function resumeFallback(pi: ExtensionAPI, deliver: (...args: [...Paramete
 		const forward = () => owner === undefined ? deliver(message, options) : deferred(owner, message, options);
 		if (!run) return forward();
 		resumed.delete(d.id); // consume before any I/O; the replacement is a fresh launch, never registered here
-		if (message.customType !== "subagent_result" || d.error !== undefined || d.cancellation !== undefined || d.exitCode === 130 || !transcriptError(d.errorMessage) || typeof d.name !== "string" || typeof d.sessionFile !== "string" || resolve(d.sessionFile) !== run.mark.file) return forward();
+		if (message.customType !== "subagent_result" || (run.name !== undefined && run.name !== d.name) || d.error !== undefined || d.cancellation !== undefined || d.exitCode === 130 || !transcriptError(d.errorMessage) || typeof d.name !== "string" || typeof d.sessionFile !== "string" || resolve(d.sessionFile) !== run.mark.file) return forward();
 		const {ctx, mark, input, callId} = run, name = d.name;
 		const error = d.errorMessage;
 		const head = `Straw Boss: ${encodeHostValue(name)} resume failed; `;
@@ -81,7 +84,7 @@ export function resumeFallback(pi: ExtensionAPI, deliver: (...args: [...Paramete
 			let old;
 			try {
 				old = await resumeTranscript(mark, error);
-				if (ctx.sessionManager.getSessionId() !== run.parent) old = undefined;
+				if (!controlsHost(ctx.sessionManager, pi) || ctx.sessionManager.getSessionId() !== run.parent || ctx.sessionManager.getSessionFile() !== run.file) old = undefined;
 			} catch { old = undefined; } // retired parent or unreadable transcript: no proof the resume did no work
 			if (!old) return deferred(run.parent, message, options);
 			try {
@@ -101,7 +104,9 @@ export function resumeFallback(pi: ExtensionAPI, deliver: (...args: [...Paramete
 				}
 			} finally { launching.delete(callId); }
 		};
-		void launch().catch(deliveryError);
+		checking++;
+		void launch().catch(deliveryError).finally(() => { checking--; });
 	};
-	return { watch, send };
+	// A scan, acquired nested launch or failed send still needs this exact tool context. Do not retire it mid-flight.
+	return { watch, send, busy: () => opening.busy() || checking > 0 || retry.size > 0 };
 }

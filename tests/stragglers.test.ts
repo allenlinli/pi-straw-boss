@@ -44,7 +44,7 @@ function world() {
 		writeFileSync(recordPath(state, file), JSON.stringify({ role: "main", pane: "wA:p1", tab: "wA:t1", workspace: "wA", file, at: 1, ...(to ? { handedOver: { at: 2, to, rotated: true } } : {}) }));
 	};
 	const make = (file: string, o: Partial<StragglerDeps> = {}) => stragglers({
-		run: herdr.runFor("wA:p1"), now: clock.now, stateDir: state, file: () => file, entries: () => [], sessions: async () => sessions, children: () => [], todos: () => undefined,
+		run: herdr.runFor("wA:p1"), now: clock.now, stateDir: state, file: () => file, active: () => true, entries: () => [], sessions: async () => sessions, children: () => [], todos: () => undefined,
 		deliver: (text, details) => void sent.push({ text, details }), tell: (t) => void told.push(t), note: (t) => void notes.push(t), emit: (_e, p) => void events.push(p), windows: false, ...o,
 	});
 	return { dir, state, clock, herdr, sent, told, notes, events, sessions, mainFile, run, record, make, close: () => rmSync(dir, { recursive: true, force: true }) };
@@ -76,6 +76,40 @@ test("a main restarted with a gone run is told once, after two looks a minute ap
 	await again.poll();
 	assert.equal(w.sent.length, 1, "a reload tells nothing new");
 	w.close();
+});
+
+test("a look losing control during the session list cannot note a tracked terminal", async t => {
+	const w = world(), main = w.mainFile("aaaa0010"), { session } = w.run("aaaa0010", "kid", "scout");
+	t.after(w.close);
+	Object.assign(w.herdr.addPane("wA:p9", "wA:t1"), { agent_session: { value: session }, terminal_id: "old" });
+	let active = true, lists = 0;
+	const look = w.make(main, { active: () => active, children: () => [{id: "kid", name: "scout", sessionFile: session}],
+		sessions: async () => { if (++lists === 2) active = false; return []; } });
+	await look.start();
+	assert.equal(active, false);
+	assert.deepEqual(readRecord(main).notes, {});
+	active = true;
+	await look.poll();
+	assert.equal(readRecord(main).notes.kid?.terminal, "old");
+});
+
+test("a look losing control during pane proof neither writes nor sends an offer, and can retry after abort", async t => {
+	const w = world(), main = w.mainFile("aaaa0011"), r = w.run("aaaa0011", "idle", "scout", { autoExit: false });
+	t.after(w.close);
+	Object.assign(w.herdr.addPane("wA:p9", "wA:t1"), { agent_status: "idle", agent_session: { value: r.session }, processes: [{name: "bash", argv: ["bash", r.script]}] });
+	let active = true, first = true;
+	const look = w.make(main, { active: () => active, run: async args => {
+		if (first && args[1] === "process-info") { first = false; active = false; }
+		return w.herdr.runFor("wA:p1")(args);
+	} });
+	await look.start();
+	assert.equal(active, false);
+	assert.deepEqual(readRecord(main).runs, {});
+	assert.deepEqual([...w.sent, ...w.told, ...w.notes, ...w.events], []);
+	active = true;
+	await look.poll();
+	assert.equal(w.sent.length, 1);
+	assert.equal(readRecord(main).runs.idle?.state, "offered");
 });
 
 test("a .exit is delivered encoded, with subagent:run-end emitted once", async () => {
@@ -217,12 +251,12 @@ test("SR-F004: a close-out's survey counts a run offered and not rescued as open
 	w.clock.advance(MIN);
 	await look.poll();
 	assert.equal(readRecord(main).runs.ro?.state, "offered");
-	assert.ok(["straggler", "confirming"].includes((await w.make(main).survey()).find((x) => x.run.id === "ro")!.verdict.state));
+	assert.ok(["straggler", "confirming"].includes((await w.make(main).survey())!.find((x) => x.run.id === "ro")!.verdict.state));
 	const closed = w.mainFile("cccc0011"), adopter = w.mainFile("aaaa0012"), r = w.run("cccc0011", "rx", "doc-fix");
 	writeCloseout(closeoutPath(w.state, closed), { v: 1, at: w.clock.now(), step: "closed", main: { session: "cccc0011", file: closed, name: "x", workspace: "wA" }, role: null, lineage: [closed], runs: [{ id: "rx", name: "doc-fix", session: r.session, state: "straggler" }], taken: { how: "adopt", by: "aaaa0012", at: w.clock.now() } });
 	updateRecord(closed, (rec) => void (rec.runs.rx = { file: r.session, name: "doc-fix", state: "closed-out", at: "t", closeout: closeoutKey(closed) }));
 	const a = adoption(w.state, () => adopter, () => [], w.clock.now);
-	assert.equal((await w.make(adopter, { heads: a.heads, mine: a.mine }).survey()).find((x) => x.run.id === "rx")?.verdict.state, "straggler");
+	assert.equal((await w.make(adopter, { heads: a.heads, mine: a.mine }).survey())!.find((x) => x.run.id === "rx")?.verdict.state, "straggler");
 	w.close();
 });
 

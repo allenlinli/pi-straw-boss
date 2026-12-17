@@ -195,8 +195,8 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 			for (const name of names) {
 				try {
 					const other = join(dir, name), record = load(other, true);
-					// A tab has one main: the others' records, a demoted main's among them, would race this one at a restore. A main that rotated into this pane stays (boss_rotate): no restore takes a handed-over
-					// record back, it is older than this one, and its mark is what sends its wait cards on (rotationmarks.ts).
+					// Keep rotation lineage, including the predecessor waiting for this rotation's receipt.
+					if (s.saved.rotation?.transferId && s.saved.rotation.file === record?.file) continue;
 					const rival = role === "main" && record?.role === "main" && record.tab === s.at.tabId && record.workspace === s.at.workspaceId && !lineageOnly(record);
 					if (rival) rmSync(other, { force: true });
 				} catch { /* gone already, or unreadable: left for the next write */ }

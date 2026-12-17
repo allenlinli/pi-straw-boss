@@ -31,9 +31,9 @@ export type NormalEnd = "wrap" | "handover" | "done";
 export function createClosing({ cfg, s, me }: Kit, closeout?: () => Promise<unknown>) {
 	return (keepPane: boolean, normal?: NormalEnd): string | undefined => {
 		if (!s.quit) return "This session has not started yet.";
+		if (s.handing || s.rotating || s.saved?.pendingTransfer || s.saved?.pendingRotation || s.saved?.rotation?.transferId) return 'Unresolved handoff: check MonitorList and LoopList before closing.';
 		if (s.closing) return undefined; // a close under way already waits for its close-out and quits once (SR-F001)
 		s.closing = { keepPane, ...(normal === "wrap" ? { wrapSession: me() } : {}) };
-		// A main closed for good stops its unfinished subagent runs first (closeout.ts), for 20 s at most; whatever it reached, the close goes on.
 		const out = Promise.race([Promise.resolve().then(() => (normal ? undefined : closeout?.())).catch(() => {}), cfg.sleep(CLOSEOUT_MS)]);
 		void out.then(() => {
 			const pane = cfg.env.HERDR_PANE_ID, marked = pane ? report(cfg.run, "pane", pane, { sb_closing: "1" }).catch(() => {}) : undefined;

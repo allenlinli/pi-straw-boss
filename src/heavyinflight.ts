@@ -26,6 +26,8 @@ function check(v: unknown): v is Check {
 }
 export function attemptOf(v: unknown): Attempt | undefined {
 	if (!check(v) || !("command" in v) || !text(v.command)) return;
+	// The ledger strips even < and <> from core. Stdin can be the program itself (make -f -); do not claim or join on a possible input redirect.
+	if (v.command.includes("<") || /(?:^|\s)0+>/.test(v.command)) return;
 	if (v.serves.every(s => !s.own || ("children" in s && Array.isArray(s.children) && s.children.every(path)))) return v as Attempt;
 }
 function ownerOf(raw: string, key: string): Owner | undefined {

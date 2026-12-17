@@ -75,6 +75,17 @@ test("todo:attempt v1 must identify this tool, call, original input, session and
 	assert.equal((await g.call("late")).result, undefined, "wrong load order");
 });
 
+test("F002: the ledger core omits stdin redirects; distinct makefiles are not the same check", async t => {
+	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "hgi-")), g = rig(base), core = "make -f - test";
+	t.after(async () => { await g.shutdown(); rmSync(base, { recursive: true, force: true }); });
+	for (const [id, suffix] of [" < a.mk", " < b.mk", "", " <> c.mk", " 0<&3", " 0>&3"].entries()) {
+		const { result } = await g.call(String(id), { core }, "bash", core + suffix);
+		assert.equal(result, undefined, `must run independently: ${core}${suffix}`);
+	}
+	const output = await g.call("output", { core }, "MonitorCreate", `${core} > out.log 2>&1`);
+	assert.match(output.result!.reason, /call 2\)/, "output alone can join the plain check");
+});
+
 test("heavy slots alone never merge commands, light work, nested work, wrappers or train gates", async t => {
 	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "hgl-")), g = rig(base);
 	t.after(async () => { await g.shutdown(); rmSync(base, { recursive: true, force: true }); });

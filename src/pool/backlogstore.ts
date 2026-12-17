@@ -21,7 +21,7 @@ export const destinationUid = (session: string, task: Task) => `p_${[...digest([
 export function destination(project: string, session: string, task: Task, waits: string[], reason: string): Destination {
 	const m = metadata(task), { task: copy, until } = taskWaits(poolTaskOf(task));
 	const next = [m.next, m.nextStep, task.activeForm, task.subject].find(x => typeof x === "string" && x.trim());
-	const body = [task.description, `Waiting: ${reason}`, `Next: ${next}`, `Source: ${session} #${task.id} (${task.uid})`].filter(Boolean).join("\n\n");
+	const body = [task.description, reason && `Waiting: ${reason}`, `Next: ${next}`, `Source: ${session} #${task.id} (${task.uid})`].filter(Boolean).join("\n\n");
 	const record = {
 		uid: destinationUid(session, task), by: { session },
 		local: {
@@ -50,7 +50,14 @@ export function existing(store: Store, { id, record }: Destination) {
 export function saveBacklog(store: Store, project: string, rows: Destination[]) {
 	if (!store.info()) store.init({ root: project });
 	if (store.info()?.root !== project) throw new Error("Local backlog project changed");
-	for (const row of rows) if (!existing(store, row)) store.create("pool", row.record);
+	try {
+		for (const row of rows) if (!existing(store, row)) store.create("pool", row.record);
+	} catch (error) {
+		const saved = rows.flatMap(row => {
+			try { return existing(store, row) ? [`#${row.id}`] : []; } catch { return []; }
+		});
+		throw new Error(`${(error as Error).message}. Verified in local backlog: ${saved.join(", ") || "none"}. No source move requested; retry save after resolving the problem.`);
+	}
 }
 /** Read every live row again, not the create replies. Call before the source move and again before closing. */
 export function verified(store: Store, rows: Destination[]) {

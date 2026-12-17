@@ -873,7 +873,7 @@ A project's work pool holds todos nobody has claimed and todos that come back on
 The pool offers the item, lets a main claim it or pushes it to another device only after both links have landed and two hours have passed.
 When an open todo’s `until` is more than 30 minutes away, sb adds a `todo move` call to the `todo` result if the work can move to the pool without breaking dependencies.
 At exactly 30 minutes there is no hint, but a manual move is still possible.
-`boss_wrap` refuses while the todo remains open and repeats the move call when available.
+Ordinary `boss_wrap` refuses while the todo remains open and repeats the move call when available.
 For todos with an owner or a subagent run, sb waits until `boss_wrap` to check whether a child is still running before suggesting a move.
 For a claim you still hold in this project, the wrap reply shows how to return the item instead of posting it again.
 If the project has a tracker binding and `until` is at least 24 hours away, the posting main or tower asks pi-team-work to create a ticket during `pool post` or `pool wait`.
@@ -3233,6 +3233,17 @@ sb appends what happened to a work item's waits and threads to a ledger it never
 A coordinator or integrator main whose work is done asks the boss in its own pane before it closes (2026-11-25, [spec](specs/2026-11-25-idle-wrap-up.md) part 1): sb nudges a main idle for 30 minutes once, and `boss_wrap` asks, reports, and closes. Auto mode and unattended devices normally approve wrap-up. If nobody has claimed work this main or a predecessor posted to the pool, only the boss can approve, except for items whose `until` is still in the future.
 The summary lists each such item by ID and deadline.
 If the deadline passes while the confirmation is open, sb stops the wrap so the boss can decide on the newly due work.
+
+At the pi prompt, `/boss wrap` offers two destinations for unfinished personal todos, including ready work.
+`/boss wrap save [summary]` moves the whole batch to the project's local `ttt` backlog; `/boss wrap leave [summary]` keeps the original todos in this conversation.
+Only at the user's request may the main call `boss_wrap` with `mode: "save"` or `mode: "leave"` and a required summary.
+An idle nudge never selects a mode, and the waiting-only `backlog` preview and token cannot be combined with `mode`.
+Both entries check the full branch, claims, owed replies, handoffs and running work before acting.
+Manual approval stays in the local terminal; Escape cancels even if auto mode starts during the prompt.
+The report includes the destination and count, not the task text or evidence.
+Retry an interrupted save with the original summary: sb checks the records and the Ledger move receipt before reporting.
+If the tower accepted the milestone but the session stayed open, resolve the blocker and use `/boss close`.
+When you reopen the same branch, sb skips the batch whose move it recorded as reported to the tower.
 
 <details>
 <summary>Details</summary>

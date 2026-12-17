@@ -1,4 +1,6 @@
-import { wrapFlow } from "./pool/wrapflow.ts";
+import { wrapFlow, type WrapDelivery, type WrapRequest } from "./pool/wrapflow.ts";
+import type { WrapMode } from "./pool/backlog.ts";
+import type { Here } from "./heremark.ts";
 import { mainName } from "./closeoutrule.ts";
 import type { NormalEnd } from "./closing.ts";
 import { Type } from "typebox";
@@ -25,6 +27,7 @@ export const IDLE_MS = 30 * 60_000, WORKER_IDLE_MS = 15 * 60_000, SUMMARY_MAX = 
 export const idleClock = (now: () => number, idleMs = IDLE_MS) => clockOf(now, idleMs);
 
 export interface WrapDeps extends ProbeDeps {
+	here: Here;
 	reach: Pick<Reach, "callTower" | "send">;
 	flushMoves(cwd: string): string;
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
@@ -49,37 +52,56 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const look = idleWakes(kit, [nudge, armWake(cfg.now, d.duty, probe, held), worker], d.first);
 
 	/** Why this call may not wrap up at all, in the order the checks run; `text` is the summary as one line. */
-	const refusal = (text: string): string | undefined => {
+	const refusal = (text: string, command = false): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";
 		if (role() === "train") return "A train does not wrap up: it ends with its milestone report and the tower closes it";
 		if (role() !== "main") return "Only a tab's main agent wraps up; a chatter's work ends with its main's";
 		if (s.remoteOrigin || d.remote()) return "A teammate's turn cannot wrap up this main";
 		if (d.duty() === "standing") return "A standing main has no end: only the boss closes it (/boss close)";
 		if (d.duty() === "worker") return "A worker ends with its one call_tower why: milestone, its final report: the tower closes it then";
-		if (s.openedBy?.startsWith("link:")) return `A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) is closed by that device's stop or the tower, not by boss_wrap`;
+		if (s.openedBy?.startsWith("link:")) return `A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) is closed by that device's stop or the tower, not by ${command ? "/boss wrap" : "boss_wrap"}`;
+		if (s.closing) return "This session is already closing";
 		if (!text || text.length > SUMMARY_MAX) return `summary is required: one paragraph of 1 to ${SUMMARY_MAX} characters`;
 	};
 	/** Approved and nothing runs: the milestone, the opener, the board, the close. */
-	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string, verify?: () => void) => {
+	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string, delivery?: WrapDelivery) => {
+		const { saved, command } = delivery ?? {};
 		const line = `${name()} (session ${me()}) wrapped up, ${unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
 		try { await d.reach.callTower(line, undefined, false, "milestone"); } catch (error) {
-			return reply(`The tower did not take the wrap-up milestone (${(error as Error).message}): nothing closed. Try boss_wrap again later.`, { wrapped: false });
+			const retry = saved ? `${saved} Retry ${command ? "/boss wrap save with the same summary" : "the same request"}.` : `Try ${command ? "/boss wrap" : "boss_wrap"} again later.`;
+			return reply(`The tower did not take the wrap-up milestone (${(error as Error).message}): nothing closed. ${retry}`, { wrapped: false });
 		}
-		verify?.();
-		// The milestone is sent: from now on the workspace's tower or the device's standing main may close this main, whoever opened it, should its own close not end it (closemain.ts; boss 2026-12-02).
-		pi.appendEntry(ENTRY, { wrapped: (s.saved.wrapped = cfg.now()) });
-		if (s.file) try { markWrapped(guiDir, s.file, s.saved.wrapped); } catch { /* the entry above keeps it for the next record this session writes */ }
-		try { d.control?.register(); } catch { /* no pi-intercom channel: the close is asked and goes unanswered, and says so */ }
-		const opener = s.openedBy && !s.openedBy.includes(":") ? s.openedBy : undefined;
-		const told = opener ? (await d.reach.send(opener, line).catch(() => ({ status: "failed" }))).status === "sent" : undefined;
-		if (opener && verify) try { verify(); } catch (error) { dropWrapped({ pi, s, guiDir }); throw error; }
-		const refused = d.closeSelf(false, "wrap"); // a normal end: no close-out (closing.ts)
-		if (refused) return (dropWrapped({ pi, s, guiDir }), reply(`Told the tower, but the session did not close: ${refused}`, { wrapped: false })); // RV-F001: it works on, so nobody else closes it
-		return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}: your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.${cleanup ? `\n${cleanup}` : ""}`, { wrapped: true, ...(auto && { auto }) });
+		const sent = (reason: string) => reply(`Milestone sent to the tower, but the session did not close: ${reason}. ${saved ?? ""} Resolve the blocker and use /boss close; do not send the milestone again.`, { wrapped: false });
+		try {
+			delivery?.accepted();
+			if (delivery) await delivery.verify();
+			// Only a main whose milestone was accepted may be closed by the tower or standing main.
+			pi.appendEntry(ENTRY, { wrapped: (s.saved.wrapped = cfg.now()) });
+			if (s.file) try { markWrapped(guiDir, s.file, s.saved.wrapped); } catch { /* the entry above keeps it for the next record this session writes */ }
+			try { d.control?.register(); } catch { /* no pi-intercom channel: the close is asked and goes unanswered, and says so */ }
+			const opener = s.openedBy && !s.openedBy.includes(":") ? s.openedBy : undefined;
+			const told = opener ? (await d.reach.send(opener, line).catch(() => ({ status: "failed" }))).status === "sent" : undefined;
+			if (opener && delivery) await delivery.verify();
+			const refused = d.closeSelf(false, "wrap"); // a normal end: no close-out (closing.ts)
+			if (refused) throw new Error(refused);
+			const closing = command ? ". This pane is closing." : ": your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.";
+			return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}${closing}${cleanup ? `\n${cleanup}` : ""}`, { wrapped: true, ...(auto && { auto }) });
+		} catch (error) {
+			if (s.saved.wrapped) dropWrapped({ pi, s, guiDir });
+			return sent((error as Error).message);
+		}
 	};
 
-	const wrap = wrapFlow(kit, { ...d, probe, name, refusal, finish, hold: () => nudge.clock.hold() });
-	let closer = false;
+	const flow = wrapFlow(kit, { ...d, probe, name, refusal, finish, hold: () => nudge.clock.hold() });
+	let closer = false, wrapping = false;
+	const wrap = async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal) => {
+		if (wrapping) throw new Error("A wrap is already in progress");
+		wrapping = true;
+		try {
+			const result = flow(c, request, signal);
+			return await (request.backlog === "preview" && request.mode === undefined ? result : noted(result));
+		} finally { wrapping = false; }
+	};
 	// RV-F001: a turn after the wrap's is new work: the main is no longer done, and the mark goes.
 	pi.on("agent_start", () => dropWrapped({ pi, s, guiDir }));
 	// boss_close_wrapped is registered with the net tools and active only for a standing main (as sb_ward follows its role, wardtool.ts).
@@ -89,7 +111,11 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 	return {
-		look,
+		look, refusal,
+		async command(c: ExtensionContext, mode: WrapMode, summary?: string) {
+			const result = await wrap(c, { command: true, mode, summary }, c.signal);
+			kit.tell(result.content[0]!.text);
+		},
 		/** What still runs for this session: a dialog, monitor, loop, watch, or subagent, or a pane Herdr shows blocked; a read that fails counts as running. */
 		running: probe.strict,
 		/** The same reads split for boss_rotate: the awaits, then a verdict with no await (stillruns.ts). */
@@ -99,11 +125,8 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			pi.registerTool({
 				name: "boss_wrap", label: "boss_wrap", description: WRAP_DESCRIPTION,
 				executionMode: "sequential",
-				parameters: Type.Object({ summary: Type.String({ description: `One paragraph, max ${SUMMARY_MAX} chars.` }), backlog: Type.Optional(Type.String()) }),
-				execute: (_id, { summary, backlog }, signal, _update, c) => {
-					const result = wrap(c, summary, backlog, signal);
-					return backlog === "preview" ? result : noted(result);
-				},
+				parameters: Type.Object({ summary: Type.String(), mode: Type.Optional(Type.Unsafe<WrapMode>(Type.String({ enum: ["save", "leave"] }))), backlog: Type.Optional(Type.String()) }),
+				execute: (_id, { summary, mode, backlog }, signal, _update, c) => wrap(c, { summary, mode, backlog }, signal),
 			});
 			if (closer || !d.control) return;
 			closer = true;

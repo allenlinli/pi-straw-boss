@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { registerHost, controlsHost } from '../src/host/rotation.ts';
 import { createThreads } from '../src/server/threads.ts';
 import { threadReply } from '../src/server/threadsops.ts';
@@ -314,6 +315,42 @@ test('the first run after a failed claim takes the held input before the first m
 	await next.fire('before_agent_start', wake);
 	assert.equal(await blocked(next), false);
 	assert.match(JSON.stringify(next.sent), /Stop and read this first.*already restored/);
+});
+
+test('a claimed monitor keeps its notices pending until the same recipient has accepted the held input', async () => {
+	const o = { monitor: true, fail: 'board.activate' }, f = await fixture(o);
+	const { next } = await f.rotate();
+	const deferred = (sessionId: string) => {
+		const q = { v: 1, sessionId, defer: false };
+		next.emit('todo-monitor:before-delivery', q);
+		return q.defer;
+	};
+	const pending = [f.events.includes('monitor.claim'), deferred('unrelated'), deferred(next.id), next.userSent.length];
+	o.fail = '';
+	await next.commands.get('sb-rotate')!.handler('retry', ctx(next));
+	assert.deepEqual(pending, [true, false, true, 0]);
+	assert.match(JSON.stringify(next.userSent), /Stop and read this first/);
+	assert.equal(deferred(next.id), false);
+});
+
+test('a failed source retirement write cannot replay held input on retry', async () => {
+	const o = { fail: 'board.activate' }, f = await fixture(o);
+	const { next } = await f.rotate();
+	const path = join(w.stateDir, 'rotation-recovery', createHash('sha256').update(f.from.file).digest('hex') + '.json');
+	const retry = () => next.commands.get('sb-rotate')!.handler('retry', ctx(next));
+	o.fail = '';
+	renameSync(path, path + '.saved'); mkdirSync(path);
+	try {
+		await retry();
+		assert.equal(await blocked(next), true);
+		assert.match(JSON.stringify(next.notices), /rename|EISDIR|EPERM/);
+	} finally {
+		rmdirSync(path); renameSync(path + '.saved', path);
+	}
+	await next.fireResult('input', { text: 'And then this', source: 'interactive' });
+	await retry();
+	assert.equal(await blocked(next), false);
+	assert.deepEqual(next.userSent.map(m => m.content), [[{ type: 'text', text: 'Stop and read this first' }], [{ type: 'text', text: 'And then this' }]]);
 });
 
 test('only persisted setup and exact acceptance remove the destination denial; the retired main identifies its successor', async () => {

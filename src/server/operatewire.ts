@@ -78,7 +78,7 @@ function readingOf(net: Net): { labels: Map<string, string>; finished: Set<strin
 export function operateRecord(o: Pick<OperateWireDeps, "slot" | "now" | "gui" | "link" | "sessionDir">, facts: Pick<ReturnType<typeof operateFacts>, "settled" | "device" | "refresh">) {
 	const sessionDir = o.sessionDir ?? join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
 	const ledger = openLedger({
-		file: join(o.slot.stateDir, "link", "operate-ledger.jsonl"), root: sessionDir, now: o.now,
+		file: join(o.slot.stateDir, "link", "operate-ledger.jsonl"), root: sessionDir, slot: o.slot, now: o.now,
 		label: (device) => o.link()?.holder?.list().flatMap((t) => t.devices).find((x) => x.id === device)?.label,
 		failed: (error) => o.link()?.store.log({ event: "operate-ledger-failed", error: (error as Error)?.name ?? "Error" }),
 	});

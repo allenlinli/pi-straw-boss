@@ -1,7 +1,8 @@
 import { open, stat } from "node:fs/promises";
+import { type EventReader, openSession, readerKey, readSession } from "./history/file.ts";
 import { commanding } from "./netdata.ts";
 import { type Json, parse } from "./items.ts";
-import type { Net, Queued, Unit } from "./net.ts";
+import type { Net, Queued, Ref, Unit } from "./net.ts";
 import type { Answerable, Dialog } from "./owners.ts";
 import { type Background, backgroundText } from "./background.ts";
 import type { Monitor } from "./monitors.ts";
@@ -41,13 +42,12 @@ const option = (o: unknown): Option | undefined => {
  * the file's last 256 KB; when the path leaves it before reaching a decisive entry (one very long call), the window grows to `LIMIT`, and
  * past that the answer is "cut".
  */
-export async function openCalls(file: string): Promise<Call[] | "cut"> {
-	const fh = await open(file, "r");
+export async function openCalls(file: string, guard?: EventReader): Promise<Call[] | "cut"> {
+	const fh = await (guard ? openSession(file, guard) : open(file, "r"));
 	try {
 		const { size } = await fh.stat();
 		for (let span = TAIL; ; span *= 4) {
-			const start = Math.max(0, size - span), buf = Buffer.alloc(size - start);
-			await fh.read(buf, 0, buf.length, start);
+			const start = Math.max(0, size - span), buf = await readSession(fh, file, guard, start, size - start);
 			const found = walk(buf.toString("utf8").split("\n").slice(start ? 1 : 0), start > 0);
 			if (found !== "cut" || span >= LIMIT) return found;
 		}
@@ -100,14 +100,14 @@ export function questionsOf(a: Json): { ask: Ask } | { asks: Ask[] } | { why: st
 /** What a waiting session waits on, for the snapshot; cached while the file is unchanged. */
 export const pendingOf = async (file: string) => (await pendingWith(file)).pending;
 /** `pendingOf`, with every open call of the file (several when the newest assistant message made more than one call that is still unanswered). */
-async function pendingWith(file: string): Promise<{ pending?: Pending; calls: OpenCall[] }> {
-	const s = await stat(file).catch(() => undefined), sig = s ? `${s.size}:${s.mtimeMs}` : "", hit = CACHE.get(file);
+async function pendingWith(file: string, guard?: EventReader): Promise<{ pending?: Pending; calls: OpenCall[] }> {
+	const s = await stat(file).catch(() => undefined), sig = s ? `${s.ino}:${s.size}:${s.mtimeMs}` : "", hit = CACHE.get(readerKey(file, guard));
 	if (hit?.sig === sig) return hit;
-	const found = s ? await openCalls(file).catch(() => null) : [], calls = !found || found === "cut" ? [] : found, [c] = calls;
+	const found = s ? await openCalls(file, guard).catch(() => null) : [], calls = !found || found === "cut" ? [] : found, [c] = calls;
 	const shape = c?.name === "ask_user" ? askOf(c.args) : c?.name === "ask_user_question" ? questionsOf(c.args) : { why: c?.name === "secret_drop" ? SECRET : "It waits on a dialog." };
 	const pending = found === "cut" ? { callId: `cut:${sig}`, tool: "dialog", why: "Its call is too long to read here." } : c && { callId: c.id, tool: c.name, ...(calls.length > 1 ? { why: SEVERAL } : shape), ...(Number.isSafeInteger(c.args?.item) && c.args.item > 0 ? { item: c.args.item as number } : {}) };
 	const entry = { sig, pending, calls: calls.map((x) => ({ id: x.id, name: x.name })), secret: !found || found === "cut" || calls.some((x) => x.name === "secret_drop"), linkRequest: !found || found === "cut" || calls.some((x) => x.name === "link_request") }; // a file it could not read through counts as a secret, and as a link_request
-	CACHE.set(file, entry);
+	CACHE.set(readerKey(file, guard), entry);
 	if (CACHE.size > 64) CACHE.delete(CACHE.keys().next().value!);
 	return entry;
 }
@@ -121,7 +121,7 @@ export interface Relayed { dialogsOf(key: string): Dialog[] | undefined; merge(k
 
 const unitsOf = (b: Net["bases"][number]) => [...(b.tower ? [b.tower, ...b.tower.subs] : []), ...[...b.tabs.flatMap((t) => t.units), ...b.outside].flatMap((u) => [u, ...u.subs])];
 /** Adds what each waiting unit waits on (and takes a subagent that still watches a running monitor out of the finished), and the documents each unit shows, to a snapshot. A unit with a relayed dialog waits even before Herdr reports its pane blocked. */
-export async function withPending(net: Net, fileOf: (key: string) => string | undefined, relayed?: Relayed, queue?: ReadonlyMap<string, Background>): Promise<Net> {
+export async function withPending(net: Net, fileOf: (key: string) => string | Ref | undefined, relayed?: Relayed, queue?: ReadonlyMap<string, Background>): Promise<Net> {
 	const jobs: Promise<unknown>[] = [];
 	for (const b of net.bases)
 		for (const u of unitsOf(b)) {
@@ -138,9 +138,9 @@ export async function withPending(net: Net, fileOf: (key: string) => string | un
 			if ((u.mark === "idle" || u.mark === "commanding") && !(u as Unit).ended && occupied) [u.mark, b.mark, (u as Unit).note] = ["commanding", b.mark === "waiting" ? b.mark : "working", background ? backgroundText(background) : "watching a monitor"]; // idle with a running monitor: it will wake
 			if (dialogs?.length) [u.mark, b.mark] = ["waiting", "waiting"];
 			if (dialogs?.length && u !== b.tower) (u as Unit).note = "waiting on a question";
-			const file = u.mark === "waiting" ? fileOf(u.key) : undefined;
+			const ref = u.mark === "waiting" ? fileOf(u.key) : undefined, file = typeof ref === "string" ? ref : ref?.file, guard = typeof ref === "object" ? ref.guard : undefined;
 			const join = (p?: Pending, calls?: OpenCall[]) => (dialogs?.length ? relayed!.merge(u.key, p, dialogs, Boolean(file), calls) : p);
-			if (file) jobs.push(pendingWith(file).then(({ pending, calls }) => (u.pending = join(pending, calls))));
+			if (file) jobs.push(pendingWith(file, guard).then(({ pending, calls }) => (u.pending = guard && guard.check()?.file !== file ? undefined : join(pending, calls))));
 			else if (dialogs?.length) u.pending = join();
 		}
 	// A unit that is idle while a subagent of it commands (by a monitor above) commands too.

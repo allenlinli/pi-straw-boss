@@ -3,6 +3,7 @@ import { iso, phrase } from "./phrase.ts";
 import { panes } from "../herdr.ts";
 import { clearOrder } from "../order.ts";
 import { runEndGate } from "./typegate.ts";
+import { verifiedSession } from "./eventsession.ts";
 import { addNote, pruneRuns, readTimer, type Outcome, settledOf, writeRun } from "./towerrunstore.ts";
 import { addTold, parkEvent, type QueuedEvent, readQueue, removeEvent, updateEvent } from "./towerstore.ts";
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
@@ -100,7 +101,12 @@ export function createRunEnd(c: RunCore) {
 		// loop has a later boundary, even if the server dies before saving its timer.
 		if (fault && !loop && !svc.queueBlocked && !c.waitingOf(svc).length) a.rec.retryOwn = true;
 		if (outcome === "crashed" || outcome === "timeout" || outcome === "quit") c.o.signal?.({ kind: "ended", run: a.rec.id, workspace: ws, label: svc.ref.record().label, ally, outcome, ...(detail ? { detail: phrase(detail, 200) } : {}), ...(ally && a.rec.device ? { device: a.rec.device, ...(a.rec.team ? { team: a.rec.team } : {}) } : {}) });
-		try { writeRun(slot, a.rec); pruneRuns(slot, ws); } catch (cause) { error("run-record", (cause as Error).message); }
+		let expiry: Promise<void> | undefined;
+		try {
+			if (a.rec.eventSession && outcome === "done" && !bossWasIn(a) && !a.calls && a.rec.pid && !alive(a.rec.pid)) a.rec.eventSession.seal = verifiedSession(slot, ws, a.rec)?.seal;
+			writeRun(slot, a.rec);
+			expiry = pruneRuns(slot, ws, svc.ref.sessionHolders && { live: svc.ref.sessionHolders, alive, retired: () => c.n.retired });
+		} catch (cause) { error("run-record", (cause as Error).message); }
 		if (a.token) byToken.delete(a.token);
 		byRun.delete(a.rec.id);
 		// A call under way keeps the run findable by its id from here, before the first wait (an ally run's pane close): what it settles then is kept (`acted`), not lost between the token and `hold` (MIDRUN-F009).
@@ -166,6 +172,7 @@ export function createRunEnd(c: RunCore) {
 		if (a.forced && win && !ally) void svc.ref.renewPane?.(a.rec.id).catch((cause: Error) => error("run-renew", cause.message));
 		c.hub.release();
 		c.hub.poke(svc);
+		await expiry;
 	}
 	/**
 	 * The end of a local run's events. An intercom event it took goes back for the next run unless the run settled it (the lost slip of 2026-11-29, docs/how-it-works.md, Limits): a call of it said it settled it (`acted`) or its

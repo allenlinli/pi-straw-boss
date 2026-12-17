@@ -3,6 +3,7 @@ import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { stateDirOf } from "./paths.ts";
 import { readAttention } from "./attentionfile.ts";
+import { legacyInventory } from "./towerhistory.ts";
 import { herdrCall, herdrRun, type HerdrRun, panes, type Session, socketRun, workspaces } from "../herdr.ts";
 import { loadIntercom } from "./intercom.ts";
 import { pruneState } from "./stateprune.ts";
@@ -42,9 +43,8 @@ import { runReload } from "./reloadcli.ts";
 import { runQueue } from "./queuecli.ts";
 
 // `up --dir <folder> --label <name>` adds the desk steps (docs/specs/2026-10-26-desk-mode.md S5, S6; desk.ts): Herdr's pi integration, the home base, and its tower, which the server makes.
-// `cli.mjs` is what shells, supervisors, and the server's own start run (docs/specs/2026-10-26-sb-backend.md, Process model and lifecycle): `up`, `serve`, `stop`, `status`,
-// `restart`, `logs`, and the internal `run --detached` that every detached start spawns. Exit codes: 0 done; 1 a step failed (one JSON line on stderr); 2 usage; 3 the server
-// cannot run (`start-error.json` says `loader`, `intercom`, or `acl`); 4 `serve` found a live `serve` server; 5 `stop` found a `serve` server (stop its supervisor).
+// `cli.mjs` handles both server lifecycle (`run --detached` is internal) and offline commands such as `tower-inventory`.
+// Exit codes: 0 done; 1 step failed (JSON on stderr); 2 usage; 3 loader, intercom or ACL failure; 4 `serve` found a live `serve` server; 5 `stop` found a `serve` server (stop its supervisor).
 // `prompt` is the one command nobody types: the server types it into a tower's standing pane (towerprompt/), and once it runs it ends with 0 however it ends (a usage error is 2).
 
 export class UsageError extends Error {}
@@ -52,7 +52,7 @@ export class UsageError extends Error {}
 export const WATCH_RETIRED = "`watch` is retired in 0.83.0: a main or a train watches with the boss_watch tool (key, quiet, idle, until), and the sb server wakes it with one message per change. Stop this monitor.";
 const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
 	queue: { value: ["workspace", "ids", "quarantine", "restore"], switch: ["dry-run"] },
-	attention: { value: [], switch: [] }, worktrees: { value: [], switch: ["json", "apply"] },
+	attention: { value: [], switch: [] }, "tower-inventory": { value: [], switch: [] }, worktrees: { value: [], switch: ["json", "apply"] },
 	park: { value: [], switch: ["all", "json"] }, unpark: { value: [], switch: ["all", "json"] },
 	up: { value: ["timeout", "dir", "label", "reason"], switch: ["exact", "force"] }, serve: { value: [], switch: [] }, stop: { value: [], switch: [] }, status: { value: [], switch: [] },
 	restart: { value: ["reason", "by"], switch: ["downgrade", "force"] }, logs: { value: ["lines"], switch: ["follow"] }, prompt: { value: ["workspace", "state-dir"], switch: [] }, procs: { value: ["owner", "checkout"], switch: [] }, pane: { value: ["checkout"], switch: ["force"] }, ward: { value: ["item", "until"], switch: ["stop"] }, doctor: { value: ["session"], switch: ["json"] }, train: { value: [], switch: [] }, run: { value: ["by", "detach", "detach-reason", "acl-token"], switch: ["detached"] }, prune: { value: [], switch: ["dry-run"] }, owner: { value: [], switch: ["json"] },
@@ -204,6 +204,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	try {
 		switch (command) {
 			case "queue": return await runQueue(ctx, flags, json, err);
+			case "tower-inventory": return (json(await legacyInventory(slot, env)), 0);
 			case "worktrees": case "prune": return await prune();
 			case "status": return (json(await describe(ctx)), 0);
 			case "logs": return await logs();

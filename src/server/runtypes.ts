@@ -152,6 +152,8 @@ export interface ServiceRef {
 	briefVersion?(split?: boolean): string;
 	/** The session files the live panes report (Herdr's `agent_session`): the boss conversation does not resume one another pi has open. */
 	liveSessions?(): Promise<string[]>;
+	/** Strict liveness for transcript expiry: pane files and intercom ids, or a rejection. */
+	sessionHolders?(): Promise<string[]>;
 	/** The expired waits a brief showed are shown now: the run took its first poll. */
 	shown?(ids: string[]): void;
 	/** Drops the digest lines a run's brief showed. */

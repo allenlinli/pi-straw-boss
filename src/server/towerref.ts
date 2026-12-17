@@ -52,6 +52,11 @@ export function createTowerRef(core: TowersCore) {
 		// A live run is given a new brief when the memory moved or a run left a note (runs.ts `refreshed`): what a conversation of an hour would otherwise not see. A head run that takes its brief as a message (`split`) is not given one for its asks: it opened them itself, and each answer reaches it as an event, so the brief would only say again what the run was just told.
 		briefVersion: (split) => `${readMemory(slot, l.record.workspace, now()).memory.rev}:${core.o.auto?.view().on ? `auto${core.o.auto.view().since}:` : ""}${lastNote(slot, l.record.workspace, "local")?.at ?? ""}${isHeadL(l) && !split ? `:${openAsks(slot, now()).map((a) => `${a.id}.${a.answers.length}`).join(",")}` : ""}`,
 		liveSessions: async () => (await panes(run).catch(() => [])).flatMap((p) => (p.agent_session?.value ? [p.agent_session.value] : [])),
+		sessionHolders: async () => {
+			if (!l.client?.isConnected()) throw new Error("cannot check live pi sessions");
+			const [ps, sessions] = await Promise.all([panes(run), l.client.listSessions()]);
+			return [...ps.flatMap(p => p.agent_session?.value ? [p.agent_session.value] : []), ...sessions.map(s => s.id)];
+		},
 		allyLine: (item) => {
 			const mine = { name: allyLabel(l.record.name), id: l.record.id, role: "tower" as const, workspace: allyLabel(l.record.label) };
 			// An answer a local session gave to what the run asked or opened: no verified peer header, the session is local; the device's next run reads it as data.

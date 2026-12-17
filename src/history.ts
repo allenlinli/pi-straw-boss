@@ -1,5 +1,6 @@
-import { constants, type FSWatcher, realpathSync, watch } from "node:fs";
-import { type FileHandle, lstat, open as openFile, stat } from "node:fs/promises";
+import { type FSWatcher, realpathSync, watch } from "node:fs";
+import { type FileHandle, stat } from "node:fs/promises";
+import { checkFile, type EventReader, openSession, readerKey, readSession } from "./history/file.ts";
 import { basename, dirname, join, resolve } from "node:path";
 import { FULL_LIMIT, type Item, type Json, parse, type Todo, toItem } from "./items.ts";
 import { historyScan, type TodoHint, todoHint } from "./todo/history.ts";
@@ -31,15 +32,8 @@ export function canonical(path?: string): string | undefined {
 	}
 }
 
-/** A session file opened for reading without following a symlink at its last step (ELOOP), so a file swapped for a link after the path was resolved is not read; without O_NOFOLLOW (Windows) the link is looked for first (docs/how-it-works.md). */
-async function open(file: string): Promise<FileHandle> {
-	const nofollow = constants.O_NOFOLLOW ?? 0;
-	if (!nofollow && (await lstat(file)).isSymbolicLink()) throw Object.assign(new Error(`ELOOP: ${file} is a symbolic link`), { code: "ELOOP" });
-	return openFile(file, constants.O_RDONLY | nofollow);
-}
-
 /** `todos` comes with a change that holds a new todo snapshot (and with every reset): the list, or null when the branch has none. */
-export interface Change { reset: boolean; items: Item[]; before?: string; todos?: Todo[] | null }
+export interface Change { reset: boolean; items: Item[]; before?: string; todos?: Todo[] | null; lost?: true }
 export interface Reader {
 	ready: Promise<void>;
 	header(): { id?: string; cwd?: string } | undefined;
@@ -54,7 +48,7 @@ export interface Reader {
 }
 interface Ent { type: string; role?: string; id: string; parent: string | null; off: number; len: number; todo?: TodoHint }
 
-export function openReader(file: string, pollMs = 1000): Reader {
+export function openReader(file: string, pollMs = 1000, guard?: EventReader): Reader {
 	let ents: Ent[] = [], byId = new Map<string, number>(), path: number[] = [], bad = 0, size = 0, ino = -1, headText = "", head: Json | undefined;
 	let cur = { start: 0, len: 0, head: Buffer.alloc(0), tail: Buffer.alloc(0) };
 	const listeners = new Set<(c: Change) => void>();
@@ -65,10 +59,8 @@ export function openReader(file: string, pollMs = 1000): Reader {
 		return run;
 	};
 
-	const grab = async (fh: FileHandle, off: number, len: number) => {
-		const buf = Buffer.allocUnsafe(len);
-		return buf.subarray(0, (await fh.read(buf, 0, len, off)).bytesRead);
-	};
+	const open = (path: string) => openSession(path, guard);
+	const grab = (fh: FileHandle, off: number, len: number) => readSession(fh, file, guard, off, len);
 	/** A finished line: its entry, from the bytes at either end, else from the whole line read once. */
 	async function line(fh: FileHandle, start: number, len: number, h: string, t: string) {
 		const a = h.match(/^\{"type":"(\w+)","id":"([^"]+)","parentId":(null|"[^"]*")/) ?? t.match(/^()[^]*"id":"([^"]+)","parentId":(null|"[^"]*"),"timestamp":"[^"]*"\}$/) ?? undefined;
@@ -190,12 +182,18 @@ export function openReader(file: string, pollMs = 1000): Reader {
 	async function look() {
 		try {
 			const s = await stat(file).catch(() => undefined);
+			checkFile(file, guard);
 			if (!s) return; // a new session has no file until its first message: keep waiting for it
 			if (s.ino !== ino || s.size < size || (s.size > size && (await headChanged()))) {
 				await reindex();
 				emit({ reset: true, ...(await page()), todos: await todos() });
 			} else if (s.size > size) await append(s.size);
-		} catch {} // a read that fails (the file vanished mid-read) is retried by the next poll
+		} catch (cause) {
+			if (!guard) return; // an ordinary file that vanished mid-read is retried by the next poll
+			ino = -1;
+			emit({ reset: false, items: [], lost: true });
+			throw cause;
+		}
 	}
 	/** A look queued behind the work already running; changes that arrive meanwhile queue one more. */
 	function refresh() {
@@ -245,16 +243,16 @@ export function openReader(file: string, pollMs = 1000): Reader {
 export function readers(keep = 8, make = openReader) {
 	const all = new Map<string, { reader: Reader; users: number }>();
 	return {
-		acquire(file: string): Reader {
-			const held = all.get(file) ?? { reader: make(file), users: 0 };
+		acquire(file: string, guard?: EventReader): Reader {
+			const key = readerKey(file, guard), held = all.get(key) ?? { reader: make(file, undefined, guard), users: 0 };
 			held.users++;
-			all.delete(file);
-			all.set(file, held);
+			all.delete(key);
+			all.set(key, held);
 			held.reader.start();
 			return held.reader;
 		},
-		release(file: string) {
-			const held = all.get(file);
+		release(file: string, guard?: EventReader) {
+			const held = all.get(readerKey(file, guard));
 			if (!held || --held.users > 0) return;
 			held.reader.stop();
 			for (const [name, other] of all) if (all.size > keep && !other.users) all.delete(name);

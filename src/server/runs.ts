@@ -5,6 +5,8 @@ import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
 import type { TowerView } from "../net.ts";
 import { readPointer, sessionsRoot } from "./bossconv.ts";
+import { reportSession } from "./eventsession.ts";
+import { eventReader as bindEvent } from "./eventreader.ts";
 import { deliveryId } from "./towerseen.ts";
 import { retryGate } from "./typegate.ts";
 import { listRuns, readNotes, readTimer, type Outcome, type RunRecord, settledOf, withCovers, writeRun } from "./towerrunstore.ts";
@@ -123,6 +125,14 @@ export function createRuns(o: RunsOptions) {
 			startedAt: r.startedAt, ...(r.endedAt ? { endedAt: r.endedAt } : {}), ...(r.outcome ? { outcome: r.outcome } : {}), ...(notes.has(r.id) ? { note: phrase(notes.get(r.id), 200) } : {}),
 		}));
 	};
+
+	// Keep the source record through selection. A pointer never borrows a run's authority, even if both report the same path.
+	function comms(workspace: string, records?: RunRecord[]) {
+		const svc = find(workspace), run = svc?.run;
+		if (run?.rec.file && !run.ended && run.rec.kind === "local" && (run.rec.conversation || run.rec.bossIn !== undefined || run.boss !== undefined || (svc && isHeadSvc(svc)))) return run.rec;
+		const pointer = readPointer(slot, workspace);
+		return pointer ? { file: pointer.file } : run?.rec.file ? run.rec : (records ?? listRuns(slot, workspace)).findLast(r => r.kind === "local" && r.file);
+	}
 
 	const retire = () => {
 		c.n.retired = true;
@@ -394,10 +404,7 @@ export function createRuns(o: RunsOptions) {
 		 * The session file the tower unit's comms show: the live conversation's, or the event run the boss is in (they spoke to it while it ran), else the boss session's (bossconv.ts), which an event run does not move, so the log stays one line of talk with the boss. With no boss
 		 * session yet it is the live run's, else the last local run's, as before.
 		 */
-		file: (workspace: string): string | undefined => {
-			const svc = find(workspace), run = svc?.run, live = run && !run.ended && run.rec.kind === "local" && (run.rec.conversation || run.rec.bossIn !== undefined || run.boss !== undefined || (svc && isHeadSvc(svc))) ? run.rec.file : undefined;
-			return live ?? readPointer(slot, workspace)?.file ?? svc?.run?.rec.file ?? listRuns(slot, workspace).filter((r) => r.kind === "local" && r.file).at(-1)?.file;
-		},
+		file: (workspace: string): string | undefined => comms(workspace)?.file,
 		/** Whether `id` is a boss event this run took: the head's relay is stamped only for a turn one of them started (towers.ts), and a starter the run names that is not one is nothing. */
 		bossTaken(token: unknown, id: unknown): boolean {
 			const a = of(token);
@@ -453,7 +460,7 @@ export function createRuns(o: RunsOptions) {
 			const a = of(token);
 			if (!a || typeof file !== "string" || file.length > 4096) return;
 			if (a.rec.kind === "ally" && !(typeof session === "string" && /^[\w-]{1,128}$/.test(session) && basename(file).endsWith(`_${session}.jsonl`))) return;
-			a.rec.file = file;
+			reportSession(a.rec, file, session);
 			if ((a.rec.conversation || headRun(a)) && a.rec.kind === "local") {
 				a.pendingFile = onDisk(file) || !mayAppear(file, c.o.sessions ?? sessionsRoot()) ? undefined : file;
 				a.rec.deferred = a.pendingFile === undefined ? undefined : true;
@@ -553,13 +560,20 @@ export function createRuns(o: RunsOptions) {
 			const status = api.status(workspace);
 			if (!status) return undefined;
 			const rows = api.queue(workspace).map((e) => ({ text: phrase(`${e.kind}${e.from?.name ?? e.from?.id ? ` · ${e.from?.name ?? e.from?.id}` : ""}: ${e.text.split("\n").find((l) => l.trim()) ?? ""}`, 240), ...waitOf(workspace, status.state) }));
-			const file = api.file(workspace), allyFiles = Object.fromEntries([...(find(workspace)?.allies.values() ?? [])].filter((a) => !a.ended).flatMap((a) => (a.rec.file ? [[a.rec.id, a.rec.file]] : [])));
+			const records = listRuns(slot, workspace), source = comms(workspace, records), file = source?.file, allyFiles = Object.fromEntries([...(find(workspace)?.allies.values() ?? [])].filter((a) => !a.ended).flatMap((a) => (a.rec.file ? [[a.rec.id, a.rec.file]] : [])));
 			// The event runs among the last local runs are read-only units of their own; the conversation's file is the tower unit's.
-			const eventFiles = Object.fromEntries(listRuns(slot, workspace).filter((r) => r.kind === "local" && !r.conversation && r.file).slice(-RUNS_SHOWN).map((r) => [r.id, r.file!]));
+			const events = records.filter((r) => r.kind === "local" && !r.conversation && r.file).slice(-RUNS_SHOWN);
+			const eventFiles = Object.fromEntries(events.map(r => [r.id, r.file!]));
+			// Only server-issued sessions have a private reader. The net applies its ordinary pi root check to all other files.
+			const eventReader = (ws: string, id?: string) => {
+				const r = id === undefined ? source : events.find(row => row.id === id);
+				if (!r || !("eventSession" in r)) return;
+				return bindEvent(slot, { workspace, run: r.id, session: r.eventSession?.id ?? "" }, ws === workspace && r.workspace === workspace ? r.file : undefined);
+			};
 			const memory = find(workspace)?.ref.memory?.();
 			// Headless runs: the tower has a terminal only while a viewer pane runs (the service record names it); the page says so in its place.
 			const headless = headlessOn() ? { headless: true as const, ...(find(workspace)?.ref.record().pane ? { viewer: true as const } : {}) } : {};
-			return { ...status, ...headless, ...(memory ? { memory } : {}), queue: rows, ...(file ? { file } : {}), ...(Object.keys(allyFiles).length ? { allyFiles } : {}), ...(Object.keys(eventFiles).length ? { eventFiles } : {}) };
+			return { ...status, ...headless, ...(memory ? { memory } : {}), queue: rows, eventReader, ...(file ? { file } : {}), ...(Object.keys(allyFiles).length ? { allyFiles } : {}), ...(Object.keys(eventFiles).length ? { eventFiles } : {}) };
 		},
 	};
 	Object.assign(c.hub, { ...runconv, ...runend, ...runstart, ...runcalls, api } satisfies RunHub);

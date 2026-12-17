@@ -13,6 +13,7 @@ import { type QueuedEvent, QueueFull } from "./towerstore.ts";
 import { HEAD_RUN_TOOLS, LOCAL_RUN_TOOLS } from "../runallow.ts";
 import { underLoad } from "./load.ts";
 import { towerContextArgs } from "./runcontext.ts";
+import { eventArgs } from "./eventsession.ts";
 import type { ChildExit } from "./runchild.ts";
 import { type RunCore, LOOP_MAX, NAMED_MAX, ALLY_BATCH } from "./runcore.ts";
 
@@ -110,11 +111,20 @@ export function createRunStart(c: RunCore) {
 		if (active.ended || c.n.stopped) return;
 		if (resume?.info) (rec.conversation = resume.info, active.turns = resume.info.turns);
 		else if (head) active.turns = rec.chapter?.turns ?? 0;
+		let extra = resume?.file ? ["--session", resume.file] : [];
+		if (!head && !resume && !waitingOf(svc).some(e => e.kind === "boss")) {
+			try { extra = eventArgs(slot, rec); }
+			catch (cause) {
+				active.unstarted = true;
+				error("run-session", (cause as Error).message);
+				return c.hub.finish(active, "crashed", "could not reserve a private session folder");
+			}
+		}
 		byRun.set(id, active);
 		log.line("run-start", { workspace: svc.ref.workspace, run: id, kind: "local", ...(resume ? { conversation: resume.file ? "resumed" : "new" } : {}) });
 		c.hub.ensureWatcher();
 		const name = head ? (rec.conversation ? "head · boss" : `head run · ${id.slice(0, 8)}`) : resume ? `tower · boss · ${svc.ref.record().label}` : `tower run · ${svc.ref.record().label} · ${id.slice(0, 8)}`;
-		await launch(active, name, resume?.file ? ["--session", resume.file] : []);
+		await launch(active, name, extra);
 	};
 	/** The start notice for a pane Herdr calls busy with no program to name (the GUI translates this exact text, gui/towermodel.ts). */
 	const NOT_AT_SHELL = "The standing pane is not at its own shell: a nested shell or a program runs there. Leave it, then press Retry";

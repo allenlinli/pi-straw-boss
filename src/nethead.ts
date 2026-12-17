@@ -38,7 +38,7 @@ interface Input {
  */
 export function headUnit({ all, sessions, ps, services, seam, readable, keep }: Input): { head: HeadUnit } {
 	const workspace = headTowerOf(all), me = sessions.find((s) => s.id === seam.key), pane = ps.find((p) => p.pane_id === me?.herdrLocation?.paneId);
-	const view = workspace ? services?.(workspace.workspace_id) : undefined, { queue, file: runFile, allyFiles: _a, eventFiles: _e, ...rest } = view ?? ({} as Partial<TowerView>);
+	const view = workspace ? services?.(workspace.workspace_id) : undefined, { queue, file: runFile, allyFiles: _a, eventFiles: _e, eventReader: _reader, ...rest } = view ?? ({} as Partial<TowerView>);
 	const chapters = seam.chapters().flatMap((c) => { const file = readable(c.file); return file ? [{ ...c, file }] : []; });
 	const file = chapters.at(-1)?.file ?? (view ? readable(runFile) : undefined), name = me?.name ?? "head tower";
 	keep({ key: seam.key, base: workspace?.workspace_id ?? HEAD_KEY, name, role: "head", file, pane: pane?.pane_id, chapters });

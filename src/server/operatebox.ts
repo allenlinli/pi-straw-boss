@@ -7,7 +7,7 @@ import type { Reply } from "../control.ts";
 import type { Net } from "../net.ts";
 import type { Transcripts } from "../watch.ts";
 import { type OperateScope, routeOf, type Row } from "../operateroutes.ts";
-import { MAX_WATCHES, type Operate, type OperateSession as Seam } from "../operateseam.ts";
+import { MAX_WATCHES, type Operate, type OperateSession as Seam, type Sink } from "../operateseam.ts";
 import { createOperateGuard, type GuardSession } from "./operateguard.ts";
 import { type EndReason, type MemberOf, type Owner, type Refusal, type Scope } from "./operatescope.ts";
 
@@ -79,7 +79,7 @@ interface Live {
 	scope: Scope; opScope: OperateScope;
 	/** The sender and team of the envelope being taken: what `guard.check` is bound to. */
 	envelope: { from: string; team: string };
-	screens: Map<string, Screen>; events: OperateInner[];
+	screens: Map<string, Screen>; events: Parameters<Sink>[]; transcripts?: Transcripts;
 	snapDirty: boolean; snapAt: number; snapSent: string | undefined; snapping: boolean;
 	busy: number; unlisten: (() => void) | undefined; failedAt: number; ended: boolean;
 }
@@ -227,8 +227,8 @@ export function createOperateBox(d: BoxDeps) {
 		s.snapAt = d.now();
 		try {
 			await refresh();
-			const net = await s.gui.snapshot(s.opScope);
-			if (s.ended) return;
+			const scope = s.opScope, net = await s.gui.snapshot(scope);
+			if (s.ended || scope !== s.opScope) return;
 			try { d.observe?.(net, copy(s.scope)); } catch { /* an observer's failure is not the snapshot's */ }
 			const text = JSON.stringify(net);
 			if (text === s.snapSent) return;
@@ -240,8 +240,21 @@ export function createOperateBox(d: BoxDeps) {
 			s.snapping = false;
 		}
 	}
+	const readable = (s: Live, key: string) => s.transcripts && TKEY.test(key) ? s.transcripts.has(key) : s.opScope.has(key);
+	/** A watch may wait behind the relay through a rescope or a file revocation. Only the retained keys go on the wire. */
 	const flushEvents = (s: Live): void => {
-		while (s.events.length && bulkOk() && !s.ended) out(s, s.events.shift()!);
+		while (s.events.length && bulkOk() && !s.ended) {
+			const [id, event, data, current] = s.events.shift()!;
+			if (!isObject(data)) continue;
+			if (event === "cards") {
+				const cards = Object.entries(data).filter(([key]) => s.opScope.has(key) && (!current || current(key)));
+				if (cards.length) out(s, { t: "ev", id, e: event, d: Object.fromEntries(cards) });
+			} else if (event === "history" && typeof data.key === "string") {
+				const key = data.key;
+				if (readable(s, key) && (!current || current(key))) out(s, { t: "ev", id, e: event, d: data });
+				else if (data.state === "unknown") out(s, { t: "ev", id, e: event, d: { key, state: "unknown", reset: false, items: [] } });
+			}
+		}
 	};
 	const whole = (m: Screen) => ({ key: m.key, seq: m.seq, rows: m.rows.length, cols: m.cols, whole: true as const, set: m.rows.map((row, i): [number, string] => [i, row]) });
 	function mirror(s: Live, key: string, data: Record<string, unknown>): void {
@@ -268,14 +281,14 @@ export function createOperateBox(d: BoxDeps) {
 		if (typeof data.seq === "number") m.seq = data.seq;
 	}
 	/** The seam's sink: a mirror's frames are folded into the session's whole screen, and every other event is a watch's, queued in order. */
-	const sink = (s: Live) => (id: string, event: string, data: unknown): void => {
+	const sink = (s: Live): Sink => (id, event, data, current) => {
 		if (s.ended) return;
 		if (id.startsWith("m:") && event === "mirror" && isObject(data)) return mirror(s, id.slice(2), data);
 		if (s.events.length >= EV_QUEUE) {
 			say({ event: "operate-overload", session: s.id });
 			return close(s, "overload");
 		}
-		s.events.push({ t: "ev", id, e: String(event).slice(0, 32), d: data });
+		s.events.push([id, event, data, current]);
 		flushEvents(s);
 	};
 	function pulseOne(s: Live): void {
@@ -347,7 +360,10 @@ export function createOperateBox(d: BoxDeps) {
 		if (!v.ok) return refused(s, route, v.reason, REASON(v.reason), id);
 		if (s.ended) return;
 		if (row?.cross === "mirror") return void (await mirrorRequest(s, id, unit, body as Record<string, unknown>));
-		const done = await s.seam.request(method, parts as string[], query, body, s.opScope);
+		const scope = s.opScope, done = await s.seam.request(method, parts as string[], query, body, scope);
+		if (s.ended) return;
+		// Live ownership can move without a rescope. A rescope also invalidates a list sliced for the earlier grant.
+		if (method === "GET" && done.status === 200 && (unit !== undefined || scope !== s.opScope) && (!named || !readable(s, named))) return refused(s, route, "out-of-scope", REASON("out-of-scope"), id);
 		const denied = done.status === 403 && isObject(done.body) && done.body.error === "operate_refused";
 		if (denied) say({ event: "operate-refused", session: s.id, from: s.from, route, reason: String((done.body as { why?: unknown }).why ?? "refused").slice(0, 32) });
 		else if (method === "GET" || row?.path === "sessions/*/commands") say({ event: "operate-read", session: s.id, from: s.from, ...(named !== undefined ? { unit: named } : {}), what: READS[route] ?? "read" });
@@ -458,7 +474,8 @@ export function createOperateBox(d: BoxDeps) {
 		ref.s = s;
 		live.set(id, s);
 		try {
-			s.seam = gui.open(sink(s), d.transcripts?.(() => s.scope));
+			s.transcripts = d.transcripts?.(() => s.scope);
+			s.seam = gui.open(sink(s), s.transcripts);
 		} catch {
 			live.delete(id);
 			core.close("unavailable");

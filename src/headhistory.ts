@@ -16,8 +16,8 @@ const CURSOR = /^chapter:(\d{1,9})$/;
 export async function pageThrough(hub: Pick<Hub, "readers">, found: Found, before: string | undefined, limit = PAGE, held?: Reader): Promise<Page> {
 	const chain = found.chapters ?? [];
 	const read = async <T>(file: string, use: (r: Reader) => Promise<T>): Promise<T> => {
-		const reader = file === found.file && held ? held : hub.readers.acquire(file);
-		try { return await use(reader); } finally { if (reader !== held) hub.readers.release(file); }
+		const reader = file === found.file && held ? held : hub.readers.acquire(file, found.guard);
+		try { return await use(reader); } finally { if (reader !== held) hub.readers.release(file, found.guard); }
 	};
 	if (!chain.length) return found.file ? read(found.file, (r) => r.page(before, limit)) : { items: [] };
 	let at = chain.length - 1, id: string | undefined;

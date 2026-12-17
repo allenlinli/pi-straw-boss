@@ -5,6 +5,7 @@ import { bossTurn } from "../eventmarks.ts";
 import { type Json, parse, toItem } from "../items.ts";
 import { type BossPointer, resumable, type Resume, type ResumeEnv } from "./bossconv.ts";
 import type { Slot } from "./record.ts";
+import { changeHistory } from "./historylock.ts";
 import { ensureDir, HEAD_KEY, towerDir, writeDurable } from "./towerstore.ts";
 
 // The head tower's one conversation (docs/specs/2026-11-04-head-tower.md, Runs): every run resumes the pi session `boss-session.json` names, with no age limit. A session that grows past `HEAD_CHAPTER_MAX`, the boss's
@@ -34,7 +35,7 @@ export function appendChapter(slot: Slot, now: number, file: string, why: string
 	const at = new Date(now).toISOString(), chapter: Chapter = { n: (last?.n ?? 0) + 1, file, from: at, why };
 	if (last && !last.to) last.to = at;
 	ensureDir(towerDir(slot, HEAD_KEY));
-	writeDurable(chaptersFile(slot), [...list, chapter].slice(-KEEP));
+	changeHistory(slot, () => writeDurable(chaptersFile(slot), [...list, chapter].slice(-KEEP)));
 	return chapter;
 }
 

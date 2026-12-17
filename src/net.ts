@@ -10,6 +10,7 @@ import type { Shelf } from "./documents.ts";
 import type { Background } from "./background.ts";
 import type { Monitor } from "./monitors.ts";
 import { canonical } from "./history.ts";
+import type { EventReader } from "./history/file.ts";
 import { type NetEvent, type Tick, trackActivity } from "./activity.ts";
 import type { TodoSum } from "./todo.ts"; import type { AskView } from "./asktypes.ts";
 import { type CoordinatorDuty, type Duty, isCoordinatorDuty } from "./duty.ts";
@@ -44,10 +45,7 @@ export interface WaitCardView {
 }
 export interface WaitPressView { act: "done" | "choose" | "secret" | "decline" | "restate"; option?: number; reason?: string; at: string; main?: { status: "delivered" | "queued" | "gone" | "failed" | "asked"; at: string }; secretAsked?: string }
 export interface MemorySummary { rev: number; standing: number; decisions: number; waits: number; /** The open waits for the boss, with their text; `answered`: when the boss answered it (their message named it) and the tower has not resolved it yet. */ bossWaits: BossWait[]; /** What runs proposed and the boss has neither confirmed nor rejected. */ proposals: MemoryProposal[]; /** The memory file cannot be read: nothing in it can be changed until it is fixed. */ problem?: string }
-/**
- * The sb server's tower service of a workspace (docs/specs/2026-10-26-sb-backend.md, GUI): what the tower unit shows while no pi session is the tower. `queue` and `file` come with the reading and are not part of the
- * snapshot's `service` (the page sees them as the unit's `queued` rows and its comms).
- */
+/** A workspace tower as the page sees it. The queue becomes `queued` rows; file paths and event readers stay in the server's registry. */
 export interface TowerService {
 	/** The tower's memory in counts (src/server/towermemory.ts): the standing instructions, decisions, and waits the panel opens. */
 	memory?: MemorySummary;
@@ -77,7 +75,7 @@ export interface RunDialog {
 	/** The tower's base label, or for an ally run the teammate's device. */ label?: string;
 	/** The wait card a run's `boss_wait_ask` shows with it: Zen draws that card and not this one (ZF-3). */ wait?: { workspace: string; id: string };
 }
-export type TowerView = TowerService & { queue: Queued[]; file?: string; /** The session files of the live ally runs, by run id. */ allyFiles?: Record<string, string>; /** The session files of the recent event runs, by run id. */ eventFiles?: Record<string, string> };
+export type TowerView = TowerService & { queue: Queued[]; file?: string; /** A server-issued event session only. No id selects the tower's comms. */ eventReader?(workspace: string, id?: string): EventReader | undefined; /** The session files of the live ally runs, by run id. */ allyFiles?: Record<string, string>; /** The session files of the recent event runs, by run id. */ eventFiles?: Record<string, string> };
 /**
  * A base that is an unattended box's, shown through an operate session (docs/specs/2026-11-07-link-operate.md §6.4; src/server/operatehost.ts makes it): the controller's own net reading adds it, the box never sends it. `device` and `short` are the
  * box's id and short id and `label` its roster label; `team` names the team (or teams) the sessions came on; `scope` says whether the box's own units are in; `can` lists the page actions the box lets through, so the ⋯ menus hide the rest. `state`:
@@ -99,20 +97,17 @@ export interface Base { id: string; label: string; mark: Mark; /** Only on a bas
 export interface AutoSnap { on: boolean; since?: string; pending?: { id: string; said: string; expires: number } }
 export interface Net { bases: Base[]; /** The head tower (nethead.ts); present when the server runs the tower service. */ head?: HeadUnit; trust?: TrustAsk[]; events?: NetEvent[]; link?: LinkSummary; linkStatus?: import("./link/guistatus.ts").GuiLinkStatus; yards?: Yards; load?: NetLoad; board?: BoardViewRow[]; /** The device capacity row with the board (boardview.ts `capView`). */ capacity?: CapView; /** Open and claimed pool items. Paired browsers receive the same rows without `ticket` or `waitsOn` (server/guireadings.ts). */ pool?: PoolRow[]; auto?: AutoSnap; /** This server can switch auto mode (the primary slot's, attended): the page shows the chip only then. */ autoable?: true; /** The open questions to the boss on this computer (docs/specs/2026-11-28-boss-asks.md); like `board`, never sent to the link, a remote turn or the operate slice. */ asks?: AskView[] }
 /** What the server may read for a key: the registry entry is the allow list, and paths never come from the browser. */
-export interface Ref { key: string; base: string; name: string; role: string; file?: string; pane?: string; /** The head tower's chapters, oldest first (the last is `file`): the history chains through them (watch.ts). */ chapters?: HeadChapter[] }
+export interface Ref { key: string; base: string; name: string; role: string; file?: string; guard?: EventReader; pane?: string; /** The head tower's chapters, oldest first (the last is `file`): the history chains through them (watch.ts). */ chapters?: HeadChapter[] }
 export interface Found extends Ref { live: boolean; successor?: string }
 export interface NetInput { /** The tower service of a workspace, when the sb server runs towers there. */ services?(workspace: string): TowerView | undefined; /** The head tower: its key, asks, and chapters. */ head?: HeadSeam; sessions: Session[]; panes: Pane[]; workspaces: Workspace[]; children(pane: Pane | undefined): Row[]; sessionDir?: string }
 
 const joinedRole = (token?: string): "main" | "member" | "train" | undefined => (token === "main" || token === "member" || token === "train" ? token : undefined);
 const RECENT_MS = 10 * 60_000;
 
-/**
- * The pure half: sessions, panes, and workspaces in, the net out. Sessions that did not join (no main or member token) are left out,
- * and so are workspaces with no part in the net (no live tower, nobody joined): a base is a workspace the net reaches. Every unit
- * that has a key is also written to `refs`, the server's allow list, with a file only from pi's `sessionDir`. A base's `outside` lists its other pi panes (D1), except one that is closing on purpose (`sb_closing`, closing.ts: its session has left intercom, its pi is shutting down).
- */
 /** A raiser as the page gets it: the unit key when the net has the session, not its id. */
 const raiserView = ({ id, ...rest }: NonNullable<WaitCardView["from"]>, keys: Map<string, string>): NonNullable<WaitCardView["from"]> => ({ ...rest, ...(id && keys.get(id) ? { key: keys.get(id)! } : {}) });
+// A base needs a tower or a joined session. Its other pi panes appear under `outside` unless they are closing (`sb_closing`).
+// `refs` allows only files under pi's session directory or files verified by the tower's event reader.
 export function buildNet({ sessions, panes: ps, workspaces: all, children, services, head, sessionDir = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions") }: NetInput, refs = new Map<string, Ref>()): Net {
 	// Readable: a .jsonl really under pi's sessions directory (symlinks resolved), named for its intercom session (during /new the pane names the
 	// next file first). The registry keeps the resolved path, so the reader and the input check compare like with like.
@@ -166,15 +161,19 @@ export function buildNet({ sessions, panes: ps, workspaces: all, children, servi
 		// A base shows what needs attention most: a waiting unit, then a working one, else the workspace's own status.
 		const mark = (["waiting", "working"] as const).find((m) => marks.includes(m)) ?? markOf(w.agent_status);
 		if (!tower && !tabs.length) return [];
-		// A tower the sb server runs: its comms are the live run's session file, else the last run's (read only); the composer wakes it (a boss event), so it is always a control; a live run that is
-		// not waiting on a question shows as working, and the queued events show as the unit's queued rows.
-		const view = tower ? services?.(w.workspace_id) : undefined, { queue, file: runFile, allyFiles, eventFiles, ...service } = view ?? ({} as Partial<TowerView>);
-		const named = tower && keep({ key: tower.id, base: w.workspace_id, name: tower.name ?? tower.id, role: "tower", file: view ? readable(runFile) : piFile(towerPane, tower.id), pane: towerPane?.pane_id });
+		// An isolated event's reader rechecks the file even on a cached ref. A refusal never falls back to the ordinary sessions root.
+		const view = tower ? services?.(w.workspace_id) : undefined, { queue, file: runFile, allyFiles, eventFiles, eventReader, ...service } = view ?? ({} as Partial<TowerView>);
+		const comms = eventReader?.(w.workspace_id), regular = comms ? undefined : view ? readable(runFile) : tower && piFile(towerPane, tower.id);
+		const named = tower && keep({ key: tower.id, base: w.workspace_id, name: tower.name ?? tower.id, role: "tower", ...(comms && { guard: comms }), get file() { return comms ? comms() : regular; }, pane: towerPane?.pane_id });
 		if (tower && named) towerKeys.set(tower.id, named);
 		// An ally run of the service whose session file is known is a unit of its own with no pane (a teammate's message drives it, so nothing is typed into it): the chip on the tower opens its comms read-only.
 		const allyRuns = (service.allyRuns ?? []).map((a) => { const file = readable(allyFiles?.[a.id]); return file ? { ...a, key: keep({ key: `ally-${a.id}`, base: w.workspace_id, name: a.label, role: "ally", file }) } : a; });
 		// An event run whose session file is known is a read-only unit as well (its handoff note stays on the chip): the tower's own comms are the boss conversation, which an event run does not interrupt.
-		const localRuns = (service.localRuns ?? []).map((r) => { const file = r.kind === "event" ? readable(eventFiles?.[r.id]) : undefined; return file ? { ...r, key: keep({ key: `run-${r.id}`, base: w.workspace_id, name: `${r.id.slice(0, 8)}`, role: "run", file }) } : r; });
+		const localRuns = (service.localRuns ?? []).map((r) => {
+			if (r.kind !== "event") return r;
+			const guard = eventReader?.(w.workspace_id, r.id), file = guard ? guard() : readable(eventFiles?.[r.id]);
+			return file ? { ...r, key: keep({ key: `run-${r.id}`, base: w.workspace_id, name: r.id.slice(0, 8), role: "run", ...(guard && { guard }), get file() { return guard ? guard() : file; } }) } : r;
+		});
 		const towerMark = tower ? commanding(sessionMark(tower, towerPane), towerSubs.map((c) => c.mark)) : "unknown";
 		return [{ id: w.workspace_id, label: w.label, mark, tower: tower && named ? { name: tower.name ?? tower.id, mark: serviceMark(view ? (service as TowerService) : undefined, towerMark), key: named, control: view ? true : towerPane?.agent === "pi", ...(view ? { service: { ...service, allyRuns, ...(localRuns.length ? { localRuns } : {}) } as TowerService, ...(queue?.length ? { queued: queue } : {}) } : {}), subs: towerSubs } : null, tabs, outposts, outside }];
 	});
@@ -212,7 +211,7 @@ export function netSource(env: { auto?: () => AutoSnap | undefined; autoable?: (
 	const drop = (u: { subs: Unit[] }) => (u.subs.forEach((c) => c.ended && ended.add(c.key)), (u.subs = u.subs.filter((c) => !(c.ended && dismissed.has(c.key))))); // finished subagents the page dismissed
 	async function read(lite = false): Promise<Net> {
 		const next = new Map<string, Ref>(), at = Date.now(), net = await collectNet({ ...env, sessions, refs: next });
-		await withPending(net, (key) => next.get(key)?.file, env.hub?.relayed(live, next), env.board?.waits?.()); // what waiting units wait on, and the dialogs bridges relay; a subagent watching a monitor is not finished, so this comes before the finished are counted
+		await withPending(net, (key) => next.get(key), env.hub?.relayed(live, next), env.board?.waits?.()); // what waiting units wait on, and the dialogs bridges relay; a subagent watching a monitor is not finished, so this comes before the finished are counted
 		ended.clear();
 		net.bases.forEach((b) => [...(b.tower ? [b.tower] : []), ...b.tabs.flatMap((t) => t.units), ...b.outside].forEach(drop));
 		for (const key of dismissed) if (!next.has(key)) dismissed.delete(key); // gone from the net: nothing left to hide
@@ -240,8 +239,8 @@ export function netSource(env: { auto?: () => AutoSnap | undefined; autoable?: (
 		recent: (maxAgeMs: number): Promise<Net> => (latest && (latest.done === undefined || Date.now() - latest.done < maxAgeMs) ? latest.result : queued(true)),
 		lookup(key: string): Found | undefined {
 			const live = refs.get(key), old = gone.get(key)?.ref;
-			if (live) return { ...live, live: true };
-			return old && { ...old, live: false, successor: old.pane ? [...refs.values()].find((r) => r.pane === old.pane)?.key : undefined };
+			if (live) return { ...live, live: true, get file() { return live.file; } };
+			return old && { ...old, live: false, get file() { return old.file; }, successor: old.pane ? [...refs.values()].find((r) => r.pane === old.pane)?.key : undefined };
 		},
 		workspace: (id: string): Ref[] => [...refs.values()].filter((r) => r.base === id),
 		refs: (): Ref[] => [...refs.values()], // every unit of the last reading: the operate scope reads the owner of each (operatescope.ts)

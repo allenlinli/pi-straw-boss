@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Slot } from "./record.ts";
+import { changeHistory } from "./historylock.ts";
 import { ensureDir, towerDir, writeDurable } from "./towerstore.ts";
 
 // The boss conversation's pointer (docs/specs/2026-10-26-sb-backend.md, The boss conversation): `tower/<workspace>/boss-session.json` names the pi session file the boss's last conversation with the tower used, so the next one
@@ -38,7 +39,7 @@ export function readPointer(slot: Slot, workspace: string): BossPointer | undefi
 }
 export function writePointer(slot: Slot, workspace: string, pointer: BossPointer): void {
 	ensureDir(towerDir(slot, workspace));
-	writeDurable(pointerFile(slot, workspace), pointer);
+	changeHistory(slot, () => writeDurable(pointerFile(slot, workspace), pointer));
 }
 export const clearPointer = (slot: Slot, workspace: string) => rmSync(pointerFile(slot, workspace), { force: true });
 

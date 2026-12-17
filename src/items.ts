@@ -1,4 +1,5 @@
 import { type FileHandle, open } from "node:fs/promises";
+import { type EventReader, openSession, readSession } from "./history/file.ts";
 import { basename } from "node:path";
 import { ticketField } from "./boardticket.ts";
 import { type Graph, graphOf, isGraph } from "./duty.ts";
@@ -141,12 +142,11 @@ export function toItem(d: Json, len: number, full = false): Item | undefined {
 }
 
 /** The last assistant text of a session file, from its last 64 KB: what a workspace card shows. */
-export async function lastLine(file: string): Promise<string> {
+export async function lastLine(file: string, guard?: EventReader): Promise<string> {
 	let fh: FileHandle | undefined;
 	try {
-		fh = await open(file, "r");
-		const { size } = await fh.stat(), start = Math.max(0, size - LAST_BYTES), buf = Buffer.alloc(size - start);
-		await fh.read(buf, 0, buf.length, start);
+		fh = await (guard ? openSession(file, guard) : open(file, "r"));
+		const { size } = await fh.stat(), start = Math.max(0, size - LAST_BYTES), buf = await readSession(fh, file, guard, start, size - start);
 		for (const line of buf.toString("utf8").split("\n").slice(start ? 1 : 0).reverse()) {
 			const text = textOf((line.includes('"role":"assistant"') ? parse(line) : undefined)?.message?.content).trim().split("\n").filter(Boolean).at(-1);
 			if (text) return clip(text, 240);

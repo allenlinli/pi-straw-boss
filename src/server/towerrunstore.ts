@@ -1,4 +1,7 @@
-import { appendFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { expireSessions, type SessionCheck } from "./eventexpiry.ts";
+import type { EventSession } from "./eventsession.ts";
+import { changeHistory, fenceExpiry } from "./historylock.ts";
 import { join } from "node:path";
 import type { ConversationInfo } from "./bossconv.ts";
 import { readRecovery } from "./crashretry.ts";
@@ -36,6 +39,8 @@ export interface RunRecord {
 	via?: number[];
 	/** An ally run: the terminal its pane ran in when it was split off; a recovered run proves its pane by it (RVSEAT5-F002). */
 	terminal?: string;
+	/** Only a new, server-launched workspace event has a private session. */
+	eventSession?: EventSession;
 	/** The pi session file, once the pane reports it. */
 	file?: string;
 	startedAt: string;
@@ -102,7 +107,7 @@ const readJson = <T>(file: string): T | undefined => {
 export function writeRun(slot: Slot, run: RunRecord): void {
 	ensureDir(towerDir(slot, run.workspace));
 	ensureDir(runsDir(slot, run.workspace));
-	writeDurable(join(runsDir(slot, run.workspace), `${safe(run.id)}.json`), run);
+	changeHistory(slot, () => writeDurable(join(runsDir(slot, run.workspace), `${safe(run.id)}.json`), run));
 }
 /** The events a run settled: what its calls settled and what its accepted `tower_done` covers, of the ones it took. */
 export const settledOf = (rec: Pick<RunRecord, "events" | "acted" | "covered">): Set<string> => new Set([...(rec.acted ?? []), ...(rec.covered ?? [])].filter((id) => rec.events.includes(id)));
@@ -140,14 +145,25 @@ export function saveExitWait(slot: Slot, workspace: string, run?: RunRecord) {
 }
 
 /** Keeps the last KEEP_RUNS records; a run that has not ended is never removed. */
-export function pruneRuns(slot: Slot, workspace: string): void {
-	const all = listRuns(slot, workspace);
-	if (all.length <= KEEP_RUNS) return;
-	// Ally runs continue during an exit wait or a local crash loop. Keep the
-	// evidence for both, including a hold written before it named its run.
-	const hold = readRecovery(slot, workspace), exit = waitingExit(slot, workspace, all);
-	const pinned = hold?.due === undefined ? undefined : hold.run ?? all.findLast(r => r.kind === "local")?.id;
-	for (const run of all.filter(r => r.id !== pinned && r !== exit).slice(0, all.length - KEEP_RUNS)) if (run.outcome) rmSync(join(runsDir(slot, workspace), `${safe(run.id)}.json`), { force: true });
+export function pruneRuns(slot: Slot, workspace: string, check?: SessionCheck) {
+	if (!existsSync(runsDir(slot, workspace))) return;
+	const dropped: RunRecord[] = [];
+	const commit = changeHistory(slot, () => {
+		const all = listRuns(slot, workspace);
+		if (all.length <= KEEP_RUNS) return;
+		// Ally runs continue during an exit wait or a local crash loop. Keep the
+		// evidence for both, including a hold written before it named its run.
+		const hold = readRecovery(slot, workspace), exit = waitingExit(slot, workspace, all);
+		const pinned = hold?.due === undefined ? undefined : hold.run ?? all.findLast(r => r.kind === "local")?.id;
+		for (const run of all.filter(r => r.id !== pinned && r !== exit).slice(0, all.length - KEEP_RUNS)) if (run.outcome) {
+			const file = join(runsDir(slot, workspace), `${safe(run.id)}.json`);
+			if (JSON.stringify(readJson(file)) !== JSON.stringify(run)) continue;
+			unlinkSync(file);
+			dropped.push(run);
+		}
+		if (check && dropped.some(r => r.eventSession?.seal)) return fenceExpiry(slot);
+	});
+	if (check && commit) return expireSessions(slot, workspace, dropped, check, commit).catch(() => { /* no proof, leave the files */ });
 }
 
 const notesFile = (slot: Slot, workspace: string) => join(towerDir(slot, workspace), "notes.jsonl");

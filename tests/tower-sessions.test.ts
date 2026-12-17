@@ -132,6 +132,24 @@ test("the 51st record retires only the unchanged, unshared automatic transcript,
 	assert.ok(existsSync(sibling));
 });
 
+for (const retire of [false, true]) test(`expiry held across a live listing: ${retire ? "a retired server leaves the file" : "the owner can still expire it"}`, async () => {
+	world.runTimers.watch = 60_000; // drive the exit tick ourselves
+	const { id, token, ask, file } = await transcript(), runs = world.expose!.runs;
+	fill();
+	await ask("run-done", { token, note: "handled" });
+	world.live.delete(world.pis.get(id)!.pid);
+	const listed = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+	world.client(tower)!.listSessions = async () => { listed.resolve(); await release.promise; return []; };
+	const tick = runs.tick();
+	try {
+		assert.ok(await Promise.race([listed.promise.then(() => true), tick.then(() => false)]), "expiry never checked for live sessions");
+		assert.equal(readRun(world.slot, workspace, id), undefined);
+		assert.ok(existsSync(file));
+		if (retire) await runs.stop();
+	} finally { release.resolve(); await tick; }
+	assert.equal(existsSync(file), retire);
+});
+
 for (const reason of ["shared", "other workspace", "late reference", "duplicate", "boss", "user entry", "queued boss", "live", "pid", "no listing", "changed", "hard link", "symlink parent", "bad record", "no proof", "not ended"]) test(`keep a transcript on prune: ${reason}`, async () => {
 	const { id, file, finish, dir } = await transcript();
 	if (reason === "user entry") appendFileSync(file, '{"type":"message","message":{"role":"user"}}\n');

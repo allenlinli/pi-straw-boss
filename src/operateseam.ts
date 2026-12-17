@@ -7,7 +7,7 @@ import type { Net } from "./net.ts";
 import { type OperateScope, plan, refusalReply, unitsOfTab } from "./operateroutes.ts";
 import { sliceNet } from "./operateslice.ts";
 import { store, target as uploadTarget } from "./upload.ts";
-import { api, type Hub as Files, image, type Transcripts, watchSession, type Watch, watchWorkspace } from "./watch.ts";
+import { api, type Hub as Files, image, type Send, type Transcripts, watchSession, type Watch, watchWorkspace } from "./watch.ts";
 
 // The box's GUI, entered in process for one operate session (docs/specs/2026-11-07-link-operate.md §6.1): no listener, token, cookie or CSRF is involved, and nothing new listens on the box. The bridge (a later task) holds one
 // `OperateSession` per operator and carries what comes out of its sink to the controller as sealed frames. Each entry takes the session's `scope` and reads it afresh, so a roster or policy change reaches the next request.
@@ -18,7 +18,7 @@ import { api, type Hub as Files, image, type Transcripts, watchSession, type Wat
 // A refusal of the table or of a scope is a 403 whose body is `{error: "operate_refused", why, reason}`; a guard's own refusal keeps its own error code. An image answers `{type, base64}`.
 
 /** Where a session's frames go: a watch's under the id it was started with, a mirror's under `m:<key>`. */
-export type Sink = (id: string, event: string, data: unknown) => void;
+export type Sink = (id: string, ...args: Parameters<Send>) => void;
 /** What a reply carries at most: an image's bytes, and one entry's whole body (§6.4 and §9 drop what is larger at the controller; here it is refused clearly, before it is sealed). */
 export const MAX_UPLOAD = 2 * 1024 * 1024, MAX_WATCHES = 8, MAX_REPLY = 1024 * 1024;
 const no = (status: number, error: string, reason: string): Reply => ({ status, body: { error, reason } });
@@ -76,7 +76,7 @@ export function createOperate({ control, files, mirrors, net, call, active }: Se
 		changed: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
 		open(sink, transcripts) {
 			/** The scope for what a session reads: a `t<id>` its ledger shows it is in scope (the ledger holds the scope itself), and every other key is the scope's own. Only reads and watches take it: nothing else is done to a transcript. */
-			const reads = (scope: OperateScope): OperateScope => (transcripts ? { box: scope.box, has: (key) => scope.has(key) || (TKEY.test(key) && transcripts.has(key)) } : scope);
+			const reads = (scope: OperateScope): OperateScope => (transcripts ? { box: scope.box, has: (key) => TKEY.test(key) ? transcripts.has(key) : scope.has(key) } : scope);
 			const stream = randomBytes(16).toString("hex"), watches = new Map<string, Held>(), mirrored = new Map<string, OperateScope>();
 			/** The scope the last `rescope` set and how many there were: a watch or mirror that began before one finishes under it, since `enforce` cannot see an entry that is still being set up. */
 			let latest: OperateScope | undefined, epoch = 0, ended = false, ticket = 0;
@@ -134,7 +134,7 @@ export function createOperate({ control, files, mirrors, net, call, active }: Se
 						if (epoch !== began) held.scope = reads(latest!); // a `rescope` ran meanwhile
 						if (held.key !== undefined && !held.scope.has(held.key)) return refusalReply({ ok: false, why: "out-of-scope", reason: "That unit is not one this session reaches." }); // the scope may have narrowed while the net was read
 						if (held.key !== undefined && roleOf(held.key) === "head") return refusalReply({ ok: false, why: "route", reason: "The head tower is box-wide: an operate session does not reach it." }); // the registry is filled by the reading above
-						const send = (event: string, data: unknown) => sink(id, event, data), hub = scoped(() => held.scope, transcripts);
+						const send: Send = (...args) => sink(id, ...args), hub = scoped(() => held.scope, transcripts);
 						held.w = workspace ? watchWorkspace(hub, at.slice(2), send) : watchSession(hub, at, send);
 						watches.set(id, held);
 						void held.w.refresh().catch(() => {});
@@ -161,7 +161,7 @@ export function createOperate({ control, files, mirrors, net, call, active }: Se
 					const scope = method === "GET" && (parts[0] === "history" || parts[0] === "entry" || parts[0] === "image") ? reads(given) : given;
 					const p = plan(method, parts, body, scope, "request", roleOf);
 					if (!p.ok) return refusalReply(p);
-					const hub = scoped(() => scope, transcripts);
+					const began = epoch, hub = scoped(() => epoch === began ? scope : reads(latest!), transcripts);
 					if (p.tab) {
 						// A squad closes with everything in it, and Herdr's tab close takes every pane in it: every unit the net shows there must be this scope's, a tab the net does not show is not one to close, and so is one whose panes
 						// are not all those units' (a shell, a pane an answer opened, a unit that joined since the reading) — read from Herdr now.

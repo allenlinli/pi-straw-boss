@@ -73,7 +73,6 @@ export function createRotate(k: Kit, d: RotateDeps) {
 		const role = !back || back.promoted ? "This session stays the tab's main and" : `This session stepped down for the rotation and could not take the tab back (${clean(back.text, 200)}); it`;
 		try { steerKept(pi, { customType: ROTATE_MESSAGE, content: `sb: the rotation did not happen: ${why}. ${role} still owns everything it had (its topic, forks, owed replies, held devices and wait cards). Call boss_rotate again once that is settled.`, display: true }, { triggerTurn: true }); } catch { /* the session is gone already */ }
 	};
-	/** A rotation that stopped after the main stepped down (or tried to) and before pi's teardown: the main claims its tab again, after the owner acked the step-down, and is told what the claim got. */
 	const back = async (why: string) => {
 		stay(why, await d.membership.reclaim().catch((error) => ((s.rotating = false), { promoted: false, text: (error as Error).message })));
 	};
@@ -115,6 +114,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 		let transferId: string | undefined, asked = false, resigned = false;
 		const live = checked.inventory && liveSource(k, checked.inventory, checked.monitor, checked.active, p.handoff);
 		const rollback = async (why: string): Promise<void> => {
+			delete s.fence?.switching;
 			try {
 				if (live) await live.abort();
 				else if (transferId) {
@@ -125,7 +125,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 			} catch (e) {
 				const fence = s.fence ??= { reason: `Rotation recovery only: ${String(e)}` };
 				fence.retry = () => rollback(why);
-				return k.tell(`${fence.reason} ${String(e)}`, 'error');
+				return k.tell(`${fence.reason} ${String(e)} Use /sb-rotate retry to verify withdrawal.`, 'error');
 			}
 			return resigned ? back(why) : stay(why);
 		};
@@ -156,7 +156,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 	}
 
 	pi.registerCommand(ROTATE_COMMAND, {
-		description: "sb's own step of boss_rotate (typing it does nothing)",
+		description: "sb's own step of boss_rotate; retry verifies a pending transfer in this runtime",
 		handler: async (args, ctx) => {
 			if (args.trim() === 'retry' && s.fence) return s.fence.retry ? s.fence.retry() : k.tell(s.fence.reason, 'error');
 			const p = scheduled;

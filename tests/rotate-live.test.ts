@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SessionManager } from '@earendil-works/pi-coding-agent';
 import { HOST_STATE_KEY, setHostState } from '../src/host/state.ts';
@@ -145,7 +146,7 @@ for (const fail of ['maestro.claim','todo-ledger.receipt','board.claim','monitor
 	if (fail.endsWith('.claim') || fail.endsWith('.receipt')) assert.ok(!f.events.some(e => e.endsWith('.activate')));
 	assert.match(next.notices.map(n => n.text).join(' '), /recovery/i);
 	o.fail = '';
-	await next.fire('turn_start'); await w.quiet();
+	await next.commands.get('sb-rotate')!.handler('retry', ctx(next)); await w.quiet();
 	assert.equal(await blocked(next), false); assert.equal(f.mark()?.to, f.to.id);
 	assert.equal(told(next).length, 1); assert.deepEqual([...f.ids], [transferId]);
 });
@@ -160,9 +161,74 @@ test('a monitor wake racing activation cannot reach the model before a late user
 	assert.match(JSON.stringify(observed), /Stop and read this first.*already restored/);
 });
 
+test('a wake during failed activation is stopped before the model and retry sends the held user input once', async () => {
+	let wake: Promise<void> | undefined;
+	const o = { monitor: true, fail: 'host.activate', wake: (a: Agent) => {
+		if (wake) return;
+		a.idle = false;
+		wake = a.fire('before_agent_start', { messageType: 'custom', message: { role: 'custom', customType: 'monitor' }, systemPromptOptions: { sections: {} } });
+	} };
+	const f = await fixture(o), { next } = await f.rotate(); await wake;
+	assert.equal(next.aborted, 1); assert.equal(await blocked(next), true);
+	next.idle = true; o.fail = '';
+	await next.commands.get('sb-rotate')!.handler('retry', ctx(next));
+	assert.equal(told(next).length, 1); assert.equal(next.userSent.length, 1);
+});
+
+test('a retry during a streaming turn waits for settlement; it never parks user input behind that turn without a wake', async () => {
+	const o = { fail: 'board.claim' }, f = await fixture(o);
+	const { next } = await f.rotate();
+	o.fail = '';
+	next.idle = false;
+	await next.fire('turn_start');
+	await next.commands.get('sb-rotate')!.handler('retry', ctx(next));
+	assert.equal(await blocked(next), true);
+	assert.equal(told(next).length, 0);
+	next.idle = true;
+	await next.fire('agent_settled', { aborted: false });
+	assert.equal(await blocked(next), false);
+	assert.match(JSON.stringify(next.userSent), /Stop and read this first/);
+	assert.equal(told(next).length, 1);
+});
+
+test('the first run after a failed claim takes the held input before the first model request', async () => {
+	const o = { fail: 'board.claim' }, f = await fixture(o);
+	const { next } = await f.rotate();
+	next.idle = false;
+	const wake = { messageType: 'custom', message: { role: 'custom', customType: 'monitor' }, systemPromptOptions: { sections: {} } };
+	o.fail = '';
+	await next.fire('before_agent_start', wake);
+	assert.equal(await blocked(next), false);
+	assert.match(JSON.stringify(next.sent), /Stop and read this first.*already restored/);
+});
+
+test('only persisted setup and exact acceptance remove the destination denial; the retired main identifies its successor', async () => {
+	const f = await fixture(), { next } = await f.rotate();
+	const dir = join(w.stateDir, 'rotation-recovery');
+	const journal = (rows: unknown[]) => writeFileSync(f.to.file, [{ type: 'session', id: f.to.id, parentSession: f.from.file }, ...rows].map(r => JSON.stringify(r)).join('\n'));
+	const entries = next.entries.map(e => ({ ...e, type: 'custom' }));
+	journal(entries.filter(e => !(e.data as { acceptedRotation?: string })?.acceptedRotation));
+	await next.fire('message_end', { message: { role: 'custom', content: 'early notice' } }); assert.equal(readdirSync(dir).length, 2);
+	journal(entries);
+	await next.fire('agent_settled');
+	const remaining = readdirSync(dir); assert.equal(remaining.length, 1);
+	assert.match(readFileSync(join(dir, remaining[0]!), 'utf8'), /Last confirmed owner: second/);
+});
+
+test('after an interrupted runtime, no live retry is advertised and input is not quietly swallowed', async () => {
+	const o = { fail: 'host.activate' }, f = await fixture(o);
+	const { next } = await f.rotate();
+	await next.fire('session_shutdown', { reason: 'reload' }); next.notices.length = 0;
+	await next.fire('session_start', { reason: 'reload' }); await next.fire('resources_discover');
+	assert.equal(await blocked(next), true);
+	assert.doesNotMatch(JSON.stringify(next.notices), /sb-rotate retry/);
+	assert.notDeepEqual(await next.fireResult('input', { text: 'hello', source: 'interactive' }), { action: 'handled' });
+});
+
 test('a monitor abort without the exact UUID leaves the source fenced until retry', async () => {
 	const o = { monitor: true, cancel: true, fail: 'monitor.abort' }, f = await fixture(o);
 	await f.rotate(); assert.equal(await blocked(f.m), true);
+	assert.deepEqual(await f.m.fireResult('session_before_switch', { reason: 'new' }), { cancel: true });
 	o.fail = '';
 	await f.m.commands.get('sb-rotate')!.handler('retry', ctx(f.m));
 	assert.equal(await blocked(f.m), false);

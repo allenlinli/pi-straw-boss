@@ -61,19 +61,19 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		handler: async (args, ctx) => {
 			if (!scheduled || args.trim() !== scheduled.token) return void ctx.ui?.notify?.("sb: no reload of this session is scheduled here; the command center's reload pass schedules one.", "info");
 			scheduled = undefined;
+			if (s.fence) return kit.tell(s.fence.reason, 'warning');
 			await (ctx as ExtensionCommandContext).reload(); // the old runtime ends here: nothing after it runs on its state
 		},
 	});
-
 	async function ask(a: ReloadAsk, f: InProcess): Promise<{ accepted: boolean; reason?: string }> {
 		if (a.noteOnly) return (a.note && kit.tell(a.note), { accepted: false, reason: "note" });
-		const no = d.refusal?.() ?? (s.isTower ? "a tower loads the new code with its next run" : undefined);
+		const no = s.fence?.reason ?? d.refusal?.() ?? (s.isTower ? "a tower loads the new code with its next run" : undefined);
 		if (no) return { accepted: false, reason: no };
 		if (scheduled) return { accepted: true };
 		if (f.busy || f.queued || f.dialog) return { accepted: false, reason: "busy" };
 		if (f.editor === undefined || f.editor.trim() !== "") return { accepted: false, reason: "editor" };
 		if ((f.monitors > 0 || loops()) && !a.armed) return { accepted: false, reason: "monitor" };
-		if ((await kids().catch(() => 1)) > 0) return { accepted: false, reason: "subagents" }; // a pane list that does not answer counts as a subagent
+		if ((await kids().catch(() => 1)) > 0 || s.fence) return { accepted: false, reason: s.fence?.reason ?? 'subagents' };
 		try {
 			mkdirSync(join(guiDir, "reload-self"), { recursive: true, mode: 0o700 });
 			writeFileSync(file(), JSON.stringify({ pass: a.pass, from: cfg.version, armed: a.armed, at: cfg.now() }), { mode: 0o600 });

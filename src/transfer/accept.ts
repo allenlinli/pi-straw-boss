@@ -6,7 +6,7 @@ import { markHandedOver } from '../roles.ts';
 import { deliverRotation } from '../rotatestart.ts';
 import { noteLedger } from '../server/ledger.ts';
 import type { Kit, Rotation } from '../state.ts';
-import { type Bound, release, ticketFor } from './fence.ts';
+import { type Bound, confirmJournal, release, ticketFor } from './fence.ts';
 import { claimMonitors } from './monitor.ts';
 import { exchange, type HostReceipt, participants } from './participants.ts';
 
@@ -24,7 +24,7 @@ export async function acceptLive(k: Kit, r: Rotation, start: SessionStartEvent, 
 	if (!b) throw new Error('No setup binding for this transfer. Keep both records and contact the tower.');
 	const check = () => verify(k, b, r, start, ctx);
 	check();
-	const { transferId, from, to, runs } = b;
+	const { transferId, from, to, runs } = b, beganIdle = ctx.isIdle();
 	const receipt = (): HostReceipt => structuredClone({ transferId, from, to, runs });
 	const p = b.host ? participants(k, runs) : undefined;
 	exchange(k, 'todo-ledger', 'claim', b, b.count, to);
@@ -50,6 +50,9 @@ export async function acceptLive(k: Kit, r: Rotation, start: SessionStartEvent, 
 	markHandedOver(guiDir, from.file, { at: r.at, to: to.id, tab: r.tab, pane: r.pane, rotated: true });
 	try { moveHolds(join(guiDir, 'link'), k.cfg.now(), from.id, to.id); } catch { tell('Check device holds: the rotation could not move them.', 'warning'); }
 	noteLedger(guiDir, { kind: 'handover', id: to.id, session: from.id, workspace: s.at.workspaceId, why: 'rotate' }, r.at, tell);
-	const busy = release(k, b, to, !ctx.isIdle());
+	// A wake started synchronously inside activation cannot pass before_agent_start until this attempt resolves.
+	const heldStart = s.fence?.starting === true || (beganIdle && !ctx.isIdle());
+	const busy = release(k, b, to, heldStart);
 	deliverRotation(pi, s, r, undefined, !busy);
+	confirmJournal(k, b);
 }

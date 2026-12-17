@@ -47,7 +47,7 @@ export interface Deps { rotation?: import('./transfer/participants.ts').Rotation
 export type Config = Required<Omit<Deps, "rotation" | "stateDir" | "link" | "server" | "ask" | "startRead" | "runSide" | "face" | "idleLook">> & Pick<Deps, "rotation" | "stateDir" | "link" | "server" | "ask" | "startRead" | "runSide" | "face" | "idleLook">;
 
 export interface State {
-	fence?: { reason: string; id?: string; durable?: true; barrier?: Promise<void>; switching?: true; retry?: () => Promise<void> };
+	fence?: { reason: string; id?: string; durable?: true; receiving?: boolean; starting?: boolean; barrier?: Promise<void>; switching?: true; retry?: () => Promise<void> };
 	isTower: boolean;
 	joined: boolean;
 	isMain: boolean;

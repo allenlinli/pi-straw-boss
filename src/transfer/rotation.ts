@@ -39,13 +39,13 @@ function resumeSource({ pi, s, me, guiDir, tell }: Kit, id: string) {
 /** Pi emits resources_discover after every session_start handler, in either extension order. Promotion and custody are independent: a new member cannot displace a main. */
 export function rotationDelivery(k: Kit, alert: (text: string) => void) {
 	const { pi, s, me, guiDir, tell, cfg } = k;
-	let ready = false, pending: (() => void | Promise<void>) | undefined, retry: (() => void | Promise<void>) | undefined;
+	let ready = false, deferred = false, pending: (() => void | Promise<void>) | undefined, retry: (() => void | Promise<void>) | undefined;
 	let start: SessionStartEvent, context: ExtensionContext, raised = false;
 	const warn = (text: string) => {
 		tell(text, 'error');
 		if (!raised) { raised = true; alert(text); }
 	};
-	pi.on('session_start', (event, ctx) => { start = event; context = ctx; ready = raised = false; pending = retry = undefined; });
+	pi.on('session_start', (event, ctx) => { start = event; context = ctx; ready = raised = deferred = false; pending = retry = undefined; });
 	pi.on('resources_discover', async (_, ctx) => {
 		if (ready) return;
 		ready = true;
@@ -54,7 +54,12 @@ export function rotationDelivery(k: Kit, alert: (text: string) => void) {
 		if (s.fence?.durable && (!s.saved.rotation?.live || start.reason !== 'new')) warn(s.fence.reason);
 		const run = pending; pending = undefined; await run?.();
 	});
-	pi.on('turn_start', async () => { await retry?.(); });
+	pi.on('turn_start', async () => { if (!s.fence?.durable) await retry?.(); });
+	pi.on('agent_settled', async event => {
+		if (!deferred) return;
+		deferred = false;
+		if (!event.aborted) await retry?.();
+	});
 	pi.on('session_shutdown', () => { pending = retry = undefined; });
 	return (r: Rotation, refused?: string) => {
 		if (r.live || s.fence?.durable) {
@@ -64,11 +69,13 @@ export function rotationDelivery(k: Kit, alert: (text: string) => void) {
 			let accepting = false;
 			const verify = async () => {
 				if (accepting || s.stopped || s.fence !== fence || event !== start || !ready) return;
+				// Non-triggering custom messages flush ahead of a starting run, but behind a streaming one.
+				if (!ctx.isIdle() && !fence.starting) { deferred = true; return; }
 				accepting = true;
 				const waiting = Promise.withResolvers<void>();
 				fence.barrier = waiting.promise;
 				try { await acceptLive(k, r, event, ctx); retry = undefined; }
-				catch (e) { if (!s.stopped && start === event) warn(`${fence.reason} ${String(e)}`); }
+				catch (e) { if (!s.stopped && start === event) warn(`${fence.reason} ${String(e)} Use /sb-rotate retry for this attempt only.`); }
 				finally { delete fence.barrier; waiting.resolve(); accepting = false; }
 			};
 			fence.retry = retry = verify;

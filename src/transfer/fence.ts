@@ -14,12 +14,13 @@ const tickets = () => ((globalThis as unknown as Record<symbol, Map<string, Tick
 const directory = (dir: string) => join(dir, 'rotation-recovery');
 const pathOf = (dir: string, file: string) => join(directory(dir), `${createHash('sha256').update(file).digest('hex')}.json`);
 export function notice(a: LiveAttempt, target?: string) {
-	return `Rotation recovery only: ${a.transferId} from ${a.from.id} (${a.from.file}) to ${target ?? 'this pane ' + a.pane}. Last confirmed owner: ${a.from.id} before replacement. Handoff: ${a.handoff}. Tasks: ${a.count}; children: ${a.runs.map(r => r.id).join(', ') || 'none'}; monitor/loop custody: ${a.monitor ? 'required' : 'none'}. Keep both records. Do not direct work or replay commands. Use /sb-rotate retry for this attempt only. If verification fails, notify the tower and request operator intervention.`;
+	return `Rotation recovery only: ${a.transferId} from ${a.from.id} (${a.from.file}) to ${target ?? 'this pane ' + a.pane}. Last confirmed owner: ${a.from.id} before replacement. Handoff: ${a.handoff}. Tasks: ${a.count}; children: ${a.runs.map(r => r.id).join(', ') || 'none'}; monitor/loop custody: ${a.monitor ? 'required' : 'none'}. Keep both records. Do not direct work or replay commands. If verification fails, notify the tower and request operator intervention.`;
 }
-function persist(dir: string, file: string, a: LiveAttempt, target?: string, to?: string) {
+function persist(dir: string, file: string, a: LiveAttempt, target?: string, to?: string, confirmed = false) {
 	mkdirSync(directory(dir), { recursive: true, mode: 0o700 });
 	const path = pathOf(dir, file), tmp = `${path}.${randomUUID()}.tmp`;
-	writeFileSync(tmp, JSON.stringify({ a, target, to, notice: notice(a, target) }), { flag: 'wx', mode: 0o600, flush: true });
+	const text = confirmed ? `Rotation ${a.transferId} completed. Last confirmed owner: ${to} (${target}). This source is retired. Do not replay commands.` : notice(a, target);
+	writeFileSync(tmp, JSON.stringify({ a, target, to, notice: text }), { flag: 'wx', mode: 0o600, flush: true });
 	renameSync(tmp, path);
 }
 function readFence(dir: string, file: string) {
@@ -35,7 +36,7 @@ export function reserve(k: Kit, a: LiveAttempt) {
 	persist(guiDir, a.from.file, a);
 	const ticket: Ticket = { a, inputs: [] };
 	tickets().set(a.transferId, ticket);
-	s.fence = { id: a.transferId, reason: notice(a), durable: true };
+	s.fence = { id: a.transferId, reason: notice(a), durable: true, receiving: false };
 	return ticket;
 }
 export function targetRecord(dir: string, a: LiveAttempt, file: string, id?: string) {
@@ -46,6 +47,19 @@ export function targetRecord(dir: string, a: LiveAttempt, file: string, id?: str
 	persist(dir, a.from.file, a, file, id);
 }
 export function ticketFor(id: string) { return tickets().get(id); }
+function accepted(file: string, id: string, a: LiveAttempt) {
+	if (!existsSync(file)) return false;
+	try {
+		const [header, ...rows] = readFileSync(file, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+		if (header.type !== 'session' || header.id !== id || header.parentSession !== a.from.file) return false;
+		let seeded = false;
+		for (const row of rows) if (row.type === 'custom' && row.customType === ENTRY) {
+			if (row.data?.rotation?.transferId === a.transferId && row.data.rotation.to === id) seeded = true;
+			if (seeded && row.data?.rotation === null && row.data.acceptedRotation === a.transferId) return true;
+		}
+	} catch { /* An unreadable journal is not confirmation. */ }
+	return false;
+}
 export function release(k: Kit, a: LiveAttempt, owner: Address, waking = false) {
 	const { s, guiDir, pi } = k;
 	const ticket = ticketFor(a.transferId);
@@ -57,32 +71,44 @@ export function release(k: Kit, a: LiveAttempt, owner: Address, waking = false) 
 		else pi.sendUserMessage(content, { deliverAs: 'steer', expandPromptTemplates: false });
 	}
 	if (owner.id === a.from.id) unlinkSync(pathOf(guiDir, owner.file));
-	else {
-		// An accepted but unflushed session can still disappear. Keep its denial record until Pi writes the journal.
-		let pending = true;
-		const flushed = () => {
-			if (!pending || s.saved.rotation !== null || !existsSync(owner.file)) return;
-			if (readFence(guiDir, owner.file)?.id === a.transferId) unlinkSync(pathOf(guiDir, owner.file));
-			pending = false;
-		};
-		pi.on('message_end', flushed);
-		pi.on('agent_settled', flushed);
-	}
+	else persist(guiDir, a.from.file, a, owner.file, owner.id, true);
 	tickets().delete(a.transferId);
 	s.fence = undefined;
 	return waking || ticket.inputs.length > 0;
 }
+/** The ledger seed alone is not proof of sb's completed activation. */
+export function confirmJournal({ pi, guiDir }: Kit, a: Bound) {
+	let pending = true;
+	const flushed = () => {
+		if (!pending || !accepted(a.to.file, a.to.id, a)) return;
+		if (readFence(guiDir, a.to.file)?.id === a.transferId) unlinkSync(pathOf(guiDir, a.to.file));
+		pending = false;
+	};
+	flushed();
+	if (pending) { pi.on('message_end', flushed); pi.on('agent_settled', flushed); }
+}
 
 /** Install before other tool guards. A wake from a partial claim cannot run a tool, including a nested call. */
 export function registerRotationFence({ pi, s, guiDir }: Kit) {
-	pi.on('session_start', (_, ctx) => {
+	pi.on('session_start', (event, ctx) => {
 		const sm = ctx.sessionManager, file = sm.getSessionFile();
 		const saved: Saved = Object.assign({}, ...sm.getBranch().flatMap(e => e.type === 'custom' && e.customType === ENTRY ? [e.data] : []));
 		const id = saved.rotation?.transferId ?? saved.pendingRotation?.transferId;
 		s.fence = (file && readFence(guiDir, file)) || (id ? { id, reason: `Rotation recovery only: ${id}. Check MonitorList and LoopList. Do not direct work.` } : undefined);
+		const bound = id && ticketFor(id)?.bound;
+		if (s.fence && bound && event.reason === 'new' && bound.to.id === sm.getSessionId() && bound.to.file === file && event.previousSessionFile === bound.from.file) s.fence.receiving = true;
 		if (s.fence) ctx.ui?.notify?.(s.fence.reason, 'warning');
 	});
-	pi.on('before_agent_start', () => s.fence?.barrier);
+	pi.on('before_agent_start', async (_, ctx) => {
+		const fence = s.fence;
+		if (!fence?.receiving) return;
+		fence.starting = true;
+		try {
+			await (fence.barrier ?? fence.retry?.());
+			// Pi observes abort at agent_start, before its first request. The wake remains in the journal, not replayed.
+			if (s.fence === fence) ctx.abort();
+		} finally { delete fence.starting; }
+	});
 	pi.on('tool_call', () => s.fence ? { block: true, reason: s.fence.reason } : undefined);
 	pi.on('session_before_fork', () => s.fence ? { cancel: true } : undefined);
 	pi.on('session_before_tree', () => s.fence ? { cancel: true } : undefined);
@@ -94,7 +120,7 @@ export function registerRotationFence({ pi, s, guiDir }: Kit) {
 	});
 	pi.on('input', (e, ctx) => {
 		const ticket = s.fence?.id && ticketFor(s.fence.id);
-		if (!ticket || e.source === 'extension') return;
+		if (!ticket || s.fence?.receiving === undefined || e.source === 'extension') return;
 		const owner = ticket.bound?.to ?? ticket.a.from;
 		if (ctx.sessionManager.getSessionId() !== owner.id || ctx.sessionManager.getSessionFile() !== owner.file) return;
 		ticket.inputs.push({ text: e.text, images: e.images });

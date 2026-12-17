@@ -1,83 +1,21 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, openSync, readFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createEventBus } from "@earendil-works/pi-coding-agent";
 import loopMonitor from "pi-loop-monitor";
-import { REQUEST_MS, WAIT_MAX_MS, type HoldPollDeps } from "../src/holdpoll.ts";
-import { createThreads, HOLD_MS, type Member, type Tag } from "../src/server/threads.ts";
-import { registerThreadTools } from "../src/threadtools.ts";
-import { fakeClock } from "./fake-clock.ts";
-import { fakePi } from "./host-fake.ts";
+import { REQUEST_MS, WAIT_MAX_MS } from "../src/holdpoll.ts";
+import { HOLD_MS } from "../src/server/threads.ts";
+import { pair, text, thread, tie } from "./thread-monitor-rig.ts";
 
-// The real thread server and its timers on the child's clock. No socket, Herdr or detached sb server.
-const thread = "T1", owner = "owner", quiet = 300_000;
-interface Result { content: { text: string }[]; details: Record<string, unknown> }
-const text = (r: Result) => r.content[0]!.text;
-const tie = (as: Member) => ({ parent: owner, child: as, name: as, activityFile: `/${as}` });
-function pair() {
-	const clock = fakeClock(1_700_000_000_000), dir = mkdtempSync(join(tmpdir(), "review-")), notices: string[] = [], ledger: unknown[] = [];
-	const t = createThreads({ dir, now: clock.now, ended: () => false,
-		timer(ms, fn) {
-			let live = true;
-			clock.at(clock.elapsed() + ms, () => { if (live) fn(); });
-			return () => { live = false; };
-		},
-		async notify(_owner, message) { notices.push(message); return true; }, note: e => ledger.push(e),
-	});
-	assert.ok(t.pair({ owner, worker: "worker", reviewer: "reviewer" }).ok);
-	for (const as of ["worker", "reviewer"] as const) assert.ok(t.member(tie(as)).member);
-	const post = (as: Member, tag: Tag) => t.post(tie(as), { thread, tag, to: [as === "worker" ? "reviewer" : "worker"], text: tag });
-	const read = () => t.read(owner, thread);
-	async function child(as: Member, options: { provider?: boolean; waitMs?: number; call?: HoldPollDeps["call"] } = {}) {
-		const f = fakePi("paired"), events = createEventBus(), calls: Record<string, unknown>[] = [];
-		let busy = false, pending = false, next = 0;
-		const ctx = Object.assign(f.ctx, { isIdle: () => !busy, hasPendingMessages: () => pending });
-		ctx.sessionManager.getSessionId = () => dir.split(/[\\/]/).at(-1)!;
-		Object.assign(f.pi, { events });
-		if (options.provider) loopMonitor(f.pi);
-		const hooks = { duringHold: async () => {}, duringPreview: () => {}, sleep: clock.sleep };
-		registerThreadTools(f.pi, { PI_SUBAGENT_SESSION: dir, PI_SUBAGENT_ID: as, PI_SUBAGENT_ACTIVITY_FILE: tie(as).activityFile }, {
-			now: clock.now, sleep: ms => hooks.sleep(ms), waitMs: options.waitMs,
-			async call(q, timeout, signal) {
-				if (q.cmd === "thread-member") return t.member(tie(as));
-				assert.equal(q.cmd, "thread-wait");
-				calls.push(q);
-				if (options.call) return options.call(q, timeout, signal);
-				const deadline = new AbortController();
-				const result = t.wait(tie(as), { thread, ...q, signal: signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal });
-				if (q.preview) hooks.duringPreview();
-				else {
-					let holding = true;
-					void result.then(() => { holding = false; });
-					await hooks.duringHold();
-					if (!holding) return result;
-					clock.advance(Math.min(timeout, HOLD_MS));
-					if (timeout < HOLD_MS) { deadline.abort(); return; }
-				}
-				return result;
-			},
-		});
-		const start = async () => { busy = true; await f.emit("before_agent_start"); await f.emit("agent_start"); };
-		const settle = async () => { busy = false; await f.emit("agent_end"); await f.emit("agent_settled"); };
-		await f.emit("session_start"); await start();
-		const run = (name: string, args: object, signal?: AbortSignal) => f.tools.find(r => r.name === name)!.tool!.execute(String(++next), args, signal, undefined, ctx) as Promise<Result>;
-		const emit = (kind: string, monitorId = "1", extra: object = {}) => events.emit(`monitor:${kind}`, { monitorId, ...extra });
-		return { ...f, emitMonitor: emit, events, calls, hooks, start, settle, run, setPending: (value: boolean) => { pending = value; },
-			wait: (signal?: AbortSignal) => run("thread_wait", { thread }, signal),
-			finish: (id = "1") => emit("finished", id, { status: "completed", exitCode: 0 }),
-		};
-	}
-	return { t, clock, post, read, child, notices, ledger };
-}
+const quiet = 300_000;
 
 // pi-loop-monitor uses a real shell and queues its own onDone until agent_settled. A terminal event, not that
 // message, releases the tool. The note case has no hold: the process exits after guidance has already returned.
 for (const tag of ["note", "review"] as const) for (const onDone of [false, true]) for (const code of [0, 7]) {
 	test(`${tag}, onDone=${onDone}, exit ${code}: no wait for the ordinary notification queue`, async t => {
-		const s = pair(), w = await s.child("worker", { provider: true });
+		const s = pair(), w = await s.child("worker", { provider: loopMonitor });
 		t.after(() => w.emit("session_shutdown"));
 		const finished = Promise.withResolvers<void>(), fired: unknown[] = [];
 		w.events.on("monitor:finished", () => finished.resolve());
@@ -109,7 +47,7 @@ for (const tag of ["note", "review"] as const) for (const onDone of [false, true
 
 for (const drop of [false, true]) test(`a pruned record, lost terminal event=${drop}: never infer a result from an empty MonitorList`, async t => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
-	const s = pair(), w = await s.child("worker", { provider: true });
+	const s = pair(), w = await s.child("worker", { provider: loopMonitor });
 	t.after(() => w.emit("session_shutdown"));
 	const ended = Promise.withResolvers<void>(), send = w.events.emit;
 	w.events.emit = (name, data) => {
@@ -132,7 +70,7 @@ for (const drop of [false, true]) test(`a pruned record, lost terminal event=${d
 });
 
 test("quiet live monitor: one reminder at the next hold, then the real exit on a later wait", async t => {
-	const s = pair(), w = await s.child("worker", { provider: true });
+	const s = pair(), w = await s.child("worker", { provider: loopMonitor });
 	t.after(() => w.emit("session_shutdown"));
 	const ended = Promise.withResolvers<void>();
 	w.events.on("monitor:finished", () => ended.resolve());

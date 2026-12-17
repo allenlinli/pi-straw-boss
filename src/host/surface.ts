@@ -160,7 +160,10 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			promptGuidelines.push("When choosing a model, call subagents_list for authenticated IDs and task-category shortlists.");
 		}
 		const execute: ToolDefinition["execute"] = async (id, params, signal, onUpdate, ctx) => {
-			if (!controlsHost(ctx?.sessionManager, pi)) throw new Error('This session does not control the subagent host.');
+			const requireControl = () => {
+				if (!controlsHost(ctx?.sessionManager, pi)) throw new Error("This session does not control the subagent host.");
+			};
+			requireControl();
 			const refusal = droppedParamError(tool.name, params);
 			if (refusal) throw new Error(refusal);
 			if (tool.name === "subagent_cancel") {
@@ -185,7 +188,10 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 				if (q.refusal) throw new Error(q.refusal);
 			}
 			// The parent item's header before the task and its link in the child's environment (parentlink.ts), and the checks the parent runs after it (brief-checks.ts).
-			const brief = (launch || resume) && input.item ? await briefOf(input.item, cwd, resume, ctx) : undefined, block = [brief?.header, input[key], brief?.block].filter((x) => typeof x === "string" && x).join("\n\n");
+			const withItem = (launch || resume) && input.item;
+			const brief = withItem ? await briefOf(input.item, cwd, resume, ctx) : undefined;
+			if (withItem) requireControl(); // The host may have rotated while the ledger refreshed the check.
+			const block = [brief?.header, input[key], brief?.block].filter((x) => typeof x === "string" && x).join("\n\n");
 			if (launch || resume) noteParent(typeof input.name === "string" && input.name ? input.name : "Resume", brief?.link);
 			if (resume && input.autoExit === undefined && needsInteractiveResume(pi, input.sessionPath)) input.autoExit = false;
 			const finish = (launch || resume) ? fallback.watch(resume, id, { ...input, topicOverride }, ctx) : undefined;

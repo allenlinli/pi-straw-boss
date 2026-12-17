@@ -404,23 +404,40 @@ test("every kind of restart keeps the gui port the old server ran and its token 
 	}
 });
 
-test("the requester touches restarting.since from its ask until hello, so a slow new server leaves the record fresh", async () => {
+test("the requester touches restarting.since from its ask until hello, so a slow new server leaves the record fresh", async (t) => {
 	const s = await world.start();
 	await s.handle.ready;
 	world.connectMs = 700;
 	const seen: { since: string; began: string; reason: string; by: string }[] = [], stalls = stallWatch();
-	const sampler = setInterval(() => { const r = world.record()?.restarting; if (r) seen.push({ ...r }); }, 20);
-	const done = await restart(world.ctx({ by: "session main (aaaa1111)", sleep: stalls.sleep }), { reason: "slow one" });
-	clearInterval(sampler);
-	stalls.stop();
-	assert.equal(done.server, "restarted");
+	// A mark can move more than once between samples. Keep the first observation of each of the first three distinct marks.
+	const first: { beganMs: number; sinceMs: number; sampledMs: number; old: boolean; stallMs: number }[] = [];
+	const sampler = setInterval(() => {
+		const r = world.record();
+		if (!r?.restarting) return;
+		const { began, since } = r.restarting;
+		if (first.length < 3 && !seen.some((m) => m.since === since)) {
+			first.push({ beganMs: Date.parse(began), sinceMs: Date.parse(since), sampledMs: Date.now(), old: r.pid === s.pid, stallMs: stalls.worst() });
+		}
+		seen.push({ ...r.restarting });
+	}, 20);
+	const done = await restart(world.ctx({ by: "session main (aaaa1111)", sleep: stalls.sleep }), { reason: "slow one" })
+		.finally(() => { clearInterval(sampler); stalls.stop(); });
 	const sinces = [...new Set(seen.map((r) => r.since))];
-	assert.ok(sinces.length >= 4, `since moved ${sinces.length} times`);
-	assert.ok(seen.every((r) => r.began === seen[0]!.began), "began never changes");
-	assert.ok(seen.every((r) => r.reason === "slow one" && r.by === "session main (aaaa1111)" || r.reason === "starting" || r.reason === "slow one"), "a touch keeps reason and by");
-	assert.equal(seen[0]!.reason, "slow one");
 	const gaps = sinces.slice(1).map((t, i) => Date.parse(t) - Date.parse(sinces[i]!));
-	assert.ok(gaps.every((g) => g < 200 + stalls.worst()), `the record never went stale while the server started: ${gaps.join(", ")} (this process stood still for ${stalls.worst()} ms)`);
+	try {
+		assert.equal(done.server, "restarted");
+		assert.ok(sinces.length >= 4, `since moved ${sinces.length} times`);
+		assert.ok(seen.every((r) => r.began === seen[0]!.began), "began never changes");
+		assert.ok(seen.every((r) => r.reason === "slow one" && r.by === "session main (aaaa1111)" || r.reason === "starting" || r.reason === "slow one"), "a touch keeps reason and by");
+		assert.equal(seen[0]!.reason, "slow one");
+		assert.ok(gaps.every((g) => g < 200 + stalls.worst()), "the record never went stale while the server started");
+	} catch (error) {
+		t.diagnostic(`restart evidence: ${JSON.stringify({
+			marks: sinces.length, first, firstGapMs: gaps[0] ?? null, maxGapMs: gaps.length ? Math.max(...gaps) : null,
+			worstStallMs: stalls.worst(), sleepLateMs: stalls.late(),
+		})}`);
+		throw error;
+	}
 });
 
 test("in the gap before the new server runs, only the requester keeps restarting.since fresh, and it stops once the new server is ready", async () => {

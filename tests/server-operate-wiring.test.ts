@@ -8,7 +8,7 @@ import { buildEnvelope } from "../src/link/envelope.ts";
 import { encodePlaintext } from "../src/link/kinds.ts";
 import { OPERATE_LIMITS } from "../src/link/operate.ts";
 import { LinkStore } from "../src/link/store.ts";
-import { addEntry, removeEntry, roleEntry } from "../src/link/roster.ts";
+import { addEntry, encodeEntry, removeEntry, roleEntry } from "../src/link/roster.ts";
 import type { Net } from "../src/net.ts";
 import { addRoute } from "../src/server/allyroute.ts";
 import { callControl } from "../src/server/socket.ts";
@@ -125,7 +125,7 @@ async function boot(o: { grant?: "team" | "box" | "none"; late?: boolean } = {})
 	// the cursor a restarted holder resumes from, and any queued envelope after the peer's last `caps` (a dispatch, a tower's reply) has moved it there: the stored cursor is set past everything the relay holds, as that leaves it.
 	const restartBox = async () => { writeTeam(boxStore, entries, dave, { lastEventId: 1_000_000 }); const again = await boxWorld.start({ link: boxLink, herdr: { run: boxHerdr.herdr.runFor(""), call: boxCall as never } }); again.client.sessions = box.client.sessions; await again.handle.ready; return again; };
 	const restartMac = async () => { writeTeam(macStore, entries, bob, { lastEventId: 1_000_000 }); const again = await macWorld.start({ link: link(macWorld, none), herdr: { run: macHerdr.herdr.runFor("") } }); await again.handle.ready; return again; };
-	return { release, relay, entries, macWorld, boxWorld, boxHerdr, mac, box, file, restartBox, restartMac, setGrant, boxLog: () => logOf(boxWorld), macLog: () => logOf(macWorld), gui: () => GUI(macWorld) };
+	return { release, relay, entries, macWorld, boxWorld, boxStore, boxHerdr, mac, box, file, restartBox, restartMac, setGrant, boxLog: () => logOf(boxWorld), macLog: () => logOf(macWorld), gui: () => GUI(macWorld) };
 }
 const logOf = (w: ServerWorld) => { const f = join(w.stateDir, "link", "link.log"); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : []; };
 const boxBase = (net: Net) => net.bases.find((b) => b.box);
@@ -412,18 +412,40 @@ test("RR-F005: a box that loses its last grant with no session left stops the br
 	await until(() => spy.live(100, "interval") === 1, "a new bridge: its slow reading runs", WAIT);
 });
 
-test("RR-F005: a box that loses its grant while a session lives keeps the bridge until that session ends, and then drops it", async () => {
-	const spy = timerSpy();
+test("RR-F005: a box that loses its grant while a session lives keeps the bridge until that session ends, and then drops it", async (t) => {
+	const spy = timerSpy({ ms: 2000, source: import.meta.resolve("../src/link/policy.ts") });
+	const timers = () => {
+		const { matched: policy, other, unknown } = spy.traced();
+		return { policy, other, unknown, intervals100ms: spy.live(100, "interval") };
+	};
 	cleanups.push(() => spy.restore());
 	const w = await boot({ grant: "team" }), page = listen(w.gui());
 	cleanups.push(() => page.close());
 	await until(() => page.nets().some((n) => boxBase(n)?.box?.state === "live"), "the base", WAIT);
-	const watching = spy.live(2000, "timeout");
+	const watching = spy.live(2000, "timeout"), before = timers();
 	w.setGrant("none");
 	await sleep(500); // the holder reads the policy at each tick (15 ms here)
-	assert.equal(spy.live(2000, "timeout"), watching, "a session is still open: the bridge stays");
-	w.relay.pushRoster(TEAM, roleEntry({ state: stateOf(w.entries, alice), signer: alice, subjectId: bob.id, role: "member" }));
-	await until(() => spy.live(2000, "timeout") < watching, "the policy watch stopped when the last session ended", WAIT);
+	let change: ReturnType<typeof roleEntry> | undefined;
+	try {
+		assert.equal(spy.live(2000, "timeout"), watching, "a session is still open: the bridge stays");
+		change = roleEntry({ state: stateOf(w.entries, alice), signer: alice, subjectId: bob.id, role: "member" });
+		w.relay.pushRoster(TEAM, change);
+		await until(() => spy.live(2000, "timeout") < watching, "the policy watch stopped when the last session ended", WAIT);
+	} catch (error) {
+		const observe = <T>(read: () => T) => { try { return read(); } catch { return "unreadable"; } };
+		// The relay appends to w.entries itself. Only the box's saved copy proves it applied this change.
+		const applied = observe(() => change ? w.boxStore.readTeam(TEAM_HEX).entries.includes(Buffer.from(encodeEntry(change)).toString("base64url")) : "not attempted");
+		const session = observe(() => {
+			const log = w.boxLog(), open = log.find((l) => l.event === "operate-open" && l.verdict === "accepted");
+			if (!open) return "no open seen";
+			const close = log.find((l) => l.event === "operate-close" && l.session === open.session);
+			if (!close) return "no close seen";
+			if (close.by === "box" && (close.reason === "roster" || close.reason === "policy")) return `closed by ${close.reason}`;
+			return "closed otherwise";
+		});
+		t.diagnostic(`watch evidence: ${JSON.stringify({ applied, session, timeoutMs: 2000, before, atFailure: timers() })}`);
+		throw error;
+	}
 });
 
 test("RR-F007: an unattended box's own host never ticks with a page connected, and an attended Mac's does (the spy sees the host's one-second clock)", async () => {

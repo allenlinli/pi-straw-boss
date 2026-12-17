@@ -29,7 +29,7 @@ function world() {
 	const make = (surveyed: Surveyed[], o: Partial<CloseoutDeps> = {}) => createCloseout({
 		run: herdr.runFor("wA:p1"), sleep: clock.sleep, now: clock.now, stateDir: state,
 		main: () => ({ session: id, file, name: "api work", workspace: "wA" }), role: () => "main", roleRecord: () => ({ role: "main" } as never), successor: () => false,
-		survey: async () => surveyed, children: () => [], todos: () => [{ id: 3, uid: "t_ABCDEFGHIJ", subject: "port the parser", status: "in_progress", runs: ["r1"] }], itemOf: (todos, rid) => todos?.find((t) => t.runs?.includes(rid))?.uid,
+		active: () => true, survey: async () => surveyed, children: () => [], todos: () => [{ id: 3, uid: "t_ABCDEFGHIJ", subject: "port the parser", status: "in_progress", runs: ["r1"] }], itemOf: (todos, rid) => todos?.find((t) => t.runs?.includes(rid))?.uid,
 		mark: (ids) => markClosedOut(ids), cancel: async (rid) => (order.push(`cancel ${rid} ${existsSync(closeoutPath(state, file))}`), { details: { status: "confirmed" } }), git: async () => undefined, ...o,
 	});
 	return { dir, state, file, clock, herdr, order, run, make, close: () => rmSync(dir, { recursive: true, force: true }) };

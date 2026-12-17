@@ -23,14 +23,10 @@ import { armSignals, signalSeen } from "./signalseen.ts";
 import { restored } from "./restored.ts";
 import { rotationOf } from "./rotatestart.ts";
 import { recovery, rotationDelivery } from './transfer/rotation.ts';
-import { annotateLost } from "./host/lost.ts";
-import { createRescue } from "./host/rescue.ts";
-import { adoption } from "./closeout.ts";
+import { hostRecovery } from "./host/recovery.ts";
+import { NO_CONTROL } from "./host/rescue.ts";
 import { hostOwnsRuns, hostState } from "./host/state.ts";
-import { hostChildren } from "./host/park.ts";
 import { steerKept } from "./host/result-delivery.ts";
-import { STRAGGLER, stragglers } from "./stragglers.ts";
-import { todosOfBranch } from "./todo.ts";
 import type { RunMode } from "./runmode.ts";
 import type { Presence } from "./presence.ts";
 import { registerCarOff } from "./carslip.ts";
@@ -65,7 +61,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		pi.appendEntry(ENTRY, { revived: cfg.now() });
 		return true;
 	};
-	let inheritLater = false, strays: ReturnType<typeof stragglers> | undefined, nudges: ReturnType<typeof orphans> | undefined, restores: ReturnType<typeof restored> | undefined, revives: ReturnType<typeof childRevive> | undefined, inherits: ReturnType<typeof inherited> | undefined, nudgeTimer: ReturnType<typeof setInterval> | undefined, unwatch: (() => void) | undefined, retryTimer: ReturnType<typeof setTimeout> | undefined;
+	let inheritLater = false, strays: ReturnType<typeof hostRecovery> | undefined, nudges: ReturnType<typeof orphans> | undefined, restores: ReturnType<typeof restored> | undefined, revives: ReturnType<typeof childRevive> | undefined, inherits: ReturnType<typeof inherited> | undefined, nudgeTimer: ReturnType<typeof setInterval> | undefined, unwatch: (() => void) | undefined, retryTimer: ReturnType<typeof setTimeout> | undefined;
 	const stopWatching = () => {
 		clearInterval(nudgeTimer);
 		clearTimeout(retryTimer);
@@ -177,9 +173,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		};
 		if (typeof s.saved.revived === "number") startInherit();
 		// Under sb's own host, the runs of this session's lineage that stopped unseen are offered back to its model, which decides (stragglers.ts); the look starts once Herdr placed the session.
-		const adopted = adoption(guiDir, () => log.getSessionFile(), () => log.getBranch(), cfg.now); // a main that adopted or reopened a closed main (closeout.ts)
-		// Created always: pi runs this session_start before the host's, which makes it active (`active` is asked at each look).
-		strays = stragglers({ ...adopted, run, now: cfg.now, stateDir: guiDir, file: () => log.getSessionFile(), entries: () => log.getEntries(), sessions: host.sessions, children: hostChildren, todos: () => todosOfBranch(log.getBranch()), deliver: (text, details) => steerKept(pi, { customType: STRAGGLER, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell, note: (text) => void (s.at && note(`${who()}: ${text}`)), emit: (event, payload) => pi.events.emit(event, payload), active: () => hostOwnsRuns() && !s.isTower });
+		const live = () => start === started && !s.stopped;
+		strays = hostRecovery(kit, log, live, host.sessions, text => void (s.at && note(`${who()}: ${text}`)));
 		nudgeTimer = setInterval(() => void (inheritLater && hostState()?.state !== "pending" && ((inheritLater = false), startInherit()), hostOwnsRuns() ? strays?.poll() : Promise.allSettled([nudges?.poll(), restores?.poll(), revives?.poll(), inherits?.poll()])), cfg.nudgeMs).unref(); // sb's own host's runs are not revived, inherited, nudged or restored (src/host/lost.ts)
 		// Starting runs in the background: pi awaits session_start handlers in turn, and pi-intercom connects in its own, after this one.
 		const asTower = () => {
@@ -194,8 +189,6 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		s.barred = CHECKING;
 		const once = onceOf();
 		let keepRestored = false, failed = false, retries = 0, decided: { resumed: boolean; opener: string | undefined; duty: MainKind | undefined } | undefined, proceeding: Promise<void> | undefined, asking: Promise<boolean> | undefined;
-		// This start is the one in progress: a newer start or a shutdown ends it, and what it still has in flight must neither tell, retry, nor join.
-		const live = () => start === started && !s.stopped;
 		// Only a live start can arm this shared timer: a late failure must not clear its successor's retry.
 		const retryLater = (again: () => unknown) => {
 			clearTimeout(retryTimer);
@@ -357,7 +350,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	pi.on("session_info_changed", (event) => void (!runMode.active() && mainDuty.migrate((event as { name?: string }).name)));
 	pi.on("agent_settled", () => void (!runMode.active() && briefing.settled()));
 	pi.on("message_end", (event) => void (!runMode.active() && briefing.delivered(event.message))); // a role steer counts as told once pi delivers it (briefing.ts `told`)
-	pi.on("message_end", (event) => ((message) => (message ? { message } : undefined))(hostOwnsRuns() ? annotateLost(event.message, rescue.lostFacts) : revives?.annotate(event.message))); // a subagent's death says, before the model reads it, that it comes back; under sb's own host, that it is lost and how to resume it
+	pi.on("message_end", (event, ctx) => ((message) => (message ? { message } : undefined))(hostOwnsRuns() ? strays?.lost(event, ctx) : revives?.annotate(event.message)));
 	// Compaction and tree navigation can remove earlier steers. Resend current guidance without touching the role section.
 	pi.on("session_compact", (event) => void (!runMode.active() && briefing.fresh(event.willRetry)));
 	pi.on("session_tree", () => void (!runMode.active() && briefing.fresh()));
@@ -366,8 +359,6 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	const device = deviceRoom(guiDir, me, attended);
 	registerWithdrawal(pi, device);
 	const cap = createWorkerCap(device, { ...(bossTurn ? { bossTurn } : {}), train: () => s.isTrain }), preflight = createPreflight(pi); // the red gate's launch queue (docs/specs/2026-12-05-load-gate.md §2)
-	const adopt = adoption(guiDir, () => s.file, () => s.branch?.() ?? [], cfg.now);
-	const rescue = createRescue({ heads: adopt.heads, importRefusal: adopt.importRefusal, run, sleep: cfg.sleep, now: cfg.now, stateDir: guiDir, file: () => s.file, tracked: () => new Set(hostChildren().map((k) => k.id)), entries: () => s.branch?.() ?? [], tell }); // a launch's todo warnings ride on its result (preflight.ts)
 	pi.on("turn_end", () => cap.settle());
 	pi.on("tool_call", async (event, ctx) => {
 		if (event.toolName === "subagent_steer") {
@@ -378,17 +369,23 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		if (!SUBAGENT_TOOLS.includes(event.toolName) || runMode.active()) return;
 		{ const refused = preflight.admit(event.toolCallId, event.toolName, event.input, ctx); if (refused) return refused; } // its todo and the ledger's word on its check, in every session, one barred from the net too, before any slot (preflight.ts)
 		// Two pis on one session file corrupt it (docs/specs/2026-11-23-tower-revive.md §6), save a pane a straggler notice offered for adoption; and a rescue caught in the loop rule (host/rescue.ts).
-		if (event.toolName === "subagent_resume") { const refused = await rescue.call(event.input); if (refused) return refused; }
+		const rescue = event.toolName === "subagent_resume" ? strays?.rescueFor(ctx) : undefined;
+		if (event.toolName === "subagent_resume" && !rescue) return NO_CONTROL;
+		if (rescue) { const refused = await rescue.call(event.input); if (refused) return refused; }
 		await checked; // a subagent launched while session start still asks Herdr about the workspace waits for the answer
+		if (rescue && !rescue.active()) return NO_CONTROL;
 		await s.recheck?.(); // a Herdr that could not answer then is asked again now, not at the next timer
+		if (rescue && !rescue.active()) return NO_CONTROL;
 		if (s.barred) return;
 		if (s.isTower) return { block: true, reason: "A tower dispatches no subagents. Open a main for this work with boss_open_main, or route it to the main that owns it." };
 		try {
 			await membership.joinNet(true);
+			if (rescue && !rescue.active()) return NO_CONTROL;
 			if (!s.isMain) await membership.promote(false, true); // a train is refused there (membership.ts), silently: it dispatches its reviewers as it is
 		} catch (error) {
 			if (!s.warnings?.background(error)) tell(`Straw Boss: ${(error as Error).message}`, "warning");
 		}
+		if (rescue && !rescue.active()) return NO_CONTROL;
 		mainDuty.migrate(pi.getSessionName()); // the promotion above may have just made this an `integ <project>` main whose migration had not run
 		// No plan gates a worker (docs/specs/2026-11-23-lite-main.md §1) and no count does: only an unattended device with a capacity budget holds one back, by its points (docs/specs/2026-11-24-capacity.md, The cap), and an attended one at full load queues it (docs/specs/2026-12-05-load-gate.md §2).
 		if (event.toolName === "subagent" && mainDuty.now() === "worker" && dutyOfAgent((event.input as { agent?: string } | undefined)?.agent) === "worker") return { block: true, reason: "sb: a worker dispatches no worker subagents: do the brief yourself (a scout or a reviewer may help)." };
@@ -396,11 +393,13 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	});
 
 	// A launched subagent is marked within seconds, once its pane shows its session file, instead of at the next 4 minute refresh.
-	pi.on("tool_result", (event) => {
-		rescue.result(event); // a started rescue marks its offered runs rescued (host/rescue.ts)
+	pi.on("tool_result", (event, ctx) => {
+		const rescue = event.toolName === "subagent_resume" ? strays?.rescueFor(ctx) : undefined;
+		if (event.toolName === "subagent_resume" && !rescue) return;
+		rescue?.result(event);
 		if (event.toolName === "subagent") cap.ran(event.toolCallId, event.isError); // the registry holds a launched worker now; a failed launch frees its points
 		if (!SUBAGENT_TOOLS.includes(event.toolName) || s.isTower || s.barred || !role()) return;
-		for (const ms of KID_MARK_MS) setTimeout(() => void presence.publish(), ms).unref();
+		for (const ms of KID_MARK_MS) setTimeout(() => void ((!rescue || rescue.active()) && presence.publish()), ms).unref();
 		const { name, agent } = event.input as { name?: unknown; agent?: unknown };
 		if (!event.isError) note(`${who()} ${event.toolName === "subagent" ? "started" : "resumed"} subagent ${typeof name === "string" && name ? name : "unnamed"}${typeof agent === "string" && agent ? ` (${agent})` : ""}`);
 	});
@@ -411,6 +410,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	pi.on("session_shutdown", async (event, ctx) => {
 		// Runs and unjoined panes belong to the server, including at shutdown (RV7-F002).
 		if (runMode.mode !== "normal") return;
+		started = undefined; // invalidate the old start before the first await, even on a same-file reload
 		// This session's board entry goes with the session on quit, new, resume, and fork (its id is done in this process); a reload keeps it.
 		if (s.closing && !s.closing.keepRole && s.saved.successor?.main) try { handOnClaims(guiDir, (ctx as { sessionManager?: { getSessionId?(): string } } | undefined)?.sessionManager?.getSessionId?.() || me(), s.saved.successor.main, cfg.now()); } catch { /* the lineage head still names the successor until the record goes */ } // pool claims follow a handover (pool/lineage.ts)
 		if (s.closing?.wrapSession && event.reason === "quit" && !signalSeen()) await setWrapEnd(guiDir, s.closing.wrapSession, true).catch(e => tell(`Could not record wrap: ${e.message}`, "warning"));

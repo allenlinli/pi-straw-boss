@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, cutOf } from "./cut.ts";
 import type { HostChild } from "./host/park.ts";
+import { shapeOf } from "./host/run-stop.ts";
 import { RUN_END_EVENT } from "./host/run-end.ts";
 import { type HerdrRun, type Pane, panes, type Session } from "./herdr.ts";
 import { lastText } from "./inherit.ts";
@@ -42,31 +43,14 @@ export interface StragglerDeps {
 	mine?(closeout: string): boolean;
 	/** An adopter's hold of its notice until its import (closeout.ts `adoption`): `hold`, a line the notice adds, or undefined to send it as it is. */
 	hold?(runs: NoticeRun[]): "hold" | string | undefined;
-	/** Whether the look runs at all: only under sb's own host, and never in a tower. */
-	active?(): boolean;
+	/** The originating session still controls the host. A denied inventory is not an empty one. */
+	active(): boolean;
 	windows?: boolean;
 }
 
 type Seen = { first: number; looks: number };
 /** One run of the lineage as a close-out sees it. */
 export interface Surveyed { run: ScanRun; verdict: Verdict; panes: PaneFact[] }
-
-/** What runs in a pane's foreground: the run's own `script`, exactly one plain pi, or unknown (restored.ts's proof; Windows lists no argv a plain pi can be told by). */
-export async function shapeOf(run: HerdrRun, pane: string, script: string, windows = process.platform === "win32"): Promise<PaneFact["shape"]> {
-	try {
-		const info = JSON.parse(await run(["pane", "process-info", "--pane", pane])).result.process_info;
-		const list = info.foreground_processes as { pid?: number; argv?: string[]; argv0?: string; name?: string }[];
-		if (!Array.isArray(list) || !list.length) return "unknown";
-		if (list.some((p) => p.argv?.some((a) => a === script || a.endsWith(script)))) return "script";
-		if (windows) return "unknown";
-		const pis = list.filter((p) => p.argv0 === "pi" || (p.argv0 === undefined && p.name === "pi"));
-		const lead = pis.length > 1 ? pis.filter((p) => typeof p.pid === "number" && p.pid === info.foreground_process_group_id) : pis;
-		if (lead.length !== 1 || (pis.some((p) => p.argv0 === "pi") && pis.length > 1) || list.some((p) => p !== lead[0] && !(Array.isArray(p.argv) && p.argv.length))) return "unknown";
-		return "plain";
-	} catch {
-		return "unknown";
-	}
-}
 
 /** The park record of a launcher: its parked session files, and how many entries were not yet asked to resume. */
 export function parkOf(launcher: string): { files: Set<string>; unasked: number } {
@@ -85,6 +69,7 @@ export function stragglers(d: StragglerDeps) {
 	const scan = createScan(), looked = new Set<string>(), open = new Map<string, ScanRun>(), seen = new Map<string, Seen>(), pending = new Map<string, Seen>();
 	let all: ScanRun[] = [], files: string[] = [], placed = false, scanned = false, busy = false, stopped = false, failed = false, heldLine = "";
 
+	const active = () => !stopped && d.active();
 	const live = (f: string, ps: Pane[], ss: Session[]) => ps.some((p) => p.agent_session?.value === f) || ss.some((s) => s.id === idOfFile(f));
 	const addFiles = (more: string[]) => {
 		const now = d.now();
@@ -97,14 +82,15 @@ export function stragglers(d: StragglerDeps) {
 
 	/** The start scan: the lineage, its runs of the last 24 h, then the first look. A predecessor whose pi is live keeps its runs until it has been gone in two looks. */
 	async function start(): Promise<void> {
-		const own = d.file();
-		placed = true; // Herdr placed the session: the timer runs this scan once the host is active, if it is not yet (pi runs sb's session_start before the host's)
-		if (!own || stopped || d.active?.() === false) return;
+		placed = true; // The timer retries once the host is active (sb's session_start runs first).
+		const own = active() && d.file();
+		if (!own) return;
 		scanned = true;
 		[all, files] = [[], []];
 		open.clear();
 		const lineage = lineageOf(d.stateDir, own, d.heads?.() ?? []);
 		const [ps, ss] = await Promise.all([panes(d.run).catch(() => undefined), d.sessions().catch(() => [] as Session[])]);
+		if (!active()) return void (scanned = false);
 		addFiles([own]);
 		for (const f of lineage.slice(1)) {
 			if (ps && !live(f, ps, ss)) addFiles([f]);
@@ -132,16 +118,17 @@ export function stragglers(d: StragglerDeps) {
 	}
 
 	async function look(): Promise<void> {
-		const own = d.file();
-		if (busy || stopped || failed || !own || d.active?.() === false) return; // after a failed send nothing more is written or told (SR-F006)
+		const own = active() && d.file();
+		if (busy || failed || !own) return; // after a failed send nothing more is written or told (SR-F006)
 		const kids = d.children();
 		const unnoted = kids.some((k) => ((r) => (r ? !readRecord(r.launcher).notes[k.id] : !looked.has(k.id)))(all.find((x) => x.id === k.id)));
 		if (!open.size && !pending.size && !unnoted) return;
 		busy = true;
 		try {
 			const ps = await panes(d.run).catch(() => undefined);
-			if (!ps || stopped) return;
+			if (!ps || !active()) return;
 			const ss = await d.sessions().catch(() => [] as Session[]), now = d.now();
+			if (!active()) return;
 			noteTerminals(own, kids, ps);
 			for (const [f, s] of pending) {
 				if (live(f, ps, ss)) { pending.set(f, { first: now, looks: 0 }); continue; }
@@ -156,6 +143,7 @@ export function stragglers(d: StragglerDeps) {
 			let heldCount = 0;
 			for (const r of [...open.values()]) {
 				const entry = rec(r.launcher).runs[r.id], facts = await factsOf(r, entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec });
+				if (!active()) return void (scanned = false); // rescan even the earlier rows removed from open but not yet told
 				let v = classifyRun(facts);
 				if (holdPark && !v.closedOut && (v.state === "straggler" || v.state === "restored" || v.state === "idle-own")) (v = { state: "confirming", reason: "held while the park waits" }, heldCount++);
 				if (v.state === "confirming" || v.state === "straggler") {
@@ -263,10 +251,11 @@ export function stragglers(d: StragglerDeps) {
 	 * The lineage's runs as a close-out sees them (closeout.ts): scanned afresh, each classified, nothing written or sent. A predecessor whose pi is live keeps its runs. A run seen gone only now counts as
 	 * `confirming`, which is open: the close-out stops or lists it all the same.
 	 */
-	async function survey(): Promise<Surveyed[]> {
-		const own = d.file();
-		if (!own) return [];
+	async function survey(): Promise<Surveyed[] | undefined> {
+		const own = active() && d.file();
+		if (!own) return;
 		const [ps, ss] = await Promise.all([panes(d.run).catch(() => [] as Pane[]), d.sessions().catch(() => [] as Session[])]);
+		if (!active()) return;
 		[all, files] = [[], []];
 		open.clear();
 		addFiles([own, ...lineageOf(d.stateDir, own, d.heads?.() ?? []).slice(1).filter((f) => !live(f, ps, ss))]);
@@ -277,6 +266,7 @@ export function stragglers(d: StragglerDeps) {
 			const entry = rec(r.launcher).runs[r.id], told = entry?.state === "offered" || entry?.state === "adopting";
 			// A run offered but not rescued yet is still open for a close-out (SR-F004): classified as if never told.
 			const facts = await factsOf(r, told ? undefined : entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec }), verdict = classifyRun(facts);
+			if (!active()) return;
 			out.push({ run: r, verdict, panes: facts.panes });
 		}
 		return out;

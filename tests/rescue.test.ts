@@ -34,7 +34,7 @@ function world() {
 		r.runs[rid] = { file: session, name: "w", state: "offered", at: "t", to: id, ...(pane ? { pane } : {}) };
 		r.notes[rid] = { pane: "wA:p4", terminal: "t-old" };
 	});
-	const make = (o: Partial<RescueDeps> = {}) => createRescue({ run: herdr.runFor("wA:p1"), sleep: clock.sleep, now: clock.now, stateDir: join(dir, "state"), file: () => main, tracked: () => new Set(), tell: (t) => void told.push(t), windows: false, ...o });
+	const make = (o: Partial<RescueDeps> = {}) => createRescue({ run: herdr.runFor("wA:p1"), sleep: clock.sleep, now: clock.now, stateDir: join(dir, "state"), file: () => main, active: () => true, tracked: () => new Set(), tell: (t) => void told.push(t), windows: false, ...o });
 	return { dir, main, herdr, clock, told, run, restoredPane, offer, make, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

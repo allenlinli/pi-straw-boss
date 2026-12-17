@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
+import { fakeClock } from "./fake-clock.ts";
 import { TowerWorld } from "./tower-world.ts";
 import { type Running, sleep, until } from "./server-world.ts";
 import { settle } from "./fakes.ts";
@@ -222,13 +223,22 @@ for (const platform of platforms) {
 
 test("RVSEAT-F001 launch: a run that began on a proven seat starts no pi when the Herdr changed while its start waited for the prompt to leave; the pane is not given back as a fresh shell", async () => {
 	platformWorld("darwin");
+	const clock = (world.towerClock = fakeClock());
 	world.standingTimers = { intervalMs: 3_600_000, leaveMs: 600 };
-	const { tab, pane } = await started(); // the prompt keeps polling: the start waits for it to leave
+	const { s, tab, pane, first } = await started();
 	const h = world.herdr, typedBefore = h.typed.length;
+	first.stop(); // Drive the poll ourselves: the run cannot pass the prompt before the restart.
+	const poll = { cmd: "prompt-poll", workspace: "wA", pid: h.pane(pane).processes![0]!.pid };
+	assert.equal((await ask(s, poll)).leave, false);
 	world.client("sb-tower-wa")!.incoming(from, msg("m1", "hi"));
-	await until(() => /run-start/.test(logText()), "the run to begin and wait for the prompt");
-	h.restart(false);
-	stranger(tab, pane);
+	try {
+		await until(async () => (await ask(s, poll)).leave, "the run to ask the prompt to leave");
+		assert.match(logText(), /run-start/);
+		h.restart(false);
+		stranger(tab, pane);
+	} finally {
+		clock.advance(600); // End the wait even on failure. The recovery window opens when the run checks its seat again.
+	}
 	await until(() => /run-end/.test(logText()), "the run to end without starting pi");
 	assert.deepEqual(agentStarts(), [], "pi was not started in the stranger's shell");
 	assert.match(logText(), /run-refused[^\n]* run=/, "refused by the run's own start, after it was recorded");
@@ -236,6 +246,10 @@ test("RVSEAT-F001 launch: a run that began on a proven seat starts no pi when th
 	assert.equal(h.typed.length, typedBefore);
 	assert.deepEqual(h.pane(pane).tokens, {});
 	assert.equal(world.expose!.status().find((x) => x.workspace === "wA")?.service?.state, "standing", "the service is not held: no crash was counted");
+	// A later look correctly ends the service. It used to race the check above, independently of the standing pane's interval.
+	clock.advance(150);
+	h.emit("workspace.moved", "workspace_moved", { workspace_id: "wA" });
+	await until(() => /tower-closed/.test(logText()), "the old service to end after recovery");
 });
 
 // F002: the desk's relaunch after a lost session. The old service proves the new base by its glyph and types; the claim must not make the pane a fresh shell again.

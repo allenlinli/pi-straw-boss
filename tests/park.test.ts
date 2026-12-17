@@ -80,6 +80,24 @@ test("park checks ownership again before writing and reports pending work before
 	assert.equal(existsSync(m.record()), false);
 });
 
+test("a shutdown during cancellation still settles the original park record and reports the actual outcomes", async () => {
+	const m = main();
+	m.w.kids = ["done", "bad", "ok"].map(name => ({ id: `late-${name}`, name, sessionFile: childFile() }));
+	const successor = join(scratch, "next_park-successor.jsonl");
+	m.w.answer = id => {
+		if (id === "late-done") return { details: { status: "already-terminal" } };
+		if (id === "late-bad") return { details: { error: "not cancelled" } };
+		m.shutdown();
+		m.session.getSessionFile = () => successor;
+		return { details: { status: "confirmed" } };
+	};
+	const r = await m.parking.park();
+	assert.deepEqual([r.count, r.names, r.failed, r.skipped], [1, ["ok"], ["bad (not cancelled)"], ["done (it had already finished)"]]);
+	assert.deepEqual(m.parked().map(e => [e.name, !!e.finished]), [["done", true], ["ok", false]]);
+	assert.equal(existsSync(join(scratch, "artifacts", "park-successor", "straw-boss-park.json")), false);
+	for (const id of ["late-done", "late-bad"]) assert.equal(parkedResult({ customType: "subagent_result", details: { id, error: "cancelled" } }), undefined);
+});
+
 test("a queued unpark cannot send a resume after shutdown or alter the original record", async () => {
 	const m = main();
 	m.w.kids = [{ id: "old-resume", name: "worker", sessionFile: childFile() }];

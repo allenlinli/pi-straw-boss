@@ -12,10 +12,10 @@ import type { SessionManager } from '@earendil-works/pi-coding-agent';
 import { eligibility } from './transfer/eligibility.ts';
 import { moveHolds } from "./link/holds.ts";
 import { liveSource, survey } from './transfer/source.ts';
-import { recovery, saveRotation } from './transfer/rotation.ts';
+import { recovery, ROTATE_COMMAND, saveRotation } from './transfer/rotation.ts';
 import { rotationPrompt } from './transfer/text.ts';
 import { manualWaits } from './transfer/waits.ts';
-export { rotationPrompt };
+export { rotationPrompt, ROTATE_COMMAND };
 import { FORK_OWED_ENTRY, owedOf } from "./owed.ts";
 import { markHandedOver } from "./roles.ts";
 import { ROTATE_MESSAGE } from "./rotatestart.ts";
@@ -29,7 +29,6 @@ import { steerKept } from "./host/result-delivery.ts";
 // boss_rotate (docs/specs/2026-11-30-boss-rotate.md): a main rotates its session in its own pane. The tool checks and schedules; it hands pi the line `/sb-rotate <token>`, which pi runs as an extension command
 // (never a prompt, never the editor), and the command waits for the turn's end, checks again, and calls pi's own `ctx.newSession`. Its `setup` writes the new session's state; rotatestart.ts is the new session's side.
 
-export const ROTATE_COMMAND = "sb-rotate";
 export const BOSS_ROTATE_DESCRIPTION =
 	"Main: prefer a fresh session in this pane at a major task change before auto-compaction. Call with reason alone, then add brief or an existing handoff path.";
 
@@ -158,6 +157,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 	pi.registerCommand(ROTATE_COMMAND, {
 		description: "sb's own step of boss_rotate; retry verifies a pending transfer in this runtime",
 		handler: async (args, ctx) => {
+			if (args.startsWith('retry ')) return s.fence?.receiving && args === `retry ${s.fence.id}` ? s.fence.retry?.() : undefined;
 			if (args.trim() === 'retry' && s.fence) return s.fence.retry ? s.fence.retry() : k.tell(s.fence.reason, 'error');
 			const p = scheduled;
 			if (!p || args.trim() !== p.token) return void (ctx as Ctx).ui?.notify?.("sb: no rotation of this session is scheduled here; a main schedules one with boss_rotate.", "info");

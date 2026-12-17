@@ -9,6 +9,7 @@ import { ENTRY, type Kit, type Rotation, type Saved } from '../state.ts';
 import { resumeHandoff } from './pending.ts';
 import { claimMonitors, monitorSource } from './monitor.ts';
 
+export const ROTATE_COMMAND = 'sb-rotate';
 export function recovery(from: string, transferId: string, to?: string, retry = false) {
 	const next = retry ? 'The next turn retries the same claim only in this runtime.' : 'A reload or restart cannot claim an unaccepted rotation.';
 	return `Unresolved monitor/loop transfer ${transferId} from session ${from}${to ? ` to ${to}` : ''}. Recovery only: do not direct work until custody is confirmed. Keep both session files. Inspect MonitorList and LoopList in the destination. ${next} If custody remains missing, resume the original session to reclaim an unclaimed offer. Do not replay commands. Tell the tower if the owner is unclear.`;
@@ -55,10 +56,15 @@ export function rotationDelivery(k: Kit, alert: (text: string) => void) {
 		const run = pending; pending = undefined; await run?.();
 	});
 	pi.on('turn_start', async () => { if (!s.fence?.durable) await retry?.(); });
-	pi.on('agent_settled', async event => {
+	pi.on('agent_settled', event => {
 		if (!deferred) return;
 		deferred = false;
-		if (!event.aborted) await retry?.();
+		const fence = s.fence;
+		if (!fence?.id || !fence.receiving || !retry || fence.retry !== retry) return;
+		if (event.aborted) return tell('Rotation retry cancelled. Held input is still waiting. Use /sb-rotate retry when ready.', 'warning');
+		// Pi defers prompts FIFO during settle, even when isIdle() is true. Queue the command, never an activation wake:
+		// the command runs after emission ends, or becomes a no-op if an earlier wake already settled this attempt.
+		pi.sendUserMessage(`/${ROTATE_COMMAND} retry ${fence.id}`, { expandPromptTemplates: true });
 	});
 	pi.on('session_shutdown', () => { pending = retry = undefined; });
 	return (r: Rotation, refused?: string) => {

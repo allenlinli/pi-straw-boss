@@ -186,9 +186,46 @@ test('a retry during a streaming turn waits for settlement; it never parks user 
 	assert.equal(told(next).length, 0);
 	next.idle = true;
 	await next.fire('agent_settled', { aborted: false });
+	await dispatchDeferred(next);
 	assert.equal(await blocked(next), false);
 	assert.match(JSON.stringify(next.userSent), /Stop and read this first/);
 	assert.equal(told(next).length, 1);
+});
+
+/** Pi defers extension commands raised inside agent_settled until all its handlers have returned. */
+async function dispatchDeferred(a: Agent) {
+	const command = a.userSent.shift();
+	assert.equal(command?.options?.expandPromptTemplates, true);
+	assert.match(String(command?.content), /^\/sb-rotate retry [\da-f-]+$/);
+	await a.commands.get('sb-rotate')!.handler(String(command!.content).slice('/sb-rotate '.length), ctx(a));
+}
+
+test('Pi settle FIFO cannot put an activation wake ahead of held input and pickup', async () => {
+	let emitting = false, duringSettle = false, wake: Promise<void> | undefined, seen = '';
+	const o = { monitor: true, fail: 'board.claim', wake: (a: Agent) => {
+		if (emitting) { duringSettle = true; return; }
+		a.idle = false;
+		wake = a.fire('before_agent_start', { messageType: 'custom', message: { role: 'custom', customType: 'monitor' }, systemPromptOptions: { sections: {} } }).then(() => { seen = JSON.stringify(a.sent); });
+	} };
+	const f = await fixture(o), { next } = await f.rotate();
+	o.fail = ''; next.idle = false;
+	await next.commands.get('sb-rotate')!.handler('retry', ctx(next));
+	next.idle = true; emitting = true;
+	await next.fire('agent_settled', { aborted: false });
+	emitting = false;
+	assert.equal(duringSettle, false);
+	await dispatchDeferred(next); await wake;
+	assert.match(seen, /Stop and read this first.*already restored/);
+});
+
+test('cancelling the streaming turn leaves a visible retry instruction and no queued command', async () => {
+	const f = await fixture({ fail: 'board.claim' }), { next } = await f.rotate();
+	next.idle = false;
+	await next.commands.get('sb-rotate')!.handler('retry', ctx(next));
+	next.idle = true; next.notices.length = 0;
+	await next.fire('agent_settled', { aborted: true });
+	assert.equal(next.userSent.length, 0);
+	assert.match(JSON.stringify(next.notices), /cancelled.*sb-rotate retry/);
 });
 
 test('the first run after a failed claim takes the held input before the first model request', async () => {
@@ -222,6 +259,7 @@ test('after an interrupted runtime, no live retry is advertised and input is not
 	await next.fire('session_start', { reason: 'reload' }); await next.fire('resources_discover');
 	assert.equal(await blocked(next), true);
 	assert.doesNotMatch(JSON.stringify(next.notices), /sb-rotate retry/);
+	assert.match(JSON.stringify(next.notices), /1 held input.*not sent/);
 	assert.notDeepEqual(await next.fireResult('input', { text: 'hello', source: 'interactive' }), { action: 'handled' });
 });
 

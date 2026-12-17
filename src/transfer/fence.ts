@@ -98,6 +98,13 @@ export function registerRotationFence({ pi, s, guiDir }: Kit) {
 		const bound = id && ticketFor(id)?.bound;
 		if (s.fence && bound && event.reason === 'new' && bound.to.id === sm.getSessionId() && bound.to.file === file && event.previousSessionFile === bound.from.file) s.fence.receiving = true;
 		if (s.fence) ctx.ui?.notify?.(s.fence.reason, 'warning');
+		if (event.reason === 'reload' && s.fence?.id) {
+			const ticket = ticketFor(s.fence.id), owner = ticket?.bound?.to ?? ticket?.a.from;
+			if (ticket && owner?.file === file && owner?.id === sm.getSessionId()) {
+				if (ticket.inputs.length) ctx.ui?.notify?.(`${ticket.inputs.length} held input(s) were not sent because the session reloaded. Resubmit them after ownership is verified.`, 'warning');
+				tickets().delete(s.fence.id);
+			}
+		}
 	});
 	pi.on('before_agent_start', async (_, ctx) => {
 		const fence = s.fence;

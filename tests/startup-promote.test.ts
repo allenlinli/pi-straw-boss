@@ -70,7 +70,7 @@ for (const reload of [false, true]) test(`rotation delivers once before ${reload
 	const { a, here, world, broker, retry } = await interrupted(t, "rotation");
 	const messages = () => world.agents.flatMap(agent => agent.sent.filter(m => m.customType === ROTATE_MESSAGE));
 	assert.equal(messages().length, 1);
-	assert.match(messages()[0]!.content, /import the handoff.*boss_promote/s);
+	assert.match(messages()[0]!.content, /Do not direct work: call boss_promote and verify the role first\.\nimport the handoff$/);
 	assert.equal(messages()[0]!.triggerTurn, true);
 	if (reload) {
 		await a.stop("reload");

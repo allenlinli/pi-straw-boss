@@ -40,10 +40,11 @@ function main({ tasks = [] as Record<string, unknown>[] } = {}) {
 	const branch: unknown[] = tasks.length ? [{ type: "custom", customType: "todo/v1", data: { v: 1, tasks, nextId: tasks.length + 1 } }] : [];
 	const session = { getSessionFile: () => join(dir, `2026-12-01T00-00-00_${id}.jsonl`), getSessionId: () => id, getBranch: () => branch };
 	const pi = { on: (e: string, h: (e: unknown, ctx: unknown) => unknown) => void handlers.set(e, [...(handlers.get(e) ?? []), h]), sendMessage: (message: never, options: unknown) => void sent.push({ message, options }) } as unknown as ExtensionAPI;
-	const w = { worktree: async (cwd: string) => cwd, kids: [] as HostChild[], cancels: [] as string[], answer: (_id: string): CancelResult => ({ details: { status: "confirmed" } }), seenRecord: [] as Parked[][] };
+	const w = { controls: true, worktree: async (cwd: string) => cwd, kids: [] as HostChild[], cancels: [] as string[], answer: (_id: string): CancelResult => ({ details: { status: "confirmed" } }), seenRecord: [] as Parked[][] };
 	const record = () => join(dir, "artifacts", id, "straw-boss-park.json");
 	const parked = (): Parked[] => (existsSync(record()) ? JSON.parse(readFileSync(record(), "utf8")).parked : []);
 	const parking = createParking(pi, {
+		controls: (source) => source === session && w.controls,
 		children: () => w.kids,
 		cancel: (run) => (w.cancels.push(run), w.seenRecord.push(parked()), Promise.resolve(w.answer(run))), // not async: an answer that throws, throws at once, as hostCancel did (F001)
 		worktree: (cwd) => w.worktree(cwd),
@@ -67,10 +68,23 @@ test("park loses control while resolving a worktree: no stale record, mark or ca
 	assert.match(result.failed.join(), /control/);
 });
 
+test("park checks ownership again before writing and reports pending work before git answers", async () => {
+	const m = main();
+	m.w.kids = [{ id: "freeze-park", name: "worker", sessionFile: childFile() }];
+	m.w.worktree = async (cwd) => { m.w.controls = false; return cwd; };
+	const pending = m.parking.park();
+	assert.equal(m.parking.busy(), true);
+	assert.match((await pending).failed.join(), /control/);
+	assert.equal(m.parking.busy(), false);
+	assert.deepEqual(m.w.cancels, []);
+	assert.equal(existsSync(m.record()), false);
+});
+
 test("a queued unpark cannot send a resume after shutdown or alter the original record", async () => {
 	const m = main();
 	m.w.kids = [{ id: "old-resume", name: "worker", sessionFile: childFile() }];
 	await m.parking.park();
+	assert.equal(m.parking.busy(), true, "parked work belongs to the old session");
 	const original = m.parked();
 	m.w.kids = [];
 	const pending = m.parking.unpark();

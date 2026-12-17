@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { closeSync, mkdtempSync, openSync, readFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -135,9 +136,14 @@ test("quiet live monitor: one reminder at the next hold, then the real exit on a
 	t.after(() => w.emit("session_shutdown"));
 	const ended = Promise.withResolvers<void>();
 	w.events.on("monitor:finished", () => ended.resolve());
-	assert.match(text(await w.run("MonitorCreate", { command: "exit 0", timeout: 0 })), /#1 started/);
+	// Keep the real shell alive until the test releases it, without a sleep or an elapsed-time assertion.
+	const path = join(tmpdir(), "release");
+	execFileSync("mkfifo", [path]);
+	const pipe = openSync(path, "r+");
+	t.after(() => closeSync(pipe));
+	const command = 'read token < "$TMPDIR/release" && test "$token" = done';
+	assert.match(text(await w.run("MonitorCreate", { command, timeout: 0 })), /#1 started/);
 	s.post("worker", "review");
-	// Advance only our clock. The monitor manager still has a running job until the real I/O callback.
 	const reminder = await w.wait();
 	assert.equal(s.clock.elapsed(), 7 * HOLD_MS);
 	assert.deepEqual(reminder.details.monitors, [{ monitorId: "1", status: "unknown" }]);
@@ -147,6 +153,7 @@ test("quiet live monitor: one reminder at the next hold, then the real exit on a
 	const later = await w.wait();
 	assert.equal(later.details.monitors, undefined);
 	assert.equal(s.clock.elapsed(), 7 * HOLD_MS + WAIT_MAX_MS);
+	writeSync(pipe, "done\n");
 	await ended.promise;
 	const finished = await w.wait();
 	assert.deepEqual(finished.details.monitors, [{ monitorId: "1", status: "completed", exitCode: 0 }]);
@@ -251,6 +258,7 @@ for (const waitMs of [10_000, WAIT_MAX_MS]) test(`terminal event on request time
 	w.emitMonitor("started");
 	const result = await w.wait();
 	assert.equal(s.clock.elapsed(), Math.min(waitMs, REQUEST_MS));
+	if (waitMs < REQUEST_MS) assert.match(text(result), /Nothing for you.*Call thread_wait again/);
 	assert.equal(result.details.server, waitMs < REQUEST_MS ? undefined : "unreachable");
 	assert.deepEqual(result.details.monitors, [{ monitorId: "1", status: "completed", exitCode: 0 }]);
 });
@@ -289,7 +297,7 @@ test("an event during a two-member wait keeps guide first and leaves the other h
 test("quiet reminders at preview boundaries: last local activity, once, even across clock jumps (seed 155)", async () => {
 	const s = pair(), w = await s.child("worker");
 	let seed = 155;
-	const pick = (n: number) => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) % n;
+	const pick = (n: number) => Math.floor((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) * n / 2 ** 32);
 	const jobs = Array.from({ length: 8 }, (_, i) => ({ id: String(i), last: 0, told: false, ended: false }));
 	for (const job of jobs) w.emitMonitor("started", job.id);
 	for (let i = 0; i < 64; i++) {

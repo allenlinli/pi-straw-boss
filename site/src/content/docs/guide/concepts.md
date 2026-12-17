@@ -152,6 +152,11 @@ Only the main's two paired children get the thread tools, from their first run; 
 `board_read` with `thread` shows the posts, the reviewer's status, who is waiting for a post, for how long and who acts next.
 If both wait, `thread_wait` returns guidance to the one who should act. It also does this for a worker waiting before the first request.
 A second such call on the same turn alerts the main once without closing the thread. A `review` or `fix` starts a new turn.
+
+If a member's own monitor ends while it waits for a post, `thread_wait` returns the monitor status to that member.
+After five quiet minutes it gives one reminder to check the original job, which may still be running.
+The same monitor can report its exit later.
+If the result or side effects are uncertain, tell the main without running the job again.
 The rules are in [Review threads](/pi-straw-boss/docs/reference/how-it-works/the-role-pack/#review-threads).
 
 ## How a tower runs

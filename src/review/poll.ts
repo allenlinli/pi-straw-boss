@@ -7,6 +7,7 @@ interface Poll {
 	id: string; thread: string; since: number; signal?: AbortSignal; waitMs?: number;
 	tie: { session?: string; child?: string; activityFile?: string };
 	pending(): boolean;
+	ready(): boolean;
 	update(text: string, data: Record<string, unknown>): void;
 }
 
@@ -31,12 +32,13 @@ export function reviewPoll(d: HoldPollDeps, o: Poll) {
 			const peek = remember(await d.call({ ...q, preview: true }, timeout, signal));
 			if (peek?.state !== "progress" || !peek.ok || signal?.aborted) return peek;
 			update();
+			if (o.ready()) return peek;
 			timeout -= d.now() - start;
 			if (timeout <= 0) return;
 		}
 		return remember(await d.call(q, timeout, signal));
 	} }, {
-		request, cursor: o.since, signal: o.signal, pending: o.pending,
+		request, cursor: o.since, signal: o.signal, pending: o.pending, ready: o.ready,
 		ends: reply => reply.state === "posts" || reply.state === "closed" || reply.state === "guide",
 		next: (reply, since) => typeof reply.since === "number" ? reply.since : since,
 		fatal: error => !/^unknown command|still starting|is stopping|ask again/.test(error),

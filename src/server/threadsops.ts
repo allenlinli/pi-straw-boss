@@ -11,7 +11,7 @@ import { createThreads, type ThreadsDeps, type Threads } from "./threads.ts";
 //   child side: `thread-member`, `thread-post {thread, to, tag, text, refs?}`, `thread-wait {thread, since?}`, each with the child's tie {session, child, activityFile} (childtie.ts)
 // The owner a main sends is its own session id: the socket cannot check it, and a child's tie decides which threads it may speak on.
 
-const CMDS = ["thread-pair", "thread-read", "thread-list", "thread-member", "thread-post", "thread-wait"];
+const CMDS = ["thread-board", "thread-pair", "thread-read", "thread-list", "thread-member", "thread-post", "thread-wait"];
 const no = (error: string): Promise<Reply> => Promise.resolve({ ok: false, error });
 const text = (v: unknown, max: number) => (typeof v === "string" && v.length > 0 && v.length <= max ? v : undefined);
 
@@ -19,19 +19,20 @@ const text = (v: unknown, max: number) => (typeof v === "string" && v.length > 0
 export function threadReply(threads: Threads | undefined, request: Request, sessionsDir: string): Promise<Reply> | undefined {
 	if (!CMDS.includes(request.cmd)) return undefined;
 	if (!threads) return no("the server is still starting");
+	if (request.cmd === 'thread-board') return Promise.resolve(threads.board(request.nonce));
 	if (request.cmd === "thread-pair" || request.cmd === "thread-read" || request.cmd === "thread-list") {
 		const owner = text(request.owner, 128);
 		if (!owner) return no(`${request.cmd} needs owner`);
-		if (request.cmd === "thread-list") return Promise.resolve(threads.list(owner));
+		if (request.cmd === "thread-list") return Promise.resolve(threads.list(owner, request.boardKey));
 		if (request.cmd === "thread-read") {
 			const thread = text(request.thread, 40);
-			return thread ? Promise.resolve(threads.read(owner, thread)) : no("thread is T<n> or <owner8>/T<n>");
+			return thread ? Promise.resolve(threads.read(owner, thread, request.boardKey)) : no("thread is T<n> or <owner8>/T<n>");
 		}
 		const worker = text(request.worker, 200), reviewer = text(request.reviewer, 200), rounds = request.rounds, item = request.item;
 		if (!worker || !reviewer) return no("thread-pair needs worker and reviewer");
 		if (rounds !== undefined && typeof rounds !== "number") return no("rounds is 1 to 3");
 		if (item !== undefined && typeof item !== "string") return no("item is a todo uid or <session8>#<id>");
-		return Promise.resolve(threads.pair({ owner, worker, reviewer, ...(rounds !== undefined ? { rounds } : {}), ...(item !== undefined ? { item } : {}) }));
+		return Promise.resolve(threads.pair({ owner, worker, reviewer, boardKey: request.boardKey, ...(rounds !== undefined ? { rounds } : {}), ...(item !== undefined ? { item } : {}) }));
 	}
 	const q = tieQuery(request);
 	if (!q) return no(`${request.cmd} needs session, child, and activityFile`);

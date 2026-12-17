@@ -64,17 +64,21 @@ export function release(k: Kit, a: LiveAttempt, owner: Address, waking = false) 
 	const { s, guiDir, pi } = k;
 	const ticket = ticketFor(a.transferId);
 	if (!ticket || s.fence?.id !== a.transferId || readFence(guiDir, owner.file)?.id !== a.transferId) throw new Error('Rotation fence changed');
+	// A failed retirement write must leave the entire input queue untouched. A failed send keeps only the unsent suffix.
+	if (owner.id !== a.from.id) persist(guiDir, a.from.file, a, owner.file, owner.id, true);
+	const busy = waking || ticket.inputs.length > 0;
 	// Pi treats the run as busy while before_agent_start waits. These non-triggering messages flush ahead of the wake.
-	for (const input of ticket.inputs) {
+	while (ticket.inputs.length) {
+		const input = ticket.inputs[0]!;
 		const content = [{ type: 'text' as const, text: input.text }, ...(input.images ?? [])];
 		if (waking) pi.sendMessage({ customType: 'straw-boss-rotation-user-input', content, display: true }, { triggerTurn: false });
 		else pi.sendUserMessage(content, { deliverAs: 'steer', expandPromptTemplates: false });
+		ticket.inputs.shift();
 	}
 	if (owner.id === a.from.id) unlinkSync(pathOf(guiDir, owner.file));
-	else persist(guiDir, a.from.file, a, owner.file, owner.id, true);
 	tickets().delete(a.transferId);
 	s.fence = undefined;
-	return waking || ticket.inputs.length > 0;
+	return busy;
 }
 /** The ledger seed alone is not proof of sb's completed activation. */
 export function confirmJournal({ pi, guiDir }: Kit, a: Bound) {
@@ -89,7 +93,12 @@ export function confirmJournal({ pi, guiDir }: Kit, a: Bound) {
 }
 
 /** Install before other tool guards. A wake from a partial claim cannot run a tool, including a nested call. */
-export function registerRotationFence({ pi, s, guiDir }: Kit) {
+export function registerRotationFence({ pi, s, guiDir, me }: Kit) {
+	// Claim restores timers and records completions. Keep their notices in the monitor outbox until release drains user input.
+	pi.events.on('todo-monitor:before-delivery', raw => {
+		const q = raw as { v?: unknown; sessionId?: unknown; defer?: boolean } | null;
+		if (s.fence?.durable && q?.v === 1 && q.sessionId && q.sessionId === me()) q.defer = true;
+	});
 	pi.on('session_start', (event, ctx) => {
 		const sm = ctx.sessionManager, file = sm.getSessionFile();
 		const saved: Saved = Object.assign({}, ...sm.getBranch().flatMap(e => e.type === 'custom' && e.customType === ENTRY ? [e.data] : []));

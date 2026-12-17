@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { createConnection, createServer } from "node:net";
+import { createConnection, createServer, Socket } from "node:net";
 import { join } from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, test, type TestContext } from "node:test";
 import { decide, describe, ensure, intercomOf, launch, lockFor, lockWaitFor, probe, restart, sameBroker, serverEnv, ServerError, SPAWN_OPTIONS, stateOf, stop, takeOver, timersFor } from "../src/server/client.ts";
 import { fileOf, readLock, readRecord, readStartError, secretDir, type ServerRecord, takeLock, writeRecord, writeStartError } from "../src/server/record.ts";
 import { callControl, listenControl } from "../src/server/socket.ts";
@@ -229,28 +229,40 @@ test("the lock wait and the start wait share the deadline: a lock held for 250 m
 	assert.ok(clock.elapsed() >= 700 && clock.elapsed() <= 700 + 100, `the whole call took ${clock.elapsed()} ms`);
 });
 
-test("a restart under a deadline stops waiting for the old server to leave at the deadline, naming the wait `exit`", async () => {
+// Let the real hello, restart reply and shutdown finish before spending any of the deadline. The mute socket test below covers a late reply.
+function restartClock(t: TestContext, done: Promise<number>, budget: number) {
+	const began = Date.now();
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: began });
+	// Socket.setTimeout uses a native timer outside mock.timers. Put the requester's idle timer on the same clock as its hello timer.
+	const native = Socket.prototype.setTimeout;
+	t.mock.method(Socket.prototype, "setTimeout", function (this: Socket, ms: number, listener?: () => void) {
+		if (ms !== budget || listener) return native.call(this, ms, listener);
+		const timer = setTimeout(() => this.emit("timeout"), ms);
+		this.once("close", () => clearTimeout(timer));
+		return this;
+	});
+	return { deadline: began + budget, elapsed: () => Date.now() - began, sleep: async (ms: number) => { await done; t.mock.timers.tick(ms); } };
+}
+
+test("a restart under a deadline stops waiting for the old server to leave at the deadline, naming the wait `exit`", { timeout: 15_000 }, async (t) => {
 	const s = await world.start();
 	await s.handle.ready;
-	const stalls = stallWatch(), ctx = world.ctx({ alive: (p) => p === s.pid || world.live.has(p), kill: () => {}, timers: { start: 5000, exit: 5000, supervisor: 400, touch: 40 }, sleep: stalls.sleep });
-	const began = Date.now();
-	// A deadline of 1.5 s: the old server's answer to the restart has to come within it, and on a loaded machine a shorter one (0.4 s) went to the control call, not to the wait for the exit.
-	await assert.rejects(restart(ctx, { reason: "r", deadline: began + 1500 }), (e: unknown) => e instanceof ServerError && e.code === "exit-timeout" && e.wait === "exit");
-	stalls.stop();
-	const took = Date.now() - began;
-	assert.ok(took < 1500 + 1000 + stalls.worst(), `at the deadline, not at the 5 s exit wait: ${took} ms (this process stood still for ${stalls.worst()} ms)`);
+	const clock = restartClock(t, s.handle.done, 1500);
+	const ctx = world.ctx({ alive: (p) => p === s.pid || world.live.has(p), kill: () => {}, timers: { start: 5000, exit: 5000, supervisor: 400, touch: 40 }, sleep: clock.sleep });
+	await assert.rejects(restart(ctx, { reason: "r", deadline: clock.deadline }), (e: unknown) => e instanceof ServerError && e.code === "exit-timeout" && e.wait === "exit");
+	assert.equal(clock.elapsed(), 1500, "at the deadline, not at the 5 s exit wait");
 });
 
-test("F004: a restart of a serve server whose supervisor never returns ends at the deadline (it was 4.2 s past 300 ms; here 1.2 s, for the old server's answer on a loaded machine), without a spawn, naming the wait `start`", async () => {
+test("F004: a restart of a serve server whose supervisor never returns ends at the deadline, without a spawn, naming the wait `start`", { timeout: 15_000 }, async (t) => {
 	const s = await world.start({ mode: "serve" });
 	await s.handle.ready;
-	const stalls = stallWatch(), ctx = world.ctx({ timers: { start: 6000, exit: 6000, supervisor: 6000, touch: 40 }, sleep: stalls.sleep });
-	const began = Date.now();
-	// 1.2 s: the old server's answer to the restart comes within it even on a loaded machine (at 0.3 s the control call itself timed out as `unreachable`).
-	await assert.rejects(restart(ctx, { reason: "r", deadline: began + 1200 }), (e: unknown) => e instanceof ServerError && e.wait === "start");
-	stalls.stop();
-	const took = Date.now() - began;
-	assert.ok(took < 1200 + 1000 + stalls.worst(), `ended after ${took} ms, not at the supervisor's or the start's wait (this process stood still for ${stalls.worst()} ms)`);
+	const clock = restartClock(t, s.handle.done, 1200);
+	const ctx = world.ctx({ timers: { start: 6000, exit: 6000, supervisor: 6000, touch: 40 }, sleep: clock.sleep });
+	await assert.rejects(restart(ctx, { reason: "r", deadline: clock.deadline }), (e: unknown) => e instanceof ServerError && e.code === "start-failed" && e.wait === "start");
+	assert.equal(await s.handle.done, 75);
+	assert.match(logText(), /restart-supervisor-wait/);
+	const took = clock.elapsed();
+	assert.ok(took >= 1200 && took < 1300, `ended after ${took} ms, within one supervisor poll of the deadline`);
 	assert.equal(world.spawned.length, 0, "no server is started with nothing left of the time");
 	assert.equal(readLock(world.slot), undefined, "the lock is let go");
 });

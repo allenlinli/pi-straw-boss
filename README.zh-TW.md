@@ -85,6 +85,12 @@ pi install npm:pi-straw-boss
 [說明文件網站](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/)有正體中文和[英文](https://wayne930242.github.io/pi-straw-boss/docs/)版：概念、瀏覽器畫面、手機、主塔台、自動模式、合併火車、Straw Link、無人值守裝置、Herdr 外掛、設定，以及版本紀錄。
 [docs/how-it-works.zh-TW.md](docs/how-it-works.zh-TW.md) 是完整的行為說明（[English](docs/how-it-works.md)）。
 
+## Herdr 外掛
+
+選用的 Herdr 外掛提供 **Toggle Tasks**，可在目前有焦點的 Pi pane 右側開啟即時、唯讀的待辦面板，不會移動焦點。
+可用 `prefix+alt+t` 等按鍵綁定 `wayne930242.straw-boss.tasks`（Windows 使用 `wayne930242.straw-boss.tasks-windows`）。
+設定範例見 [Herdr 外掛](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/guide/herdr-plugins/#待辦面板)。
+
 ## 授權
 
 MIT。瀏覽器畫面的圖示來自 [game-icons.net](https://game-icons.net)（Lorc 與 Delapouite，[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)）；見 [gui/ICONS.md](gui/ICONS.md)。標準、鴉閣與繪本使用的錄音不屬 MIT，依 Casper 音效庫的授權使用；見 [NOTICE.md](NOTICE.md)。

@@ -90,6 +90,12 @@ Every tool and command: [Commands](https://wayne930242.github.io/pi-straw-boss/d
 The [documentation site](https://wayne930242.github.io/pi-straw-boss/docs/) is in English and [Traditional Chinese](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/): concepts, the browser view, phones, the head tower, auto mode, merge trains, Straw Link, unattended devices, the Herdr plugins, configuration, and the release notes.
 [docs/how-it-works.md](docs/how-it-works.md) is the full behavior reference ([繁體中文](docs/how-it-works.zh-TW.md)).
 
+## Herdr plugin
+
+The optional Herdr plugin’s **Toggle Tasks** action opens a live, read-only task panel to the right of the focused Pi pane without moving focus.
+Bind `wayne930242.straw-boss.tasks` (`wayne930242.straw-boss.tasks-windows` on Windows) to a key such as `prefix+alt+t`.
+See [Herdr plugins](https://wayne930242.github.io/pi-straw-boss/docs/guide/herdr-plugins/#tasks-panel) for the keybinding example.
+
 ## License
 
 MIT. The browser view's icons come from [game-icons.net](https://game-icons.net) (Lorc and Delapouite, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)); see [gui/ICONS.md](gui/ICONS.md). The recorded sounds in Standard, Raven Keep and Storybook are not MIT: they are used under Casper's sound-effects licence; see [NOTICE.md](NOTICE.md).

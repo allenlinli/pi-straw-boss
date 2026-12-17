@@ -40,6 +40,29 @@ pi-straw-boss writes the sort key (`sb_order`), a role label (`sb_mark`), and, o
 `sb_mark` is one glyph per [kind](/pi-straw-boss/docs/guide/concepts/#kinds), so the sidebar tells them apart; the integrator's is a code-fork and the standing main's a lighthouse.
 See [Sidebar net view](/pi-straw-boss/docs/reference/how-it-works/sidebar-net-view/) for the tokens and a rows snippet.
 
+## Tasks panel
+
+The same plugin adds **Toggle Tasks**.
+With a Pi pane focused, press the key to see its topic, current activity, and todos in a narrow split on the right.
+The keyboard stays in Pi.
+Press the key again from that Pi pane to close its panel; other splits and tabs are left alone.
+To scroll a long list, focus the panel and use the arrow keys, `j`/`k`, or Page Up/Page Down.
+
+The panel reads the capacity file that Straw Boss writes for the session.
+If the session has no file yet, the panel says it is unavailable; it does not read the transcript or ask the model for a summary.
+
+Add this example to Herdr’s `config.toml`, then run `herdr server reload-config`:
+
+```toml
+[[keys.command]]
+key = "prefix+alt+t"
+type = "plugin_action"
+command = "wayne930242.straw-boss.tasks"
+description = "Toggle Tasks"
+```
+
+Use `wayne930242.straw-boss.tasks-windows` on Windows.
+
 ## Leftover worktree panes
 
 The plugin in [`herdr-reaper/`](https://github.com/wayne930242/pi-straw-boss/tree/main/herdr-reaper) cleans up after agents that ran in worktree workspaces.

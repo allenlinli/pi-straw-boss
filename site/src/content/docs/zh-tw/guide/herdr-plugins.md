@@ -40,6 +40,29 @@ pi-straw-boss 會寫入排序鍵（`sb_order`）、角色標籤（`sb_mark`）�
 `sb_mark` 每種[種類](/pi-straw-boss/docs/zh-tw/guide/concepts/#種類)各有一個字符，所以側邊欄看得出差別；整合員的是 code-fork，值守的是燈塔。
 token 與 rows 範例見[側邊欄網檢視](/pi-straw-boss/docs/zh-tw/reference/how-it-works/sidebar-net-view/)。
 
+## 待辦面板
+
+同一個外掛也提供 **Toggle Tasks**。
+焦點在 Pi pane 時按下快捷鍵，右側會開啟窄面板，顯示該 session 的主題、目前活動與待辦事項。
+鍵盤焦點留在 Pi。
+在同一個 Pi pane 再按一次，只會關閉它的面板，不會影響其他 pane 或分頁。
+清單較長時，把焦點移到面板，再用方向鍵、`j`／`k` 或 Page Up／Page Down 捲動。
+
+面板只讀取 Straw Boss 為該 session 寫入的容量檔。
+若檔案還不存在，面板會顯示 session 資料無法使用；不會讀取對話紀錄或請模型產生摘要。
+
+將以下範例加到 Herdr 的 `config.toml`，再執行 `herdr server reload-config`：
+
+```toml
+[[keys.command]]
+key = "prefix+alt+t"
+type = "plugin_action"
+command = "wayne930242.straw-boss.tasks"
+description = "Toggle Tasks"
+```
+
+Windows 請改用 `wayne930242.straw-boss.tasks-windows`。
+
 ## 殘留的 worktree pane
 
 [`herdr-reaper/`](https://github.com/wayne930242/pi-straw-boss/tree/main/herdr-reaper) 裡的外掛，負責清理在 worktree 工作區裡跑過的智慧體留下的東西。

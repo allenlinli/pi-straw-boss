@@ -1,8 +1,8 @@
 id = "wayne930242.straw-boss"
 name = "Straw Boss"
-version = "0.5.1"
+version = "0.6.0"
 min_herdr_version = "0.9.5"
-description = "Turn the sidebar Agents list into a straw net view when Herdr starts, and toggle it by key: towers first, then main agents, then members"
+description = "Show the straw net in the sidebar and toggle a live Tasks panel beside a Pi pane"
 # agent.view.set is a socket method, which the CLI cannot send: the script reaches it over Herdr's Unix socket, or its named pipe on Windows.
 platforms = ["macos", "linux", "windows"]
 
@@ -42,3 +42,31 @@ title = "Toggle the straw net view"
 contexts = ["global"]
 platforms = ["windows"]
 command = ["node", "net-view.mjs"]
+
+[[actions]]
+id = "tasks"
+title = "Toggle Tasks"
+contexts = ["global"]
+platforms = ["macos", "linux"]
+command = ["/bin/bash", "run.sh", "tasks.mjs"]
+
+[[actions]]
+id = "tasks-windows"
+title = "Toggle Tasks"
+contexts = ["global"]
+platforms = ["windows"]
+command = ["node", "tasks.mjs"]
+
+[[panes]]
+id = "tasks-panel"
+title = "Tasks"
+platforms = ["macos", "linux"]
+placement = "split"
+command = ["/bin/bash", "run.sh", "tasks-view.mjs"]
+
+[[panes]]
+id = "tasks-panel-windows"
+title = "Tasks"
+platforms = ["windows"]
+placement = "split"
+command = ["node", "tasks-view.mjs"]

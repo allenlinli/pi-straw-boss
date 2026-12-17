@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { callServer } from "./hygiene.ts";
 import type { HoldPollDeps } from "./holdpoll.ts";
+import { reviewMonitors } from "./review/monitors.ts";
 import { reviewPoll } from "./review/poll.ts";
 import { progressLine, type Progress } from "./review/progress.ts";
 import { plain } from "./safetext.ts";
@@ -14,7 +15,7 @@ export const THREAD_TOOLS: readonly string[] = ["thread_post", "thread_wait"];
 export const MEMBER_MS = 5_000, POST_MS = 10_000;
 
 export const POST_DESCRIPTION = "Post on your review thread (your task names it: Thread: T<n>). to: whom it is for (worker, reviewer; main only with done or blocked). tag: review (worker: give branch, commit and worktree; writer: give the finished draft's path, no commit needed), fix (reviewer: findings to repair; each is one repair round, the thread allows 1 to 3), done (reviewer: approved; closes the thread), blocked (either: you cannot go on, say why; closes it; post it before a caller_ping), note (anything else). The server numbers the posts #n; refs: the posts you answer.";
-export const WAIT_DESCRIPTION = "Wait for addressed posts or closure, not for a test. On guide, act instead of waiting. On closed, write your final report citing posts as #n and end.";
+export const WAIT_DESCRIPTION = "Wait for addressed posts or closure, not for a test. Your own monitor ending or going quiet can also return control: check the original job, do not rerun. On guide, act instead of waiting. On closed, write your final report citing posts as #n and end.";
 
 export interface ThreadToolDeps extends Partial<HoldPollDeps> {
 	/** How long one thread_wait call waits at most (50 minutes). */
@@ -34,7 +35,7 @@ export function registerThreadTools(pi: ExtensionAPI, env: NodeJS.ProcessEnv, de
 	const tied = Boolean(tie.session && tie.child && tie.activityFile);
 	const answer = (text: string, details: Record<string, unknown>) => ({ content: [{ type: "text" as const, text }], details });
 	/** The `since` each thread's last wait left, so the model need not carry it. */
-	const seen = new Map<string, number>();
+	const seen = new Map<string, number>(), monitors = reviewMonitors(pi, now);
 
 	pi.registerTool({
 		name: "thread_post", label: "thread_post", description: POST_DESCRIPTION, defaultActive: false,
@@ -62,25 +63,29 @@ export function registerThreadTools(pi: ExtensionAPI, env: NodeJS.ProcessEnv, de
 		}),
 		execute: async (id, params, signal, onUpdate, ctx) => {
 			if (!tied) throw new Error("sb: this child carries no launch tie (PI_SUBAGENT_SESSION, PI_SUBAGENT_ID, PI_SUBAGENT_ACTIVITY_FILE), so it cannot wait on a thread");
-			const thread = params.thread;
+			const thread = params.thread, notices = monitors(signal);
 			const held = await reviewPoll({ call, now, sleep }, {
 				id, tie, thread, signal, waitMs: deps.waitMs, since: params.since ?? seen.get(thread) ?? 0,
 				update: (text, details) => onUpdate?.(answer(text, details)),
-				pending: () => ctx.hasPendingMessages(),
+				pending: () => ctx.hasPendingMessages(), ready: notices.ready,
 			});
 			const reply = held.reply, since = typeof reply?.since === "number" ? reply.since : held.cursor;
-			seen.set(thread, since);
-			if (!reply) return answer(`Nothing for you on ${thread} yet (read to #${since}).${held.trouble ? ` The sb server is ${held.trouble.server}.` : ""} Call thread_wait again.`, { state: "unchanged", since, ...held.trouble });
-			if (reply.state === "guide") return answer(`${progressLine(thread, reply.progress as Progress)} ${reply.guidance}`, { ...reply, since });
+			const finish = (text: string, details: Record<string, unknown>) => {
+				const result = answer(...notices.include(text, details));
+				seen.set(thread, since);
+				return result;
+			};
+			if (!reply) return finish(`Nothing for you on ${thread} yet (read to #${since}).${held.trouble ? ` The sb server is ${held.trouble.server}.` : ""} Call thread_wait again${notices.ready() ? " after checking the original job" : ""}.`, { state: "unchanged", since, ...held.trouble });
+			if (reply.state === "guide") return finish(`${progressLine(thread, reply.progress as Progress)} ${reply.guidance}`, { ...reply, since });
 			const posts = (reply.posts ?? []) as Parameters<typeof framed>[1], closed = reply.closed as { by: string; tag: string; at: number; reason?: string } | undefined;
 			const text = [posts.length ? framed(thread, posts) : "", closed ? closedLine(thread, closed) : ""].filter(Boolean).join("\n");
-			return answer(text, { state: reply.state, since, posts, ...(closed ? { closed } : {}) });
+			return finish(text, { state: reply.state, since, posts, ...(closed ? { closed } : {}) });
 		},
 	});
 
 	/** Whether the dispatcher paired this child: asked once per session, at its first run. */
 	let member: boolean | undefined;
-	pi.on("session_start", () => void (member = undefined));
+	pi.on("session_start", () => { member = undefined; seen.clear(); });
 	pi.on("before_agent_start", async () => {
 		if (member === undefined) {
 			const reply = tied ? await call({ cmd: "thread-member", ...tie }, MEMBER_MS).catch(() => undefined) : undefined;

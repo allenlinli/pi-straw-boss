@@ -1,7 +1,6 @@
 import type { Reply } from "./server/socket.ts";
 
-// A child's long poll on the sb server (docs/specs/2026-11-23-lite-b2-d-e-f.md §2.3), the loop the retired `watch_read` ran (0.80.0 to 0.82.x), kept for `thread_wait` (threadtools.ts). The server holds each request up to 45 s and
-// answers early with what ends the call; the loop asks again until `waitMs`:
+// The server holds each request up to 45 s. The child asks again until `waitMs`:
 //   - every re-poll calls `onUpdate`, which moves the child's activity file, so pi-herdr-agents' hang advisory stays quiet through a long wait;
 //   - an abort ends the call at once, not at the end of a hold;
 //   - a message that arrives during the call ends it (one already waiting at its start is a follow-up, which waits);
@@ -35,6 +34,8 @@ export interface HoldPoll<C> {
 	onUpdate?(polls: number, trouble?: Trouble): void;
 	/** pi's `ctx.hasPendingMessages()`. */
 	pending(): boolean;
+	/** Local notices end the wait even when already pending at entry. */
+	ready?(): boolean;
 }
 export interface Held<C> { reply?: Reply; last?: Reply; cursor: C; trouble?: Trouble; expired: boolean }
 
@@ -48,21 +49,20 @@ export async function holdPoll<C>(d: HoldPollDeps, o: HoldPoll<C>): Promise<Held
 	for (let polls = 0; d.now() < end; polls++) {
 		if (signal?.aborted) throw new Error(ABORTED);
 		if (polls) o.onUpdate?.(polls, trouble);
+		if (polls && o.ready?.()) break; // also check after a retry delay
 		const left = end - d.now(), began = d.now();
 		const reply = await Promise.race([d.call(o.request(cursor), Math.min(REQUEST_MS, left), signal).catch(() => undefined), aborted]);
 		if (reply?.ok) {
 			if (o.ends(reply)) return { reply, last: reply, cursor, expired: false };
 			[last, trouble, cursor] = [reply, undefined, o.next(reply, cursor)];
-			if (!pendingAtStart && o.pending()) break;
-			if (d.now() - began < RETRY_MS && d.now() < end) await Promise.race([d.sleep(Math.min(RETRY_MS, end - d.now())), aborted]);
-			continue;
+		} else {
+			const error = typeof reply?.error === "string" ? reply.error : undefined;
+			if (error !== undefined && o.fatal(error)) throw new Error(error);
+			// A hold cut short at `end` by this call's own timeout is no failure of the server.
+			if (reply || left >= REQUEST_MS || d.now() - began < left) trouble = error?.startsWith("unknown command") ? { server: "outdated" } : { server: "unreachable", ...(error ? { error } : {}) };
 		}
-		const error = typeof reply?.error === "string" ? reply.error : undefined;
-		if (error !== undefined && o.fatal(error)) throw new Error(error);
-		// A hold cut short at `end` by this call's own timeout is no failure of the server.
-		if (reply || left >= REQUEST_MS || d.now() - began < left) trouble = error?.startsWith("unknown command") ? { server: "outdated" } : { server: "unreachable", ...(error ? { error } : {}) };
-		if (!pendingAtStart && o.pending()) break;
-		if (d.now() < end) await Promise.race([d.sleep(Math.min(RETRY_MS, end - d.now())), aborted]);
+		if (o.ready?.() || (!pendingAtStart && o.pending())) break;
+		if ((!reply?.ok || d.now() - began < RETRY_MS) && d.now() < end) await Promise.race([d.sleep(Math.min(RETRY_MS, end - d.now())), aborted]);
 	}
 	return { ...(last ? { last } : {}), cursor, ...(trouble ? { trouble } : {}), expired: o.deadline !== undefined && d.now() >= o.deadline };
 }

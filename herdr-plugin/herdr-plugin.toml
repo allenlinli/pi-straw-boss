@@ -59,14 +59,14 @@ command = ["node", "tasks.mjs"]
 
 [[panes]]
 id = "tasks-panel"
-title = "Tasks"
+title = "Saved Pi tasks"
 platforms = ["macos", "linux"]
 placement = "split"
 command = ["/bin/bash", "run.sh", "tasks-view.mjs"]
 
 [[panes]]
 id = "tasks-panel-windows"
-title = "Tasks"
+title = "Saved Pi tasks"
 platforms = ["windows"]
 placement = "split"
 command = ["node", "tasks-view.mjs"]

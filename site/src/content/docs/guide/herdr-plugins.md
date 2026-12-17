@@ -48,8 +48,11 @@ The keyboard stays in Pi.
 Press the key again from that Pi pane to close its panel; other splits and tabs are left alone.
 To scroll a long list, focus the panel and use the arrow keys, `j`/`k`, or Page Up/Page Down.
 
-The panel reads the capacity file that Straw Boss writes for the session.
-If the session has no file yet, the panel says it is unavailable; it does not read the transcript or ask the model for a summary.
+The panel shows saved Pi Todo Ledger tasks, including those of sessions that are not Straw Boss mains.
+It uses only the ledger and session metadata, with the Straw Boss board topic as a fallback when available.
+It does not display conversation text or ask a model.
+Switching branches with `/tree` without saving an entry can leave the panel on the previous branch until Pi writes again.
+A session without a saved file shows as unavailable.
 
 Add this example to Herdr’s `config.toml`, then run `herdr server reload-config`:
 

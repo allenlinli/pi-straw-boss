@@ -1,42 +1,32 @@
-// A read-only view of capfill.ts's per-session capacity file, with no Pi or npm imports.
-import { realpathSync, watch } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
+// Saved Pi tasks, read-only; no Pi or npm runtime imports.
+import { constants, realpathSync, watch } from "node:fs";
+import { open, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { originProbe } from "./tasks.mjs";
+import { agentDirOf, createSavedReader, trustedSession, validSession } from "./tasks-ledger.mjs";
 
-const SESSION = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const REFRESH_MS = 1500;
 const clean = value => typeof value === "string" ? value.replace(/\s+/gu, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim() : "";
 const list = value => Array.isArray(value) ? value : [];
-const idOf = value => Number.isSafeInteger(value) && value > 0;
-const index = (value, key = "id") => new Map(list(value).filter(row => idOf(row?.[key])).map(row => [row[key], row]));
 
-export function sessionId(file) {
-	if (typeof file !== "string") return undefined;
-	const match = file.split(/[\\/]/).at(-1)?.match(/_([^_]+)\.jsonl$/);
-	return match && SESSION.test(match[1]) ? match[1] : undefined;
-}
-
-export function capacityPath(session, agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent")) {
-	return typeof session === "string" && SESSION.test(session) ? join(agentDir, "straw-boss", "capacity", `${session}.json`) : undefined;
-}
-
-export function parseCapacity(raw, session) {
+// Capacity is a lossy, role-gated view. Only use the board's topic when the
+// saved branch supplies none, never source tasks or activity from this file.
+export async function capacityTopic(id, dir = agentDirOf()) {
+	if (!validSession(id)) return "";
+	let file;
 	try {
-		const data = JSON.parse(raw);
-		// Even one accidentally misnamed file must not display another session's tasks.
-		return typeof session === "string" && SESSION.test(session) && data?.v === 1 && data.session === session ? data : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-export async function readCapacity(session, agentDir) {
-	const file = capacityPath(session, agentDir);
-	return file ? parseCapacity(await readFile(file, "utf8").catch(() => ""), session) : undefined;
+		const path = join(await realpath(dir), "straw-boss", "capacity", `${id}.json`);
+		if (await realpath(path) !== path) return "";
+		file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+		const stat = await file.stat();
+		if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return "";
+		const bytes = Buffer.alloc(stat.size), { bytesRead } = await file.read(bytes);
+		const data = JSON.parse(bytes.toString("utf8", 0, bytesRead));
+		return data?.v === 1 && data.session === id ? clean(data.line?.who) : "";
+	} catch { return ""; }
+	finally { await file?.close().catch(() => {}); }
 }
 
 const untilText = (value, now) => {
@@ -45,38 +35,24 @@ const untilText = (value, now) => {
 	return "";
 };
 
-export function taskModel(data, now = Date.now()) {
-	if (!data) return { state: "unavailable", goal: "", activity: "", count: undefined, rows: [] };
-	const line = data.line, goal = clean(line?.who), activity = clean(line?.now);
-	const nodes = index(line?.plan?.nodes), todos = index(data.todos), doing = index(data.doing, "todo"), waits = index(data.waits);
-	const names = new Map([...todos, ...nodes].map(([id, row]) => [id, clean(row.t ?? row.subject)]));
-	const rows = [];
-	for (const [id, title] of names) {
-		const node = nodes.get(id), todo = todos.get(id), job = doing.get(id), wait = waits.get(id);
-		// waitTodos is an index of open uid-bearing todos, not evidence that those todos wait.
-		const links = list(wait?.links).map(clean).filter(Boolean).join(", ");
-		const after = list(node?.after).filter(idOf).map(other => names.get(other) || `#${other}`);
-		const blocker = clean(node?.wait?.on) || links || untilText(node?.wait?.until ?? wait?.until ?? todo?.until, now);
-		const reason = [blocker, after.length ? `After ${after.join(", ")}` : ""].filter(Boolean).join("; ");
-		const state = reason ? "blocked" : node?.status === "in_progress" || job ? "active" : "pending";
-		rows.push({ id, title: title || `Todo #${id}`, state, blocker: reason, owner: clean(node?.owner ?? job?.owner) });
-	}
-	const items = list(line?.items).flatMap(item => clean(item?.t) ? [{ title: clean(item.t), done: item.done === true }] : []);
-	// The checklist has no IDs and repeats the plan's open items. Use it for completed
-	// titles and, with neither plan nor open-todo records, older capacity files' open titles.
-	for (const [i, item] of items.entries()) {
-		if (item.done || names.size === 0) rows.push({ id: `item:${i}`, title: item.title, state: item.done ? "done" : "pending", blocker: "", owner: "" });
-	}
-	const done = rows.filter(row => row.state === "done").length;
-	const c = line?.count;
-	const count = Number.isSafeInteger(c?.total) && Number.isSafeInteger(c?.done) && c.total > 0 && c.done >= 0 && c.done <= c.total
-		? { done: c.done, total: c.total }
-		: rows.length ? { done, total: done + Math.max(rows.length - done, idOf(data.open) ? data.open : 0) } : undefined;
+export function taskModel(saved, now = Date.now(), topic = "") {
+	if (!saved) return { state: "unavailable", goal: "", activity: "", count: undefined, rows: [] };
+	const goal = clean(saved.name ?? topic), tasks = list(saved.snapshot?.tasks).filter(t => t.status !== "deleted");
+	const title = t => clean(t.subject) || `Todo #${t.id}`;
+	const open = new Map(tasks.filter(t => t.status !== "completed").map(t => [t.id, title(t)]));
+	const active = tasks.find(t => t.status === "in_progress"), activity = active ? clean(active.activeForm) || title(active) : "";
+	const rows = tasks.map(t => {
+		const done = t.status === "completed";
+		const after = [...new Set(list(t.blockedBy))].filter(id => id !== t.id && open.has(id)).map(id => open.get(id));
+		const wait = clean(t.metadata?.waitsOn) || untilText(t.metadata?.until, now);
+		const blocker = done ? "" : [wait, after.length ? `After ${after.join(", ")}` : ""].filter(Boolean).join("; ");
+		const state = done ? "done" : blocker ? "blocked" : t.status === "in_progress" ? "active" : "pending";
+		return { id: t.id, title: title(t), state, blocker, owner: clean(t.owner) };
+	});
+	const count = tasks.length ? { done: tasks.length - open.size, total: tasks.length } : undefined;
 	const rank = { active: 0, pending: 1, blocked: 2, done: 3 };
 	rows.sort((a, b) => rank[a.state] - rank[b.state]);
-	const open = idOf(data.open) || rows.some(row => row.state !== "done");
-	const state = count && count.done === count.total && !open ? "finished" : rows.length || count || open ? "tasks" : "empty";
-	return { state, goal, activity, count, rows };
+	return { state: !count ? "empty" : open.size ? "tasks" : "finished", goal, activity, count, rows };
 }
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -108,7 +84,7 @@ const glyph = { done: "✓", active: "▶", pending: "○", blocked: "⏸" };
 export function renderTasks(model, { columns = 40, height = 16, offset, scroll = 0 } = {}) {
 	const width = Math.max(1, columns), count = model.count ? `${model.count.done}/${model.count.total}` : "";
 	const summary = model.state === "finished" ? `${count} complete` : model.state === "unavailable" ? "Pi session unavailable" : model.state === "empty" ? "No tasks yet" : "";
-	const title = model.goal ? `Goal: ${model.goal}` : "Tasks";
+	const title = model.goal ? `Goal: ${model.goal}` : "Saved Pi tasks";
 	const suffix = count && !summary && count.length + 2 < width ? `  ${count}` : "";
 	const header = [wrap(title, width - suffix.length)[0] + suffix];
 	if (summary) header.push(wrap(summary, width)[0]);
@@ -135,8 +111,8 @@ const listKey = model => JSON.stringify([model.state, model.goal, model.count, m
 const ENTER = "\u001b[?1049h\u001b[?25l", LEAVE = "\u001b[?25h\u001b[?1049l";
 
 async function run(probe) {
-	const input = process.stdin, output = process.stdout;
-	let session, fileWatch, watched, poll, refreshPending = false, reading = false, looking = false, stopped = false;
+	const input = process.stdin, output = process.stdout, saved = createSavedReader();
+	let session, reported, fileWatch, watched, poll, refreshPending = false, reading = false, looking = false, stopped = false;
 	let model = taskModel(), offset, page = 1;
 	const draw = (scroll = 0) => {
 		if (stopped) return;
@@ -154,9 +130,10 @@ async function run(probe) {
 		try {
 			while (refreshPending && !stopped) {
 				refreshPending = false;
-				const forSession = session, data = await readCapacity(forSession);
+				const forSession = session, data = await saved(forSession);
+				const topic = data && data.name === undefined ? await capacityTopic(forSession.id) : "";
 				if (stopped || session !== forSession) continue;
-				const next = taskModel(data);
+				const next = taskModel(data, Date.now(), topic);
 				const changed = listKey(model) !== listKey(next);
 				if (changed) offset = undefined;
 				if (changed || model.activity !== next.activity) {
@@ -173,7 +150,7 @@ async function run(probe) {
 		watched = file;
 		if (!file) return;
 		try {
-			// The writer renames an atomically written replacement over the old file.
+			// A directory watch sees both appends and replacements of the journal.
 			const watcher = watch(dirname(file), (_, name) => { if (!name || name === basename(file)) void update(); });
 			fileWatch = watcher;
 			watcher.on("error", () => { watcher.close(); if (fileWatch === watcher) fileWatch = undefined; });
@@ -186,14 +163,17 @@ async function run(probe) {
 			const origin = await probe();
 			if (stopped) return;
 			if (origin.kind === "gone") return stop(); // The native pane ends when its Node command exits.
-			const next = sessionId(origin.file);
-			if (next !== session) {
-				session = next;
+			if (origin.file !== reported) {
+				reported = origin.file;
+				session = undefined;
 				model = taskModel();
 				offset = undefined;
 				draw();
 			}
-			watchFile(capacityPath(session));
+			const next = await trustedSession(reported);
+			if (stopped) return;
+			if (next?.path !== session?.path) session = next;
+			watchFile(session?.path);
 			void update();
 		} finally { looking = false; }
 	};
@@ -231,10 +211,7 @@ async function run(probe) {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	try {
-		const [id] = process.argv.slice(2);
-		if (id && !SESSION.test(id)) throw new Error("Usage: node tasks-view.mjs [Pi session UUID]");
-		if (id && !process.stdout.isTTY) console.log(renderTasks(taskModel(await readCapacity(id))).lines.join("\n"));
-		else await run(id ? () => ({ kind: "present", file: `_${id}.jsonl` }) : originProbe(process.env));
+		await run(originProbe(process.env));
 	} catch (error) {
 		console.error(error.message);
 		process.exitCode = 1;

@@ -87,7 +87,7 @@ pi install npm:pi-straw-boss
 
 ## Herdr 外掛
 
-選用的 Herdr 外掛提供 **Toggle Tasks**，可在目前有焦點的 Pi pane 右側開啟即時、唯讀的待辦面板，不會移動焦點。
+選用的 Herdr 外掛提供 **Toggle Tasks**，可在目前有焦點的 Pi pane 右側開啟唯讀面板，查看已儲存的 Pi 待辦，不會移動焦點。
 可用 `prefix+alt+t` 等按鍵綁定 `wayne930242.straw-boss.tasks`（Windows 使用 `wayne930242.straw-boss.tasks-windows`）。
 設定範例見 [Herdr 外掛](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/guide/herdr-plugins/#待辦面板)。
 

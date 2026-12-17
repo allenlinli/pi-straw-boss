@@ -48,8 +48,11 @@ token 與 rows 範例見[側邊欄網檢視](/pi-straw-boss/docs/zh-tw/reference
 在同一個 Pi pane 再按一次，只會關閉它的面板，不會影響其他 pane 或分頁。
 清單較長時，把焦點移到面板，再用方向鍵、`j`／`k` 或 Page Up／Page Down 捲動。
 
-面板只讀取 Straw Boss 為該 session 寫入的容量檔。
-若檔案還不存在，面板會顯示 session 資料無法使用；不會讀取對話紀錄或請模型產生摘要。
+面板顯示 Pi Todo Ledger 已儲存的待辦，即使該 session 不是 Straw Boss 的主智慧體。
+面板只使用待辦紀錄與 session 中繼資料；沒有 session 名稱時，若工作板有主題則沿用該主題。
+面板不顯示對話內容，也不會呼叫模型。
+用 `/tree` 切換分支但沒有寫入新紀錄時，面板可能會停在上一個分支，直到 Pi 再次寫入。
+尚未存檔的 session 會顯示為無法使用。
 
 將以下範例加到 Herdr 的 `config.toml`，再執行 `herdr server reload-config`：
 

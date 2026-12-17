@@ -92,7 +92,7 @@ The [documentation site](https://wayne930242.github.io/pi-straw-boss/docs/) is i
 
 ## Herdr plugin
 
-The optional Herdr plugin’s **Toggle Tasks** action opens a live, read-only task panel to the right of the focused Pi pane without moving focus.
+The optional Herdr plugin’s **Toggle Tasks** action opens a read-only panel for saved Pi tasks to the right of the focused Pi pane without moving focus.
 Bind `wayne930242.straw-boss.tasks` (`wayne930242.straw-boss.tasks-windows` on Windows) to a key such as `prefix+alt+t`.
 See [Herdr plugins](https://wayne930242.github.io/pi-straw-boss/docs/guide/herdr-plugins/#tasks-panel) for the keybinding example.
 

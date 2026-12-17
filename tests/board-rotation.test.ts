@@ -170,6 +170,37 @@ test('an already closed member needs an exact terminal record; the surviving chi
 	assert.equal((await ask({ cmd: 'thread-post', ...w, thread: 'T1', tag: 'blocked', text: 'reviewer ended', to: ['main'] })).n, 1);
 });
 
+test('a moved main keeps its board and can rotate again only on the same terminal', async t => {
+	const { a, b, c, w, kit, pair, pane, ask, attempt, successor } = world(t);
+	const from = kit(a), start = attempt(), next = successor(start, b);
+	from.s.at.terminalId = next.k.s.at.terminalId = 'term-1';
+	await pair();
+	await createBoard(from, ask).prepare(start);
+	await next.board.claim(next.receipt);
+	await next.board.activate(next.receipt);
+	const moved = { paneId: 'v:p8', tabId: 'v:t7', workspaceId: 'v', terminalId: 'term-1' };
+	const visible = (terminal_id: string) => subagents({ ...pane(b.file), pane_id: moved.paneId, tab_id: moved.tabId, workspace_id: moved.workspaceId, terminal_id }, [pane(w.session, 'w:p2', 'blocked')], Date.now()).filter(x => !x.ended);
+	next.k.s.at = { ...moved };
+	assert.equal(visible('term-1').length, 1, 'inherited worker still blocks close after its parent moves');
+	assert.equal((await next.pair.list())?.length, 1);
+	assert.equal(visible('other').length, 0);
+	next.k.s.at = { ...from.s.at, terminalId: 'other' };
+	assert.equal(await next.pair.list(), undefined, 'even a reused pane id on another terminal gets no rights');
+	await assert.rejects(next.board.prepare(attempt(b)), /pane changed/);
+	next.k.s.at = { ...moved };
+	const second = attempt(b), last = successor(second, c);
+	await next.board.prepare(second);
+	last.k.s.at = { ...moved };
+	Object.assign(last.k.s.saved.rotation!, { pane: moved.paneId, tab: moved.tabId });
+	await last.board.claim(last.receipt);
+	await last.board.activate(last.receipt);
+	assert.equal((await last.pair.list())?.length, 1);
+	let execute!: (id: string, input: object) => Promise<{ details: { thread: string } }>;
+	last.k.pi.registerTool = tool => { execute = tool.execute as unknown as typeof execute; };
+	last.pair.addTool();
+	assert.equal((await execute('pair', { worker: 'second', reviewer: 'other' })).details.thread, 'T2');
+});
+
 test('an inherited pair reserves its member names and short id; same-name children and wrong panes cannot borrow it', async t => {
 	const { a, b, ask, kit, pair, attempt, successor, launch } = world(t);
 	const start = attempt(), next = successor(start, b);

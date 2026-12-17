@@ -22,7 +22,9 @@ export interface Board extends Inventory {
 	aborted?: Attempt;
 }
 export const same = (a: Address, b: Address) => a.id === b.id && a.file === b.file;
-export const here = (a: Place, b: Place) => a.paneId === b.paneId && a.tabId === b.tabId && a.workspaceId === b.workspaceId;
+export const here = (a: Place, b: Place) => a.paneId === b.paneId && a.tabId === b.tabId && a.workspaceId === b.workspaceId && (!a.terminalId || a.terminalId === b.terminalId);
+/** Herdr can move a terminal to another pane and reuse its old pane id. A live attempt itself may not move. */
+export const sameTerminal = (a: Place, b: Place) => a.terminalId ? a.terminalId === b.terminalId : here(a, b);
 export const uuid = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
 export function store(path: string, value: unknown) {
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -49,7 +51,7 @@ export function boardKey(owner: string, file?: string, at?: Place): string | und
 	if (!file || !at) return;
 	try {
 		const b = lookup(file);
-		if (b?.active && !b.pending && here(b.place, at) && same(b.active.to, { id: owner, file })) return b.key;
+		if (b?.active && !b.pending && sameTerminal(b.place, at) && same(b.active.to, { id: owner, file })) return b.key;
 	} catch { /* no receipt: the server refuses a transferred owner without its key */ }
 }
 function launchFolders(parent: Pane, file: string) {
@@ -57,7 +59,7 @@ function launchFolders(parent: Pane, file: string) {
 		const b = lookup(file);
 		if (!b?.active) return;
 		const last = b.owners.at(-1)!;
-		const visible = last.file === file && parent.agent === 'pi' && (!parent.tokens?.sb_role || parent.tokens.sb_role === 'main') && here(b.place, { paneId: parent.pane_id, tabId: parent.tab_id, workspaceId: parent.workspace_id ?? '' });
+		const visible = last.file === file && parent.agent === 'pi' && (!parent.tokens?.sb_role || parent.tokens.sb_role === 'main') && sameTerminal(b.place, { paneId: parent.pane_id, tabId: parent.tab_id, workspaceId: parent.workspace_id ?? '', terminalId: parent.terminal_id });
 		const index = b.owners.findIndex(o => o.file === file);
 		if (index === -1) return;
 		return { visible, owners: b.owners, index, runs: b.runs };

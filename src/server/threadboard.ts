@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { artifacts, launchScripts, readJson } from '../netdata.ts';
 import { canonical } from '../history.ts';
-import { boardPath, here, intentPath, pointer, same, store, uuid, type Attempt, type Board, type Intent, type Inventory, type Pair } from '../transfer/board-record.ts';
+import { boardPath, here, intentPath, pointer, same, sameTerminal, store, uuid, type Attempt, type Board, type Intent, type Inventory, type Pair } from '../transfer/board-record.ts';
 import { safeName, type Tie } from './childtie.ts';
 import type { Reply } from './socket.ts';
 
@@ -63,7 +63,8 @@ export function threadBoards(dir: string, all: () => ThreadInfo[], open: () => T
 		requireBoard(uuid(transferId));
 		const b = owners.get(from.id) ?? { root: transferId, owners: [from], place: q.place, runs: [], pairs: [], spent: [] } as Board;
 		const p = b.pending;
-		requireBoard(here(b.place, q.place), 'board pane changed');
+		const placing = !p && (q.op === 'prepare' || q.op === 'abort');
+		requireBoard(placing ? sameTerminal(b.place, q.place) : here(b.place, q.place), 'board pane changed');
 		if (q.op === 'claim' || q.op === 'activate') {
 			const { to, ...source } = q.attempt;
 			if (!p && equal(b.active, q.attempt) && same(current(b), to)) {
@@ -91,7 +92,7 @@ export function threadBoards(dir: string, all: () => ThreadInfo[], open: () => T
 		const spent = p ? b.spent : [...b.spent, transferId];
 		if (q.op === 'abort') return commit({ ...b, pending: undefined, aborted: a, spent });
 		requireBoard(q.op === 'prepare');
-		commit({ ...b, pending: { ...inventory(b, a, all(), open()), attempt: a }, spent, aborted: undefined });
+		commit({ ...b, place: q.place, pending: { ...inventory(b, a, all(), open()), attempt: a }, spent, aborted: undefined });
 	}
 	return {
 		load() {

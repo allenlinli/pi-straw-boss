@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, futimesSync, linkSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { clean } from "./boardtext.ts";
-import { free, MAX_BYTES, read, remove } from "./heavy/registry.ts";
+import { free, MAX_BYTES, read, remove, sweep } from "./heavy/registry.ts";
 import { HEARTBEAT_MS, heavyDirOf, type HeavyLog, type HeavyRequest, lookInWake, pidAlive, STALE_MS, stateReadings, WAKE_MS, WAKE_ROW_MS } from "./heavyslots.ts";
 import { lockDirOf } from "./server/trainlock.ts";
 
@@ -32,10 +32,21 @@ export function attemptOf(v: unknown): Attempt | undefined {
 	if (v.command.includes("<") || /(?:^|\s)0+>/.test(v.command)) return;
 	if (v.serves.every(s => !s.own || ("children" in s && Array.isArray(s.children) && s.children.every(path)))) return v as Attempt;
 }
-function ownerOf(raw: string, key: string): Owner | undefined {
+const keyOf = ({ checkout, head, core }: Check) => createHash("sha256").update(`${checkout}\0${head}\0${core}`).digest("hex").slice(0, 32);
+function encode(o: Owner): string {
+	const { key, token, pid, session, sessionFile, toolCallId, tool, name, label, checkout, head, core, since } = o;
+	const serves = o.serves.map((s): Item => s.own ? { uid: s.uid, own: true } : { uid: s.uid, own: false, parentFile: s.parentFile });
+	return JSON.stringify({ v: 1, key, token, pid, session, sessionFile, toolCallId, tool, name, label, checkout, head, core, serves, since } satisfies Owner);
+}
+function ownerOf(raw: string): Owner | undefined {
 	let v: Partial<Owner> | null;
 	try { v = JSON.parse(raw); } catch { return; }
-	if (v?.key === key && typeof v.pid === "number" && Number.isSafeInteger(v.pid) && v.pid > 0 && text(v.token) && typeof v.name === "string" && typeof v.label === "string" && text(v.since) && Number.isFinite(Date.parse(v.since)) && check(v)) return v as Owner;
+	if (text(v?.key) && typeof v.pid === "number" && Number.isSafeInteger(v.pid) && v.pid > 0 && text(v.token) && typeof v.name === "string" && typeof v.label === "string" && text(v.since) && Number.isFinite(Date.parse(v.since)) && check(v)) return v as Owner;
+}
+/** Sweeping unrelated keys requires the exact format this writer publishes, not just a readable record. */
+function identify(raw: string): Owner | undefined {
+	const row = ownerOf(raw);
+	if (row && /^[a-f0-9]{24}$/.test(row.token) && row.key === keyOf(row) && new Date(row.since).toISOString() === row.since && encode(row) === raw) return row;
 }
 
 /** A refusal suppresses the whole call. Across sessions, every item needs its own receipt for this child. */
@@ -66,15 +77,14 @@ function hold(file: string, raw: string, fd: number, beat: () => void): Reservat
 /** A refusal is not a tool result. Incompatible requests and unreadable tables proceed independently, without taking over a live claim. */
 export function reserve(stateDir: string, a: Attempt, req: HeavyRequest, now: () => number, log: HeavyLog): Reservation | { retry: Refusal } | undefined {
 	const dir = heavyDirOf(lockDirOf(stateDir)), folder = join(dir, "inflight");
-	const { session, sessionFile, toolCallId, tool, checkout, head, core } = a;
-	const key = createHash("sha256").update(`${checkout}\0${head}\0${core}`).digest("hex").slice(0, 32);
+	const { session, toolCallId, checkout, head, core } = a, key = keyOf(a), at = now();
 	const token = nonce(), file = join(folder, `${key}.json`), temp = join(folder, `.${token}.tmp`);
-	const serves = a.serves.map((s): Item => s.own ? { uid: s.uid, own: true } : { uid: s.uid, own: false, parentFile: s.parentFile });
-	const raw = JSON.stringify({ v: 1, key, token, pid: process.pid, session, sessionFile, toolCallId, tool, name: req.name, label: req.label, checkout, head, core, serves, since: new Date(now()).toISOString() } satisfies Owner);
+	const raw = encode({ ...a, key, token, pid: process.pid, name: req.name, label: req.label, since: new Date(at).toISOString() });
 	if (Buffer.byteLength(raw) > MAX_BYTES || !process.getBuiltinModule?.("node:sqlite")) return;
 	let fd: number | undefined, held = false;
 	try {
 		mkdirSync(folder, { recursive: true, mode: 0o700 });
+		sweep(folder, `${key}.json`, at - STALE_MS, identify);
 		fd = openSync(temp, "wx", 0o600);
 		writeFileSync(fd, raw);
 		const beat = () => { const at = now() / 1000; futimesSync(fd!, at, at); };
@@ -88,8 +98,8 @@ export function reserve(stateDir: string, a: Attempt, req: HeavyRequest, now: ()
 			let seen;
 			try { seen = read(file); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") continue; return; }
 			if (!seen) return;
-			const row = ownerOf(seen.raw, key), wall = now(), age = wall - seen.at;
-			const owner = row && row.checkout === checkout && row.head === head && row.core === core ? row : undefined;
+			const row = ownerOf(seen.raw), wall = now(), age = wall - seen.at;
+			const owner = row && row.key === key && row.checkout === checkout && row.head === head && row.core === core ? row : undefined;
 			const uid = owner && covers(owner, a) && a.serves[0].uid;
 			if (!owner || !pidAlive(owner.pid) || age < -WAKE_MS || (age > STALE_MS && !waking(dir, stateDir, wall, key, log))) {
 				if (free(file, seen.raw, seen.at) === "busy") {

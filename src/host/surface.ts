@@ -13,7 +13,8 @@ import { needsInteractiveResume } from "./resume-launch.ts";
 import { resumeFallback } from "./resume-fallback.ts";
 import { RUN_END_EVENT, runEndOf } from "./run-end.ts";
 import { parkedEnded, parkedResult, setHostCancel, unmarkParked } from "./park.ts";
-import { steerKept, type ResultDelivery } from "./result-delivery.ts";
+import { moveKept, steerKept, type ResultDelivery } from "./result-delivery.ts";
+import { controlsHost, registerHost, transferredRun } from './rotation.ts';
 import { TOPIC_GATE_EVENT, type TopicGateQuery } from "../topicgate.ts";
 
 // sb's simple host (docs/how-it-works.md#the-subagent-host): Maestro registers its whole surface, and this API in front of Pi keeps only what the
@@ -72,6 +73,7 @@ export function droppedParamError(tool: string, params: unknown): string | undef
 
 export interface SimpleDeps {
 	registerSteer?(): void;
+	resumeNotices?(): void;
 	/** The `cwd` a role's own definition names (its frontmatter), which Maestro uses when the launch gives none: the topic gate judges the folder the child really starts in. */
 	roleCwd?(agent: string): string | undefined;
 	/** Whether a role's own definition makes its child persistent (`persistent: true` in its frontmatter): such a role is refused too. */
@@ -151,6 +153,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			promptGuidelines.push("When choosing a model, call subagents_list for authenticated IDs and task-category shortlists.");
 		}
 		const execute: ToolDefinition["execute"] = async (id, params, signal, onUpdate, ctx) => {
+			if (!controlsHost(ctx?.sessionManager, pi)) throw new Error('This session does not control the subagent host.');
 			const refusal = droppedParamError(tool.name, params);
 			if (refusal) throw new Error(refusal);
 			if (tool.name === "subagent_cancel") {
@@ -198,17 +201,19 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 	};
 	const deliver = (message: Parameters<ExtensionAPI['sendMessage']>[0], options?: Parameters<ExtensionAPI['sendMessage']>[1], deferred = false) => {
 		// A run `/boss park` cancelled says so, and wakes nobody: it is no failure for the coordinator to act on (park.ts).
-		const parked = parkedResult(message), queued = !parked && deps.delivery?.busy() === true;
+		const parked = parkedResult(message), end = runEndOf(message);
+		const queued = !parked && deps.delivery && (deps.delivery.busy() || (options?.triggerTurn && end && transferredRun(end.id)));
 		if (deferred) steerKept(pi, parked ?? message, parked ? { triggerTurn: false } : options);
 		else pi.sendMessage(parked ?? message, parked ? { triggerTurn: false } : options);
 		if (parked) unmarkParked(String((parked.details as { id: string }).id));
 		else parkedEnded(message);
 		// After the send, as the event below: a send that threw is Maestro's to retry, not ours to keep.
-		if (queued && !deferred) deps.delivery!.keep(message, options);
-		const end = runEndOf(message);
+		if (queued && !deferred) try { deps.delivery!.keep(message, options); }
+		catch (error) { console.warn('[pi-straw-boss] could not retain a sent message:', error); }
 		// After the send: Maestro retries a send that throws, so a listener's throw must not reach it (it would deliver the end twice); the ledger counts a run id once.
 		if (end) try { pi.events.emit(RUN_END_EVENT, end); } catch (error) { console.warn(`[pi-straw-boss] ${RUN_END_EVENT} listener failed: ${error instanceof Error ? error.message : String(error)}`); }
 	};
 	const fallback = resumeFallback(pi, deliver);
-	return Object.assign(Object.create(pi) as ExtensionAPI, { registerTool, registerCommand, sendMessage: fallback.send });
+	const sendMessage = registerHost(pi, { send: fallback.send, busy: fallback.busy, resume: () => deps.resumeNotices?.(), moveKept });
+	return Object.assign(Object.create(pi) as ExtensionAPI, { registerTool, registerCommand, sendMessage });
 }

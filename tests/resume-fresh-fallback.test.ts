@@ -15,6 +15,7 @@ import { createDelivery } from "@weihung1017/maestro/pi/subagents/delivery";
 import { createBriefChecks } from '../src/host/brief-checks.ts';
 import { resultDelivery } from '../src/host/result-delivery.ts';
 import { registerSteer } from "../src/host/steer.ts";
+import { prepareHost } from '../src/host/rotation.ts';
 import { simpleApi } from "../src/host/surface.ts";
 import { RUN_END_EVENT } from "../src/host/run-end.ts";
 import { fakePi } from "./host-fake.ts";
@@ -111,6 +112,17 @@ test('a refused fresh launch whose notice throws is retried at settle', async t 
 	w.failure(boundary); w.end(boundary); await attempted.promise;
 	w.f.pi.sendMessage = accept; await w.f.emit('agent_settled');
 	assert.match(String(w.sent[0]?.content),/fresh launch not confirmed/); assert.equal(w.launches.length,1);
+});
+
+test('rotation cannot retire a parent while its asynchronous resume fallback still holds launch authority',async t=>{
+	const w = await world(t); w.failure(boundary); w.end(boundary);
+	assert.throws(()=>prepareHost({transferId:'10928b98-6ca3-4015-a53f-000000000001',from:{id:'s',file:join(w.dir,'parent.jsonl')},runs:[]}), /resume fallback is in flight/);
+	await w.delivered; assert.equal(w.launches.length,1);
+});
+
+test('a replacement file with the same session id cannot launch a fresh child',async t=>{
+	const w = await world(t); Object.assign(w.f.ctx.sessionManager,{getSessionFile:()=>join(w.dir,'elsewhere.jsonl')});
+	w.failure(boundary); w.end(boundary); await w.delivered; assert.equal(w.launches.length,0);
 });
 
 test('another parent session does not inherit authority to start the fallback',async t => {

@@ -1423,7 +1423,9 @@ Without that restoration, follow the pickup message's import instructions, if an
 <summary>Details</summary>
 
 **What can follow.** The live path transfers the pi-todo-ledger snapshot and, with sb's active subagent host, Maestro's verified child runs, sb's host control and the sb server's board and review-thread routing.
-With sb's host active, even an empty inventory needs replies from both pi-todo-ledger and pi-todo-monitor (versions 0.22.0 and 0.2.0 respectively).
+With sb's subagent host active, `boss_rotate` requires a reply from pi-todo-ledger 0.22.0.
+Whenever the ledger answers the rotation probe, pi-todo-monitor 0.2.0 must also answer, even if the host is off, the todo list is empty and no monitors or loops are running.
+With the host off and no ledger reply, a missing monitor reply alone does not block rotation.
 Active monitors and loops can follow when pi-todo-monitor confirms the same transfer; pi-loop-monitor 0.2.8 can report exits to `thread_wait` but cannot confirm a transfer.
 A child must be a verified non-persistent launch whose result is still pending; an unverified child, a persistent child, a steer or resume fallback in flight, or an unresolved result owed by a retired child blocks the transfer.
 A live transfer requires a saved local session file; a missing, invalid or mismatched confirmation from a required participant stops the transfer.
@@ -2392,6 +2394,11 @@ A session that shows documents with pi-better-show lists them in its dossier und
 <summary>Details</summary>
 
 A session that shows documents with [pi-better-show](https://www.npmjs.com/package/pi-better-show) 0.1.0 or newer (`show_doc`, or a Mini SDD spec that opens on its own) lists them in its dossier under **Documents** within 2 s, and a parchment badge on a unit's token counts those still on screen in its terminal (a tower lists them only in its dossier). On that session's comms a document that arrives opens as a tile beside the log without taking focus, unless four tiles are open already (it never pushes out one you opened); anywhere else (the map, a base, another session) only the badge changes, and a page that opens on a session with documents opens none. Straw Boss still lists documents from the archived pi-herdr-doc-review; only pi-better-show delivers interactive Markdown block answers to the owner.
+
+The GUI bundles pi-better-show 0.11.0 for Markdown blocks.
+In a multi-question `form`, you can revise answers locally until you click **Send all answers**.
+If a selected value differs from its label, sb shows the outgoing text for confirmation before sending it.
+In a standalone `options` block, **Choose and send** sends that choice immediately, without a confirmation step.
 
 A click in the dossier opens one, and so does **open beside** on a `show_doc` card while its document is listed (an older card stays text). An HTML document is a frame sandboxed without scripts: the page's attribute and the server's policy both leave it an opaque origin, so it runs no script, cannot read the API or the cookie, and loads only images, stylesheets, and fonts from its own directory. Its links open in a new tab, and a form with `action="cgi-bin:pi-answer"` answers the session exactly as a Chawan submission does (the owner delivers it): each page view can send once, so **Back** and submit says "Already sent" and **Reload** sends again.
 

@@ -87,7 +87,7 @@ export function waitCard(o: WaitCardOptions) {
 		return { ...cur, ...(full?.card ? { card: full.card } : {}), ...(press ? { press } : {}), ...(full?.card ? { cut: undefined } : {}) } as BossWait;
 	};
 	const phase = (): Phase => (over || cur.state === "resolved" ? "ended" : inflight ? "sending" : !live ? "stale" : refusal ? "refused" : "open");
-	const model = (): CardModel => cardModel({ wait: effective(), phase: phase(), remote: remote(), ...(inflight ? { sending: inflight } : {}), open: Boolean(o.main?.(effective().card?.from?.key ?? "")), ...(blocked ? { blocked } : {}), ...(o.secretOpen ? { secretOpen: o.secretOpen() } : {}), ...(o.head ? { head: true } : {}), now: (o.now ?? Date.now)() });
+	const model = (): CardModel => cardModel({ wait: effective(), phase: phase(), remote: remote(), ...(inflight && (o.host !== "zen" || inflight.id === "secret") ? { sending: inflight } : {}), open: Boolean(o.main?.(effective().card?.from?.key ?? "")), ...(blocked ? { blocked } : {}), ...(o.secretOpen ? { secretOpen: o.secretOpen() } : {}), ...(o.head ? { head: true } : {}), now: (o.now ?? Date.now)() });
 	const same = (a: Pick | undefined, b: Pick) => a?.id === b.id && a.option === b.option;
 
 	/** The press of the picked row: Send's act. The first step of a secret card ends nothing, so the card stays for the second. */
@@ -102,8 +102,8 @@ export function waitCard(o: WaitCardOptions) {
 			inflight = undefined;
 			if (outcome(r) === "accepted") {
 				local = (r.body.press as WaitPressView | undefined) ?? { act, at: new Date().toISOString(), ...(extra?.option !== undefined ? { option: extra.option } : {}) };
-				[pick, reason.value] = [undefined, ""];
-				render();
+				if (o.host === "zen" && act !== "secret") say(note, "ok", m.answered()); // the chosen row stays visible; don't repeat its label in the status line
+				else { [pick, reason.value] = [undefined, ""]; render(); }
 				if (act !== "secret") o.done?.(pressedLine(effective(), o.head ? { head: true } : undefined));
 			} else (refusal = m.wc_refused({ reason: joined(towerWhy(r) ?? r.body.reason ?? r.body.error ?? String(r.status)) }), render());
 		} catch {
@@ -117,11 +117,12 @@ export function waitCard(o: WaitCardOptions) {
 		if (inflight || !reply.ready()) return;
 		[inflight, refusal] = [{ id: "reply" }, ""];
 		render();
-		const r = await reply.send();
+		const words = reply.box.value, r = await reply.send();
 		inflight = undefined;
 		if (r.taken) {
 			pick = undefined;
-			render();
+			if (o.host === "zen") { reply.box.value = words; say(note, "ok", o.head ? m.wait_sent_head() : m.wait_sent()); }
+			else render();
 			o.done?.(o.head ? m.wait_sent_head() : m.wait_sent());
 		} else (refusal = r.why ?? "", render(), reply.box.focus());
 	}

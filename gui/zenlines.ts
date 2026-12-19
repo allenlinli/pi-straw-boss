@@ -113,8 +113,8 @@ export const textOf = (line: Line) => (getLocale() === "zh-TW" ? line.zh : line.
 export const byOf = (line: Line) => line.by.split(" / ")[getLocale() === "zh-TW" ? 0 : 1] ?? line.by;
 
 export const LINE_MS = 45_000, FADE_MS = 1600;
-/** Whether the page holds still: the reduced-motion setting, or the calm that follows 30 s without input (calm.ts). */
-export const stillNow = () => (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) || Boolean(document.documentElement?.hasAttribute("data-calm"));
+/** Zen keeps breathing at rest: the page calms at 30 s, before even the first change of line. */
+export const stillNow = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** The line under the idle circle: it shows one line now and, every LINE_MS, fades to the next (never one already shown until all were). While the page holds still, or the line is away, it stays as it is. `stop` cancels the timers. */
 export function mountLine(later: (fn: () => void, ms: number) => () => void, still: () => boolean = stillNow, random: () => number = Math.random, lines: readonly Line[] = LINES) {
@@ -131,7 +131,7 @@ export function mountLine(later: (fn: () => void, ms: number) => () => void, sti
 	const wait = () => (cancel = later(() => {
 		if (still() || el.dataset.away !== undefined) return wait(); // a line the strip hides keeps its room (zen.css), so a swap now could move the strip by the original's height
 		el.dataset.fading = "";
-		cancel = later(() => (el.dataset.away === undefined && put(), delete el.dataset.fading, wait()), FADE_MS); // sent away in the middle of the fade, it keeps its words too
+		cancel = later(() => (!still() && el.dataset.away === undefined && put(), delete el.dataset.fading, wait()), FADE_MS); // sent away in the middle of the fade, it keeps its words too
 	}, LINE_MS));
 	put();
 	wait();

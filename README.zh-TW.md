@@ -27,6 +27,8 @@
 
 <p align="center"><img src="docs/gui-comms.png" width="49%" alt="單位的通訊畫面：即時的對話紀錄、排隊等下一輪的訊息、待辦清單、背景 Monitor，以及單位檔案"> <img src="docs/gui-zen-confirm-zh-TW.png" width="49%" alt="禪模式顯示隊友的塔台要在 Mac 上執行的指令，可以允許、拒絕或晚點再說。"></p>
 
+<p align="center"><img src="docs/gui-zen-result-zh-TW.png" width="65%" alt="在禪模式送出回答後，卡片只留下你選的「Wait for the review」（等審查完），然後淡出。"></p>
+
 <p align="center"><img src="docs/gui-car-card.png" width="34%" alt="主代理單位卡上的車廂：一節在第二次全檢查、畫在 app 關卡的梯子上，一節在等另一班火車占用的負載，一節已落地並附版本號，每張都有「看這班火車」"> <img src="docs/gui-car-yard.png" width="64%" alt="從車廂小卡打開的調車場，捲到那節車廂的火車並加上標示：步驟畫成膠囊、需要的負載，以及每節車廂的驗收與通知"></p>
 
 <p align="center"><img src="docs/gui-stacked-trains.png" width="80%" alt="調車場裡的疊車：1211g 正在合併，疊在它上面的 1211h 已在它的 head 上跑完檢查，等它合併後重切；1211i 已重切到 base 上並沿用檢查"></p>

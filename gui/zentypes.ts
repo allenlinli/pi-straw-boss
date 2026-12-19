@@ -62,7 +62,7 @@ export interface ZenDeps {
 	fs?: FsEnv;
 	/** The ripples' page facts (a test gives its own). */
 	ripple?: RippleEnv;
-	/** Whether the page holds still (reduced motion, calm): the idle line then stays as it is. */
+	/** Reduced motion: show the answer in place at once and keep the idle line still. */
 	still?(): boolean;
 	random?: () => number;
 	now?: () => number;

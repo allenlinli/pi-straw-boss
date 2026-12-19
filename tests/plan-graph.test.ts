@@ -105,7 +105,7 @@ const todoBox = () => {
 	return { view, d, ol };
 };
 
-test("the session page's todos: a list with graph data shows the plan with the checklist folded under it (finished tasks, points, anchor, last run); one without (an operate box on an older build) keeps the checklist; a redraw replaces the plan", () => {
+test("the session page's todos: a list with graph data shows the plan with the checklist folded under it (finished tasks, points, anchor, last run); one without (an operate box on an older build) keeps the checklist", () => {
 	const { view, d, ol } = todoBox();
 	const run = { command: "npm test", result: "pass" as const, sha: "abc1234", at: "2026-11-27T08:00:00.000Z" };
 	const list = [todo(1, "Survey", "completed", { points: 2, anchor: "survey.md exists", evidence: run }), todo(2, "Build", "in_progress", { owner: "w1", blockedBy: [1] }), todo(3, "Ship", "pending", { blockedBy: [2], waitsOn: "boss" })];
@@ -134,4 +134,44 @@ test("the session page's todos: a list with graph data shows the plan with the c
 	assert.equal(ol.hidden, false);
 	assert.deepEqual(ol.children.map((li) => li.textContent), [`Survey ${m.todos_points({ points: 2 })}`, "Build", "Ship"]);
 	assert.equal(planOfTodos([todo(1, "x", "completed")]), undefined);
+});
+
+const longList = () => [todo(1, "Start", "in_progress", { graph: "single-loop" }), ...Array.from({ length: 20 }, (_, i) => todo(i + 2, `Check ${i + 2}`, "pending"))];
+
+test("a session redraw and a changed plan keep the scrolling layers under the reader's finger", () => {
+	const { view, d } = todoBox(), list = longList();
+	d.setAttribute("open", "");
+	drawTodos(view as never, list);
+	const plan = d.querySelector(".plan")!, layers = plan.querySelector(".plan-layers")!;
+	assert.ok(plan.querySelector(".plan-cut"));
+	layers.scrollTop = 150;
+	drawTodos(view as never, list);
+	const afterSnapshot = d.querySelector(".plan-layers")!.scrollTop;
+	layers.scrollTop = 300;
+	drawTodos(view as never, [todo(1, "Start", "completed"), todo(2, "Recheck", "in_progress", { owner: "worker" }), ...list.slice(2)]);
+	assert.deepEqual([afterSnapshot, d.querySelector(".plan-layers")!.scrollTop], [150, 300]);
+	assert.ok(d.querySelector(".plan") === plan && plan.querySelector(".plan-layers") === layers, "the gesture stays on the mounted scrollers");
+	assert.equal(plan.dataset.graph, undefined);
+	assert.equal(plan.querySelector(".plan-cut"), null);
+	assert.equal(layers.querySelector(".plan-text")!.textContent, "Recheck");
+	assert.equal(layers.querySelector(".plan-owner")!.textContent, "worker");
+	const next = todoBox();
+	view.replaceChildren(next.d); // a session switch mounts fresh comms in the same view
+	drawTodos(view as never, list);
+	assert.equal(next.d.querySelector(".plan-layers")!.scrollTop, 0);
+});
+
+test("updating the open checklist under a plan never detaches its scroll container", (t) => {
+	const { view, d, ol } = todoBox(), list = longList();
+	page.body.replaceChildren(view);
+	t.after(() => page.body.replaceChildren());
+	d.setAttribute("open", "");
+	drawTodos(view as never, list);
+	d.querySelector(".todos-all")!.setAttribute("open", "");
+	ol.scrollTop = 150;
+	ol.focus(); // Reattaching even the same list drops focus and, in a browser, its offset.
+	drawTodos(view as never, [...list, todo(22, "Another check", "pending")]);
+	assert.ok(page.activeElement === ol, "neither the fold nor its checklist was taken out of the document");
+	assert.equal(d.querySelector(".todos-all ol")!.scrollTop, 150);
+	assert.equal(ol.children.length, 22);
 });

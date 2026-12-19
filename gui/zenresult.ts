@@ -1,30 +1,22 @@
 import type { ZenDeps } from "./zentypes.ts";
 
-// Keep the panel the boss answered. The rows lose their opacity first; only then do they give up
-// their room. Both steps fit inside the model's 1.2 s outcome, before the card itself dissolves.
-const FADE_MS = 620, FIT_MS = 460;
+const FADE_MS = 620, FIT_MS = 460; // Fade, then fold, within the model's 1.2 s outcome.
 const motion = { duration: FIT_MS, easing: "cubic-bezier(0.4, 0, 0.2, 1)" };
 
-// Removing controls can move even the title when the browser clamps a scrolled card. Split only
-// branches containing controls: a surviving row and all its words must travel together, once.
-function survivors(root: Element): Element[] {
-	return Array.from(root.children).flatMap((part) => {
-		if (part.hasAttribute("data-dismiss")) return [];
-		return part.querySelector("[data-dismiss], [data-picked]") ? survivors(part) : [part];
-	});
-}
+// A scroll clamp can move even the title. Split at controls so each surviving branch travels only once.
+const survivors = (root: Element): Element[] => Array.from(root.children).flatMap((part) => {
+	if (part.hasAttribute("data-dismiss")) return [];
+	return part.querySelector("[data-dismiss], [data-picked]") ? survivors(part) : [part];
+});
 
 function fit(card: HTMLElement, still: boolean) {
 	if (card.dataset.gone !== undefined) return;
 	if (still || !card.animate) return void (card.dataset.result = "fit");
-	// Measure both layouts in one turn. The stage centres the shrinking frame; translate the words
-	// by their displacement *within* it, not the change of screen position. Never scale the text.
-	const before = card.getBoundingClientRect();
-	const parts = survivors(card);
-	const from = parts.map((part) => part.getBoundingClientRect());
+	// The stage centres the frame. Measure displacement within it, not on the screen.
+	const parts = survivors(card), rect = (el: Element) => el.getBoundingClientRect();
+	const before = rect(card), from = parts.map(rect);
 	card.dataset.result = "fit";
-	const after = card.getBoundingClientRect();
-	const to = parts.map((part) => part.getBoundingClientRect());
+	const after = rect(card), to = parts.map(rect);
 	if (before.height !== after.height) card.animate({ height: [`${before.height}px`, `${after.height}px`] }, motion);
 	parts.forEach((part, i) => {
 		const start = from[i]!, end = to[i]!;
@@ -34,8 +26,7 @@ function fit(card: HTMLElement, still: boolean) {
 	});
 }
 
-/** Direct decisions (including Cancel) name their button. Send confirms the panel's checked rows
- * and written answers instead. The button with focus need not be the answer, even on Enter. */
+/** Direct decisions name their button. Send confirms checked rows and written answers, regardless of focus. */
 export function showResult(card: HTMLElement, direct: HTMLElement | null | undefined, later: NonNullable<ZenDeps["later"]>, still: () => boolean) {
 	card.setAttribute("inert", "");
 	for (const el of card.querySelectorAll<HTMLElement>(".zen-answer button:not(.zen-sum), .zen-answer textarea, .ask-memo, .wc-main, .zen-acts button")) {

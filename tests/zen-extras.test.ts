@@ -256,7 +256,7 @@ test("every line is short, attributed, and sourced in a comment; a Japanese orig
 	assert.ok(LINES.some((l) => l.ja === "古池や蛙飛びこむ水の音"));
 });
 
-test("the line fades to the next every 45 s, stays still under calm or reduced motion, and stops with the layer", () => {
+test("the line fades to the next every 45 s, stays still under reduced motion, and stops with the layer", () => {
 	const c = clock();
 	let still = false, n = 0;
 	const lines = [{ zh: "甲", en: "a", by: "x" }, { zh: "乙", en: "b", by: "y" }, { zh: "丙", en: "c", by: "z" }];
@@ -274,7 +274,7 @@ test("the line fades to the next every 45 s, stays still under calm or reduced m
 	still = true;
 	const held = shown();
 	c.advance(LINE_MS * 5);
-	assert.equal(shown(), held, "calm and reduced motion keep it as it is");
+	assert.equal(shown(), held, "reduced motion keeps it as it is");
 	still = false;
 	l.stop();
 	assert.equal(c.pending(), 0, "stop cancels the timer");

@@ -10,7 +10,7 @@ import type { Answer } from "./post.ts";
 
 export interface RunPanel { el: HTMLElement; sending(): boolean; update(live: boolean): void; /** The primary control takes the focus (Allow, Yes, the first option, the field), so the next fresh Enter presses it; false when none can. */ enter(): boolean; /** The card's Cancel; false while it cannot be pressed. */ cancel(): boolean }
 
-export function runPanel(d: RunDialog, wrap: (reply: Promise<Answer>) => Promise<Answer>, send?: Parameters<typeof runDialogActions>[2]): RunPanel {
+export function runPanel(d: RunDialog, wrap: (reply: Promise<Answer>, picked?: HTMLElement) => Promise<Answer>, send?: Parameters<typeof runDialogActions>[2]): RunPanel {
 	const acts = runDialogActions(d, undefined, send), note = h("p", { class: "zen-head-note", role: "alert" });
 	let live = true, busy = false, done = false, chosen: string | undefined;
 	const lead: HTMLElement[] = [];
@@ -49,7 +49,7 @@ export function runPanel(d: RunDialog, wrap: (reply: Promise<Answer>) => Promise
 		say("");
 		draw();
 		try {
-			const r = await wrap(b.run());
+			const r = await wrap(b.run(), d.method === "confirm" || b === cancel ? b : undefined);
 			if (outcome(r) === "accepted") (done = true), say(m.answered(), "ok");
 			else say(String(r.body.reason ?? r.body.error ?? m.refused({ status: r.status })));
 		} catch {

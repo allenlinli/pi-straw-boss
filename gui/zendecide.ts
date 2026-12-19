@@ -11,7 +11,7 @@ import { actionWhy } from "./towermodel.ts";
 // Allow and Deny. Each button runs the shared action of asks.ts (the call Standard's row makes), and Zen's `wrap` turns the reply into the knock or the low bowl; the words of a refusal are the server's. The panels draw the choices as text, as the wait card does.
 
 interface Choice { label: string; run(): Promise<Answer>; /** Whether the choice can be made now (the pair card needs its four digits). */ ready?(): boolean }
-interface DecideOptions { lead?: HTMLElement[]; choices: Choice[]; wrap(reply: Promise<Answer>): Promise<Answer>; words(r: Answer): string }
+interface DecideOptions { lead?: HTMLElement[]; choices: Choice[]; wrap(reply: Promise<Answer>, picked: HTMLElement): Promise<Answer>; words(r: Answer): string }
 export interface DecidePanel { el: HTMLElement; sending(): boolean; update(live: boolean): void; /** The panel's primary control takes the focus when the card is taken (the pair card's number field, else the first button: Allow, Confirm), so Enter acts on it (Z-D20); false when none can. */ enter(): boolean }
 
 function decide(o: DecideOptions, field?: HTMLInputElement): DecidePanel {
@@ -25,7 +25,7 @@ function decide(o: DecideOptions, field?: HTMLInputElement): DecidePanel {
 		say("");
 		draw();
 		try {
-			const r = await o.wrap(c.run());
+			const r = await o.wrap(c.run(), buttons.find((b) => b.choice === c)!);
 			if (outcome(r) === "accepted") (done = true), say(m.answered(), "ok"); // the server took it: the card leaves by itself, and a second press would only be a second answer
 			else say(o.words(r) || m.refused({ status: r.status }));
 		} catch {

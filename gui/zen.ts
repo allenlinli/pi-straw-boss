@@ -1,8 +1,8 @@
 import { HEAD_KEY } from "../src/headkey.ts";
-import type { BossWait, Net } from "../src/net.ts";
+import type { BossWait, Net, RunDialog } from "../src/net.ts";
+import type { Item } from "../src/items.ts";
 import { type Alert, unitOf } from "./alerts.ts";
 import { cardAlerts, cardSig, explainer, withRuns } from "./cardalerts.ts";
-import type { RunDialog } from "../src/net.ts";
 import { runPanel } from "./zenrun.ts";
 import { pickable, targetsOf } from "./targets.ts";
 import { mountTarget, type TargetPicker } from "./targetpicker.ts";
@@ -31,6 +31,7 @@ import { domFs, mountFullscreen } from "./zenfs.ts";
 import { fillAuto } from "./auto.ts";
 import { mountCue, mountGestures, mountHead, mountRestTap, quietForwards } from "./zenhead.ts";
 import { mountLine, stillNow } from "./zenlines.ts";
+import { showResult } from "./zenresult.ts";
 import { mountPalette } from "./palette.ts";
 import { entriesOf } from "./paletteentries.ts";
 import { ESC_MS, escStep } from "./zenkeys.ts";
@@ -148,8 +149,6 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		const due = model.due(), wait = due === undefined ? undefined : due - now();
 		cancel = wait === undefined ? () => {} : later(() => apply(model.tick()), Math.max(0, wait) + 10);
 	}
-	/** An answer's reply: accepted ends the item with the knock; anything else the server refused, or no reply, plays the low bowl and leaves the card. */
-	const tell = (key: string, reply: Promise<Answer>) => reply.then((r) => (apply(outcome(r) === "accepted" ? model.accepted(key) : model.refused(key)), r), (e: unknown) => (apply(model.refused(key)), Promise.reject(e))); // `key`: the item the answer was given on, so a late reply never settles another card
 	/** What a card holds was swapped: it fades in over a short moment (opacity only, zen.css) while the box takes its new size at once. */
 	const fade = (el: HTMLElement) => (el.removeAttribute("data-fade"), void el.offsetWidth, el.setAttribute("data-fade", "")); // the read restarts the animation
 	/** The card's title: a project's question, a wait's tower once in the page's language (its raw name is English; the unit's role and place are the title), or the unit's name. */
@@ -192,17 +191,36 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		ctx.onclick = () => void toggle();
 		ctx.hidden = true;
 		skip.onclick = () => apply(model.skip());
+		const recent = (items: Item[]) => { if (!el.dataset.result) said.textContent = intel(items).said ?? ""; };
 		if (a.wait) said.hidden = true; // a wait for the boss is the card (waitcard.ts): it says what happened and what to do, not what the tower last said
-		else if (run) void (a.unit ? deps.recent(a.unit) : Promise.resolve([])).then((items) => (said.textContent = intel(items).said ?? ""), () => {}); // what the tower last said, in ash under the question
+		else if (run) void (a.unit ? deps.recent(a.unit) : Promise.resolve([])).then(recent, () => {}); // what the tower last said, in ash under the question
 		else if (a.card) said.textContent = cardSaid(a.card);
-		else if (!trust) void deps.recent(key).then((items) => (said.textContent = intel(items).said ?? ""), () => {});
-		const answer: AnswerPost = (action, body) => tell(a.key, to(key)(action, body));
+		else if (!trust) void deps.recent(key).then(recent, () => {});
+		// Only a reply for this very card can show its result, even when the same unit asks again.
+		const tell = (reply: Promise<Answer>, direct?: HTMLElement | null) => {
+			el.dataset.sending = "";
+			slot.setAttribute("inert", ""); // one fixed answer until the reply; Maybe later is outside this slot
+			const finish = (r?: Answer) => {
+				if (card?.el !== el) return;
+				delete el.dataset.sending;
+				const next = r && outcome(r) === "accepted" ? model.accepted(a.key) : model.refused(a.key);
+				if (next.screen.kind === "item" && next.screen.outcome === "answered") {
+					showResult(el, direct, later, deps.still ?? stillNow);
+					live.textContent = direct?.matches(".ask-cancel, .zen-run-cancel") ? m.cancelled() : m.answered();
+				}
+				slot.removeAttribute("inert");
+				apply(next);
+			};
+			return reply.then((r) => (finish(r), r), (e: unknown) => (finish(), Promise.reject(e)));
+		};
+		const cancelOf = (body: Record<string, unknown>) => body.cancel ? slot.querySelector<HTMLElement>(".ask-cancel") : undefined;
+		const answer: AnswerPost = (action, body) => tell(to(key)(action, body), cancelOf(body));
 		const online = () => deps.online() && can(locate(net, key)?.base, "input"); // a remote base whose box is unreachable or ended takes no typing, key or answer
 		const why = () => (can(locate(net, key)?.base, "input") ? undefined : m.box_answer_blocked());
 		if (a.wait) {
 			// The card's buttons press at the memory route and its reply box goes where Standard's composer sends it: the tower's session `input` (asks.ts `waitActions`); the card never leaves Zen, and an ending press plays the card's outcome through `send`.
 			const entry = (x: Alert): BossWait => x.wait!.entry ?? { id: x.wait!.id, text: x.wait!.text, at: new Date(x.since ?? x.at).toISOString() };
-			const wc = waitCard({ host: "zen", wait: entry(a), actions: waitActions({ ws: a.ws, id: a.wait.id, tower: key }, to(key)), remote, ...(locate(net, key)?.base.box ? { box: true } : {}), main: (raiser) => ((ws) => (raiser && ws ? { view: "session" as const, ws, key: raiser } : undefined))(locate(net, raiser)?.base.id), go: (route) => deps.leave({ route }), send: (reply) => tell(a.key, reply) });
+			const wc = waitCard({ host: "zen", wait: entry(a), actions: waitActions({ ws: a.ws, id: a.wait.id, tower: key }, to(key)), remote, ...(locate(net, key)?.base.box ? { box: true } : {}), main: (raiser) => ((ws) => (raiser && ws ? { view: "session" as const, ws, key: raiser } : undefined))(locate(net, raiser)?.base.id), go: (route) => deps.leave({ route }), send: tell });
 			const secretOpen = (x: Alert) => () => { const k = x.wait?.entry?.card?.from?.key; return Boolean(k && net && locate(net, k)?.u.pending?.tool === "secret_drop"); }; // the raiser's `secret_drop` dialog is pending: the second step of a secret card says to enter it in the terminal
 			slot.replaceChildren(wc.el);
 			return { key: a.key, sig: cardSig(a), el, said, out, skip, toggle: () => false, collapse() {}, enter: wc.enter, cancel: () => false, sending: () => wc.sending(), replying: wc.isOpen, foldReply: () => wc.foldReply(), update: (x, outcome) => (wc.secretWhen(secretOpen(x)), wc.update(entry(x), online() && !endedOf(outcome), endedOf(outcome), deps.online() ? why() : undefined), say(out, outcome, x)) };
@@ -211,7 +229,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			// A question outside a unit's dialog (cardalerts.ts): each answers through the shared action of asks.ts, the call Standard's row makes, and the server's list decides when it is over.
 			const c = a.card;
 			if (c.kind === "dialog") {
-				const send = forwardedAnswer(c), cast: AnswerPost = (action, body) => tell(a.key, send(action, body));
+				const send = forwardedAnswer(c), cast: AnswerPost = (action, body) => tell(send(action, body), cancelOf(body));
 				let ask: ReturnType<typeof mountAsk> | undefined, hold: HTMLElement | undefined;
 				return { key: a.key, sig: cardSig(a), el, said, out, skip, toggle: () => false, collapse() {}, enter: () => Boolean(ask?.enter()), cancel: () => Boolean(ask?.cancel()), sending: () => Boolean(ask?.sending()), update(x, outcome) {
 					if (!ask) (slot.replaceChildren((hold = h("div", { class: "zen-ask" }))), (ask = mounts.ask(hold, cast, true)));
@@ -220,20 +238,19 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 					say(out, outcome, x);
 				} };
 			}
-			const wrap = (reply: Promise<Answer>) => tell(a.key, reply);
 			if (c.kind === "run") {
 				// A headless run's dialog (zenrun.ts): its answer is `runDialogActions`, Standard's call; Esc is its Cancel (for an approval, Deny). The context (H) is the tower's log.
-				const panel = runPanel(c.dialog, wrap);
+				const panel = runPanel(c.dialog, tell);
 				slot.replaceChildren(panel.el);
 				return { key: a.key, sig: cardSig(a), el, said, out, skip, hist, toggle, collapse: () => hist?.close(ctx), enter: panel.enter, cancel: panel.cancel, sending: panel.sending, update: (_x, outcome) => (panel.update(deps.online() && !endedOf(outcome)), say(out, outcome, _x), sync()) };
 			}
 			let rev = c.kind === "proposal" ? c.rev : 0; // the memory moves while the card is shown: a Confirm names the rev of the newest snapshot
-			const panel = c.kind === "confirm" ? confirmPanel(c.confirm, wrap) : c.kind === "pair" ? pairPanel(c.request, wrap) : proposalPanel({ ...c, rev: () => rev }, wrap);
+			const panel = c.kind === "confirm" ? confirmPanel(c.confirm, tell) : c.kind === "pair" ? pairPanel(c.request, tell) : proposalPanel({ ...c, rev: () => rev }, tell);
 			slot.replaceChildren(panel.el);
 			return { key: a.key, sig: cardSig(a), el, said, out, skip, toggle: () => false, collapse() {}, enter: panel.enter, cancel: () => false, sending: panel.sending, update: (x, outcome) => (panel.update(online() && !endedOf(outcome)), x.card?.kind === "proposal" && (rev = x.card.rev), x.card?.kind === "pair" && (said.textContent = cardSaid(x.card)), say(out, outcome, x)) };
 		}
 		if (trust) {
-			const panel = mounts.trust((body) => tell(a.key, trustTo(body)));
+			const panel = mounts.trust((body) => tell(trustTo(body), slot.querySelector(`[data-choice="${body.choice}"]`)));
 			slot.replaceChildren(panel);
 			return { key: a.key, sig: cardSig(a), el, said, out, skip, toggle: () => false, collapse() {}, enter: panel.enter, cancel: () => false, sending: () => panel.sending(), update: (x, outcome) => (panel.update(x.trust, online() && !endedOf(outcome)), say(out, outcome, x)) };
 		}
@@ -269,9 +286,16 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 	const idle = () => !term.isOpen() && !palette.isOpen() && document.hasFocus() && (!document.activeElement || document.activeElement === document.body || root.contains(document.activeElement));
 	/** The card of the screen's item: made when it is taken, then followed. A card that ended (`elsewhere`, `gone`, `error`) stays, its answers off, its one button Back to the breath (the model holds it until the boss closes it: Z-D20), and the focus goes there if it was in the card. */
 	function drawItem(s: Extract<Screen, { kind: "item" }>) {
+		if (card?.key === s.item.key && card.sig === cardSig(s.item) && (card.el.dataset.result || card.el.dataset.sending !== undefined)) {
+			// A snapshot can drop the question before its reply. Keep the original rows and scroll position.
+			view = "item";
+			card.skip.disabled = s.outcome === "answered";
+			return;
+		}
 		if (card?.key !== s.item.key || card.sig !== cardSig(s.item) || view !== "item") {
 			card?.hist?.close(); // the card that goes takes its context with it: no mount, fetch, or watch for a card that is gone
 			card = makeCard(s.item);
+			if (chain && stage.querySelector(".zen-card[data-result]:not([data-gone])")) card.el.dataset.chain = "";
 			stage.replaceChildren(card.el);
 			live.textContent = m.zen_asks({ name: s.item.card && s.item.card.kind !== "proposal" ? s.item.name : titleOf(s.item) });
 			card.update(s.item, s.outcome);
@@ -290,6 +314,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 	function drawPause() {
 		if (view !== "pause") {
 			const c = circle(m.zen_pause());
+			if (stage.querySelector(".zen-card[data-result]:not([data-gone])")) c.dataset.after = "";
 			c.tabIndex = -1;
 			stage.replaceChildren(c);
 			if (document.hasFocus() && (idle() || !document.activeElement?.isConnected)) c.focus(); // the card that held the focus is gone: Enter and Space must find the layer
@@ -510,7 +535,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			clearEsc();
 			reminded.clear();
 			card?.hist?.close();
-			card = undefined;
+			if (!card?.el.dataset.result && card?.el.dataset.sending === undefined) card = undefined;
 			stopLine();
 			menu.close();
 			music?.hide();
@@ -572,7 +597,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			const type = inside ? (at!.getAttribute?.("type") ?? at!.type ?? "text") : "", editable = inside && (/^textarea$/i.test(at!.tagName) || (/^input$/i.test(at!.tagName) && !/^(checkbox|radio|range|button|submit|reset|file|color|image)$/i.test(type)));
 			const armed = escAt !== undefined && now() - escAt < ESC_MS;
 			const picking = head.picking() || Boolean(company?.picker?.isOpen());
-			const step = escStep({ pick: picking, back: Boolean(addressed) && shown.kind === "companion" && Boolean(company) && !histOpen, menu: menu.isOpen() || palette.isOpen() || Boolean(music?.isOpen()), history: Boolean(card?.hist?.isOpen()) || histOpen, reply: Boolean(card?.replying?.()) && !card?.sending(), head: head.isOpen(), rest: onCircle() && head.restable(), field: !editable ? "none" : at!.value !== "" ? "text" : "empty", item: shown.kind === "item" && !shown.outcome && Boolean(card && !card.sending()), ended: shown.kind === "item" && endedOf(shown.outcome) && Boolean(card && !card.sending()), over: Boolean(company?.over) && shown.kind === "companion", armed, repeat: e.repeat });
+			const step = escStep({ pick: picking, back: Boolean(addressed) && shown.kind === "companion" && Boolean(company) && !histOpen, menu: menu.isOpen() || palette.isOpen() || Boolean(music?.isOpen()), history: Boolean(card?.hist?.isOpen()) || histOpen, reply: shown.kind === "item" && !shown.outcome && Boolean(card?.replying?.()) && !card?.sending(), head: head.isOpen(), rest: onCircle() && head.restable(), field: !editable ? "none" : at!.value !== "" ? "text" : "empty", item: shown.kind === "item" && !shown.outcome && Boolean(card && !card.sending()), ended: shown.kind === "item" && endedOf(shown.outcome) && Boolean(card && !card.sending()), over: Boolean(company?.over) && shown.kind === "companion", armed, repeat: e.repeat });
 			if (step === "none" || (step === "item" && dwelling())) return true; // Esc cancels the question or puts the card aside: not a card that was just drawn under the Esc that answered the one before (Z-D22)
 			if (step !== "hint") clearEsc();
 			if (step === "pick") head.closePick() || company?.picker?.close();
@@ -599,7 +624,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		},
 		leave,
 		/** H: expands or collapses the shown item's context; false when the screen has none. */
-		toggleHistory: () => active && !term.isOpen() && !menu.isOpen() && (shown.kind === "item" ? Boolean(card?.toggle()) : histOpen ? closeHistory() : (onCircle() && head.recall()) || openHistory()), // on the circle a rested strip is called back first (a second H opens the history)
+		toggleHistory: () => active && !term.isOpen() && !menu.isOpen() && (shown.kind === "item" ? shown.outcome !== "answered" && Boolean(card?.toggle()) : histOpen ? closeHistory() : (onCircle() && head.recall()) || openHistory()), // on the circle a rested strip is called back first (a second H opens the history)
 		/** Enter off a control and off a box (hotkeys `talk`): ends a pause when one runs; on a card, goes to its primary control (a card whose question ended closes); on the breath, a session for company, or the head's history, takes the next card that waits (Z-D19) and, on the circle with none, unfolds the head tower's input; false when none. */
 		talk: () => face.tap() || (active && !term.isOpen() && !palette.isOpen() && !menu.isOpen() && (shown.kind === "item" ? primary() : enter())),
 		/** The keymap's Enter and Space (hotkeys.ts): end the pause. False when no pause is shown or the terminal layer has the keys. */

@@ -27,6 +27,8 @@ On a paired device you can read the roster, but you review join requests on the 
 
 <p align="center"><img src="docs/gui-comms.png" width="49%" alt="A unit's comms: its chat as a live log, the messages queued for its next turn, its todo list, its background monitors, and its dossier"> <img src="docs/gui-zen-confirm.png" width="49%" alt="Zen shows the command a teammate’s tower wants to run on a Mac. You can allow it, deny it or decide later."></p>
 
+<p align="center"><img src="docs/gui-zen-result.png" width="65%" alt="After you send your answer in Zen, the card shows only the option you chose, “Wait for the review,” before it fades out."></p>
+
 <p align="center"><img src="docs/gui-car-card.png" width="34%" alt="A main's unit card with its cars: one riding at its second full check on a ladder of the app's stages, one waiting for the load another train holds, one landed with its version, each with See this train"> <img src="docs/gui-car-yard.png" width="64%" alt="The yard opened from a car card, scrolled to that car's train and marked: its steps as pills, the load it needs, and each car's acceptance and notice"></p>
 
 <p align="center"><img src="docs/gui-stacked-trains.png" width="80%" alt="Stacked trains in the yard: 1211g merges while 1211h, stacked on it, has gated on its head and waits for its merge to re-cut; 1211i re-cut onto its base with the gates kept"></p>

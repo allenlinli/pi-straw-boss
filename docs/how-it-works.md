@@ -3041,7 +3041,20 @@ With none, a breathing circle and one sourced mindfulness line (`gui/zenlines.ts
 
 **Esc** is one table (`gui/zenkeys.ts`): the corner menu closes first, then a field with text only blurs, then the item's Cancel is pressed (or Maybe later where it cannot be cancelled), then the head tower's strip rests when its lines are clear, and otherwise the first Esc shows a hint and a second within 600 ms leaves Zen for the device's theme; the corner menu's last row does the same at once, and leaving never changes the device's theme. The corner holds a full-screen button and a menu (language, sound, volume, Leave Zen; the theme is the settings page's).
 
-The menu opens only by a press (a click, a tap, Enter, or Space), never by hover, and closes by Esc, a press outside, or a choice of language or the way out. A card takes the size its content needs at once; a swap of what it holds (a new dialog, an outcome line) fades in over 0.3 s, and nothing eases a card's height or width. The palette is dark ink only. **Sound** is two things, both behind the page's own switches.
+The menu opens only by a press (a click, a tap, Enter, or Space), never by hover, and closes by Esc, a press outside, or a choice of language or the way out.
+The palette is dark ink only.
+
+A new dialog or status line fades in over 0.3 s, and the card takes its new size at once.
+Zen animates the height of a card only when the server accepts your answer from that card, including Cancel (`gui/zenresult.ts`).
+Your choice or written answer stays on the card while the other options and controls fade out.
+The card then shrinks to fit what remains, without scaling the text, before the whole card fades out.
+Its width never animates.
+
+Under the breathing circle, the first quotation fades in with its source and the Japanese original, if present.
+Each time the quotation changes, those lines fade out together before the next quotation fades in.
+With reduced motion, Zen shows the result at once and keeps the first quotation without fading or changing it.
+
+**Sound** is two things, both behind the page's own switches.
 
 The **effects** are synthesized with Web Audio (`gui/zensound.ts`, no audio files): a singing bowl when an item takes the screen, a wooden-fish knock when one is done, a lower bowl on an error; they are sound effects: they play only with the settings page's Sound effects switch on (off by default), at the square of its volume read at each play, and ring only after the page's first gesture (a browser starts audio suspended; an effect due before that is dropped, never queued). The corner menu's *Try the sounds* plays them. Standard and Geek keep their own clips, and Zen never plays those.
 

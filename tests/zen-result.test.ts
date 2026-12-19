@@ -8,6 +8,10 @@ import { alertsOf } from "../gui/alerts.ts";
 import { OUTCOME_MS } from "../gui/zenmodel.ts";
 import { FADE_MS, LINE_MS, mountLine } from "../gui/zenlines.ts";
 import { mountZen } from "../gui/zen.ts";
+import { waitActions } from "../gui/asks.ts";
+import { waitCard } from "../gui/waitcard.ts";
+import { confirmPanel } from "../gui/zendecide.ts";
+import { showResult } from "../gui/zenresult.ts";
 
 function scene(still = false) {
 	let now = 10_000;
@@ -83,6 +87,60 @@ test("the frame and surviving option move together from their actual positions, 
 	r.advance(660);
 	assert.deepEqual(frames.get(card)?.height, ["500px", "300px"]);
 	assert.deepEqual(frames.get(second)?.transform, ["translate(0px, 90px)", "translate(0, 0)"]);
+});
+
+// Displacements measured on a 390 × 844 phone. A word can travel with its row or by itself,
+// but never both. Check its first frame through every ancestor, including a picked button.
+function checkFold(r: ReturnType<typeof scene>, direct: El | null, offsets: Record<string, number>) {
+	const card = r.card(), frames = new Map<El, PropertyIndexedKeyframes>();
+	const rows = Object.entries(offsets).map(([selector, y]) => {
+		const row = card.querySelector(selector);
+		assert.ok(row, selector);
+		return { row, selector, y };
+	});
+	for (const el of [card, ...card.querySelectorAll("*")]) {
+		const dy = rows.find(({ row }) => row.contains(el))?.y ?? 0;
+		el.getBoundingClientRect = () => {
+			const top = 100 + (card.dataset.result === "fit" ? 0 : dy);
+			return { left: 12, right: 378, width: 366, top, bottom: top + 44, height: 44 };
+		};
+		Object.assign(el, { animate: (values: PropertyIndexedKeyframes) => frames.set(el, values) });
+	}
+	showResult(card as unknown as HTMLElement, direct as unknown as HTMLElement | null, r.later, () => false);
+	r.advance(660);
+	for (const { row, selector, y } of rows) {
+		const moves = [];
+		for (let el: El | undefined = row; el && el !== card; el = el.parent) {
+			const move = frames.get(el)?.transform;
+			if (move) moves.push(move);
+		}
+		assert.deepEqual(moves, [[`translate(0px, ${y}px)`, "translate(0, 0)"]], selector);
+	}
+}
+
+for (const more of [false, true]) test(`a wait keeps every line in place when the fold removes Copy${more ? " and More" : ""}`, () => {
+	const r = scene(), card = r.card();
+	const panel = waitCard({
+		host: "zen", actions: waitActions({ ws: "w", id: "W2", tower: "t" }, async () => { throw new Error("unexpected send"); }),
+		wait: { id: "W2", text: "Check the output.", at: new Date().toISOString(), card: {
+			type: "action", lang: "en", happened: more ? "A long report. ".repeat(10) : "Ready.", do: "Check the output.", command: "ls -l export.txt", after: "The tower records the result.",
+		} },
+	});
+	card.querySelector(".zen-answer")!.replaceChildren(panel.el as unknown as El);
+	card.querySelector('[data-act="done"]')!.click();
+	const shift = more ? 92 : 46;
+	checkFold(r, null, {
+		...(more ? { '[data-part="do"]': 46, ".ask-q": 46, ".wc-cmd": 46 } : {}),
+		".wc-norun": shift, '[data-part="after"]': shift, '[data-part="after"] .wc-text': shift, ".ask-opt": shift, ".ask-opt b": shift,
+	});
+});
+
+test("a scrolled confirmation keeps the title, source and arguments in step with the answer when the scroll range shrinks", () => {
+	const r = scene(), card = r.card();
+	const panel = confirmPanel({ dialogId: "dc1", team: "t1", from: "dev-b", fromLabel: "Harbor", fromShort: "b1c2", digest: "e".repeat(64), tool: "bash", args: "echo page\n".repeat(12), tower: "t", at: 1_000_000 }, async () => { throw new Error("unexpected send"); });
+	card.querySelector(".zen-answer")!.replaceChildren(panel.el as unknown as El);
+	card.querySelector(".zen-said")!.textContent = "Confirm the call?";
+	checkFold(r, card.querySelector(".pair-btn"), { ".zen-who": -66, ".zen-meta": -66, ".zen-said": -66, ".zen-args": -66, ".pair-btn": -66, ".zen-head-note": -66 });
 });
 
 test("a refused answer never folds; on retry Cancel wins over the radio that was checked", async () => {

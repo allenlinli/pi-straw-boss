@@ -3,7 +3,7 @@
 @media all {
 @layer theme {
 /* The Zen layer (gui/zen.ts): lofi ink. Dark only, low in colour, slow. Text is paper and ash on the ink grounds at 7 : 1 or more; borders, the circle's ring, and the focus ring at 3 : 1 or more
-   (tests/zen-contrast.test.ts computes both from the values below). Only transform, opacity, and filter move; a card takes its size at once and only fades. Nothing here applies outside the Zen view (docs/specs/2026-11-01-zen-view.md). */
+   (tests/zen-contrast.test.ts computes both from the values below). CSS animates transform, opacity, and filter. Only an accepted answer animates the card's height (zenresult.ts). Nothing here applies outside the Zen view (docs/specs/2026-11-01-zen-view.md). */
 [data-view="zen"] :is(#zen, .connect) {
 	--zen-ground: #14110e; --zen-ground-2: #1b1612; --zen-soft: #26201a; --zen-sunken: #1f1a15; --zen-warm: #4c3a2b; --zen-warm-hi: #574232;
 	--zen-paper: #ebe3d3; --zen-ash: #bdb3a2; --zen-line: #857a6b; --zen-seal: #c4553a; --zen-moss: #8fa58a; --zen-clay: #e8a58f; --zen-ochre: #c2a66c; --zen-ochre-hi: #d1bb8a;

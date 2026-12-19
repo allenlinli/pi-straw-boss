@@ -5,17 +5,26 @@ import type { ZenDeps } from "./zentypes.ts";
 const FADE_MS = 620, FIT_MS = 460;
 const motion = { duration: FIT_MS, easing: "cubic-bezier(0.4, 0, 0.2, 1)" };
 
+// Removing controls can move even the title when the browser clamps a scrolled card. Split only
+// branches containing controls: a surviving row and all its words must travel together, once.
+function survivors(root: Element): Element[] {
+	return Array.from(root.children).flatMap((part) => {
+		if (part.hasAttribute("data-dismiss")) return [];
+		return part.querySelector("[data-dismiss], [data-picked]") ? survivors(part) : [part];
+	});
+}
+
 function fit(card: HTMLElement, still: boolean) {
 	if (card.dataset.gone !== undefined) return;
 	if (still || !card.animate) return void (card.dataset.result = "fit");
 	// Measure both layouts in one turn. The stage centres the shrinking frame; translate the words
 	// by their displacement *within* it, not the change of screen position. Never scale the text.
 	const before = card.getBoundingClientRect();
-	const parts = card.querySelectorAll<HTMLElement>("[data-picked], .ask-note, .zen-head-note, .ask-q, .ask-head, .ask-why, .ask-term, .zen-sum, .zen-said");
-	const from = Array.from(parts, (part) => part.getBoundingClientRect());
+	const parts = survivors(card);
+	const from = parts.map((part) => part.getBoundingClientRect());
 	card.dataset.result = "fit";
 	const after = card.getBoundingClientRect();
-	const to = Array.from(parts, (part) => part.getBoundingClientRect());
+	const to = parts.map((part) => part.getBoundingClientRect());
 	if (before.height !== after.height) card.animate({ height: [`${before.height}px`, `${after.height}px`] }, motion);
 	parts.forEach((part, i) => {
 		const start = from[i]!, end = to[i]!;

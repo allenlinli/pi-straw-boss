@@ -3,6 +3,7 @@ import type { Monitor } from "../src/monitors.ts";
 import type { Todo } from "../src/items.ts";
 import { m } from "./sentences.ts";
 import { text } from "./render.ts";
+import { h } from "./dom.ts";
 import { graphed, type PlanAt, planOfTodos, planView } from "./plangraph.ts";
 
 // The bars between a session's log and its composer, each drawn from what the net says about the unit: the queue, the todo list, the monitors.
@@ -68,8 +69,8 @@ export function mountQueueEdit(view: HTMLElement, take: () => Promise<unknown>) 
 		void take().finally(() => (button.disabled = false));
 	};
 }
-/** The plan section each todo box shows now; the box's checklist (its own `ol`, taken before a plan's layers are there to match); and the fold the checklist moves into under a plan, kept so a fold the user opened stays open on a redraw. */
-const plans = new WeakMap<HTMLElement, HTMLElement>(), lists = new WeakMap<HTMLElement, HTMLOListElement>(), folds = new WeakMap<HTMLElement, HTMLDetailsElement>();
+/** Each session mounts its own box. Reattaching even the same fold or checklist resets its scroll position during a drag. */
+const plans = new WeakMap<HTMLElement, { section: HTMLElement; fold: HTMLDetailsElement; ol: HTMLOListElement }>();
 /** The session's todo list above the composer: folded to the count and the task in progress, unfolded to every task. */
 export function drawTodos(view: HTMLElement, list: Todo[] | null | undefined, at: PlanAt = {}) {
 	const box = view.querySelector<HTMLDetailsElement>(".todos");
@@ -80,14 +81,13 @@ export function drawTodos(view: HTMLElement, list: Todo[] | null | undefined, at
 	text(box, "summary b", m.todos_count(list[0]?.orderedPage ?? { done, total: list.length }));
 	text(box, "summary span", now ? (now.activeForm ?? now.subject) : done === list.length ? m.todos_done() : "");
 	// A plan with graph data is drawn as the plan (gui/plangraph.ts), and the checklist folds under it, so a finished task, the points, the anchor, and the last run stay a tap away; an operate box whose build sends no such field keeps the checklist.
-	const plan = planOfTodos(list), ol = lists.get(box) ?? box.querySelector<HTMLOListElement>("ol")!, clock = Date.now(), drawn = graphed(plan, clock) ? planView(plan, clock, { ...at, byName: true }) : undefined;
-	lists.set(box, ol), plans.get(box)?.remove();
-	if (drawn) {
-		const fold = folds.get(box) ?? Object.assign(document.createElement("details"), { className: "todos-all" });
-		if (!folds.has(box)) fold.append(document.createElement("summary")), folds.set(box, fold);
-		fold.querySelector("summary")!.textContent = m.todos_checklist({ count: list.length });
-		box.append(drawn, fold), fold.append(ol), plans.set(box, drawn);
-	} else if (folds.has(box)) box.append(ol), folds.get(box)!.remove(), folds.delete(box), plans.delete(box); // the checklist back in the box's own place
+	const plan = planOfTodos(list), clock = Date.now(), mounted = plans.get(box), ol = mounted?.ol ?? box.querySelector<HTMLOListElement>("ol")!;
+	if (graphed(plan, clock)) {
+		const section = planView(plan, clock, { ...at, byName: true }, mounted?.section);
+		const fold = mounted?.fold ?? h("details", { class: "todos-all" }, h("summary", null), ol);
+		if (!mounted) box.append(section, fold), plans.set(box, { section, fold, ol });
+		text(fold, "summary", m.todos_checklist({ count: list.length }));
+	} else if (mounted) box.append(ol), mounted.section.remove(), mounted.fold.remove(), plans.delete(box); // back to a plain checklist
 	ol.replaceChildren(...list.map((t) => {
 		const row = Object.assign(document.createElement("li"), { textContent: t.subject, className: t.status });
 		if (t.points !== undefined) row.append(" ", Object.assign(document.createElement("small"), { textContent: m.todos_points({ points: t.points }) }));

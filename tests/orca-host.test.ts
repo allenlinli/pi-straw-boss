@@ -170,7 +170,7 @@ test("unknown hosts cannot launch or receive input, and still count as evidence 
 	const w = world(t), { host, create, provider } = w.start();
 	w.set({ rows: [{ ...main, executionHostId: undefined }] });
 	assert.equal(host.isAvailable(), false);
-	await assert.rejects(create());
+	await assert.rejects(async () => create());
 	assert.deepEqual(w.calls("split"), []);
 	assert.deepEqual(w.calls("create"), []);
 	w.set({});
@@ -180,8 +180,8 @@ test("unknown hosts cannot launch or receive input, and still count as evidence 
 		[main, child, alias], [main, child, { ...unknown, tabId: child.tabId, leafId: child.leafId }], [main, alias]]) {
 		w.set({ rows });
 		assert.equal((await host.inspectSurface(id)).kind, "unavailable");
-		await assert.rejects(provider.runScript(id, "pi", { scriptPath: join(w.dir, "launch"), scriptPreamble: "# Subagent launch script for one" }));
-		await assert.rejects(host.closeSurface(id));
+		await assert.rejects(async () => provider.runScript(id, "pi", { scriptPath: join(w.dir, "launch"), scriptPreamble: "# Subagent launch script for one" }));
+		await assert.rejects(async () => host.closeSurface(id));
 		await assert.rejects(host.waitForSurfaceAbsence(id));
 	}
 	assert.deepEqual(w.calls("send"), []);

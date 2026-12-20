@@ -15,6 +15,10 @@ function complete(result, field) {
 	return result[field];
 }
 
+function matches(space, worktreeId) {
+	return space && (space.raw === worktreeId || space.legacy === worktreeId);
+}
+
 export async function inventory(call) {
 	const [projects, workspaces] = await Promise.all([call("project.list", {}), call("workspace.list", {})]);
 	const byProject = new Map(), byWorkspace = new Map(), byRaw = new Map();
@@ -25,11 +29,19 @@ export async function inventory(call) {
 		if (p?.hostId !== "local") continue;
 		const folder = w.kind === "folder" && p.kind === "folder";
 		if (w.hostId !== "local" && !(folder && w.hostId === null)) continue;
-		if (!folder && (w.kind !== "worktree" || p.kind !== "git" || !text(w.path))) continue;
-		const raw = folder ? `folder:${p.id}` : `${p.id}::${w.path}`;
-		unique(byRaw, raw, { p, w, raw });
+		if (!folder && (w.kind !== "worktree" || p.kind !== "git")) continue;
+		// Reserve the legacy key even on path disagreement: two folder rows cannot share it.
+		const legacy = folder ? `folder:${p.id}` : null;
+		const raw = `${p.id}::${w.path}`;
+		const space = { p, w, raw, legacy };
+		if (folder) unique(byRaw, legacy, space);
+		if (text(w.path) && (!folder || p.path === w.path)) unique(byRaw, raw, space);
 	}
-	const spaces = [...byRaw.values()].filter(s => s && byWorkspace.get(s.w.id) === s.w);
+	const spaces = [];
+	for (const [raw, s] of byRaw) {
+		if (s?.raw !== raw || byWorkspace.get(s.w.id) !== s.w) continue;
+		if (!s.legacy || byRaw.get(s.legacy) === s) spaces.push(s);
+	}
 	// Keep a bounded number of host requests outstanding even on a large checkout list.
 	let next = 0;
 	async function collect() {
@@ -75,7 +87,8 @@ export function snapshot(live, root, now, previous) {
 		if (!record || depth >= 8) return;
 		for (const child of record.children) {
 			const handle = child.handle, item = live.get(handle), next = parents.get(handle);
-			if (seen.has(handle) || children.get(handle)?.r !== record || item?.s.raw !== child.worktreeId) continue;
+			if (seen.has(handle) || children.get(handle)?.r !== record || !matches(item?.s, child.worktreeId)) continue;
+			if (item.s === live.get(record.parent.handle)?.s && record.parent.worktreeId !== child.worktreeId) continue;
 			if (parents.has(handle) && (!next || next.parent.worktreeId !== child.worktreeId || next.parent.incarnationId !== child.incarnationId)) continue;
 			seen.add(handle);
 			const childId = id(key(parent.id, record.file, item.session, child.incarnationId));
@@ -91,7 +104,7 @@ export function snapshot(live, root, now, previous) {
 		const r = parents.get(handle);
 		// A fresh claim without a matching parent is not a verified dispatch or a new main.
 		if (children.has(handle)) continue;
-		const verified = !parents.has(handle) || !!r && r.parent.worktreeId === s.raw;
+		const verified = !parents.has(handle) || !!r && matches(s, r.parent.worktreeId);
 		const identity = key(session, r?.file, r?.parent.incarnationId, verified);
 		const row = { id: id(identity), name: "pi", role: "pi", status, verified, children: [] };
 		if (verified) targets.set(row.id, handle);

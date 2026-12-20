@@ -144,6 +144,11 @@ test("folder project leases require exact paths on both endpoints, including at 
 		endpoint.worktreeId = "p::/private/repo";
 		w.save();
 	}
+	w.record.children[0].worktreeId = "folder:p";
+	w.save();
+	await w.focus(child.id);
+	w.record.children[0].worktreeId = w.record.parent.worktreeId;
+	w.save();
 	w.state.workspaces.push({ ...space, id: "other" });
 	await w.focus(child.id);
 	w.state.workspaces.pop();

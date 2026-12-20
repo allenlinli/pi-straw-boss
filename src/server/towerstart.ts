@@ -1,4 +1,5 @@
 import type { Live, Towers, Ensured } from "./towertypes.ts";
+import type { ClosePane } from "../terminal/operations.ts";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createTab, isHead, isStandin, isSub, panes, parentOf, report, STANDIN_HEAD, tabs, TOWER_LABEL, type Workspace, workspaces } from "../herdr.ts";
@@ -10,7 +11,7 @@ import { claimGate } from "./typegate.ts";
 import { bindDir, headDir, listServices, purgeAll, purgeQueues, readHeadService, readService, type ServiceRecord, unbindDir, writeService } from "./towerstore.ts";
 import { type TowersCore, UNKNOWN, DEAD_MS, REPUBLISH_MS, REVOKE_MS, REFRESH_MS, RECOVER_MS, RECOVER_POLL_MS, RESIDENT_MS, REGISTER_WAIT_MS, MADE_WITHIN_MS, WATCHED, ORDER_EVENTS } from "./towercore.ts";
 
-export function createTowerStart(core: TowersCore) {
+export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 	const { isHeadL, run, services, slot, log, sleep, error, now, cfg, timers, deadWatch, headless, tabless, headLive, opening } = core;
 
 	// --- the start ------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -278,7 +279,7 @@ export function createTowerStart(core: TowersCore) {
 			made = true;
 		} else {
 			// Other shell-only leftovers are closed; failing to close one leaves a harmless tab.
-			for (const extra of bare.slice(1)) await run(["pane", "close", extra.pane_id]).catch(() => {}); // its one pane, never the tab: Herdr closes the emptied tab, and a pane split there since the look stays
+			for (const extra of bare.slice(1)) await closePane(extra.pane_id).catch(() => {}); // its one pane, never the tab: Herdr closes the emptied tab, and a pane split there since the look stays
 			if (given && (await tabs(run, ws)).find((t) => t.tab_id === given.tab_id)?.label !== TOWER_LABEL) await run(["tab", "rename", given.tab_id, TOWER_LABEL]).catch(() => {});
 		}
 		// Marked at once, so a tab left without its identity is recognised (while the marker lasts); the label stays display only.

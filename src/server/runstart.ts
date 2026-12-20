@@ -1,7 +1,9 @@
 import { type AllyItem, type Active, type Svc } from "./runtypes.ts";
 import { iso, phrase } from "./phrase.ts";
 import { fieldsOf } from "../header.ts";
-import { panes, report, result, StartUnproven } from "../herdr.ts";
+import { panes, report, StartUnproven } from "../herdr.ts";
+import { herdrOperations } from "../terminal/herdr.ts";
+import type { SplitPane } from "../terminal/operations.ts";
 import { allyKids } from "../order.ts";
 import { waitPastTrust } from "../trust/wait.ts";
 import { herdrCode } from "./herdrcode.ts";
@@ -17,7 +19,7 @@ import { eventArgs } from "./eventsession.ts";
 import type { ChildExit } from "./runchild.ts";
 import { type RunCore, LOOP_MAX, NAMED_MAX, ALLY_BATCH } from "./runcore.ts";
 
-export function createRunStart(c: RunCore) {
+export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperations(c.o).splitPane) {
 	const { isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, scanBelow, win, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, append } = c;
 	const context = towerContextArgs();
 
@@ -400,8 +402,7 @@ export function createRunStart(c: RunCore) {
 		if (headlessOn()) active.headless = true;
 		else try {
 			const lead = svc.ref.record().pane, dir = await svc.ref.cwd();
-			const made = await result(c.o.run, ["pane", "split", lead, "--direction", "right", "--cwd", dir, "--no-focus"]);
-			rec.pane = made.pane.pane_id as string;
+			rec.pane = await splitPane(lead, dir);
 			// A listing that fails is read again: a run whose terminal is not known stays without a terminal, and where Herdr lists terminal ids `proofGate` then says `bind`: the pane is neither marked nor closed.
 			for (let read = 0; read < 3 && active.terminal === undefined; read++) active.terminal = (await panes(c.o.run, svc.ref.workspace).catch(() => [])).find((p) => p.pane_id === rec.pane)?.terminal_id;
 			rec.terminal = active.terminal;

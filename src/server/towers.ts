@@ -1,5 +1,7 @@
 import type { Live, Towers, TowerRow, TowersOptions } from "./towertypes.ts";
 import { headModel, isHead, isSub, towerModel, workspaces } from "../herdr.ts";
+import { herdrOperations } from "../terminal/herdr.ts";
+import type { ClosePane } from "../terminal/operations.ts";
 import { nameOf } from "../reach.ts";
 import { trustDir } from "../trust/files.ts";
 import { towerId } from "./record.ts";
@@ -38,8 +40,7 @@ import { createTowerRunTool } from "./towerruntool.ts";
 // keeps the opener's ledger and the `close-main` channel. Each identity has one pi-intercom connection and one headless kit for opening, closing and sending.
 
 export { RUN_SEND_CAP_MS } from "./towercore.ts";
-
-export function createTowers(o: TowersOptions): Towers {
+export function createTowers(o: TowersOptions, closePane: ClosePane = herdrOperations(o.cfg.run).closePane): Towers {
 	const core = createTowersCore(o, {
 		get runs() { return runs; },
 		get proven() { return proven; },
@@ -93,8 +94,8 @@ export function createTowers(o: TowersOptions): Towers {
 	const gate = createGate({ slot, now, sleep, log: (event, facts) => log.line(event, facts), notice: (workspace, text, key) => runs.notice(workspace, text, key) });
 	const standing = createStanding({ run, api: cfg.api, world: cfg.world, sleep, now, log, command: core.o.promptCommand ?? (() => undefined), timers: core.o.standing, ...(core.o.standingWait ? { wait: core.o.standingWait } : {}), ...(core.o.runs?.platform ? { platform: core.o.runs.platform } : {}), ...(core.o.runs?.alive ? { alive: core.o.runs.alive } : {}), locale: () => localeOf(core.o.env, slot.stateDir), attended: () => !core.o.unattended?.(), once: () => headless() });
 	const { release, publish, register } = createTowerIdentity(core);
-	const { proven, renew, stow, unstow, holds, locate, lose, prove, herdrChanged, look, reseat, unseat } = createTowerSeat(core);
-	const { residentOf, adopt, activate, answer, ensure, openHeadless } = createTowerStart(core);
+	const { proven, renew, stow, unstow, holds, locate, lose, prove, herdrChanged, look, reseat, unseat } = createTowerSeat(core, closePane);
+	const { residentOf, adopt, activate, answer, ensure, openHeadless } = createTowerStart(core, closePane);
 
 	// --- the head tower ------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -220,7 +221,7 @@ export function createTowers(o: TowersOptions): Towers {
 			if (!l) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
 			// The standing pane is closed only while it is proven the tower's own (a new Herdr may have given its id to a pane of the boss's); an unproven one is left, and the service ends all the same.
 			// The pane alone, never the tab (boss 2026-11-27): a split of the boss's there stays, the panes of its ally runs close with their runs (`lose` ends them), and Herdr closes the tab its last pane leaves.
-			if (!tabless(l) && (l.seated || (await prove(l)) === "ours")) if (await proven(l)) await run(["pane", "close", l.record.pane]).catch(() => {});
+			if (!tabless(l) && (l.seated || (await prove(l)) === "ours")) if (await proven(l)) await closePane(l.record.pane).catch(() => {});
 			await lose(l, "closed by the boss");
 			return { workspace, id: l.record.id };
 		},

@@ -1,7 +1,9 @@
 import { chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { HEAD_LABEL, type HerdrApi, type HerdrRun, type Pane, report, result, type Session, type Sleep, workspaces } from "../herdr.ts";
+import { HEAD_LABEL, type HerdrApi, type HerdrRun, type Pane, report, type Session, type Sleep, workspaces } from "../herdr.ts";
+import { herdrOperations } from "../terminal/herdr.ts";
+import type { WorkspaceOperations } from "../terminal/operations.ts";
 import type { Incoming, IntercomLike } from "./kit.ts";
 import { HEAD_NEEDS_SERVICE } from "../headkey.ts";
 import { localeOf } from "../locale.ts";
@@ -44,17 +46,17 @@ export interface MadeHead {
  * place over the socket API. The workspace token is written at once, before the move, so no reader takes the new workspace for a base while the identity registers (HH1-F002); the service writes it again
  * once the identity is registered. A move that fails is a warning (the head works in any place); a workspace that could not be marked is closed again, so a failed ask leaves no stray workspace.
  */
-export async function makeHead(d: { run: HerdrRun; api: HerdrApi; env: NodeJS.ProcessEnv; log: Log; id: string; slot?: { stateDir: string } }): Promise<MadeHead> {
+export async function makeHead(d: { run: HerdrRun; api: HerdrApi; env: NodeJS.ProcessEnv; log: Log; id: string; slot?: { stateDir: string }; workspaces?: WorkspaceOperations }): Promise<MadeHead> {
 	const cwd = headFolder(d.env), label = headLabel(d.env, d.slot?.stateDir);
 	mkdirSync(cwd, { recursive: true, mode: 0o700 });
 	chmodSync(cwd, 0o700);
-	const made = await result(d.run, ["workspace", "create", "--cwd", cwd, "--label", label, "--no-focus"]);
-	const workspace: string = made.workspace.workspace_id, tab: string = made.tab.tab_id, pane: string = made.root_pane.pane_id;
+	const terminal = d.workspaces ?? herdrOperations(d);
+	const { workspace, tab, pane } = await terminal.createWorkspace(cwd, label);
 	try {
 		await d.run(["tab", "rename", tab, HEAD_LABEL]);
 		await Promise.all([report(d.run, "pane", pane, { sb_role: "head", sb_order: HEAD_ORDER }), report(d.run, "workspace", workspace, { [HEAD_TOKEN]: d.id })]);
 	} catch (cause) {
-		await d.run(["workspace", "close", workspace]).catch(() => {});
+		await terminal.closeWorkspace(workspace).catch(() => {});
 		throw cause;
 	}
 	await d.api("workspace.move", { workspace_id: workspace, insert_index: 0 }).catch((cause: Error) => d.log.line("error", { code: "workspace-move", text: cause.message.slice(0, 300) }));
@@ -70,6 +72,7 @@ export const HEAD_RESTORING = "The head tower is being restored after a Herdr re
 /** What the head needs of the tower service's machinery (towers.ts hands it over): the head is one of its services, so the seat proof, the loss, and the adoption are the tower service's own. */
 export interface HeadDeps<L extends HeadLive> {
 	slot: Slot;
+	workspaces?: WorkspaceOperations;
 	run: HerdrRun;
 	api: HerdrApi;
 	env: NodeJS.ProcessEnv;

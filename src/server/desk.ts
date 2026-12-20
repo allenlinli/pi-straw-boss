@@ -1,6 +1,8 @@
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { type HerdrRun, panes, report, result, TOWER_LABEL, workspaces } from "../herdr.ts";
+import { type HerdrRun, panes, report, TOWER_LABEL, workspaces } from "../herdr.ts";
+import { herdrOperations } from "../terminal/herdr.ts";
+import type { WorkspaceOperations } from "../terminal/operations.ts";
 import type { Ctx } from "./client.ts";
 import { fileOf, LockBusy, type LockDeps, readOwnedText, takeLock, writeJson } from "./record.ts";
 
@@ -89,21 +91,19 @@ export function baseFolder(dir: string): string {
 }
 
 /**
- * Makes the home base: a workspace in `dir` with `label`, its first tab labelled as a tower tab and its root pane marked `sb_role=tower`, so the base has no stray shell tab and the
- * server's `ensure-tower` takes that pane as the standing pane. The shell gets no Straw Boss environment (a Herdr restore would drop it anyway). It is recorded by rename only once it is
- * marked; a base that could not be marked is closed again, so a failed run leaves no stray workspace. The answer carries the root pane and the time it was made, for `ensure-tower`.
+ * Makes the home base in `dir` with `label`. Its first tab is the tower tab; `ensure-tower` gets its root pane and creation time, not a second shell.
+ * The shell gets no Straw Boss environment (a Herdr restore would drop it anyway). Record the base by rename only after marking it; close it on failure.
  */
-export async function makeBase(run: HerdrRun, ctx: Pick<Ctx, "slot" | "now">, dir: string, label: string): Promise<MadeBase> {
-	const made = await result(run, ["workspace", "create", "--cwd", dir, "--label", label, "--no-focus"]);
-	const workspace: string = made.workspace.workspace_id;
+export async function makeBase(run: HerdrRun, ctx: Pick<Ctx, "slot" | "now">, dir: string, label: string, terminal: WorkspaceOperations = herdrOperations(run)): Promise<MadeBase> {
+	const made = await terminal.createWorkspace(dir, label), { workspace } = made;
 	try {
-		await run(["tab", "rename", made.tab.tab_id, TOWER_LABEL]);
-		await report(run, "pane", made.root_pane.pane_id, { sb_role: "tower" });
+		await run(["tab", "rename", made.tab, TOWER_LABEL]);
+		await report(run, "pane", made.pane, { sb_role: "tower" });
 		const record: DeskRecord = { workspace, dir, label };
 		writeJson(fileOf(ctx.slot, "desk"), record);
-		return { record, made: { pane: made.root_pane.pane_id, at: ctx.now() } };
+		return { record, made: { pane: made.pane, at: ctx.now() } };
 	} catch (cause) {
-		await run(["workspace", "close", workspace]).catch(() => {});
+		await terminal.closeWorkspace(workspace).catch(() => {});
 		throw cause;
 	}
 }

@@ -1,6 +1,8 @@
 import { type Active } from "./runtypes.ts";
 import { iso, phrase } from "./phrase.ts";
 import { panes } from "../herdr.ts";
+import { herdrOperations } from "../terminal/herdr.ts";
+import type { ClosePane } from "../terminal/operations.ts";
 import { clearOrder } from "../order.ts";
 import { runEndGate } from "./typegate.ts";
 import { verifiedSession } from "./eventsession.ts";
@@ -14,7 +16,7 @@ import { infraCause, nextBackoff } from "./runinfra.ts";
 import { underLoad } from "./load.ts";
 import { type RunCore, LOOP_MAX } from "./runcore.ts";
 
-export function createRunEnd(c: RunCore) {
+export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(c.o).closePane) {
 	const { now, t, log, reap, error, alive, startOf, slot, byToken, byRun, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, noticeOf, win, isHeadSvc, withoutTaken, lowered, ledger, liveById, procOf, resolve, standingOf, load, services } = c;
 
 	// --- the end of a run ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -211,7 +213,7 @@ export function createRunEnd(c: RunCore) {
 		if (!ours || c.n.retired) return;
 		await clearOrder(c.o.run, [a.rec.pane]);
 		if (c.n.retired) return;
-		await c.o.run(["pane", "close", a.rec.pane]).catch(() => {});
+		await closePane(a.rec.pane).catch(() => {});
 		// The panes of the device's siblings move up in the order, and the branch of the last one is drawn.
 		await c.hub.markAllies(svc);
 	}

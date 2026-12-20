@@ -1,6 +1,8 @@
 import { realpathSync } from "node:fs";
 import { basename } from "node:path";
-import { type HerdrRun, isHead, isSub, panes, report, result, TOWER_LABEL, workspaces } from "../herdr.ts";
+import { type HerdrRun, isHead, isSub, panes, report, TOWER_LABEL, workspaces } from "../herdr.ts";
+import { herdrOperations } from "../terminal/herdr.ts";
+import type { WorkspaceOperations } from "../terminal/operations.ts";
 import { inside, projectProblem } from "../link/routing.ts";
 import type { Ensured } from "./towertypes.ts";
 
@@ -11,6 +13,7 @@ import type { Ensured } from "./towertypes.ts";
 
 export interface OpenTowerDeps {
 	run: HerdrRun;
+	workspaces?: WorkspaceOperations;
 	ensure(request: { workspace: string; pane?: string; cwd?: string; made?: { pane: string; at: number } }): Promise<Ensured>;
 	now(): number;
 	/** The home folder and pi agent folder a project may not contain or be inside (the same rule a team's project meets when it is set: routing.ts `projectProblem`). */
@@ -61,14 +64,14 @@ export async function openTowerFor(d: OpenTowerDeps, project: string, toWorkspac
 	if (toWorkspace) throw new Error(`No workspace named "${toWorkspace}" (label or id) is open inside ${project}; the server makes none for a name the sender chose`);
 	// The listing took a moment: the project must still lead to the same folder as when it was checked, or the workspace would be made in another one.
 	if (realpathOr(project) !== root) throw new OpenTowerError(`The project ${project} moved while its tower was being opened`, "project");
-	const made = await result(d.run, ["workspace", "create", "--cwd", root, "--label", labelOf(root), "--no-focus"]);
-	const workspace: string = made.workspace.workspace_id;
+	const terminal = d.workspaces ?? herdrOperations(d);
+	const made = await terminal.createWorkspace(root, labelOf(root)), { workspace } = made;
 	try {
-		await d.run(["tab", "rename", made.tab.tab_id, TOWER_LABEL]);
-		await report(d.run, "pane", made.root_pane.pane_id, { sb_role: "tower" });
-		await d.ensure({ workspace, pane: made.root_pane.pane_id, cwd: root, made: { pane: made.root_pane.pane_id, at: d.now() } });
+		await d.run(["tab", "rename", made.tab, TOWER_LABEL]);
+		await report(d.run, "pane", made.pane, { sb_role: "tower" });
+		await d.ensure({ workspace, pane: made.pane, cwd: root, made: { pane: made.pane, at: d.now() } });
 	} catch (cause) {
-		await d.run(["workspace", "close", workspace]).catch(() => {});
+		await terminal.closeWorkspace(workspace).catch(() => {});
 		throw cause;
 	}
 	return { workspace, created: true };
@@ -83,10 +86,10 @@ const realpathOr = (path: string): string | undefined => {
 };
 
 /** What the link holder's `openTower` seam does in the server (main.ts): the tower service may not be built yet when the first message comes. */
-export async function openTower(d: { run: HerdrRun; towers: () => { ensure: OpenTowerDeps["ensure"] } | undefined; now(): number; home: string; agentDir: string }, project: string, toWorkspace?: string, existing = false): Promise<void | "no-workspace"> {
+export async function openTower(d: { run: HerdrRun; workspaces?: WorkspaceOperations; towers: () => { ensure: OpenTowerDeps["ensure"] } | undefined; now(): number; home: string; agentDir: string }, project: string, toWorkspace?: string, existing = false): Promise<void | "no-workspace"> {
 	const towers = d.towers();
 	if (!towers) throw new OpenTowerError("the tower service is not running yet", "service");
-	const opened = await openTowerFor({ run: d.run, ensure: (r) => towers.ensure(r), now: d.now, home: d.home, agentDir: d.agentDir }, project, toWorkspace, existing ? "existing" : "reuse");
+	const opened = await openTowerFor({ run: d.run, workspaces: d.workspaces, ensure: (r) => towers.ensure(r), now: d.now, home: d.home, agentDir: d.agentDir }, project, toWorkspace, existing ? "existing" : "reuse");
 	if (!opened) return "no-workspace";
 }
 

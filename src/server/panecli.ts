@@ -1,5 +1,7 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { herdrOperations } from "../terminal/herdr.ts";
+import type { ClosePane } from "../terminal/operations.ts";
 import { notBare, refusal, revivingAt } from "../deadpane.ts";
 import { herdrSocket } from "../endpoint.ts";
 import { type HerdrRun, type Pane, panes, result } from "../herdr.ts";
@@ -70,8 +72,7 @@ export interface PaneClosed {
 }
 interface Info { shell_pid?: number; foreground_processes?: { pid?: number; name?: string; argv0?: string }[] }
 const refused = (why: string) => new Error(`${why}; nothing was closed`);
-
-export async function closePane(pane: string, { checkout, force = false }: { checkout?: string; force?: boolean }, d: PaneDeps): Promise<PaneClosed> {
+export async function closePane(pane: string, { checkout, force = false }: { checkout?: string; force?: boolean }, d: PaneDeps, sendClose: ClosePane = herdrOperations(d).closePane): Promise<PaneClosed> {
 	if (d.platform === "win32") throw new Error("pane close reads the process table, which Windows does not give here: close the pane with herdr pane close and stop what it left by hand");
 	if (pane === d.here) throw new Error(`this command runs in pane ${pane}, and does not close its own pane`);
 	const all = await panes(d.run), target = all.find((p) => p.pane_id === pane);
@@ -123,8 +124,7 @@ export async function closePane(pane: string, { checkout, force = false }: { che
 			if (stop) break;
 		}
 		out.attempts++;
-		// An error here may be a pane that went meanwhile: the list says.
-		await d.run(["pane", "close", pane]).catch(() => undefined);
+		await sendClose(pane).catch(() => undefined); // The pane may have gone meanwhile: the list says.
 		for (let look = 0; look < LOOKS && !out.closed; look++) {
 			await d.sleep(LOOK_MS);
 			out.closed = (await where().catch(() => "ours")) !== "ours";

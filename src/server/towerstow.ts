@@ -1,5 +1,6 @@
 import { createTab, type HerdrApi, type HerdrRun, isStandin, type Pane, panes, report, TOWER_LABEL, workspaces } from "../herdr.ts";
 import type { Log } from "./log.ts";
+import type { ClosePane } from "../terminal/operations.ts";
 import type { ServiceState, ServiceStatus } from "./runtypes.ts";
 import type { ServiceRecord } from "./towerstore.ts";
 import { nameOf, SHELLS } from "./typegate.ts";
@@ -112,6 +113,7 @@ export function seatOpen(f: { seated: boolean; label: string | undefined; record
 /** What the look needs of the tower service (towers.ts). `L` is its live service. */
 export interface StowPort<L> {
 	run: HerdrRun;
+	closePane: ClosePane;
 	api: HerdrApi;
 	log: Log;
 	now(): number;
@@ -170,7 +172,7 @@ export function createStow<L>(o: StowPort<L>) {
 		const bare: ServiceRecord = { ...record, pane: "", tab: "", stowed: true };
 		o.place(l, bare);
 		try {
-			await run(["pane", "close", record.pane]);
+			await o.closePane(record.pane);
 		} catch (cause) {
 			o.place(l, record);
 			undo();
@@ -243,7 +245,7 @@ export function createStow<L>(o: StowPort<L>) {
 				return await o.reseat(l, { ...kept, pane: made.paneId, tab: made.tabId, cwd: dir }, true);
 			} catch (cause) {
 				undo();
-				if (made) await run(["pane", "close", made.paneId]).catch(() => {}); // the pane it made, never the tab
+				if (made) await o.closePane(made.paneId).catch(() => {}); // the pane it made, never the tab
 				throw cause;
 			}
 		})().finally(() => opening.delete(workspace));

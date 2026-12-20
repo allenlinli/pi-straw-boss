@@ -8,6 +8,7 @@ import { makeBase, readDesk } from "../src/server/desk.ts";
 import { makeHead } from "../src/server/head.ts";
 import { openTowerFor } from "../src/server/opentower.ts";
 import { slotOf } from "../src/server/record.ts";
+import { herdrOperations } from "../src/terminal/herdr.ts";
 
 const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb-operations-")));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -66,6 +67,39 @@ test("an injected workspace operation gets the chosen root and label; the opener
 	assert.deepEqual(events, [[project, "w-project name"], rename,
 		["pane", "report-metadata", "w4:p3", "--source", "straw-boss", "--ttl-ms", "600000", "--token", "sb_role=tower"],
 		{ workspace: "w4", pane: "w4:p3", cwd: project, made: { pane: "w4:p3", at: 42 } }, "w4"]);
+});
+
+test("the adapter uses the supplied runner and its deadline, splits on the right, and never parses a close", async () => {
+	const calls: Parameters<HerdrRun>[] = [];
+	const terminal = herdrOperations((...args) => {
+		calls.push(args);
+		return Promise.resolve(args[0][1] === "close" ? "not JSON" : JSON.stringify({ result: { pane: { pane_id: "new" } } }));
+	});
+	assert.equal(await terminal.splitPane("lead", project), "new");
+	await terminal.closePane("new");
+	await terminal.closeWorkspace("w4");
+	assert.deepEqual(calls, [
+		[["pane", "split", "lead", "--direction", "right", "--cwd", project, "--no-focus"], undefined],
+		[["pane", "close", "new"]], [["workspace", "close", "w4"]],
+	]);
+});
+
+test("the adapter neither repairs absent ids nor accepts a missing split pane or invalid JSON", async () => {
+	const terminal = herdrOperations(async () => JSON.stringify({ result: { workspace: {}, tab: {}, root_pane: {}, pane: {} } }));
+	const { workspace, tab, pane } = await terminal.createWorkspace(project, "desk");
+	assert.deepEqual([workspace, tab, pane, await terminal.splitPane("lead", project)], [undefined, undefined, undefined, undefined]);
+	await assert.rejects(herdrOperations(async () => '{"result":{}}').splitPane("lead", project), TypeError);
+	await assert.rejects(herdrOperations(async () => "bad").splitPane("lead", project), /herdr pane split lead .* returned invalid JSON: bad/);
+});
+
+test("a transport failure reaches each caller unchanged, with no retry or implicit cleanup", async () => {
+	const failure = new Error("transport lost"), calls: string[][] = [];
+	const terminal = herdrOperations({ run: async args => { calls.push(args); throw failure; } });
+	await assert.rejects(terminal.createWorkspace(project, "desk"), e => e === failure);
+	await assert.rejects(terminal.closeWorkspace("w4"), e => e === failure);
+	await assert.rejects(terminal.splitPane("lead", project), e => e === failure);
+	await assert.rejects(terminal.closePane("new"), e => e === failure);
+	assert.deepEqual(calls.map(args => args.slice(0, 2)), [["workspace", "create"], ["workspace", "close"], ["pane", "split"], ["pane", "close"]]);
 });
 
 test("the server leaves workspace creation and closure, and pane splitting and closure, to the terminal adapter", () => {

@@ -16,7 +16,7 @@ export const answered = (picks: Set<number>, text: string) => picks.size > 0 || 
 
 /** An explicit verdict wins over 504 for the message and retry. Any 504 still ends new answers, even a rejection. */
 export function resultOf(r?: Answer) {
-	const { outcome, by, reason, then } = r?.body ?? {}, timeout = !r || r.status === 504;
+	const { outcome, by, reason, then } = r ? r.body : {}, timeout = !r || r.status === 504;
 	const kind = outcome === "accepted" || outcome === "stale" || outcome === "busy" || outcome === "rejected" ? outcome : outcome === "unknown" || timeout ? "unconfirmed" : "denied";
 	const done = timeout || ["accepted", "stale", "busy", "unknown"].includes(String(outcome));
 	return { kind, done, busy: kind === "busy", retry: kind === "unconfirmed", by, reason, status: r?.status, then: kind === "accepted" ? then as Then | undefined : undefined };

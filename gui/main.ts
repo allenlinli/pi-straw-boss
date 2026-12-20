@@ -10,7 +10,7 @@ import { followLabel } from "./viewlabel.ts";
 import { m } from "./sentences.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import { HEAD_KEY } from "../src/headkey.ts";
-import type { Net, RunDialog } from "../src/net.ts";
+import type { Net, RunDialog } from "../src/contracts/snapshot.ts";
 import type { Data, HistoryEvent } from "./chat.ts";
 import type { Post } from "./composer.ts";
 import type { Alert } from "./alerts.ts";

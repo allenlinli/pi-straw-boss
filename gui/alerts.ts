@@ -1,5 +1,5 @@
 import type { Pending } from "../src/ask.ts";
-import type { Base, Net, Unit } from "../src/net.ts";
+import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { TrustAsk } from "../src/trust/types.ts";
 import type { BossCard } from "./cardalerts.ts";

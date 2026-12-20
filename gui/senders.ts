@@ -1,4 +1,4 @@
-import type { Net, Unit } from "../src/net.ts";
+import type { Net, Unit } from "../src/contracts/snapshot.ts";
 
 // Who sent a message, as the net lists it (docs/specs/2026-11-26-storybook-theme/spec.md §B11): the chat's notices take the sender's icon from it where the view draws senders (icons.ts `senderRef`). Loaded with the chat.
 

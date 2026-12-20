@@ -1,5 +1,5 @@
 import type { Item } from "../src/items.ts";
-import type { HeadUnit } from "../src/nethead.ts";
+import type { HeadUnit } from "../src/contracts/snapshot.ts";
 import type { HistoryEvent } from "./chat.ts";
 import { joined } from "./asks.ts";
 import { h } from "./dom.ts";

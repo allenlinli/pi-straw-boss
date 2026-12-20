@@ -1,5 +1,5 @@
 import { HEAD_KEY } from "../src/headkey.ts";
-import type { BossWait, Net } from "../src/net.ts";
+import type { BossWait, Net } from "../src/contracts/snapshot.ts";
 import { clockOf } from "./auto.ts";
 import { h, nodes } from "./dom.ts";
 import { type Answer, post } from "./post.ts";

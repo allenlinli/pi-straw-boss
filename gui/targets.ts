@@ -1,5 +1,5 @@
 import { HEAD_KEY } from "../src/headkey.ts";
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 
 // Where the head's input sends (docs/specs/2026-11-24-zen-f.md §5.2, §6): the rows of the target picker, pure. The head first; then the towers addressed in this visit, newest first; then every other base of this computer in the map's order. A box's
 // bases (shown through an operate session) are not targets: `@` resolves this computer's workspaces. Each row is a label and at most one state word: `talking` (the boss's conversation there is live) or `working` (a run works). No count of any kind.

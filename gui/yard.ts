@@ -1,4 +1,4 @@
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import { formatRoute } from "./router.ts";

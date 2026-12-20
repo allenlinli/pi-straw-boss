@@ -1,4 +1,4 @@
-import type { Net, RunDialog, TowerService } from "../src/net.ts";
+import type { Net, RunDialog, TowerService } from "../src/contracts/snapshot.ts";
 
 // The demo's headless runs (docs/specs/2026-11-24-zen-f.md §7.16), for pictures and a hand check with no server. `?zen=run-approval|run-select|run-input|run-ended|run-expired`: one dialog of Harbor API's run waits, and Enter takes its card two seconds in
 // (`&queued` leaves it waiting, the cue counting it); `run-ended` ends the run and `run-expired` lets the dialog time out four seconds after the card is on the screen. `&rundialog=<ms>`: the dialog arrives that long after the start instead, queued.

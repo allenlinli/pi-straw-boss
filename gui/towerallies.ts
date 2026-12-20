@@ -1,4 +1,4 @@
-import type { TowerService } from "../src/net.ts";
+import type { TowerService } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import { formatRoute } from "./router.ts";

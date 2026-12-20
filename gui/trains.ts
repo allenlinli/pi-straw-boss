@@ -1,4 +1,4 @@
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import type { CarFact } from "../src/train/carfacts.ts";
 import type { CarState } from "../src/train/cars.ts";
 import { shortCode } from "../src/train/spec.ts";

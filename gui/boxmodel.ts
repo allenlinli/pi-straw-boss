@@ -1,4 +1,4 @@
-import type { Base, Net } from "../src/net.ts";
+import type { Base, Net } from "../src/contracts/snapshot.ts";
 import type { AllyCard } from "./linkmodel.ts";
 
 // The remote (operate) base as the page reasons about it (docs/specs/2026-11-07-link-operate.md §6.4, §8): the server's merge puts a box's session on the net as an ordinary base with a `box` field; what the page may offer on it, where it sits on the map, and what an ended one says

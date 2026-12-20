@@ -1,7 +1,7 @@
 import type { Plan } from "../src/boardplan.ts";
 import type { BoardViewRow } from "../src/boardview.ts";
 import type { Todo } from "../src/items.ts";
-import type { Net, Unit } from "../src/net.ts";
+import type { Net, Unit } from "../src/contracts/snapshot.ts";
 import { getLocale } from "./paraglide/runtime.js";
 
 const MIN = 60_000, said = (zh: string, en: string) => (getLocale() === "en" ? en : zh);

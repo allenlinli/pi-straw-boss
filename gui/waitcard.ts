@@ -1,5 +1,5 @@
 import { HEAD_KEY } from "../src/headkey.ts";
-import type { BossWait, WaitCardView, WaitPressView } from "../src/net.ts";
+import type { BossWait, WaitCardView, WaitPressView } from "../src/contracts/snapshot.ts";
 import { type Alert, unitOf } from "./alerts.ts";
 import type { SessionPost } from "./answer.ts";
 import { joined, outcome, type WaitActions, waitActions } from "./asks.ts";

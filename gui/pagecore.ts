@@ -1,4 +1,4 @@
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { type Alert, alertsOf, arrivals, unitOf } from "./alerts.ts";
 import { rulesOf } from "./faces.ts";
 import type { Hotkey } from "./hotkeys.ts";

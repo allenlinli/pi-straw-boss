@@ -1,4 +1,4 @@
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { can } from "./boxmodel.ts";
 import { type StepEvent, stepRule } from "./cardmodel.ts";
 import { h } from "./dom.ts";

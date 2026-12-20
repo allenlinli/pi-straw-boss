@@ -1,4 +1,4 @@
-import type { Base, BossWait } from "../src/net.ts";
+import type { Base, BossWait } from "../src/contracts/snapshot.ts";
 import { waitSubject } from "../src/waitbudget.ts";
 import type { Alert } from "./alerts.ts";
 import { waitAlertSince, waitKey } from "./attention.ts";

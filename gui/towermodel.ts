@@ -1,5 +1,5 @@
 import { HEAD_KEY } from "../src/headkey.ts";
-import type { MemoryProposal, MemorySummary, TowerService } from "../src/net.ts";
+import type { MemoryProposal, MemorySummary, TowerService } from "../src/contracts/snapshot.ts";
 import type { Mark } from "../src/netdata.ts";
 import { m } from "./sentences.ts";
 import { LABEL } from "./unitwords.ts";

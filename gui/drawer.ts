@@ -1,6 +1,6 @@
 import { HEAD_KEY } from "../src/headkey.ts";
 import type { Mark } from "../src/netdata.ts";
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
 import { headDot, seenAt } from "./headpage.ts";
 import { MODAL } from "./hotkeys.ts";

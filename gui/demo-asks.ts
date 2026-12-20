@@ -1,5 +1,5 @@
 import type { AskView } from "../src/asktypes.ts";
-import type { Net, Unit } from "../src/net.ts";
+import type { Net, Unit } from "../src/contracts/snapshot.ts";
 
 // `?asks` in the demo (docs/specs/2026-11-28-boss-asks.md, The GUI): four open questions to the boss, one of each kind, with the counts the server writes on the plates (askmirror.ts `countOn`).
 

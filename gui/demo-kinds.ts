@@ -1,5 +1,5 @@
 import type { Mark } from "../src/netdata.ts";
-import type { Net, Unit } from "../src/net.ts";
+import type { Net, Unit } from "../src/contracts/snapshot.ts";
 
 // `?kinds` in the demo (docs/specs/2026-11-09-agent-kinds.md D16): one base with a unit of every kind, so the icons can be compared side by side: the three coordinator kinds, a train, and the four worker kinds under a main.
 const unit = (key: string, name: string, role: Unit["role"], mark: Mark, over: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name, role, mark, subs: [], ...over });

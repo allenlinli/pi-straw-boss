@@ -1,4 +1,4 @@
-import type { Net, Unit } from "../src/net.ts";
+import type { Net, Unit } from "../src/contracts/snapshot.ts";
 import type { CarFact } from "../src/train/carfacts.ts";
 import type { ProjectYard, YardCar, YardStep, YardTrainRow } from "../src/train/yardview.ts";
 import { getLocale } from "./paraglide/runtime.js";

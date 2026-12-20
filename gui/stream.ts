@@ -1,4 +1,4 @@
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { m } from "./sentences.ts";
 
 // The page's connection to the net: one live stream that is judged by what it delivers, not by its readyState, because a

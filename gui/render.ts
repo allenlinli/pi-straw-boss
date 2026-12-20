@@ -1,7 +1,6 @@
 import type { Mark } from "../src/netdata.ts";
 import type { DeviceUnits, LinkSummary } from "../src/link/holdertypes.ts";
-import type { Base, Net, Unit } from "../src/net.ts";
-import type { HeadUnit } from "../src/nethead.ts";
+import type { Base, Net, Unit, HeadUnit } from "../src/contracts/snapshot.ts";
 import { mountCalm } from "./calm.ts";
 import { mapTotals } from "./mapframe.ts";
 import type { CarCardView } from "./trains.ts";

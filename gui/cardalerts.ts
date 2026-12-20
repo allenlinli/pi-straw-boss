@@ -1,6 +1,6 @@
 import type { ConfirmView } from "../src/link/holdertypes.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
-import type { MemoryProposal, Net, RunDialog } from "../src/net.ts";
+import type { MemoryProposal, Net, RunDialog } from "../src/contracts/snapshot.ts";
 import type { Alert } from "./alerts.ts";
 import { waitKey } from "./attention.ts";
 import { remoteDialog } from "./linkdialogmodel.ts";

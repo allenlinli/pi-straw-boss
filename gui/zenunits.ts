@@ -1,4 +1,4 @@
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { type Row, rankOf, unitsOf } from "./units.ts";
 
 // What Zen reads of a snapshot (its companion and its strip): apart from units.ts so the page's entry does not carry it.

@@ -1,5 +1,5 @@
 import type { BoardViewRow, CapView } from "../src/boardview.ts";
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts"; import { noun } from "./nouns.ts";
 import { type Answer, post } from "./post.ts";

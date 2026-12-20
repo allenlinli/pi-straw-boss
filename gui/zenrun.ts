@@ -1,4 +1,4 @@
-import type { RunDialog } from "../src/net.ts";
+import type { RunDialog } from "../src/contracts/snapshot.ts";
 import { outcome, runDialogActions } from "./asks.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";

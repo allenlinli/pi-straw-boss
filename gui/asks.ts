@@ -6,7 +6,7 @@ import { type Answer, post } from "./post.ts";
 import type { NetRoute } from "./router.ts";
 import { towerRoute } from "./towermodel.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
-import type { RunDialog } from "../src/net.ts";
+import type { RunDialog } from "../src/contracts/snapshot.ts";
 
 // What the boss's answers have in common, decided once for every view (docs/specs/2026-11-01-zen-view.md, Answering): how a reply to an answer reads. The routes say it in their own words: a dialog or trust answer has an `outcome`, a message to a tower
 // (the session's `input`) says `accepted: true`, and the tower memory route (a dismissed wait) answers the memory it now holds. A view reads them through `outcome` and acts on one of three: Standard closes its dialog, Zen's model knocks or plays the low bowl.

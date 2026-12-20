@@ -1,4 +1,4 @@
-import type { Queued } from "../src/net.ts";
+import type { Queued } from "../src/contracts/snapshot.ts";
 import type { Monitor } from "../src/monitors.ts";
 import type { Todo } from "../src/items.ts";
 import { m } from "./sentences.ts";

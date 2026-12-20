@@ -1,4 +1,4 @@
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import type { Alert } from "./alerts.ts";
 import { cardSig } from "./cardalerts.ts";
 import { rankOf, unitsOf, waitingOf } from "./units.ts";

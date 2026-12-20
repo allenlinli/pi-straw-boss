@@ -1,5 +1,4 @@
-import type { MemorySummary, Net } from "../src/net.ts";
-import type { HeadAskRow, HeadUnit } from "../src/nethead.ts";
+import type { MemorySummary, Net, HeadAskRow, HeadUnit } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts"; import { iconRef } from "./icons.ts"; import { noun } from "./nouns.ts";
 import { formatRoute } from "./router.ts";

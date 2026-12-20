@@ -1,4 +1,4 @@
-import type { Net, TowerService } from "../src/net.ts";
+import type { Net, TowerService } from "../src/contracts/snapshot.ts";
 import type { LinkSummary } from "../src/link/holdertypes.ts";
 
 // The demo's stand-in for the routes behind Zen's link cards (`?zen=link-confirm|link-dialog|pair|proposal`): a confirm a teammate's tower asked, a dialog an unattended device forwarded, a pair request, and a memory proposal. It answers as the server does:

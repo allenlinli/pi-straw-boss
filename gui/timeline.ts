@@ -1,5 +1,5 @@
 import type { NetEvent } from "../src/activity.ts";
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { said } from "./log.ts";
 import { m } from "./sentences.ts";
 import { aim } from "./render.ts";

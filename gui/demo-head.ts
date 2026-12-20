@@ -1,6 +1,5 @@
 import type { Item } from "../src/items.ts";
-import type { TowerService } from "../src/net.ts";
-import type { HeadAskRow, HeadUnit } from "../src/nethead.ts";
+import type { TowerService, HeadAskRow, HeadUnit } from "../src/contracts/snapshot.ts";
 import { lapsedWait } from "../src/waitlapse.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import type { Answer } from "./post.ts";

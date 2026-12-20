@@ -1,7 +1,7 @@
 import type { JoinRequestView, MemberView, TeamView } from "../src/link/admin.ts";
 import { activeStatus } from "../src/link/guistatus.ts";
 import type { LinkSummary, LinkView } from "../src/link/holdertypes.ts";
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { addDecision, addTeammate, type LinkDemoIo, reply } from "./demo-link.ts";
 import { settingsAllowed } from "./desk.ts";
 

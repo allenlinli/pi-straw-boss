@@ -1,4 +1,4 @@
-import type { Base, Net, Unit } from "../src/net.ts";
+import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
 import { unitsOf } from "./units.ts"; import { can, type Can } from "./boxmodel.ts";
 import { m } from "./sentences.ts";
 import type { NetRoute } from "./router.ts";

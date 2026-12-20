@@ -2,7 +2,7 @@ import type { Pending } from "../src/ask.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Shelf } from "../src/documents.ts";
 import type { Item, Todo } from "../src/items.ts";
-import type { Net, Queued, RunDialog, TowerService } from "../src/net.ts";
+import type { Net, Queued, RunDialog, TowerService } from "../src/contracts/snapshot.ts";
 import type { Monitor } from "../src/monitors.ts";
 import { h, replay } from "./dom.ts";
 import { createFollow, reach } from "./follow.ts";

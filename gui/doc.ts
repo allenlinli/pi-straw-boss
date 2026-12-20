@@ -1,5 +1,5 @@
 import type { DocCard } from "../src/documents.ts";
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
 import { iconRef } from "./icons.ts";
 import type { Tile } from "./layer.ts";

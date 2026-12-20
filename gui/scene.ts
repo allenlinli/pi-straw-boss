@@ -1,5 +1,5 @@
 import type { Mark } from "../src/netdata.ts";
-import type { Base, Net, Unit } from "../src/net.ts";
+import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
 import type { HistoryEvent, Who } from "./chat.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
 import type { NetRoute } from "./router.ts";

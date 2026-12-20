@@ -1,4 +1,4 @@
-import type { MemorySummary } from "../src/net.ts";
+import type { MemorySummary } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import { post } from "./post.ts";

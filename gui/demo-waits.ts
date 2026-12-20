@@ -1,4 +1,4 @@
-import type { BossWait, WaitCardView, WaitPressView } from "../src/net.ts";
+import type { BossWait, WaitCardView, WaitPressView } from "../src/contracts/snapshot.ts";
 import { getLocale } from "./paraglide/runtime.js";
 
 // The demo's wait cards (`?waits=cards`, docs/specs/2026-11-07-wait-cards.md): the fonstar case first, then one card of each kind and state a tower can hold: an action with a URL, one with a command, a choice, a secret before and after its first step, a card

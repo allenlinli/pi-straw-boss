@@ -1,5 +1,5 @@
 import type { Mark } from "../src/netdata.ts";
-import type { Unit } from "../src/net.ts";
+import type { Unit } from "../src/contracts/snapshot.ts";
 import { m } from "./sentences.ts"; import { noun } from "./nouns.ts";
 import { aim, aimOpening, asksBadge, html, mark, PLATE, sync, text } from "./render.ts";
 import { urgent } from "./unitstate.ts";

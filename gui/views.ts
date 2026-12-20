@@ -1,5 +1,5 @@
 import { HEAD_KEY } from "../src/headkey.ts";
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import type { Data, HistoryEvent } from "./chat.ts";
 import { docTile, shelve } from "./doc.ts";
 import { mountDossier } from "./dossier.ts";

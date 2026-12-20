@@ -1,4 +1,4 @@
-import type { HeadUnit } from "../src/nethead.ts";
+import type { HeadUnit } from "../src/contracts/snapshot.ts";
 import { askGroups, headLine, sentLine } from "./headpage.ts";
 import { m } from "./sentences.ts";
 import { noun } from "./nouns.ts";

@@ -1,5 +1,5 @@
 import type { Item } from "../src/items.ts";
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { type Intel, intel } from "./intel.ts";
 import { answerPost, canAnswer, mountAnswer, type SessionPost, trustPost } from "./answer.ts";
 import { tabLabels } from "./doctabs.ts";

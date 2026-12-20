@@ -1,5 +1,5 @@
 import type { LinkSummary } from "../src/link/holdertypes.ts";
-import type { Base } from "../src/net.ts";
+import type { Base } from "../src/contracts/snapshot.ts";
 import { endedKind, type RunRow, runRows, safeKey } from "./boxread.ts";
 import type { AllyCard } from "./linkmodel.ts";
 import { m } from "./sentences.ts";

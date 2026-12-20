@@ -1,4 +1,4 @@
-import type { BossWait, MemoryProposal, TowerService } from "../src/net.ts";
+import type { BossWait, MemoryProposal, TowerService } from "../src/contracts/snapshot.ts";
 import type { Mark } from "../src/netdata.ts";
 
 /** A question outranks a local conversation. An ally run is never standing by. */

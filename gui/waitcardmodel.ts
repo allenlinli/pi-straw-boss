@@ -1,4 +1,4 @@
-import type { BossWait, WaitCardView, WaitPressView } from "../src/net.ts";
+import type { BossWait, WaitCardView, WaitPressView } from "../src/contracts/snapshot.ts";
 import { noun } from "./nouns.ts";
 import { m } from "./sentences.ts";
 

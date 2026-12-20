@@ -1,6 +1,6 @@
 import { type Plan, type PlanNode, planOf } from "../src/boardplan.ts";
 import type { Todo } from "../src/items.ts";
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { ownerOf } from "../src/planowner.ts";
 import { h } from "./dom.ts";
 import { type Answer, post } from "./post.ts";

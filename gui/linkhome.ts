@@ -1,5 +1,5 @@
 import type { GuiLinkStatus } from "../src/link/guistatus.ts";
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
 import { outageLine } from "./linkmodel.ts";
 import { explanation, usage } from "./linkusage.ts";

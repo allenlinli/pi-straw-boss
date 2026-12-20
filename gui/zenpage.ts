@@ -1,4 +1,4 @@
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import { audio } from "./audio.ts";
 import { prefs } from "./prefs.ts";
 import { activityOf, companionsOf } from "./zenunits.ts";

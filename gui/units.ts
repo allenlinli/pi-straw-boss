@@ -1,4 +1,4 @@
-import type { Base, Net, Unit } from "../src/net.ts";
+import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
 export { rankOf, waitingOf } from "./attention.ts";
 
 /** `sub`: a subagent of the tower, of a unit, or of another subagent. */

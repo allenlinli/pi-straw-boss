@@ -1,5 +1,5 @@
 import type { Mark } from "../src/netdata.ts";
-import type { Base, Net, RemoteBox, Unit } from "../src/net.ts";
+import type { Base, Net, RemoteBox, Unit } from "../src/contracts/snapshot.ts";
 
 // The demo's remote (operate) bases for `npm run gui:dev` (docs/specs/2026-11-07-link-operate.md §8): `?operate=<list>`, with `live` (agent-tower-01: one working main that asks a question, a member, a finished subagent, the Earlier runs fold and the box's ally card folded in),
 // `unreachable` (agent-tower-02, last seen four minutes ago; its main asks a question, which takes no answer), `revoked` (agent-tower-03, the grant withdrawn), `refused` (agent-tower-04, the box does not let this device operate), `more` (live with 53 finished runs: the fold's Show more), or `all`. Without the parameter the demo has none.

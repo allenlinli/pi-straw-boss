@@ -1,4 +1,4 @@
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 import type { BackReport } from "./autoback.ts";
 import { cardWaits } from "./demo-waits.ts";
 

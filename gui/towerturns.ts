@@ -1,4 +1,4 @@
-import type { TowerService } from "../src/net.ts";
+import type { TowerService } from "../src/contracts/snapshot.ts";
 import { BOSS_MARK, eventMarker, flagOf } from "../src/eventmarks.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";

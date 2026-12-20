@@ -1,7 +1,7 @@
 import type { Chat, Data, HistoryEvent, Who } from "./chat.ts";
 import { h } from "./dom.ts";
 import { locate } from "./scene.ts";
-import type { Net } from "../src/net.ts";
+import type { Net } from "../src/contracts/snapshot.ts";
 
 // An item's 「Context」 in Zen (docs/specs/2026-11-01-zen-view.md): the unit's session log, read-only, expanded inside its card on a tap or H and collapsed by the same or Esc. The log is a chunk of
 // its own and nothing of it is fetched, mounted, or watched until the first expand; a collapse drops it again. The answer stays possible while it is open: the history is what the boss reads to decide.

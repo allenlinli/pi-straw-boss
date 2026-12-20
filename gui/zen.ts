@@ -1,5 +1,5 @@
 import { HEAD_KEY } from "../src/headkey.ts";
-import type { BossWait, Net, RunDialog } from "../src/net.ts";
+import type { BossWait, Net, RunDialog } from "../src/contracts/snapshot.ts";
 import type { Item } from "../src/items.ts";
 import { type Alert, unitOf } from "./alerts.ts";
 import { cardAlerts, cardSig, explainer, withRuns } from "./cardalerts.ts";

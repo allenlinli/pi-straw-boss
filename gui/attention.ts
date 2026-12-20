@@ -1,4 +1,4 @@
-import type { BossWait, Unit } from "../src/net.ts";
+import type { BossWait, Unit } from "../src/contracts/snapshot.ts";
 import { WAIT_FRESH_MS } from "../src/waitlapse.ts";
 
 type Signal = Pick<Unit, "mark" | "pending">;

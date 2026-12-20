@@ -2,6 +2,7 @@ import type { LinkSummary } from "./link/holdertypes.ts";
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { commanding, type Mark, markOf, type Row, sessionMark, subagentsOfAll } from "./netdata.ts";
+import { attention } from "./coordination/domain/projection.ts";
 import { cutCards } from "./waitbudget.ts";
 import { type HeadChapter, type HeadSeam, type HeadUnit, headUnit, serviceMark } from "./nethead.ts";
 import { type HerdrRun, type HerdrWorld, isHead, isSub, type Pane, parentOf, type Session, type Workspace, worldOf } from "./herdr.ts";
@@ -157,9 +158,8 @@ export function buildNet({ sessions, panes: ps, workspaces: all, children, servi
 			keep({ key, base: w.workspace_id, name, role: "outside", file: readable(file, s?.id), pane: p.pane_id });
 			return [{ id: key, key, control: true, name, role: "outside", mark, note: note(mark, s?.status), subs }];
 		});
-		const marks = [...towerSubs.map((c) => c.mark), ...tabs.flatMap((t) => t.units.flatMap((u) => [u.mark, ...u.subs.map((c) => c.mark)])), ...outposts.map((o) => o.mark)]; // a commanding unit has a working or waiting subagent here, which the base shows already
-		// A base shows what needs attention most: a waiting unit, then a working one, else the workspace's own status.
-		const mark = (["waiting", "working"] as const).find((m) => marks.includes(m)) ?? markOf(w.agent_status);
+		const marks = [...towerSubs.map((c) => c.mark), ...tabs.flatMap((t) => t.units.flatMap((u) => [u.mark, ...u.subs.map((c) => c.mark)])), ...outposts.map((o) => o.mark)];
+		const mark = attention("base", marks) ?? markOf(w.agent_status);
 		if (!tower && !tabs.length) return [];
 		// An isolated event's reader rechecks the file even on a cached ref. A refusal never falls back to the ordinary sessions root.
 		const view = tower ? services?.(w.workspace_id) : undefined, { queue, file: runFile, allyFiles, eventFiles, eventReader, ...service } = view ?? ({} as Partial<TowerView>);

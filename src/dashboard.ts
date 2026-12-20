@@ -1,5 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { attention } from "./coordination/domain/projection.ts";
 import { type Duty, isCoordinatorDuty, isWorkerDuty } from "./duty.ts";
 import { ARROW, headOf, type HerdrRun, type HerdrWorld, isHead, isSub, KIND_MARK, MARK, parentOf, type Session, TOWER_LABEL, worldOf } from "./herdr.ts";
 import { commanding, type Mark, markOf, type Row, sessionMark, subagentsOfAll } from "./netdata.ts";
@@ -94,9 +95,8 @@ export async function collect({ run, world = worldOf(run), sessions, workspaceId
 	// The head tower is named first when it exists and is joined; it is no workspace tower, and no tower carries the tag.
 	if (head && live.some((s) => s.id === head.tokens?.sb_head)) rows.push({ group: "towers", depth: 0, mark: markOf(head.agent_status), text: head.label, kind: "head tower" });
 	for (const w of all.filter((x) => x !== mine && !isSub(x) && !isHead(x) && live.some((s) => s.id === x.tokens?.tower))) rows.push({ group: "towers", depth: 0, mark: markOf(w.agent_status), text: w.label, kind: "tower" });
-	// The title shows what needs attention most: a waiting row, then a working one, else the workspace's own status.
-	const attention = (["waiting", "working"] as const).find((m) => rows.some((r) => r.mark === m || (m === "working" && r.mark === "commanding"))); // commanding is active, like working
-	return { title: mine?.label ?? workspaceId, mark: attention ?? markOf(mine?.agent_status), head: false, rows, pending, visible: tabId === undefined ? undefined : Boolean(mine?.focused) && mine?.active_tab_id === tabId };
+	const mark = attention("rows", rows.map(r => r.mark)) ?? markOf(mine?.agent_status);
+	return { title: mine?.label ?? workspaceId, mark, head: false, rows, pending, visible: tabId === undefined ? undefined : Boolean(mine?.focused) && mine?.active_tab_id === tabId };
 }
 
 export interface Dashboard { poke(): void; stop(): void }

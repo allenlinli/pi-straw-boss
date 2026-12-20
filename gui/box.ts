@@ -3,7 +3,8 @@ import type { Base } from "../src/net.ts";
 import { endedKind, type RunRow, runRows, safeKey } from "./boxread.ts";
 import type { AllyCard } from "./linkmodel.ts";
 import { m } from "./sentences.ts";
-import { aim, ago, allyEl, fillAlly, html, roleName, sync, text } from "./render.ts";
+import { aim, ago, allyEl, fillAlly, html, sync, text } from "./render.ts";
+import { roleName } from "./nouns.ts";
 
 // A remote (operate) base's own parts on the map (docs/specs/2026-11-07-link-operate.md §8): the device badge and team, the greyed state with when the box was last seen, the one line an ended base gives, "Earlier runs" from the box's ledger (api/transcripts), and the
 // box's ally card folded under it. The base's units, tabs and tower are drawn by render.ts as for a local base; what the box lets through (`box.can`) decides which ⋯ entries they get (boxmodel.ts). Every word here is the box's: it only ever becomes text, and the only links

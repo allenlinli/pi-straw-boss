@@ -4,11 +4,12 @@ import type { Net } from "../src/net.ts";
 import { h } from "./dom.ts";
 import { headDot, seenAt } from "./headpage.ts";
 import { MODAL } from "./hotkeys.ts";
-import { m } from "./sentences.ts"; import { noun } from "./nouns.ts";
+import { m } from "./sentences.ts"; import { noun, roleName } from "./nouns.ts";
 import type { Locale } from "./paraglide/runtime.js";
 import { locate } from "./scene.ts";
 import { aimUnit, dismiss, showDismissAll } from "./quit.ts"; import { can } from "./boxmodel.ts";
-import { aim, aimOpening, fillPlate, html, mark, PLATE, roleName, roleWord, say, sync, text } from "./render.ts";
+import { aim, aimOpening, fillPlate, html, mark, PLATE, say, sync, text } from "./render.ts";
+import { roleWord } from "./unitwords.ts";
 import type { Route } from "./router.ts";
 import { chainOf, ignored, intent, read as readMove, settles } from "./swipe.ts";
 
@@ -24,7 +25,6 @@ export interface Section { id: string; label: string; mark: Mark; groups: Group[
 type Who = { key: string; name: string; role: string; mark: Mark; note?: string; ended?: boolean; control?: boolean; subs: Who[] };
 
 const SHORT: Record<Mark, typeof m.short_working> = { working: m.short_working, waiting: m.short_waiting, idle: m.short_idle, done: m.short_done, error: m.short_error, unknown: m.short_unknown, commanding: m.short_commanding };
-/** A unit's state in one short word (a finished subagent: ended). */
 export const shortState = (state: Mark, ended: boolean, locale?: Locale) => (ended ? m.short_done : SHORT[state])({}, locale && { locale });
 
 const rows = (ws: string, units: Who[]): Row[] => units.flatMap((u) => [u, ...u.subs.map((c) => ({ ...c, sub: true }))].map((x): Row => ({ id: x.key, key: x.key, ws, name: x.name, role: x.role, mark: x.mark, note: x.note, ended: Boolean(x.ended), sub: "sub" in x, control: Boolean(x.control) })));

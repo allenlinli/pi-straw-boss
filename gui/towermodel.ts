@@ -2,16 +2,15 @@ import { HEAD_KEY } from "../src/headkey.ts";
 import type { BossWait, MemoryProposal, MemorySummary, TowerService } from "../src/net.ts";
 import type { Mark } from "../src/netdata.ts";
 import { m } from "./sentences.ts";
+import { LABEL } from "./unitwords.ts";
 import type { Answer } from "./post.ts";
 import { waitLine } from "./waits.ts";
 
-// What the page says about the sb server's tower service (src/server/runs.ts `ServiceStatus`, carried on the tower unit as `service`), as plain functions of the reading: the state's word, the last run,
-// the queue, the notices in the page's language, the turns of a run that the server wrote, and the buttons that answer. No DOM here, so tests drive it.
+// The page's words and actions for the tower unit's `service` (src/server/runs.ts `ServiceStatus`).
 
 type Opts = { locale?: "en" | "zh-TW" };
 /** The path of a tower's buttons below `api/`: `tower/<workspace>`, or `head` for the head tower's stand-in (`api/tower/@head/…` answers 404, since the head has the one route family `api/head/…`). */
 export const towerRoute = (ws: string) => (ws === HEAD_KEY ? "head" : `tower/${encodeURIComponent(ws)}`);
-/** The mark's own word (render.ts `LABEL`). */
 export type Word = (mk: Mark) => string;
 
 /** The ally runs of a service as one phrase: the device of the one, else how many. */
@@ -35,10 +34,7 @@ export function conversationFacts(c: Conversation, o?: Opts): { began: string; w
 export function conversationDivider(r: NonNullable<TowerService["localRuns"]>[number], o?: Opts): { title: string; ended?: string } {
 	return { title: (r.resumed ? m.conv_divider_resumed : m.conv_divider_new)({ time: clock(r.startedAt) }, o), ...(r.endedAt ? { ended: [m.conv_ended({ time: clock(r.endedAt) }, o), r.note].filter(Boolean).join(" · ") } : {}) };
 }
-/**
- * The one word for the tower's state, on the map, in the dossier and in the comms. A tower the server runs says what the service is doing; one that stands by with nobody working says so instead
- * of "idle". Without a service (a resident tower) it is the mark's word.
- */
+/** A resident tower uses its mark. A server tower reports the service state, including standby instead of idle. */
 export function towerWord(service: TowerService | undefined, mk: Mark, word: Word, o?: Opts): string {
 	if (!service) return word(mk);
 	switch (service.state) {
@@ -57,8 +53,7 @@ export function lastLine(service: TowerService | undefined, o?: Opts): string | 
 	const how = Object.hasOwn(LAST, service.lastRun?.outcome ?? "") ? LAST[service.lastRun!.outcome]!(o) : undefined;
 	return how && [how, service.crashes ? m.tower_failures({ count: service.crashes }, o) : ""].filter(Boolean).join(" · ");
 }
-/** The state's word and the last run, as one line. */
-export const statusLine = (service: TowerService | undefined, mk: Mark, word: Word, o?: Opts) => [towerWord(service, mk, word, o), lastLine(service, o)].filter(Boolean).join(" · ");
+export const statusLine = (service: TowerService | undefined, mk: Mark, word: Word = k => LABEL[k](), o?: Opts) => [towerWord(service, mk, word, o), lastLine(service, o)].filter(Boolean).join(" · ");
 /** The count of messages the service holds for the next run. */
 export const queueChip = (service: TowerService | undefined, o?: Opts): string | undefined => (service?.queued ? m.tower_queued({ count: service.queued }, o) : undefined);
 

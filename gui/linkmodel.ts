@@ -3,9 +3,9 @@ import type { Mark } from "../src/netdata.ts";
 import type { AllyBase, ConfirmView, DeviceUnits, LinkAlert, LinkSummary } from "../src/link/holdertypes.ts";
 import { m } from "./sentences.ts";
 import { getLocale } from "./paraglide/runtime.js";
+import { LABEL } from "./unitwords.ts";
 
-// What the page says about Straw Link, as plain functions of the holder's reading (src/link/holder.ts `LinkSummary`, `LinkView`): the notice texts,
-// the countdown of an invite, a teammate's last presence, and how an ally base's states map onto the map's marks. No DOM here, so tests drive it.
+// The page's notices, invites and ally states from the holder's reading (src/link/holder.ts `LinkSummary`, `LinkView`).
 
 const text = (v: string | number | undefined) => String(v ?? "");
 
@@ -73,17 +73,9 @@ export function allyMark(a: Pick<AllyBase, "online" | "tower">): Mark {
 	return a.tower === "blocked" ? "waiting" : a.tower === "working" ? "working" : a.tower === "unknown" ? "unknown" : "idle";
 }
 
-/** What a tower state a teammate's presence reported reads as; one the page does not know is shown as it is (cut to the label character set by the sender's holder). */
-export function stateName(state: string): string {
-	switch (state) {
-		case "working": return m.mark_working();
-		case "blocked": return m.mark_waiting();
-		case "idle": return m.mark_idle();
-		case "done": return m.mark_done();
-		case "unknown": return m.mark_unknown();
-		default: return state;
-	}
-}
+/** Only these presence states translate; even other local marks pass through unchanged. */
+const PRESENCE: Record<string, Mark> = { working: "working", blocked: "waiting", idle: "idle", done: "done", unknown: "unknown" };
+export const stateName = (state: string): string => Object.hasOwn(PRESENCE, state) ? LABEL[PRESENCE[state]!]() : state;
 
 /** Whether the summary has anything to show in the HUD's Link button: a notice or a confirm. A quiet inbox note counts too, but a held message does not shout. */
 export const hasLinkNews = (s: LinkSummary | undefined): boolean => Boolean(s && (s.alerts.length || s.confirms.length));
@@ -180,7 +172,7 @@ export function unitWord(state: string): { tone: UnitTone; word: string } {
 		// The tower service's own states say a run: it wakes one for a message and stands by after it (src/server/runs.ts), so the card says a run is in progress and never an agent at work that stops by itself.
 		case "running": case "waking": return { tone: "working", word: m.link_unit_run() };
 		case "working": case "commanding": return { tone: "working", word: m.link_unit_running() };
-		case "blocked": return { tone: "waiting", word: m.mark_waiting() };
+		case "blocked": return { tone: "waiting", word: stateName(state) };
 		case "held": return { tone: "crashed", word: m.link_unit_held() };
 		case "closing": return { tone: "other", word: m.tower_state_closing() };
 		default: return { tone: "other", word: stateName(state) };

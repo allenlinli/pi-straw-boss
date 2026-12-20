@@ -4,7 +4,7 @@ import { h } from "./dom.ts";
 import { m } from "./sentences.ts"; import { noun } from "./nouns.ts";
 import { type Answer, post } from "./post.ts";
 import { choose } from "./quit.ts";
-import { LABEL } from "./render.ts";
+import { LABEL } from "./unitwords.ts";
 import { formatRoute } from "./router.ts";
 import { locate } from "./scene.ts";
 import type { Mark } from "../src/netdata.ts";

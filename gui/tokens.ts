@@ -1,6 +1,8 @@
 import type { Mark } from "../src/netdata.ts";
 import type { Route } from "./router.ts";
-import { aim, fillPlate, html, mark, PLATE, roleWord, say, text, urgent } from "./render.ts";
+import { aim, fillPlate, html, mark, PLATE, say, text } from "./render.ts";
+import { urgent } from "./unitstate.ts";
+import { roleWord } from "./unitwords.ts";
 
 // The unit token of the focus views (the workspace's squads and camps, the dossier's dispatched subagents) and the link that goes with it.
 

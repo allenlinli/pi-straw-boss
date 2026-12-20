@@ -1,7 +1,8 @@
 import type { Mark } from "../src/netdata.ts";
 import type { Unit } from "../src/net.ts";
 import { m } from "./sentences.ts"; import { noun } from "./nouns.ts";
-import { aim, aimOpening, asksBadge, html, LABEL, mark, PLATE, sync, text, urgent } from "./render.ts";
+import { aim, aimOpening, asksBadge, html, mark, PLATE, sync, text } from "./render.ts";
+import { urgent } from "./unitstate.ts";
 import { fillAskList } from "./asklist.ts";
 import { type Scene, wsOf } from "./scene.ts";
 import { baseTitle } from "./boxmodel.ts"; import { fillToken, tokenEl } from "./tokens.ts";
@@ -34,7 +35,7 @@ export function drawWorkspace(host: HTMLElement, scene: Readonly<Scene>) {
 	tower.toggleAttribute("data-alert", Boolean(base.tower && urgent(base.tower.mark)));
 	text(root, "h2", baseTitle(base));
 	aimOpening(root.querySelector(".spawn-btns button")!, base);
-	text(root, ".title .tstate", base.tower ? m.control_tower({ state: statusLine(base.tower.service, base.tower.mark, (mk) => LABEL[mk]()) }) : m.no_tower());
+	text(root, ".title .tstate", base.tower ? m.control_tower({ state: statusLine(base.tower.service, base.tower.mark) }) : m.no_tower());
 	text(root, ".title .tqueue", queueChip(base.tower?.service) ?? "");
 	fillAllies(root.querySelector(".title .allies")!, base.id, base.tower?.service);
 	const waitCards = fillNotices(root.querySelector(".tower-notices")!, base.id, base.tower?.service, base.tower?.key, undefined, Boolean(base.box));

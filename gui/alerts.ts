@@ -4,18 +4,15 @@ import type { Base, Net, Unit } from "../src/net.ts";
 import type { TrustAsk } from "../src/trust/types.ts";
 import type { BossCard } from "./cardalerts.ts";
 import { rankOf, unitsOf } from "./units.ts";
+import { monitorNote } from "./unitstate.ts";
 import { type WaitInfo, waitAlerts } from "./waits.ts";
 
 export { rankOf };
 
-// Spots the units that need the user in each snapshot of the net. It is all the alert code the map's chunk carries: the queue, the
-// dialogs, and the HUD alert load with the overlay layer (overlay.ts, layer.ts) once the first alert arrives.
+// Only alert detection loads with the map. The first alert loads the queue, dialogs and HUD (overlay.ts, layer.ts).
 
 /**
- * `closed`: the unit's pane is gone, or it is a subagent whose run pi-herdr-agents recorded done (its parent has the result; a finished
- * subagent stays on the map ten minutes); its finished alert clears itself.
- */
-/**
+ * `closed`: a missing pane or a finished run clears its alert, even when the interactive channel stays live.
  * `unit`: the unit an alert of one of its monitors belongs to (its key is the monitor's own); its comms, terminal, and chat are the unit's.
  * `trust`: a project trust question (src/trust/): the folder's agents wait on it, and its key is the folder and the digest of what was asked. `wait`: a wait the tower recorded on the boss (waits.ts): `unit` is the tower, and the key is the workspace and the wait's id.
  */
@@ -34,7 +31,10 @@ export function alertsOf(net: Net, at: number): Map<string, Alert> {
 		out.set(x.key!, { key: x.key!, ws: b.id, name: x.name!, role, mark: x.mark!, note: x.note, at, since: x.since, pending: x.pending, closed: !x.control || Boolean(x.ended) });
 		for (const w of waitAlerts(b.id, unit as Base["tower"], at)) out.set(w.key, w); // only a tower carries a service with waits
 		// One alert per failed monitor, while its session lists it; a monitor that ran again under the same id is a new one (`at`).
-		for (const mo of x.monitors ?? []) if (mo.status === "error" || mo.status === "stale") ((key) => out.set(key, { key, unit: x.key!, ws: b.id, name: x.name!, role, mark: "error", note: `monitor:${mo.status}:${mo.what}`, at }))(`${x.key}\u001fmonitor:${mo.id}:${mo.at}`);
+		for (const mo of x.monitors ?? []) if (mo.status === "error" || mo.status === "stale") {
+			const key = `${x.key}\u001fmonitor:${mo.id}:${mo.at}`;
+			out.set(key, { key, unit: x.key!, ws: b.id, name: x.name!, role, mark: "error", note: monitorNote(mo.status, mo.what), at });
+		}
 	}
 	for (const t of net.trust ?? []) if (!(t.opening && ownOpenings.has(t.opening))) ((key) => out.set(key, { key, ws: "", name: t.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? t.folder, role: t.agents[0]?.role ?? "none", mark: "waiting", at, since: t.agents.length ? Math.min(...t.agents.map((g) => g.at)) : undefined, trust: t }))(`trust\u001f${t.folder}\u001f${t.digest}`);
 	return out;

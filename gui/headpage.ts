@@ -2,12 +2,10 @@ import type { MemorySummary, Net } from "../src/net.ts";
 import type { HeadAskRow, HeadUnit } from "../src/nethead.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts"; import { iconRef } from "./icons.ts"; import { noun } from "./nouns.ts";
-import { LABEL } from "./render.ts";
 import { formatRoute } from "./router.ts";
 import { statusLine } from "./towermodel.ts";
 
-// What the head tower's page and its entries show of the net's `head` (docs/specs/2026-11-04-head-tower.md, Standard: the head page and its entries): the header's crown button with its dot, the title and state line,
-// the asks as chips under the conversation box, and the line for a head that is not open yet. The page itself is the session view on the head's key (session.ts); this file fills what differs.
+// The crown and the parts of the head's session view that differ from other towers (docs/specs/2026-11-04-head-tower.md).
 
 type Opts = { locale?: "en" | "zh-TW" };
 /** The key of this device's record of how far the head's words were read: the time (ms) of the newest assistant text the head page showed. */
@@ -48,8 +46,7 @@ export function fillHeadButton(button: HTMLElement, head: HeadUnit | undefined, 
 /** The head's memory as its footer shows it: only when it holds a standing instruction, a decision, or a pending proposal (or cannot be read); waits alone, or nothing, leave no footer. */
 export const headMemory = (memory: MemorySummary | undefined) => (memory && (memory.standing || memory.decisions || memory.proposals.length || memory.problem) ? memory : undefined);
 
-/** The state line under the title: the service's own word as a workspace tower's, or that the head is not open. */
-export const headLine = (head: HeadUnit, o?: Opts) => (head.state === "absent" ? m.head_state_absent({}, o) : statusLine(head.service, head.mark, (mk) => LABEL[mk](), o));
+export const headLine = (head: HeadUnit, o?: Opts) => (head.state === "absent" ? m.head_state_absent({}, o) : statusLine(head.service, head.mark, undefined, o));
 /** The page header: the crown where the comms logo is, the title, the state line, and the one line a head that is not open shows. */
 export function fillHeadTitle(root: HTMLElement, head: HeadUnit) {
 	const set = (sel: string, text: string) => { const el = root.querySelector(sel); if (el && el.textContent !== text) el.textContent = text; };

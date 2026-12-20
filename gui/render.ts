@@ -7,7 +7,9 @@ import { mapTotals } from "./mapframe.ts";
 import type { CarCardView } from "./trains.ts";
 import { menuAround, nameMenu } from "./menu.ts";
 import { replay } from "./dom.ts";
-import { m } from "./sentences.ts"; import { repoint, iconRef, ICON, unitIcon } from "./icons.ts"; import { type NounKey, noun } from "./nouns.ts";
+import { m } from "./sentences.ts"; import { repoint, iconRef, ICON, unitIcon } from "./icons.ts"; import { noun, roleName } from "./nouns.ts";
+import { activityKind, busy, liveMark, urgent } from "./unitstate.ts";
+import { doing, roleWord } from "./unitwords.ts";
 import { closed } from "./scene.ts";
 import { allyMark, mergeAllies, stateName, unitCards, type AllyCard, type UnitCard } from "./linkmodel.ts";
 import { fillAllies } from "./towerallies.ts";
@@ -19,28 +21,9 @@ import { aimBase, aimSquad, aimTower, aimUnit } from "./quit.ts";
 import { formatRoute, type Route } from "./router.ts";
 import { arrange, can, canIn } from "./boxmodel.ts";
 
-// Draws a net into the page by diffing: elements are keyed by id, created once, updated in place, and reordered, so only what changed
-// is touched and CSS transitions play on state changes. Motion is CSS on transform and opacity only. The unit token (plate, icon, ring,
-// badge) and the keyed `sync` are shared with the focus views, so a unit looks and moves the same on every route.
-
-export { ICON, unitIcon }; // icons.ts keeps them: the one chokepoint for a unit's icon
-export const LABEL: Record<Mark, () => string> = { commanding: m.mark_commanding, working: m.mark_working, waiting: m.mark_waiting, idle: m.mark_idle, done: m.mark_done, error: m.mark_error, unknown: m.mark_unknown };
-const ROLE: Record<string, NounKey> = { ally: "role_ally", run: "role_run", main: "role_main", member: "role_member", train: "role_train", subagent: "role_subagent", tower: "role_tower", outpost: "role_outpost", outside: "role_outside", session: "role_session" };
-/** The server's fixed status words; any other note (a subagent's tool or phase) shows as it is. */
-const NOTE: Record<string, () => string> = { thinking: m.note_thinking, "watching a monitor": m.note_monitoring, idle: m.mark_idle, "waiting on a question": m.mark_waiting, finished: m.mark_done };
-/** A role as the page names it; one it does not know shows as it is. */
-export const roleName = (role: string) => (Object.hasOwn(ROLE, role) ? noun(ROLE[role]!) : role);
-const KIND: Record<string, () => string> = { coordinator: m.kind_coordinator, integrator: m.kind_integrator, standing: m.kind_standing, worker: m.kind_worker, scout: m.kind_scout, planner: m.kind_planner, reviewer: m.kind_reviewer };
-const GRAPH: Record<string, () => string> = { "single-loop": m.graph_single, "fan-out/fan-in": m.graph_fan, "orchestrator-worker": m.graph_orch };
-/** A unit's kind word, the same in every theme (docs/specs/2026-11-09-agent-kinds.md §11), or its role's name when it has no kind; a main's plan graph follows it (`協調者 · 分支匯流`). */
-export const roleWord = (role: string, duty?: string, graph?: string): string => {
-	const kind = duty && Object.hasOwn(KIND, duty) ? KIND[duty]!() : roleName(role);
-	return role === "main" && graph && Object.hasOwn(GRAPH, graph) ? `${kind} · ${GRAPH[graph]!()}` : kind;
-};
-/** A wait's title, in the page's language: the unit's role and its place, once (the unit's raw name is English and says the same). Zen's card and the dialog share it. */
-export const waitTitle = (role: string, place: string) => `${roleName(role)} · ${place}`;
-/** Marks that ask for the user: a click on such a unit opens its alert instead of its route. */
-export const urgent = (m: Mark) => m === "waiting" || m === "error";
+// The map and focus views share the unit plate and keyed sync so changes animate in place.
+export { ICON, unitIcon, liveMark, roleName, urgent };
+export { doing, LABEL, liveNote, roleWord, waitTitle } from "./unitwords.ts";
 
 /** Builds an element from one of the page's constant templates; data goes in afterwards through textContent and attributes only. */
 export const html = (markup: string): HTMLElement => {
@@ -66,18 +49,10 @@ export const mark = (el: HTMLElement, value: Mark) => {
 	el.dataset.mark = value;
 	if (changed) replay(el, "flash");
 };
-/** "tool:edit" reads as "using edit". */
-/** A failed monitor's alert notes `monitor:<status>:<what>` (alerts.ts). */
-const monitorNote = (note: string) => ((i) => (note.slice(8, i) === "stale" ? m.monitor_stale : m.monitor_failed)({ what: note.slice(i + 1) }))(note.indexOf(":", 8));
-export const doing = (note: string | undefined, mk: Mark) => (note ? (note.startsWith("tool:") ? m.using({ tool: note.slice(5) }) : note.startsWith("monitor:") ? monitorNote(note) : Object.hasOwn(NOTE, note) ? NOTE[note]!() : note) : LABEL[mk]());
-/** The activity line under the last transmission: empty while the session is not live, so an ended session shows no spinner. */
-export const liveNote = (u: { note?: string; control?: boolean; ended?: boolean } | undefined, state: string | undefined, mk: Mark) => (closed(u, state) ? "" : mk === "working" || mk === "commanding" ? doing(u?.note, mk) : urgent(mk) ? LABEL[mk]() : "");
-/** The mark a view of a unit draws: a session that is not live keeps no working or commanding mark (no spinner), whatever its last one was. */
-export const liveMark = (u: { control?: boolean; ended?: boolean } | undefined, state: string | undefined, mk: Mark): Mark => (closed(u, state) && (mk === "working" || mk === "commanding") ? "done" : mk);
-/** Writes what a unit is doing into `selector`, flagged `data-monitoring` (red in style.css) while it only waits on a running monitor. */
+/** An override (for instance a train's line) need not describe the unit's activity. */
 export const say = (el: Element, selector: string, note: string | undefined, mk: Mark, value = doing(note, mk)) => {
 	text(el, selector, value);
-	el.querySelector(selector)!.toggleAttribute("data-monitoring", value === doing(note, mk) && note === "watching a monitor");
+	el.querySelector(selector)!.toggleAttribute("data-monitoring", activityKind(note) === "monitoring" && value === doing(note, mk));
 };
 /** Points a link at a route: a real href, so middle-click and copy-link work, and data-route for the in-page router. */
 export const aim = (a: Element, route: Route | undefined) => {
@@ -170,7 +145,6 @@ export const useYards = (notes: Map<string, string>, owners: Map<string, string>
 // The yards' model (trains.ts: the counts, the chips, the wait words) is a chunk of its own, fetched with the first snapshot that carries yards; until it is here the chips and notes wait, and the map is drawn again as it arrives.
 let yardsModel: typeof import("./trains.ts") | undefined, loadingYards: Promise<void> | undefined;
 export const unitEl = () => html(`<div class="unit"><div class="card"><a class="hit"></a>${PLATE}<div class="meta"><span class="name"></span><span class="line"><em class="role"></em><span class="note"></span><span class="age"></span></span><small class="steer" hidden></small><span class="todo" hidden><b></b><span></span></span><button type="button" class="yard-open" hidden></button><ul class="cars" hidden></ul></div><button type="button" class="quit-btn" data-close="unit" hidden></button><span class="ticks" aria-hidden="true"></span></div><div class="subs"></div></div>`);
-/** A card draws what the chat's live line and the dossier draw: a unit that is not live (an ended subagent) keeps no working mark and no tool (liveMark, liveNote). */
 export function fillUnit(el: HTMLElement, u: Omit<Unit, "id" | "key" | "control" | "role" | "subs"> & { key?: string; control?: boolean; role: Unit["role"] | "outpost"; subs?: Unit[] }) {
 	const ws = el.closest<HTMLElement>(".base")?.dataset.key, hit = el.querySelector(".hit")!, mk = liveMark(u, undefined, u.mark), note = closed(u) ? undefined : u.note;
 	aim(hit, u.key && ws ? { view: "session", ws, key: u.key } : undefined);
@@ -236,14 +210,11 @@ export function aimOpening(button: HTMLElement, b: Base, tab?: string) {
 
 const baseMarkup = () => html(`<section class="base"><header><div class="tower"><i class="sweep"></i><i class="pulse"></i><svg><use data-icon="tower"/></svg><b class="badge"></b><b class="asks" hidden></b></div><div class="title"><h2><a class="enter-base"></a></h2><p><span class="tstate"></span><span class="tqueue"></span><span class="age"></span></p><div class="allies" hidden></div><button type="button" class="pair-btn yard-chip-btn" hidden></button><p class="box-line" hidden><b class="box-dev"></b><span class="box-team"></span><span class="box-seen" hidden><span class="bs-state"></span><span class="bs-when"> · <span class="bs-pre"></span><span class="age"></span><span class="bs-post"></span></span></span></p><button type="button" class="quit-btn tower-quit" data-close="unit" hidden></button></div><button type="button" class="quit-btn" data-close="base"></button></header><div class="subs tower-subs"></div><div class="tower-notices"></div><div class="spawn-btns"><button type="button" class="pair-btn"></button></div><div class="tabs"></div><div class="outposts" data-label="${noun("outposts")}"></div><p class="box-ended" role="status" hidden></p><details class="box-runs" hidden><summary></summary><ul class="box-run-list"></ul></details><details class="box-truns" hidden><summary></summary><ul class="box-run-list box-trun-list"></ul></details><button type="button" class="pair-btn box-more" hidden></button><details class="box-ally" hidden><summary></summary><div class="box-ally-in"></div></details></section>`);
 /** A phone keeps a base's Quit behind a `⋯` in its header (style.css, "A phone's menus"); above 640 px the menu is `display: contents`, so the button stays where it was. */
-const baseEl = () => {
+export const baseEl = () => {
 	const el = baseMarkup();
 	menuAround(el.querySelector<HTMLElement>("header > .quit-btn")!);
 	return el;
 };
-/** The tower's state as the map says it: the service's own word (standing by, waking, held…) and how its last run ended, or the mark's word for a tower with no service. */
-const towerLine = (t: NonNullable<Base["tower"]>) => statusLine(t.service, t.mark, (mk) => LABEL[mk]());
-export { baseEl };
 // A remote (operate) base's own parts (box.ts: the badge, the states, Earlier runs, the box's ally card) are a chunk of their own, loaded with the first remote base; a card that waits for it is drawn from its latest reading, and a load that failed is tried again at the next snapshot.
 let boxes: typeof import("./box.ts") | undefined, loadingBox: Promise<void> | undefined;
 const waitingBoxes = new Map<HTMLElement, [Base, AllyCard[] | undefined, LinkSummary | undefined]>();
@@ -262,7 +233,7 @@ export function fillBase(el: HTMLElement, b: Base, { under, link, yard }: { unde
 	asksBadge(tower, b.tower?.asks);
 	text(el, "h2 a", b.label);
 	aim(el.querySelector("h2 a")!, { view: "workspace", ws: b.id });
-	text(el, ".title .tstate", b.tower ? m.control_tower({ state: towerLine(b.tower) }) : m.no_tower());
+	text(el, ".title .tstate", b.tower ? m.control_tower({ state: statusLine(b.tower.service, b.tower.mark) }) : m.no_tower());
 	text(el, ".title .tqueue", queueChip(b.tower?.service) ?? "");
 	age(el.querySelector(".title .age")!, b.tower?.since);
 	aimOpening(el.querySelector(".spawn-btns button")!, b);
@@ -412,7 +383,7 @@ function wire(map: HTMLElement, bases: HTMLElement, svg: SVGSVGElement, dots: HT
 		svg.replaceChildren(...paths.map((d) => ((line) => (line.setAttribute("class", "wire"), line.setAttribute("d", d), line))(document.createElementNS("http://www.w3.org/2000/svg", "path"))));
 		dots.replaceChildren(...routePackets(routes, still));
 	}
-	dots.querySelectorAll<HTMLElement>(".packet").forEach((dot, i) => dot.toggleAttribute("data-live", ["working", "commanding"].includes(band!.dataset.mark ?? "") || ["working", "commanding"].includes(wired[i]!.t.dataset.mark ?? "")));
+	dots.querySelectorAll<HTMLElement>(".packet").forEach((dot, i) => dot.toggleAttribute("data-live", busy(band!.dataset.mark) || busy(wired[i]!.t.dataset.mark)));
 }
 
 export interface Page { show(net: Net): void; stats(net: Net): void; layout(): void; pause(paused: boolean): void }

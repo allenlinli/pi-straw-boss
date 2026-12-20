@@ -2,7 +2,8 @@ import { MAIN_KINDS, reportPeek, type MainCard, type UnitCard } from "./linkmode
 import { requested, stopMain } from "./mainstop.ts";
 import { m } from "./sentences.ts";
 import { iconRef, unitIcon } from "./icons.ts";
-import { ago, html, roleWord, sync, text } from "./render.ts";
+import { ago, html, sync, text } from "./render.ts";
+import { roleWord } from "./unitwords.ts";
 
 // What an unattended device says about its units, as the card of its ally base draws it (docs/how-it-works.md, Unattended devices; the holder's `unit-status`): per unit a state word with how long ago the box said it, its monitors on one
 // line, the last report folded to its first line (a tap opens it as Markdown), and, when a notice told of a crash lately, "crashed" with the notice behind a fold. Every word of a unit is a teammate's, so it only becomes text (the report goes

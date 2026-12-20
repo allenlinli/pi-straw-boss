@@ -2,7 +2,7 @@ import type { TrustAsk, TrustChoice } from "../src/trust/types.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
-import { roleName } from "./render.ts";
+import { roleName } from "./nouns.ts";
 
 // The project trust question (src/trust/): what an agent that waits for it asks, in the alert's dialog and, for the opening that waits on it, inline in the deploy
 // panel. Both send the same POST trust/answer. The text of the folder and of what it holds comes from the folder itself, so it only ever becomes text nodes; the server

@@ -1,5 +1,6 @@
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { type ChildLaunch, displayedChildren } from "./coordination/domain/child-attribution.ts";
 import { childActivity, type Mark, sessionActivity } from "./coordination/domain/marks.ts";
 import { type Duty, dutyOfAgent } from "./duty.ts";
 import type { Pane, Session } from "./herdr.ts";
@@ -160,12 +161,11 @@ export function agentOfSession(file: string | undefined): string | undefined {
 /** The pane whose pi runs the session file `file`: how a resumed child, whose new id its session file's name does not carry, is found. */
 const paneOfSession = (all: Pane[], file: string | undefined) => (file ? all.find((p) => p.agent === "pi" && p.agent_session?.value === file) : undefined);
 
-/** One launch of a parent: its row, when its activity file last moved, whether it is a resume's, and which launch it is (its parent's artifacts folder and its id). */
-interface Candidate { at: number; resumeAt: number; launch: string; row: Row }
+type Candidate = ChildLaunch<Row>;
 
 /** The subagents a pi session launched: live ones, plus those that finished in the last 10 minutes. The dashboard shows the first `limit`. */
 export function subagents(parent: Pane | undefined, all: Pane[], now: number, limit = MAX_CHILDREN): Row[] {
-	return shape(settle(candidates(parent, all, now)), limit);
+	return displayedChildren([candidates(parent, all, now)], limit)[0]!;
 }
 
 /**
@@ -181,26 +181,13 @@ export function subagentsOfAll(all: Pane[], now: number, limit = MAX_CHILDREN, d
 			// Token refreshes normally ask about a single main or tower. With no children of its own, it need not scan the other sessions' histories.
 			const own = candidates(parent, all, now, displaySurfaces);
 			if (!own.length) return [];
-			const parents = all.filter((p) => p.agent_session?.value), per = parents.map((p) => p === parent ? own : candidates(p, all, now, displaySurfaces)), winners = winnersOf(per.flat());
-			kept = new Map(parents.map((p, i) => [p.pane_id, shape(settle(per[i]!, winners), limit)]));
+			const parents = all.filter((p) => p.agent_session?.value), per = parents.map((p) => p === parent ? own : candidates(p, all, now, displaySurfaces));
+			const rows = displayedChildren(per, limit);
+			kept = new Map(parents.map((p, i) => [p.pane_id, rows[i]!]));
 		}
 		return kept.get(parent.pane_id) ?? subagents(parent, all, now, limit); // a parent the reading does not hold is read alone
 	};
 }
-
-/** A resume's script is stamped when its new run is acquired. Activity time is only a tiebreaker, never the identity of the current run. */
-function winnersOf(cands: Candidate[]): Map<string, Candidate> {
-	const newest = new Map<string, Candidate>();
-	for (const c of cands) {
-		const held = c.row.file === undefined ? undefined : newest.get(c.row.file);
-		if (c.row.file !== undefined && (!held || c.resumeAt > held.resumeAt || (c.resumeAt === held.resumeAt && c.at > held.at))) newest.set(c.row.file, c);
-	}
-	return newest;
-}
-/** The candidates that show their session file: those that name none, and the winning launch. */
-const settle = (cands: Candidate[], winners = winnersOf(cands)) => cands.filter((c) => c.row.file === undefined || winners.get(c.row.file)?.launch === c.launch);
-/** The rows, running first and then by name, the first `limit`. */
-const shape = (cands: Candidate[], limit: number): Row[] => cands.map(({ row }) => row).sort((a, b) => Number(a.mark === "done") - Number(b.mark === "done") || a.text.localeCompare(b.text)).slice(0, limit);
 
 /** Every launch of a session that a pane runs or that was active in the last 10 minutes. */
 function candidates(parent: Pane | undefined, all: Pane[], now: number, displaySurfaces = false): Candidate[] {

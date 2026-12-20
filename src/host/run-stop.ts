@@ -1,6 +1,7 @@
 import { type CloseoutRun, outcomeText, type Stop } from "../closeoutrule.ts";
 import { type HerdrRun, panes, type Sleep, waitFor } from "../herdr.ts";
 import type { PaneFact } from "../straggler.ts";
+import { processReader } from "../terminal/herdr-processes.ts";
 import type { CancelResult } from "./park.ts";
 import { herdrOperations } from "../terminal/herdr.ts";
 import type { TerminalOperations } from "../terminal/operations.ts";
@@ -8,13 +9,12 @@ import type { TerminalOperations } from "../terminal/operations.ts";
 /** What runs in a pane's foreground: the run's own `script`, exactly one plain pi, or unknown (restored.ts's proof; Windows lists no argv a plain pi can be told by). */
 export async function shapeOf(run: HerdrRun, pane: string, script: string, windows = process.platform === "win32"): Promise<PaneFact["shape"]> {
 	try {
-		const info = JSON.parse(await run(["pane", "process-info", "--pane", pane])).result.process_info;
-		const list = info.foreground_processes as { pid?: number; argv?: string[]; argv0?: string; name?: string }[];
+		const info = await processReader({ run }, "required")(pane), list = info?.foreground_processes;
 		if (!Array.isArray(list) || !list.length) return "unknown";
 		if (list.some((p) => p.argv?.some((a) => a === script || a.endsWith(script)))) return "script";
 		if (windows) return "unknown";
 		const pis = list.filter((p) => p.argv0 === "pi" || (p.argv0 === undefined && p.name === "pi"));
-		const lead = pis.length > 1 ? pis.filter((p) => typeof p.pid === "number" && p.pid === info.foreground_process_group_id) : pis;
+		const lead = pis.length > 1 ? pis.filter((p) => typeof p.pid === "number" && p.pid === info?.foreground_process_group_id) : pis;
 		if (lead.length !== 1 || (pis.some((p) => p.argv0 === "pi") && pis.length > 1) || list.some((p) => p !== lead[0] && !(Array.isArray(p.argv) && p.argv.length))) return "unknown";
 		return "plain";
 	} catch {

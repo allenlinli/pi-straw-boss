@@ -3,6 +3,7 @@ import { alive } from "./remote.ts";
 import { boardState, readTrainboards } from "./train/board.ts";
 import { createTab, type Pane, panes, report, type HerdrRun, type Session, type Sleep, startPi, workspaces } from "./herdr.ts";
 import { integratorOf } from "./integrator.ts";
+import { processReader } from "./terminal/herdr-processes.ts";
 import { mainFlags, recordedLaunch } from "./host/main-launch.ts";
 import { readTopic, topicsDir } from "./topic.ts";
 import type { MainKind } from "./duty.ts";
@@ -161,8 +162,7 @@ async function closeOldTab(env: OpenerEnv, row: DeadRow, newPane: string): Promi
 	if (!row.openedBy || row.record.tab === undefined) return undefined;
 	const inTab = (await panes(env.run, row.record.workspace)).filter((p) => p.tab_id === row.record.tab);
 	if (inTab.length !== 1 || inTab[0]!.pane_id !== row.record.pane || inTab[0]!.pane_id === newPane) return undefined;
-	const info = JSON.parse(await env.run(["pane", "process-info", "--pane", row.record.pane])).result?.process_info as { shell_pid?: number; foreground_processes?: { pid?: number }[] } | undefined;
-	const fg = info?.foreground_processes ?? [];
+	const info = await processReader({ run: (args) => env.run(args) })(row.record.pane), fg = info?.foreground_processes ?? [];
 	if (!(fg.length === 1 && typeof info?.shell_pid === "number" && fg[0]!.pid === info.shell_pid)) return undefined;
 	await (env.terminal ?? herdrOperations(env)).closePane(row.record.pane);
 	return row.record.tab;

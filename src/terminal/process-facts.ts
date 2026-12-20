@@ -3,8 +3,13 @@
 export interface ProcessFacts {
 	shell_pid?: number;
 	foreground_process_group_id?: number;
-	foreground_processes?: { pid?: number; name?: string; argv0?: string; cmdline?: string }[];
+	foreground_processes?: { pid?: number; name?: string; argv0?: string; argv?: string[]; cmdline?: string }[];
 }
 
-/** A failed request and an unreadable answer are different failures. By default both reject. */
+/** One fresh observation per call. An injected reader owns the same failure contract
+ * as the built-in readers (tests/process-reader-contract.ts):
+ * - reject (default): a synchronous request throw, rejection or decode error rejects the read.
+ * - missing-on-error: all three resolve to undefined.
+ * - missing-on-rejection: only a rejected request resolves to undefined. A synchronous
+ *   request throw still throws synchronously; a decode failure still rejects the read. */
 export type ReadProcesses = (pane: string, failure?: "reject" | "missing-on-rejection" | "missing-on-error") => Promise<ProcessFacts | undefined>;

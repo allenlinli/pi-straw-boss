@@ -1,7 +1,8 @@
 import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { artifacts, ownFile, readJson } from "./netdata.ts";
-import { type HerdrRun, panes, type Session } from "./herdr.ts";
+import { panes, type Session } from "./herdr.ts";
+import { processReader, type ProcessSource } from "./terminal/herdr-processes.ts";
 
 // A subagent that has finished, while the session that launched it can no longer receive its result, is asked once to report over intercom.
 //
@@ -12,8 +13,7 @@ import { type HerdrRun, panes, type Session } from "./herdr.ts";
 // holds, and whose result is not in the transcript, can no longer be delivered. A registry that cannot be read proves nothing, so nothing is sent then.
 
 export interface Entry { type: string; customType?: string; data?: unknown; details?: unknown }
-export interface Orphans {
-	run: HerdrRun;
+export interface Orphans extends ProcessSource {
 	/** This session's file, and every entry of its transcript. */
 	file(): string | undefined;
 	entries(): Entry[];
@@ -51,8 +51,8 @@ export function orphans(d: Orphans) {
 	async function runs(pane: string, id: string, session: string): Promise<boolean> {
 		const quote = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), script = new RegExp(`/artifacts/${quote(session)}/subagent-scripts/[^/]*-${quote(id)}\\.sh$`);
 		try {
-			const info = JSON.parse(await d.run(["pane", "process-info", "--pane", pane])).result.process_info.foreground_processes as { argv?: string[] }[];
-			return info.some((p) => p.argv?.some((arg) => script.test(arg)));
+			const info = await processReader({ run: (args) => d.run(args), readProcesses: d.readProcesses }, "required")(pane);
+			return info?.foreground_processes?.some((p) => p.argv?.some((arg) => script.test(arg))) ?? false;
 		} catch {
 			return false;
 		}

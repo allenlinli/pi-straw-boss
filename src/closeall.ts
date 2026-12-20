@@ -1,5 +1,6 @@
 import type { Reply } from "./control.ts";
-import { type HerdrRun, isHead, isStandin, isSub, type Pane, panes, parentOf, result, type Session, type Sleep, tabs, workspaces } from "./herdr.ts";
+import { type HerdrRun, isHead, isStandin, isSub, type Pane, panes, parentOf, type Session, type Sleep, tabs, workspaces } from "./herdr.ts";
+import { resultProcesses } from "./terminal/herdr-processes.ts";
 import { isSessionRole } from "./trainrole.ts";
 const ROLES = new Set<string>(["tower", "main", "member"]), SETTLED = new Set(["idle", "done"]);
 const SHELLS = new Set(["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "login"]);
@@ -8,9 +9,8 @@ const no = (status: number, error: string, reason: string): Reply => ({ status, 
 /** What runs in a shell pane's foreground besides the shell; undefined when Herdr cannot say. */
 async function foreground(run: HerdrRun, paneId: string): Promise<string[] | undefined> {
 	try {
-		const procs = (await result(run, ["pane", "process-info", "--pane", paneId])).process_info?.foreground_processes as { name?: string; argv0?: string }[] | undefined;
-		if (!Array.isArray(procs)) return undefined;
-		return procs.map((p) => String(p.argv0 ?? p.name ?? "").replace(/^-/, "").split("/").pop()!).filter((n) => !SHELLS.has(n));
+		const procs = (await resultProcesses(run, paneId, "required"))?.foreground_processes;
+		return Array.isArray(procs) ? procs.map((p) => String(p.argv0 ?? p.name ?? "").replace(/^-/, "").split("/").pop()!).filter((n) => !SHELLS.has(n)) : undefined;
 	} catch {
 		return undefined;
 	}

@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
-import { type HerdrRun, type Pane, panes, type Session, workspaces } from "./herdr.ts";
+import { type Pane, panes, type Session, workspaces } from "./herdr.ts";
+import { processReader, type ProcessSource } from "./terminal/herdr-processes.ts";
 import { ledgerPath, REVIVE_TOKEN } from "./revive.ts";
 import { readRecords } from "./roles.ts";
 import { herdrOperations } from "./terminal/herdr.ts";
@@ -75,12 +76,13 @@ export const deadList = (rows: DeadPane[]) => ({
 });
 export interface ClosedPane { text: string; pane: string; tab?: string }
 /** `here`: the tower's workspace and own pane, read at each call (a session learns them at its start). */
-export interface DeadPaneEnv { run: HerdrRun; terminal?: Pick<TerminalOperations, "closePane">; sessions(): Promise<Session[]>; here(): { workspace: string; pane: string }; stateDir: string; now(): number; /** `process.platform` unless a test gives one. */ platform?: NodeJS.Platform }
+export interface DeadPaneEnv extends ProcessSource { terminal?: Pick<TerminalOperations, "closePane">; sessions(): Promise<Session[]>; here(): { workspace: string; pane: string }; stateDir: string; now(): number; /** `process.platform` unless a test gives one. */ platform?: NodeJS.Platform }
 /** The refusal on Windows, before anything is read: no row of the table can prove a bare shell there. */
 export const WINDOWS_REFUSAL = "Dead agent panes are listed and closed on macOS and Linux only: on Windows Herdr's process-info names the shell alone even while a program runs under it, so no pane is proven dead; the boss closes it";
 
 export function createDeadPanes(env: DeadPaneEnv) {
-	const { run, terminal = herdrOperations(run) } = env, platform = env.platform ?? process.platform;
+	const { run, terminal = herdrOperations(run) } = env, info = processReader(env);
+	const platform = env.platform ?? process.platform;
 	const onWindows = () => {
 		if (platform === "win32") throw new Error(WINDOWS_REFUSAL);
 	};
@@ -96,8 +98,7 @@ export function createDeadPanes(env: DeadPaneEnv) {
 		};
 		return { all, facts, workspace: here.workspace };
 	};
-	const info = async (pane: string) => JSON.parse(await run(["pane", "process-info", "--pane", pane])).result?.process_info as ProcessInfo | undefined;
-	const why = async (f: PaneFacts) => refusal(f) ?? notBare(f.query, await info(f.query).catch(() => undefined));
+	const why = async (f: PaneFacts) => refusal(f) ?? notBare(f.query, await info(f.query, "missing-on-error"));
 	return {
 		/** The dead agent panes of this workspace: each passed every row of the table. */
 		async list(): Promise<DeadPane[]> {

@@ -5,7 +5,8 @@ import { artifacts, ownFile, readJson } from "./netdata.ts";
 import { type Cut, continueText, cutOf, describe } from "./cut.ts";
 import { herdrOperations } from "./terminal/herdr.ts";
 import type { TerminalOperations } from "./terminal/operations.ts";
-import { type HerdrRun, panes, type Session, type Sleep, waitFor } from "./herdr.ts";
+import { panes, type Session, type Sleep, waitFor } from "./herdr.ts";
+import { processReader, type ProcessSource } from "./terminal/herdr-processes.ts";
 
 // A subagent that a Herdr restart brought back as a plain pi is closed, and its launcher is asked to resume it.
 //
@@ -24,8 +25,7 @@ import { type HerdrRun, panes, type Session, type Sleep, waitFor } from "./herdr
 // starting its turn, see docs/how-it-works.md), with the launcher's id to send its report to, and only while its intercom status is idle and its transcript still ends in the cut. The launcher's message says which runs
 // were cut and whether the child was told.
 
-export interface Restored {
-	run: HerdrRun;
+export interface Restored extends ProcessSource {
 	terminal?: Pick<TerminalOperations, "closePane">;
 	sleep: Sleep;
 	/** This session's file, and every entry of its transcript. */
@@ -117,14 +117,14 @@ export function restored(d: Restored) {
 	 */
 	async function shape(pane: string): Promise<"script" | "plain" | "unknown"> {
 		try {
-			const info = JSON.parse(await d.run(["pane", "process-info", "--pane", pane])).result.process_info;
-			const list = info.foreground_processes as { pid?: number; argv?: string[]; argv0?: string; name?: string }[];
+			const info = await processReader({ run: (args) => d.run(args), readProcesses: d.readProcesses }, "required")(pane);
+			const list = info?.foreground_processes;
 			if (!Array.isArray(list) || list.length === 0) return "unknown";
 			if (list.some((p) => p.argv?.some((arg) => SCRIPT.test(arg)))) return "script";
 			if (windows) return "unknown";
 			// macOS lists pi as argv0 "pi". Linux lists no argv0 and pi's process title makes its name "pi": one such process, or the foreground group's leader among several; anything else is unknown.
 			const pis = list.filter((p) => p.argv0 === "pi" || (p.argv0 === undefined && p.name === "pi"));
-			const lead = pis.length > 1 ? pis.filter((p) => typeof p.pid === "number" && p.pid === info.foreground_process_group_id) : pis;
+			const lead = pis.length > 1 ? pis.filter((p) => typeof p.pid === "number" && p.pid === info?.foreground_process_group_id) : pis;
 			if (lead.length !== 1 || pis.some((p) => p.argv0 === "pi") && pis.length > 1 || list.some((p) => p !== lead[0] && !(Array.isArray(p.argv) && p.argv.length))) return "unknown";
 			return "plain";
 		} catch {

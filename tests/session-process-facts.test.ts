@@ -7,11 +7,12 @@ import { survey } from "../src/closeall.ts";
 import { createDeadPanes, WINDOWS_REFUSAL } from "../src/deadpane.ts";
 import { type HerdrCall, type HerdrRun, result } from "../src/herdr.ts";
 import { readers } from "../src/history.ts";
+import { idleShellPids } from "../src/hygiene.ts";
 import { shapeOf } from "../src/host/run-stop.ts";
 import { createOperate } from "../src/operateseam.ts";
 import { orphans } from "../src/orphan.ts";
 import { restored } from "../src/restored.ts";
-import { processReader } from "../src/terminal/herdr-processes.ts";
+import { processReader, resultProcesses, socketProcessReader } from "../src/terminal/herdr-processes.ts";
 import { processReaderContract } from "./process-reader-contract.ts";
 
 const pane = "wA:p1", command = ["pane", "process-info", "--pane", pane];
@@ -32,13 +33,31 @@ processReaderContract("Herdr CLI", (answer) => processReader({ run: (...args) =>
 	return answer(args[0][3]!).then((facts) => facts === "unreadable" ? "{" : reply(facts));
 } }));
 
+processReaderContract("Herdr socket", (answer) => socketProcessReader((...args) => {
+	assert.deepEqual(args, ["pane.process_info", { pane_id: pane }]);
+	return answer(String(args[1].pane_id)).then((facts) => facts === "unreadable"
+		? { get process_info() { throw new SyntaxError("unreadable"); } }
+		: { process_info: facts });
+}));
+
 test("raw reads keep JSON.parse failures; result reads name the command and at most 200 characters of its output", async () => {
 	for (const text of ["{".repeat(204), "null"]) {
 		const run = async () => text;
 		await assert.rejects(processReader({ run })(pane), text === "null" ? TypeError : SyntaxError);
-		await assert.rejects(result(run, command), { message: `herdr pane process-info --pane ${pane} returned invalid JSON: ${text.slice(0, 200)}` });
+		const expected = { message: `herdr pane process-info --pane ${pane} returned invalid JSON: ${text.slice(0, 200)}` };
+		await assert.rejects(result(run, command), expected);
+		for (const mode of ["optional", "required"] as const) await assert.rejects(resultProcesses(run, pane, mode), expected);
 	}
-	for (const text of ["{}", '{"result":null}', reply(undefined)]) assert.equal(await processReader({ run: async () => text })(pane), undefined);
+	for (const text of ["{}", '{"result":null}']) {
+		const run = async () => text;
+		assert.equal(await processReader({ run })(pane), undefined);
+		assert.equal(await resultProcesses(run, pane, "optional"), undefined);
+		await assert.rejects(processReader({ run }, "required")(pane), TypeError);
+		await assert.rejects(resultProcesses(run, pane, "required"), TypeError);
+	}
+	const run = async () => reply(undefined);
+	assert.equal(await processReader({ run }, "required")(pane), undefined);
+	assert.equal(await resultProcesses(run, pane, "required"), undefined);
 });
 
 test("close-out needs script argv or proof of a plain pi, never just a matching name on Windows", async () => {
@@ -110,6 +129,23 @@ test("close-all: an unknown foreground refuses, an empty one is clear, a non-she
 	assert.deepEqual(await check(async () => list([{ argv0: "-zsh" }, { name: "sh", argv0: "/bin/node" }])), [`pane ${pane} runs node`]);
 });
 
+test("hygiene keeps only numeric shell leaders above 1; a failed read discards earlier exemptions and stops the scan", async () => {
+	const shell = (pid: unknown, group = pid) => async () => reply({ shell_pid: pid, foreground_process_group_id: group });
+	const scan = (answers: HerdrRun[], calls: string[][]) => idleShellPids((args) => {
+		calls.push(args);
+		if (args[1] === "list") return Promise.resolve(JSON.stringify({ result: { panes: answers.map((_, i) => ({ pane_id: `p${i}` })) } }));
+		return answers[Number(args[3]!.slice(1))]!(args);
+	}, "wA");
+	const answers = [shell(1), shell("2"), shell(2.5), shell(3, 4), async () => "{}", async () => reply({}), shell(7)];
+	const calls: string[][] = [], order = [["pane", "list", "--workspace", "wA"], ...answers.map((_, i) => ["pane", "process-info", "--pane", `p${i}`])];
+	assert.deepEqual(await scan(answers, calls), [2.5, 7]);
+	assert.deepEqual(calls.splice(0), order);
+	for (const bad of [throws, rejects, async () => "{"]) {
+		await assert.rejects(scan([shell(5), bad, shell(7)], calls), bad === throws || bad === rejects ? gone : /herdr pane process-info --pane p1 returned invalid JSON/);
+		assert.deepEqual(calls.splice(0), order.slice(0, 3));
+	}
+});
+
 test("dead panes: no reads on Windows, no foreground before eligibility, only a matching numeric shell is bare", async (t) => {
 	const stateDir = mkdtempSync(join(tmpdir(), "sb-session-facts-"));
 	t.after(() => rmSync(stateDir, { recursive: true, force: true }));
@@ -125,6 +161,15 @@ test("dead panes: no reads on Windows, no foreground before eligibility, only a 
 		assert.deepEqual(calls.splice(0), [["pane", "list"], ["workspace", "list"], command]);
 	}
 	for (const pid of [1, 2.5]) assert.deepEqual((await make(shell(pid)).list()).map((p) => p.pane), [pane]);
+	calls.length = 0;
+	const reads: unknown[][] = [];
+	const injected = createDeadPanes({ ...env, platform: "linux", run: listings(throws, calls), readProcesses: async (...args) => {
+		reads.push(args);
+		return { shell_pid: 4, foreground_processes: [{ pid: 4 }] };
+	} });
+	assert.deepEqual((await injected.list()).map((p) => p.pane), [pane]);
+	assert.deepEqual(reads, [[pane, "missing-on-error"]]);
+	assert.deepEqual(calls, [["pane", "list"], ["workspace", "list"]]);
 });
 
 /** Exercise the flag the real seam gives control; the test never sends input to a terminal. */

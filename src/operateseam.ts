@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { Flags, Reply } from "./control.ts";
 import { piInForeground } from "./foreground.ts";
 import type { HerdrCall } from "./herdr.ts";
+import { socketProcessReader } from "./terminal/herdr-processes.ts";
 import type { createMirrors } from "./mirror.ts";
 import type { Net } from "./net.ts";
 import { type OperateScope, plan, refusalReply, unitsOfTab } from "./operateroutes.ts";
@@ -55,7 +56,7 @@ export interface SeamDeps {
 	mirrors: Pick<ReturnType<typeof createMirrors>, "open" | "close">;
 	/** The last reading of the net, or one made now (`fresh`, or when there is none); it throws when the net cannot be read. */
 	net(fresh?: boolean): Promise<Net>;
-	/** Herdr's socket, to list a squad's panes before it closes; without it a squad is not closed from here. */
+	/** Herdr's socket, required to prove the foreground before a write or list a squad's panes before closing it. */
 	call?: HerdrCall;
 	/** Sessions were opened or ended: the server's polling follows `size`. */
 	active(): void;
@@ -63,9 +64,8 @@ export interface SeamDeps {
 
 export function createOperate({ control, files, mirrors, net, call, active }: SeamDeps) {
 	const sessions = new Set<{ enforce(scope?: OperateScope): Promise<void>; refresh(): Promise<void>; stop(): void }>(), listeners = new Set<() => void>();
-	/** Herdr says `pi` while pi lives, whatever runs below it; the process list says whether pi is in the foreground, and control.ts asks right before each write (the bridge's raw-mode report says the rest, probe.ts). */
-	const foreground = async (pane: string) => piInForeground(await call?.("pane.process_info", { pane_id: pane }).then((r) => (r as { process_info?: unknown })?.process_info as Parameters<typeof piInForeground>[0], () => undefined));
-	const FLAGS: Flags = { remote: true, secure: true, operate: true, foreground };
+	const readProcesses = call && socketProcessReader(call);
+	const FLAGS: Flags = { remote: true, secure: true, operate: true, foreground: async (pane) => piInForeground(await readProcesses?.(pane, "missing-on-rejection")) };
 	/** The registry as this scope sees it: a key out of scope is unknown, so nothing of it is read from the file system. */
 	const scoped = (at: () => OperateScope, transcripts?: Transcripts): Files => ({ lookup: (key) => { const r = at().has(key) ? files.lookup(key) : undefined; return r?.role === "head" ? undefined : r; }, workspace: (id) => files.workspace(id).filter((r) => at().has(r.key) && r.role !== "head"), readers: files.readers, ...(transcripts ? { transcripts } : {}) });
 	const TKEY = /^t[0-9a-f]{16}$/;

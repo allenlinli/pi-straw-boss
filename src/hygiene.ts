@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { stateDirOf } from "./server/paths.ts";
-import { herdrRun, panes as herdrPanes, result as herdrResult, workspaces as herdrWorkspaces, type HerdrRun, type Workspace } from "./herdr.ts";
+import { herdrRun, panes as herdrPanes, workspaces as herdrWorkspaces, type HerdrRun, type Workspace } from "./herdr.ts";
+import { resultProcesses } from "./terminal/herdr-processes.ts";
 import { type Cwd, readCwds } from "./procs/cwd.ts";
 import { type Holder, parseWorktreeList, refusal, removeTargets } from "./procs/guard.ts";
 import { OWNER_KEY, readOwners, setOwner } from "./procs/marker.ts";
@@ -81,20 +82,23 @@ export async function callServer(env: NodeJS.ProcessEnv, request: Record<string,
 	}
 }
 
+/** A failed look must reject the whole list: idleShellsOf drops partial exemptions. */
+export async function idleShellPids(run: HerdrRun, workspace: string): Promise<number[]> {
+	const out: number[] = [];
+	for (const pane of await herdrPanes(run, workspace)) {
+		const info = await resultProcesses(run, pane.pane_id, "optional");
+		if (typeof info?.shell_pid === "number" && info.shell_pid > 1 && info.foreground_process_group_id === info.shell_pid) out.push(info.shell_pid);
+	}
+	return out;
+}
+
 export function createHygiene(deps: HygieneDeps = {}) {
 	const env = deps.env ?? process.env, platform = deps.platform ?? process.platform, argv = deps.argv ?? process.argv, pid = deps.pid ?? process.pid;
 	const call = deps.call ?? ((request) => callServer(env, request)), now = deps.now ?? Date.now, exists = deps.exists ?? existsSync, real = deps.real ?? physical;
 	const table = deps.table ?? (() => readTable()), cwdsOf = deps.cwds ?? ((pids) => readCwds(pids)), markersOf = deps.markers ?? ((pids) => readOwners(pids));
 	const git = deps.git ?? runGit, cli = deps.cli ?? cliCommand;
 	const herdr: HerdrRun = herdrRun;
-	const idleShells = deps.idleShells ?? (async (workspace: string) => {
-		const out: number[] = [];
-		for (const pane of await herdrPanes(herdr, workspace)) {
-			const info = (await herdrResult(herdr, ["pane", "process-info", "--pane", pane.pane_id]))?.process_info as { shell_pid?: unknown; foreground_process_group_id?: unknown } | undefined;
-			if (typeof info?.shell_pid === "number" && info.shell_pid > 1 && info.foreground_process_group_id === info.shell_pid) out.push(info.shell_pid);
-		}
-		return out;
-	});
+	const idleShells = deps.idleShells ?? ((workspace: string) => idleShellPids(herdr, workspace));
 	const workspacesOf = deps.workspaces ?? (() => herdrWorkspaces(herdr)), terminalOf = deps.terminalOf ?? (async (pane) => (await herdrPanes(herdr)).find((p) => p.pane_id === pane)?.terminal_id);
 	const every = deps.every ?? ((fn, ms) => {
 		const timer = setInterval(fn, ms);

@@ -77,7 +77,9 @@ test("stow keeps an unknown or empty foreground but reports malformed JSON as a 
 	const live = { workspace: "wA", tab: "t", label: "tower", id: "id", name: "tower", pane, created: "", seq: 0 };
 	const events: string[] = [], calls: string[][] = [];
 	const answers = [unavailable, async () => "{}", async () => reply({ foreground_processes: [] }), async () => "{"];
+	const closes: string[] = [];
 	const stow = createStow({
+		closePane: async (id) => { closes.push(id); },
 		run: async (args) => {
 			calls.push(args);
 			if (args[1] === "list") return JSON.stringify({ result: { panes: [{ pane_id: pane, tab_id: "t" }, { pane_id: "other", tab_id: "u" }] } });
@@ -92,6 +94,7 @@ test("stow keeps an unknown or empty foreground but reports malformed JSON as a 
 	});
 	for (let i = 0; i < 4; i++) await stow.look();
 	await stow.stop();
+	assert.deepEqual(closes, []);
 	assert.deepEqual(calls, Array(4).fill([["pane", "list", "--workspace", "wA"], command]).flat());
 	assert.deepEqual(events, ["tower-stow-kept:unknown", "error:tower-stow"]);
 });

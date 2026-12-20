@@ -12,7 +12,7 @@ import { type AllowNote, createHub, type Hub } from "../dialogs.ts";
 import { BUNDLE, type Gui, type GuiOptions, startGui } from "../gui.ts";
 import { alive } from "../remote.ts";
 import { answers, boundedWait, type GuiRecord, listening, postServer, readRecord as readGuiJson, writeRecordFile } from "../handover.ts";
-import type { Session } from "../herdr.ts";
+import type { Session } from "../intercom/session.ts";
 import { type GuiLink, homeLink } from "../link/guiport.ts";
 import type { OperateHost } from "./operatehost.ts";
 import type { AskOps } from "./askops.ts";

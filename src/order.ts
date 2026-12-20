@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { subagentsOfAll } from "./netdata.ts";
 import { isCode, isName, shortCode } from "./train/spec.ts";
 import { type CoordinatorDuty, isCoordinatorDuty } from "./duty.ts";
-import { ALLY_MARK, ARROW, type HerdrRun, type HerdrTab, type HerdrWorld, isHead, isSub, KIND_MARK, MARK, type Pane, type Place, report, type Workspace, worldOf } from "./herdr.ts";
+import type { Role } from "./coordination/roles.ts";
+import { type HerdrRun, type HerdrTab, type HerdrWorld, isHead, isSub, type Pane, type Place, report, type Workspace, worldOf } from "./herdr.ts";
+import { ALLY_MARK, ARROW, KIND_MARK, MARK } from "./terminal/marks.ts";
 
 // Five display tokens for the sidebar plugin and for Herdr's own Agents rows, written next to `sb_role`:
 //  - `sb_order`: a sort key that lays the net out as the head tower's workspace first, then the other workspaces in Herdr's order, in each the tower
@@ -28,9 +30,7 @@ const NAME_MAX = 24;
 const part = (n: number, width = 3) => String(n).padStart(width, "0");
 const short = (name: string) => (name.length > NAME_MAX ? `${name.slice(0, NAME_MAX - 1)}…` : name);
 
-/**
- * What a session is besides its role, as far as its key and mark go: a train's code and project (from its own record), and whether it is an integrator: a main by its own duty, a member by the `sb_duty` token of its tab's main.
- */
+/** A train's own code and project. Integrators are identified by a main's duty or, for a member, by its tab main's `sb_duty` token. */
 export interface Who { code?: string; project?: string; integrator?: boolean; /** A main's own kind (its `sb_duty`): its mark. */ duty?: CoordinatorDuty }
 
 /**
@@ -41,7 +41,7 @@ export interface Who { code?: string; project?: string; integrator?: boolean; /*
  * (`WWW.06.YYMMDDLL.HHHHHHHH`, the letters left-padded with `0`, then eight hex digits of the project name's hash), the other tabs after both (`WWW.1`):
  * a train's key depends on its own code and project alone, so a train ending moves no other row (docs/specs/2026-11-07-train-workers.md §12).
  */
-export function orderKey(role: "tower" | "main" | "member" | "train", pane: Pane, ps: Pane[], all: Workspace[], tabList: HerdrTab[], who: Who = {}): string | undefined {
+export function orderKey(role: Role, pane: Pane, ps: Pane[], all: Workspace[], tabList: HerdrTab[], who: Who = {}): string | undefined {
 	const index = all.filter((w) => !isSub(w) && !isHead(w)).findIndex((w) => w.workspace_id === pane.workspace_id), base = index + (all.some(isHead) ? 1 : 0);
 	if (index < 0) return undefined;
 	if (role === "tower") return `${part(base)}.0`;
@@ -97,7 +97,7 @@ export function allyKids(towerKey: string, allies: { pane: string; label: string
 }
 
 /** The mark of a role: none for a tower (its tab carries the glyph), a main's kind glyph (the code-fork for the integrator), the train glyph and the short code for a train (none when the code is no code). */
-const markOf = (role: "tower" | "main" | "member" | "train", who: Who): string | null =>
+const markOf = (role: Role, who: Who): string | null =>
 	role === "tower" ? null : role === "train" ? (who.code ? `${MARK.train} ${shortCode(who.code)}` : null) : role === "main" ? (isCoordinatorDuty(who.duty) ? KIND_MARK[who.duty] : who.integrator ? MARK.integrator : MARK.main) : MARK[role];
 
 /**
@@ -105,7 +105,7 @@ const markOf = (role: "tower" | "main" | "member" | "train", who: Who): string |
  * has an indent or a name, which clears the ones a pane keeps from when it ran a subagent) and those of the subagents it launched, and whether one of those
  * has no pi pane yet (`waiting`). Reads Herdr only.
  */
-export async function netTokens(run: HerdrRun, place: Place, role: "tower" | "main" | "member" | "train", name: string, now = Date.now(), world: HerdrWorld = worldOf(run), who: Who & { step?: string } = {}): Promise<{ own: Record<string, string | null>; kids: Kid[]; joined: Set<string>; waiting: boolean }> {
+export async function netTokens(run: HerdrRun, place: Place, role: Role, name: string, now = Date.now(), world: HerdrWorld = worldOf(run), who: Who & { step?: string } = {}): Promise<{ own: Record<string, string | null>; kids: Kid[]; joined: Set<string>; waiting: boolean }> {
 	const { panes: ps, workspaces: all, tabs: tabList } = await world(place.workspaceId);
 	const pane = ps.find((p) => p.pane_id === place.paneId);
 	const mine: Who = { ...(role === "train" && who.code !== undefined && isCode(who.code) && isName(who.project) ? { code: who.code, project: who.project } : {}), ...(role === "main" && who.integrator ? { integrator: true } : {}), ...(role === "main" && who.duty ? { duty: who.duty } : {}), ...(role === "member" && pane && integratorTab(pane, ps) ? { integrator: true } : {}) };

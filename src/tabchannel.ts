@@ -1,6 +1,6 @@
-import { isHead, isSub, type Location, panes, type Place, place, waitFor, type Workspace } from "./herdr.ts";
+import { isHead, isSub, panes, type Place, place, waitFor, type Workspace } from "./herdr.ts";
+import type { Location } from "./intercom/session.ts";
 import { type Channel, type Kit, REGISTER } from "./state.ts";
-
 const NAMESPACE = /^[a-z0-9][a-z0-9._/-]{0,63}$/;
 export const CONNECT_MS = 15_000, CLAIM_MS = 5000;
 export const fatal = (message: string) => Object.assign(new Error(message), { final: true });

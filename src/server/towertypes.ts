@@ -1,7 +1,7 @@
 import type { HeadlessKit, IntercomLike } from "./kit.ts";
 import type { PoolWorkerOpen } from "./poolbox.ts";
 import type { Control } from "../closemain.ts";
-import type { Session } from "../herdr.ts";
+import type { Session } from "../intercom/session.ts";
 import type { Opened, opener, OpenRequest } from "../opener.ts";
 import type { Reach } from "../reach.ts";
 import type { Config } from "../state.ts";

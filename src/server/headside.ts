@@ -1,7 +1,7 @@
 import { phrase } from "./phrase.ts";
 import { join } from "node:path";
 import type { IntercomLike } from "./kit.ts";
-import type { Session } from "../herdr.ts";
+import type { Session } from "../intercom/session.ts";
 import { isHead, isSub, type HerdrRun, workspaces } from "../herdr.ts";
 import { type Incoming } from "./kit.ts";
 import { WATCH_BRIEF } from "./autowatch.ts";

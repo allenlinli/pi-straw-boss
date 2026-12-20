@@ -4,7 +4,7 @@ import { ADJUST_CAP, type AdjustSink } from "./capwire.ts";
 import { JOB_CAP, type JobSink, SERVES_EVIDENCE } from "./jobwire.ts";
 import { Buffer } from "node:buffer";
 import { restrictLabel } from "./text.ts";
-import type { Session } from "../herdrmodel.ts";
+import type { Session } from "../intercom/session.ts";
 import type { LinkConfig } from "./config.ts";
 import type { DeviceKeys } from "./device.ts";
 import { PayloadTooLargeError, RelayError } from "./errors.ts";

@@ -1,6 +1,6 @@
 import { onAttentionChange } from "../attention/change.ts";
 import type { Hub } from "../dialogs.ts";
-import type { Session } from "../herdr.ts";
+import type { Session } from "../intercom/session.ts";
 import type { LinkService } from "../link/service.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { openCards, rowsFromMemory } from "./waitlist.ts";

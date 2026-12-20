@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { restrictNotice } from "./text.ts";
 import { join } from "node:path";
-import type { Session } from "../herdr.ts";
+import type { Session } from "../intercom/session.ts";
 import { startOf } from "../startof.ts";
 import { type Channel, type Kit, REGISTER } from "../state.ts";
 import type { DeviceKeys } from "./device.ts";

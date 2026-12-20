@@ -1,6 +1,6 @@
 import type { ExtensionContext, MessageEndEvent } from "@earendil-works/pi-coding-agent";
 import { adoption } from "../closeout.ts";
-import type { Session } from "../herdr.ts";
+import type { Session } from "../intercom/session.ts";
 import type { Kit } from "../state.ts";
 import { STRAGGLER, stragglers } from "../stragglers.ts";
 import { todosOfBranch } from "../todo.ts";

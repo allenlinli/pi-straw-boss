@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isMainKind, type MainKind } from "./duty.ts";
-import { TOWER_LABEL } from "./herdr.ts";
+import { TOWER_LABEL } from "./terminal/seats.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
 

@@ -4,7 +4,7 @@ import { type OpenCall, type Pending, type Relayed, SECRET, SEVERAL } from "./as
 import type { Ack, AnswerMessage, Bridge, CloseResult, Dialogs, FormMessage, FormReply, LocalHub, ParkResult, ReloadResult, ToHub } from "./bridge.ts";
 import { guiNamespace, MAX_QUEUED, QUEUED_TEXT, REGISTER } from "./bridgewire.ts";
 import { answerOk, type BlockAnswer, createCaps, type Doc, docsOf, type Fields, fieldsOk, type FormResult, type Shelf } from "./documents.ts";
-import type { Session } from "./herdr.ts";
+import type { Session } from "./intercom/session.ts";
 import { canonical } from "./history.ts";
 import type { Queued, Ref } from "./net.ts";
 import { type Answer, type Answerable, type Dialog, OWNERS, questionsDigest, type Reply, selectDigest, type Then } from "./owners.ts";

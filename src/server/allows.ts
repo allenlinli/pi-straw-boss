@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AllowNote } from "../dialogs.ts";
-import type { Session } from "../herdr.ts";
+import type { Session } from "../intercom/session.ts";
 
 // The Allows the dialog hub holds (docs/specs/2026-10-26-sb-backend.md, Tower tools in a run, The gate's Allow, checked by the server). The gate of a remote turn runs in the ally run's own pi; the
 // server does not trust it alone. For a gated call the run sends its tool call id and the arguments, and the server takes the call only when the hub saw a gate dialog for that call id close with an

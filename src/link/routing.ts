@@ -1,17 +1,18 @@
 import { existsSync, realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isSub, type HerdrTab, type Pane, type Session, type Workspace } from "../herdrmodel.ts";
+import { isSub, type HerdrTab, type Pane, type Workspace } from "../herdrmodel.ts";
+import type { Session } from "../intercom/session.ts";
 import { shortId } from "./device.ts";
 
 // Where a Straw Link message goes, and who a `device` argument means (docs/specs/2026-10-25-straw-link.md, Addressing and delivery).
 
-/** One reading of Herdr and pi-intercom: the live sessions, every pane, the workspaces in Herdr's order, and their tabs. */
 /**
  * A tower identity the sb server registered itself with no pane (`towerRuns.headless`, a service with no viewer tab): its workspace and checkout, from the server's own service record, never from
  * what a session reports. Given only by the server's tower service while headless runs are on.
  */
 export interface ServedTower { id: string; workspace: string; cwd: string }
+/** One reading of Herdr and pi-intercom: the live sessions, every pane, the workspaces in Herdr's order, and their tabs. */
 export interface NetView { sessions: Session[]; panes: Pane[]; workspaces: Workspace[]; tabs: HerdrTab[]; served?: ServedTower[] }
 
 /**

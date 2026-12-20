@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { Session } from "../herdr.ts";
+import type { Session } from "../intercom/session.ts";
 import { type Channel, type Config, createKit, type Kit, REGISTER } from "../state.ts";
 import { confirmSend, failedCode } from "./confirmsend.ts";
 

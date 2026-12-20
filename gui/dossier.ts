@@ -8,9 +8,7 @@ import { closed, locate, type Scene, type Subject, wsOf } from "./scene.ts";
 import { fillToken, linkTo, tokenEl } from "./tokens.ts";
 import { statusLine } from "./towermodel.ts";
 
-// The dossier in a session route's side column (a phone's Info opens it full-screen): the unit's plate and state, its specs, its documents, the
-// subagents it dispatched, and, for a tower, each squad of its base.
-
+// The session's side column, full-screen on a phone. A tower's dossier also lists its base's squads.
 const DOSSIER = () => `<div class="dossier-in"><span class="tag">${m.unit_dossier()}</span><button class="x d-x" type="button" aria-label="${m.close()}">×</button><div class="portrait">${PLATE}</div><h3></h3><p class="d-line"><em class="role"></em> <span class="state"></span></p><p class="d-note" hidden></p><dl class="specs"></dl><div class="d-docs" hidden><h4 data-m="documents">${noun("documents")}</h4><div class="d-doc-list"></div><p class="d-docs-cut" hidden>${m.docs_cut()}</p></div><div class="d-drones" hidden><h4>${m.dispatched()}</h4><div class="formation"></div></div><div class="d-squads" hidden><h4>${m.under_tower()}</h4><div class="d-squad-list"></div></div></div>`;
 const droneOf = (el: HTMLElement) => el.classList.add("drone");
 

@@ -4,8 +4,7 @@ import { aim, fillPlate, html, mark, PLATE, say, text } from "./render.ts";
 import { urgent } from "./unitstate.ts";
 import { roleWord } from "./unitwords.ts";
 
-// The unit token of the focus views (the workspace's squads and camps, the dossier's dispatched subagents) and the link that goes with it.
-
+/** Unit token shared by workspace squads and camps and the dossier's dispatched subagents. */
 export const tokenEl = () => html(`<a class="token">${PLATE}<span class="name"></span><span class="line"><em class="role"></em><span class="note"></span></span></a>`);
 export function fillToken(el: HTMLElement, u: { key?: string; name: string; role: string; mark: Mark; note?: string; duty?: string; todo?: { graph?: string }; docs?: { onScreen: boolean }[]; asks?: number }, ws: string) {
 	aim(el, u.key ? { view: "session", ws, key: u.key } : undefined);

@@ -18,10 +18,8 @@ import { mountStepSlot } from "./stepslot.ts";
 import { type TrustPost, trustPanel, whereOf } from "./trust.ts";
 import { enterWait, waitDialog } from "./waitcard.ts";
 
-// The overlay layer's DOM, a chunk fetched on the first alert, dialog, or tile: the HUD alert with its queue, the dialogs in the dock (stacked; the
-// rules are in overlay.ts), and the tiles beside the current view. A tile is a document (a demo document in the dev fixture) or a session's terminal (mirror.ts); tiles share the
-// view's width side by side and turn into tabs when it runs out. Opening a tile never covers or closes a dialog, and a tile that
-// arrives on its own shows beside the view without taking focus or the active tab.
+// The first alert, dialog or tile loads this layer. The HUD queue and dock follow overlay.ts; document and terminal tiles sit beside the view or in tabs.
+// A tile never covers or closes a dialog. One that arrives on its own takes neither focus nor the active tab.
 
 /** `icon` names the header's role icon (iconRef: `doc` by default); `closed` runs when the tile closes, by its × or pushed out by a fifth, or is refused. */
 export interface Tile { id: string; title: string; path?: string; body(): HTMLElement; icon?: string; closed?(): void }

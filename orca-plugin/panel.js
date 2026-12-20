@@ -3,7 +3,9 @@
 // focus its pane (`net.focus`); the panel itself sends nothing else and types into nothing.
 // Plain browser JavaScript, no build step: Orca serves this file as written.
 
-const STATUS = { working: "work", blocked: "wait", waiting: "idle", done: "done", unknown: "unk" };
+// net.tree's statuses are Straw Boss's, not Orca's agents.list states: `waiting` is sb's idle pane
+// (閒置), and only `blocked` needs the person (等你處理). `idle` is accepted as the same thing.
+const STATUS = { working: "work", blocked: "wait", waiting: "idle", idle: "idle", done: "done", unknown: "unk" };
 const ROLES = new Set(["pi", "worker", "reviewer", "scout"]);
 const ICON = { pi: "bot", worker: "wrench", reviewer: "search", scout: "binoculars" };
 // What a collapsed row shows of the agents under it: the status that most needs the person first.
@@ -16,6 +18,7 @@ const REQUEST_TIMEOUT_MS = 10000;
 const TEXT = {
 	"zh-TW": {
 		status: { work: "執行中", wait: "等你處理", done: "已完成", idle: "閒置", unk: "無法核對" },
+		unknown: "狀態不明",
 		role: { pi: "pi", worker: "實作子代理", reviewer: "審查子代理", scout: "偵查子代理" },
 		summary: (pi, sub) => `${pi} 個 pi · ${sub} 個子代理`,
 		offline: "連不上 Straw Boss",
@@ -29,6 +32,7 @@ const TEXT = {
 	},
 	en: {
 		status: { work: "Working", wait: "Needs you", done: "Done", idle: "Idle", unk: "Unverified" },
+		unknown: "Unknown",
 		role: { pi: "pi", worker: "worker", reviewer: "reviewer", scout: "scout" },
 		summary: (pi, sub) => `${pi} pi · ${sub} subagent${sub === 1 ? "" : "s"}`,
 		offline: "Can't reach Straw Boss",
@@ -47,28 +51,32 @@ export const langOf = (locale) => (/^zh\b/i.test(String(locale ?? "")) ? "zh-TW"
 const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const named = (v) => isObj(v) && typeof v.id === "string" && v.id !== "" && typeof v.name === "string";
 
-function agentsOf(list, depth) {
-	if (!Array.isArray(list) || depth > MAX_DEPTH) return [];
-	return list.filter(named).map((a) => ({
+// Keeps the first of each id, so one key never names two rows.
+const unique = (list, seen) => (Array.isArray(list) ? list : []).filter((v) => named(v) && !seen.has(v.id) && seen.add(v.id));
+
+function agentsOf(list, depth, seen) {
+	if (depth > MAX_DEPTH) return [];
+	return unique(list, seen).map((a) => ({
 		id: a.id,
 		name: a.name,
 		role: ROLES.has(a.role) ? a.role : null,
 		status: Object.hasOwn(STATUS, a.status) ? STATUS[a.status] : "unk",
 		verified: a.verified === true,
-		children: agentsOf(a.children, depth + 1),
+		children: agentsOf(a.children, depth + 1, seen),
 	}));
 }
 
 // The worker's answer, keeping only the fields the panel draws; null when it is not a tree.
 export function parseTree(out) {
 	if (!isObj(out) || !Array.isArray(out.projects)) return null;
+	const agents = new Set();
 	return {
 		offline: out.offline === true,
 		focused: typeof out.focused === "string" ? out.focused : null,
-		projects: out.projects.filter(named).map((p) => ({
+		projects: unique(out.projects, new Set()).map((p) => ({
 			id: p.id,
 			name: p.name,
-			worktrees: (Array.isArray(p.worktrees) ? p.worktrees : []).filter(named).map((w) => ({ id: w.id, name: w.name, agents: agentsOf(w.agents, 0) })),
+			worktrees: unique(p.worktrees, new Set()).map((w) => ({ id: w.id, name: w.name, agents: agentsOf(w.agents, 0, agents) })),
 		})),
 	};
 }
@@ -90,7 +98,7 @@ export function viewOf(state, collapsed, locale) {
 		counts[top ? "pi" : "sub"]++;
 		const actionable = a.verified && !state.stale;
 		const node = {
-			key, kind: "agent", depth, parent, id: a.id, role: a.role, icon: ICON[a.role] ?? (top ? "bot" : "wrench"), name: a.name,
+			key, kind: "agent", depth, parent, id: a.id, role: a.role, verified: a.verified, icon: ICON[a.role] ?? (top ? "bot" : "wrench"), name: a.name,
 			status, actionable, disabled: !actionable, current: actionable && state.focused === a.id, children: [], statuses: [status],
 		};
 		if (a.verified) {
@@ -120,7 +128,8 @@ export function viewOf(state, collapsed, locale) {
 			const expanded = openable ? !collapsed.has(n.key) : null;
 			const status = n.kind === "agent" ? n.status : null;
 			const rollup = expanded === false && n.kind !== "agent" ? worst(n.statuses) : null;
-			const statusText = status ? t.status[status] : null;
+			// A verified agent whose state sb does not know is not "unverified": it keeps the dashed dot only.
+			const statusText = status ? (status === "unk" && n.verified ? t.unknown : t.status[status]) : null;
 			const shownStatus = statusText ?? (rollup ? t.status[rollup] : null);
 			const extra = n.kind === "agent" && n.disabled ? [t.disabled] : [];
 			const parts = [n.name, ...(n.role && n.role !== "pi" ? [t.role[n.role]] : []), ...(shownStatus ? [shownStatus] : []), ...extra];
@@ -418,7 +427,8 @@ export function mount(env) {
 		}
 		lastParents = new Map(view.rows.map((r) => [r.key, r.parent]));
 		root.replaceChildren(...parts);
-		if (hadFocus && focusKey !== null) rowEls.get(focusKey)?.focus();
+		// Only while the frame has focus: after a click the pane Orca focused must keep the keyboard.
+		if (hadFocus && focusKey !== null && (typeof doc.hasFocus !== "function" || doc.hasFocus())) rowEls.get(focusKey)?.focus();
 	}
 
 	function rowOf(target) {
@@ -431,15 +441,19 @@ export function mount(env) {
 		return null;
 	}
 
+	function setFocusKey(key) {
+		focusKey = key;
+		for (const [k, e] of rowEls) e.setAttribute("tabindex", k === key ? "0" : "-1");
+	}
+
 	function apply(step) {
 		if (!step) return false;
 		if (step.focus !== undefined) {
-			focusKey = step.focus;
-			for (const [k, e] of rowEls) e.setAttribute("tabindex", k === focusKey ? "0" : "-1");
+			setFocusKey(step.focus);
 			rowEls.get(focusKey)?.focus();
 		}
-		if (step.toggle !== undefined) { focusKey = step.toggle; net.toggle(step.toggle); rowEls.get(focusKey)?.focus(); }
-		if (step.activate !== undefined) { focusKey = step.activate; net.activate(step.activate); }
+		if (step.toggle !== undefined) { setFocusKey(step.toggle); net.toggle(step.toggle); rowEls.get(focusKey)?.focus(); }
+		if (step.activate !== undefined) { setFocusKey(step.activate); net.activate(step.activate); }
 		return true;
 	}
 
@@ -448,7 +462,7 @@ export function mount(env) {
 		if (!hit || !view) return;
 		const r = view.rows.find((x) => x.key === hit.key);
 		if (!r) return;
-		focusKey = r.key;
+		setFocusKey(r.key);
 		if (r.expanded !== null && (hit.chev || r.kind !== "agent")) net.toggle(r.key);
 		else if (r.kind === "agent") net.activate(r.key);
 	};

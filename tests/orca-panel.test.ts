@@ -290,6 +290,24 @@ test("an offline answer from the worker keeps the panel's last tree; with none, 
 	net.dispose();
 });
 
+test("sb's idle reads 閒置, a verified agent of unknown state stays clickable as 狀態不明, and a repeated id draws one row", async () => {
+	const { b, net } = await started();
+	const tree = main();
+	const agents = tree.projects[0]!.worktrees[1]!.agents;
+	agents.push(ag("idle pi", "pi", "idle"), ag("odd pi", "pi", "unknown"), { ...ag("retry-worker", "pi", "done"), name: "twin" });
+	b.calls[0]!.resolve(tree);
+	await b.settle();
+	const v = net.view();
+	assert.equal(row(v, "idle pi").statusText, "閒置");
+	const odd = row(v, "odd pi");
+	assert.equal(odd.status, "unk");
+	assert.equal(odd.statusText, "狀態不明");
+	assert.equal(odd.actionable, true);
+	assert.ok(!v.rows.some((r) => r.name === "twin"), "the second row with an id already shown is dropped");
+	assert.equal(new Set(v.rows.map((r) => r.key)).size, v.rows.length);
+	net.dispose();
+});
+
 test("a malformed answer counts as a failure, not as an empty net", async () => {
 	const { b, net } = await started();
 	b.calls[0]!.resolve({ nope: true });
@@ -413,7 +431,7 @@ class Node_ {
 	replaceChildren(...nodes: Node_[]) { this.children = []; this.text = ""; this.append(...nodes); }
 	addEventListener(type: string, fn: (e: unknown) => void) { this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]); }
 	removeEventListener(type: string, fn: (e: unknown) => void) { this.listeners.set(type, (this.listeners.get(type) ?? []).filter((f) => f !== fn)); }
-	focus() { this.doc.activeElement = this; }
+	focus() { this.doc.activeElement = this; this.doc.focusCalls++; }
 	set textContent(v: string) { this.children = []; this.text = String(v); }
 	get textContent(): string { return this.text + this.children.map((c) => c.textContent).join(""); }
 	get innerHTML(): string { throw new Error("innerHTML is not used"); }
@@ -428,6 +446,9 @@ class Node_ {
 }
 class Doc {
 	activeElement: Node_ | null = null;
+	focusCalls = 0;
+	frameFocused = true;
+	hasFocus() { return this.frameFocused; }
 	documentElement = new Node_(this, "html");
 	app = new Node_(this, "main");
 	createElement(tag: string) { return new Node_(this, tag); }
@@ -477,6 +498,8 @@ test("the page draws rows as text, marks the tree for assistive tech, and a clic
 	worker.children.at(-1)!.dispatch("click");
 	assert.equal(m.b.calls[1]!.name, "net.focus");
 	assert.deepEqual(m.b.calls[1]!.input, { id: "retry-worker" });
+	assert.equal(worker.getAttribute("tabindex"), "0", "the clicked row takes the tab stop at once");
+	assert.equal(m.rows().filter((r) => r.getAttribute("tabindex") === "0").length, 1);
 	// A click on a project row folds it; nothing is sent.
 	m.byName(evil).dispatch("click");
 	assert.equal(m.rows().length, 7);
@@ -502,6 +525,27 @@ test("the page moves keyboard focus with the arrows and keeps it on the same row
 	await m.b.settle();
 	assert.equal(m.doc.activeElement?.getAttribute("aria-label")?.startsWith("retry queue"), true, "focus survives the redraw");
 	assert.equal(m.doc.activeElement?.getAttribute("tabindex"), "0");
+	m.panel.dispose();
+});
+
+test("a redraw after a click never pulls the keyboard back from the pane Orca focused", async () => {
+	const m = await mounted();
+	m.b.calls[0]!.resolve(main());
+	await m.b.settle();
+	const worker = m.byName("retry-worker");
+	worker.focus();
+	worker.dispatch("click");
+	// Orca moves focus to the terminal: the frame loses it, its activeElement stays the row.
+	m.doc.frameFocused = false;
+	const calls = m.doc.focusCalls;
+	m.b.calls[1]!.resolve({ focused: true });
+	await m.b.settle();
+	m.b.calls[2]!.resolve(main());
+	await m.b.settle();
+	m.events.get("net.changed")!();
+	m.b.calls[3]!.resolve(main());
+	await m.b.settle();
+	assert.equal(m.doc.focusCalls, calls, "no focus() while the frame is not focused");
 	m.panel.dispose();
 });
 

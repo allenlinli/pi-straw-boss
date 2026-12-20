@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { commanding, type Mark, markOf, type Row, sessionMark, subagentsOfAll } from "./netdata.ts";
 import { attention } from "./coordination/domain/projection.ts";
+import { tabsOf } from "./coordination/domain/roster.ts";
+import { sessionRoster } from "./coordination/session-roster.ts";
 import { cutCards } from "./waitbudget.ts";
 import { type HeadChapter, type HeadSeam, type HeadUnit, headUnit, serviceMark } from "./nethead.ts";
 import { type HerdrRun, type HerdrWorld, isHead, isSub, type Pane, parentOf, type Session, type Workspace, worldOf } from "./herdr.ts";
@@ -102,7 +104,6 @@ export interface Ref { key: string; base: string; name: string; role: string; fi
 export interface Found extends Ref { live: boolean; successor?: string }
 export interface NetInput { /** The tower service of a workspace, when the sb server runs towers there. */ services?(workspace: string): TowerView | undefined; /** The head tower: its key, asks, and chapters. */ head?: HeadSeam; sessions: Session[]; panes: Pane[]; workspaces: Workspace[]; children(pane: Pane | undefined): Row[]; sessionDir?: string }
 
-const joinedRole = (token?: string): "main" | "member" | "train" | undefined => (token === "main" || token === "member" || token === "train" ? token : undefined);
 const RECENT_MS = 10 * 60_000;
 
 /** A raiser as the page gets it: the unit key when the net has the session, not its id. */
@@ -114,12 +115,8 @@ export function buildNet({ sessions, panes: ps, workspaces: all, children, servi
 	// next file first). The registry keeps the resolved path, so the reader and the input check compare like with like.
 	const root = canonical(sessionDir), readable = (file?: string, id?: string, real = file?.endsWith(".jsonl") ? canonical(file) : undefined) => (real && real.startsWith(root + sep) && (!id || basename(real).endsWith(`_${id}.jsonl`)) ? real : undefined);
 	const piFile = (pane: Pane | undefined, id: string) => readable(pane?.agent === "pi" ? pane.agent_session?.value : undefined, id);
-	const paneOf = (s: Session) => ps.find((p) => p.pane_id === s.herdrLocation?.paneId);
+	const { joined, paneOf, sessionAt } = sessionRoster(sessions, ps);
 	const note = (mark: Mark, status?: string) => ({ working: status, waiting: "waiting on a question" })[mark as "working"];
-	const joined = sessions.flatMap((s) => {
-		const pane = paneOf(s), role = joinedRole(pane?.tokens?.sb_role);
-		return role ? [{ s, pane, role, base: s.herdrLocation?.workspace?.id, tab: s.herdrLocation?.tab }] : [];
-	});
 	const towerOf = (w: Workspace) => sessions.find((s) => s.id === w.tokens?.tower);
 	// A tower launches subagents too: they hang under it, as a member's hang under the member.
 	const towers = all.filter((w) => !isSub(w) && !isHead(w)).flatMap((w) => ((t) => (t ? [t] : []))(towerOf(w)));
@@ -139,10 +136,10 @@ export function buildNet({ sessions, panes: ps, workspaces: all, children, servi
 	const towerKeys = new Map<string, string>();
 	const bases = all.filter((w) => !isSub(w) && !isHead(w)).flatMap((w): Base[] => {
 		const mine = joined.filter((j) => j.base === w.workspace_id && j.tab);
-		const tabs = Object.values(Object.groupBy(mine, (j) => j.tab!.id)).map((group = []): Tab => ({
-			id: group[0]!.tab!.id,
-			label: group[0]!.tab!.label,
-			units: group.toSorted((a, b) => Number(b.role === "main") - Number(a.role === "main")).map(({ s, pane, role }): Unit => {
+		const tabs = tabsOf(mine).map(({ tab, members }): Tab => ({
+			id: tab.id,
+			label: tab.label,
+			units: members.map(({ s, pane, role }): Unit => {
 				const subs = subsOf(s.id, w.workspace_id), mark = commanding(sessionMark(s, pane), subs.map((c) => c.mark));
 				const key = keep({ key: s.id, base: w.workspace_id, name: s.name ?? s.id, role, file: piFile(pane, s.id), pane: pane?.pane_id }), train = role === "train" ? trainFromToken(pane?.tokens?.sb_train) : undefined, duty = role === "main" && isCoordinatorDuty(pane?.tokens?.sb_duty) ? pane!.tokens!.sb_duty as CoordinatorDuty : undefined;
 				return { id: key, key, control: pane?.agent === "pi", name: s.name ?? s.id, role, ...(train ? { train } : {}), ...(duty ? { duty } : {}), mark, note: note(mark, s.status), subs };
@@ -151,7 +148,7 @@ export function buildNet({ sessions, panes: ps, workspaces: all, children, servi
 		const outposts = all.filter((x) => isSub(x) && parentOf(all, x) === w && !claimed.has(x.workspace_id)).map((x): Outpost => ({ id: x.workspace_id, label: x.label, mark: markOf(x.agent_status) }));
 		const tower = towerOf(w), towerPane = tower && paneOf(tower), towerSubs = tower ? subsOf(tower.id, w.workspace_id) : [];
 		const outside = ps.filter((p) => p.workspace_id === w.workspace_id && p.agent === "pi" && p.pane_id !== towerPane?.pane_id && !held.has(p.pane_id) && !p.tokens?.sb_closing).flatMap((p): Unit[] => {
-			const s = sessions.find((x) => x.herdrLocation?.paneId === p.pane_id), file = p.agent_session?.value;
+			const s = sessionAt(p), file = p.agent_session?.value;
 			const key = s?.id ?? (file && basename(file, ".jsonl").split("_").pop());
 			if (!key) return [];
 			const subs = unitsOf(outsideKids.get(p.pane_id) ?? [], key, w.workspace_id), name = s?.name ?? p.label ?? key.slice(0, 8), mark = commanding(s ? sessionMark(s, p) : markOf(p.agent_status), subs.map((c) => c.mark));

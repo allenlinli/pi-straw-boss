@@ -1,6 +1,8 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { attention } from "./coordination/domain/projection.ts";
+import { tabsOf } from "./coordination/domain/roster.ts";
+import { sessionRoster } from "./coordination/session-roster.ts";
 import { type Duty, isCoordinatorDuty, isWorkerDuty } from "./duty.ts";
 import { ARROW, headOf, type HerdrRun, type HerdrWorld, isHead, isSub, KIND_MARK, MARK, parentOf, type Session, TOWER_LABEL, worldOf } from "./herdr.ts";
 import { commanding, type Mark, markOf, type Row, sessionMark, subagentsOfAll } from "./netdata.ts";
@@ -10,7 +12,7 @@ import { commanding, type Mark, markOf, type Row, sessionMark, subagentsOfAll } 
 // Data sources, all read-only:
 //  - pi-intercom listSessions(): every live session, its status (idle, thinking, tool:<name>), and its Herdr location.
 //    presence_update, session_joined, and session_left events on the tower's channel only trigger an early re-read.
-//  - `herdr pane list`: per pane the `sb_role` token (main, member), the pi session file, and Herdr's agent_status
+//  - `herdr pane list`: per pane the role token for the roster, the pi session file, and Herdr's agent_status
 //    (blocked means the agent waits on a question); `herdr workspace list`: workspace status, `tower` token, worktree.
 //  - pi-herdr-agents subagents: a child's activity file lives at <sessions dir>/artifacts/<parent session id>/
 //    subagent-activity/<child id>.json, and its pane's session file is named `<timestamp>_<child id>-<8 hex>-<8 hex>-<4 hex>.jsonl` (pi-herdr-agents makes it so).
@@ -71,19 +73,15 @@ export async function collect({ run, world = worldOf(run), sessions, workspaceId
 	const [live, { panes: ps, workspaces: all }] = await Promise.all([sessions(), world()]);
 	const head = headOf(all);
 	const mine = all.find((w) => w.workspace_id === workspaceId);
+	const { joined, paneOf } = sessionRoster(live, ps, { workspaceId });
 	const sessionRow = (s: Session, role: string, kids: Row[], duty?: Duty): Row => {
-		const mark = commanding(sessionMark(s, ps.find((p) => p.pane_id === s.herdrLocation?.paneId)), kids.map((k) => k.mark));
+		const mark = commanding(sessionMark(s, paneOf(s)), kids.map((k) => k.mark));
 		return { group: "net", depth: 1, mark, text: s.name ?? s.id, kind: role, ...(duty ? { duty } : {}), note: { working: s.status, waiting: "waiting on a question" }[mark as "working"] };
 	};
-	const joined = live.filter((s) => s.herdrLocation?.workspace?.id === workspaceId).flatMap((s) => {
-		const pane = ps.find((p) => p.pane_id === s.herdrLocation?.paneId);
-		const role = pane?.tokens?.sb_role;
-		return role === "main" || role === "member" || role === "train" ? [{ s, pane, role, tab: s.herdrLocation!.tab! }] : [];
-	});
 	const rows: Row[] = [], childrenOf = subagentsOfAll(ps, now); // a session file resumed by another session shows once
-	for (const group of Object.values(Object.groupBy(joined, (j) => j.tab.id))) {
-		rows.push({ group: "net", depth: 0, mark: "unknown", text: `tab ${group![0]!.tab.label}` });
-		for (const { s, pane, role } of group!.sort((a, b) => Number(b.role === "main") - Number(a.role === "main"))) {
+	for (const { tab, members } of tabsOf(joined)) {
+		rows.push({ group: "net", depth: 0, mark: "unknown", text: `tab ${tab.label}` });
+		for (const { s, pane, role } of members) {
 			const kids = childrenOf(pane);
 			rows.push(sessionRow(s, role, kids, role === "main" && isCoordinatorDuty(pane?.tokens?.sb_duty) ? pane!.tokens!.sb_duty : undefined), ...kids);
 		}

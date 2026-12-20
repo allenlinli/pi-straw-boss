@@ -22,6 +22,7 @@ import { fakePi } from "./host-fake.ts";
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "sb-session-ops-")));
 after(() => rmSync(root, { recursive: true, force: true }));
 const ok = (result: unknown) => JSON.stringify({ result }), sleep = async () => {}, wrong = async () => assert.fail("wrong runner");
+const kitFor = ({ pi }: ReturnType<typeof fakePi>, cfg: Partial<Config>) => createKit(pi, { run: wrong, stateDir: root, ...cfg } as Config);
 const workspace = { workspace_id: "wA", label: "Alpha" }, bare = { shell_pid: 7, foreground_processes: [{ pid: 7 }] };
 const old = { pane_id: "old", tab_id: "first", workspace_id: "wA", tokens: { sb_role: "main" } };
 const made = { tab: { tab_id: "second" }, root_pane: { pane_id: "new" } };
@@ -47,7 +48,7 @@ for (const inject of [false, true]) {
 	test(`${route}: shutdown schedules the captured environment's pane on the live exit helper, before stopping presence`, async () => {
 		for (const kind of ["close", "tower", "keep", "member", "reload", "run", "missing"]) {
 			const pi = fakePi("session"), env: NodeJS.ProcessEnv = { HERDR_PANE_ID: "initial" }, events: unknown[] = [];
-			const kit = createKit(pi.pi, { env, stateDir: root, run: wrong, later: () => assert.fail("early capture") } as Config);
+			const kit = kitFor(pi, { env, later: () => assert.fail("early capture") });
 			kit.s.isTower = kind === "tower" || kind === "keep";
 			if (!["tower", "member"].includes(kind)) kit.s.closing = { keepPane: kind === "keep" };
 			const terminal = inject ? { closePaneAfterExit(...args: unknown[]) { events.push([this === terminal, ...args]); } } : undefined;
@@ -65,7 +66,7 @@ for (const inject of [false, true]) {
 
 	test(`${route}: head, wait, joined tower and linked resident focus only the chosen tab through the current config`, async () => {
 		const pi = fakePi("boss"), r = writes(inject), joined: string[] = [];
-		const kit = createKit(pi.pi, { env: { LANG: "en_US.UTF-8" }, run: wrong, now: Date.now, stateDir: root } as Config);
+		const kit = kitFor(pi, { env: { LANG: "en_US.UTF-8" }, now: Date.now });
 		let command!: (args: string) => Promise<void>, linked = false;
 		const ctx = { ...pi.ctx, hasUI: true, ui: { ...pi.ctx.ui, select: async (_: string, options: string[]) => options.find(o => o.startsWith("Switch to")) } };
 		pi.pi.registerCommand = (_, spec) => { command = async args => { await spec.handler(args, ctx as unknown as ExtensionCommandContext); }; };
@@ -95,9 +96,13 @@ for (const inject of [false, true]) {
 			if (cmd === "claim") return { ok: true, kind: "local", token: "token", run: "run", workspace: "wA", identity: "tower", label: "Alpha", brief: "brief" };
 			return cmd === "boss-waits" ? waits : { ok: true, face: "face" };
 		} };
-		const agent = world.agent({ id: "run", pane: "wA:p1", tab: "wA:t1", ui: true, env: { LANG: "en_US.UTF-8" }, deps: {
-			runSide, run: (...args) => args[0][1] === "focus" ? r.run(...args) : other(...args),
-		} });
+		let receiver: Config | undefined;
+		const run: HerdrRun = function(this: Config, ...args) {
+			if (args[0][1] !== "focus") return other(args[0]);
+			receiver = this;
+			return r.run.apply(this, args);
+		};
+		const agent = world.agent({ id: "run", pane: "wA:p1", tab: "wA:t1", ui: true, env: { LANG: "en_US.UTF-8" }, deps: { runSide, run } });
 		agent.flags.set("sb-run", "run");
 		await agent.start();
 		const done = agent.command("wait");
@@ -105,7 +110,8 @@ for (const inject of [false, true]) {
 		const dialog = agent.dialogs[0]!;
 		dialog.settle((dialog.second as string[]).find(o => o.startsWith("Switch to")));
 		await done;
-		r.check(undefined, ["tab", "focus", "wA:t2"]);
+		r.check(receiver, ["tab", "focus", "wA:t2"]);
+		if (!inject) assert.equal(receiver?.runSide, runSide);
 	});
 
 	test(`${route}: dead panes capture the runner at construction, refuse unmarked panes and propagate close errors`, async () => {
@@ -213,7 +219,7 @@ for (const inject of [false, true]) {
 
 test("a synchronous failure to schedule the close is reported and shutdown continues", async t => {
 	const pi = fakePi("session"), events: string[] = [];
-	const kit = createKit(pi.pi, { env: { HERDR_PANE_ID: "self", STRAW_BOSS_ROLE: "tower" }, stateDir: root, run: wrong, later() { throw new Error("missing executable"); } } as Config);
+	const kit = kitFor(pi, { env: { HERDR_PANE_ID: "self", STRAW_BOSS_ROLE: "tower" }, later() { throw new Error("missing executable"); } });
 	const deps = { runMode: { mode: "normal" }, roles: { markEnded() {} }, presence: { stop() {}, settled: async () => events.push("settled") }, guard: { stop() {} }, integration: { stop() {} } };
 	registerSession(kit, deps as unknown as Parameters<typeof registerSession>[1]);
 	t.mock.method(process.stderr, "write", (text: string) => { events.push(text); return true; });

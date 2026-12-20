@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { openCalls } from "../ask.ts";
 import { type HerdrRun, isSub, panes as herdrPanes, parentOf, type Session, type Workspace, workspaces as herdrWorkspaces } from "../herdr.ts";
+import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { createStallWatch, type Flag, readStallWatch, type StallDeps, type StallWatch } from "./stallwatch.ts";
 import { inTestRun } from "./testguard.ts";
 import { towerRunsEnabled } from "./towerruns.ts";
@@ -8,7 +9,7 @@ import type { Towers } from "./towertypes.ts";
 
 // The server's side of the stall watch (stallwatch.ts): what it reads of this machine (pi-intercom's list, Herdr's panes, the session files) and the tower it tells. Kept out of main.ts, which carries a line budget.
 
-export interface StartStall {
+export interface StartStall extends ProcessSource {
 	/** The slot's folder and the state folder (`config.json`). */
 	dir: string;
 	stateDir: string;
@@ -16,7 +17,6 @@ export interface StartStall {
 	platform: NodeJS.Platform;
 	now(): number;
 	log(event: string, facts: Record<string, number | string | boolean>): void;
-	run: HerdrRun;
 	/** pi-intercom's list as the server's own connection sees it; rejects while it is not connected. */
 	sessions(): Promise<Session[]>;
 	towers(): Pick<Towers, "status" | "head" | "runs"> | undefined;
@@ -43,6 +43,7 @@ export async function tellTower(flag: Flag, run: HerdrRun, towers: ReturnType<St
 /** The watch of this server, or none: on Windows (there is no process table), and in a test run without seams. */
 export function startStall(o: StartStall): StallWatch | undefined {
 	if (o.platform === "win32" || (inTestRun() && !o.over)) return undefined;
+	const readProcesses = processReader(o);
 	let noTower = false;
 	return createStallWatch({
 		dir: o.dir, now: o.now, log: o.log, self: [o.pid], config: () => readStallWatch(o.stateDir),
@@ -55,7 +56,7 @@ export function startStall(o: StartStall): StallWatch | undefined {
 		}),
 		panes: async () => (await herdrPanes(o.run)).map((p) => ({ pane: p.pane_id, ...(p.terminal_id ? { terminal: p.terminal_id } : {}), ...(p.workspace_id ? { workspace: p.workspace_id } : {}), pi: p.agent === "pi", working: p.agent_status === "working", ...(p.agent_session?.value ? { file: p.agent_session.value } : {}), ...(p.tokens?.sb_role ? { role: p.tokens.sb_role } : {}) })),
 		paneProcs: async (pane) => {
-			const info = (JSON.parse(await o.run(["pane", "process-info", "--pane", pane])) as { result?: { process_info?: { shell_pid?: unknown; foreground_processes?: { pid?: unknown; name?: unknown; argv0?: unknown }[] } } }).result?.process_info;
+			const info = await readProcesses(pane);
 			if (!info) return undefined;
 			const word = (v: unknown) => (typeof v === "string" ? { v } : undefined);
 			return { ...(typeof info.shell_pid === "number" ? { shell: info.shell_pid } : {}), foreground: (info.foreground_processes ?? []).flatMap((p) => (typeof p.pid === "number" && p.pid > 1 ? [{ pid: p.pid, ...(word(p.name) ? { name: word(p.name)!.v } : {}), ...(word(p.argv0) ? { argv0: word(p.argv0)!.v } : {}) }] : [])) };

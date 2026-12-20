@@ -3,8 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, parse, resolve } from "node:path";
 import type { IntercomLike } from "./kit.ts";
-import type { HerdrRun } from "../herdr.ts";
 import { panes, workspaces } from "../herdr.ts";
+import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { trainFromToken } from "../trainrole.ts";
 import { receiptAcceptance } from "../train/acceptfile.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
@@ -80,9 +80,8 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 	}
 }
 
-export interface StartCars {
+export interface StartCars extends ProcessSource {
 	slot: Slot;
-	run: HerdrRun;
 	now(): number;
 	/** When the server started: the book's refusal of a forward made before it names it (todo #154). */
 	startedAt?: number;
@@ -107,7 +106,7 @@ async function look(o: StartCars, session: string): Promise<Look | undefined> {
 	if (!pane) return undefined;
 	let foreground: number[] = [];
 	try {
-		const info = JSON.parse(await o.run(["pane", "process-info", "--pane", paneId])).result?.process_info as { foreground_processes?: { pid?: number }[] } | undefined;
+		const info = await processReader(o)(paneId);
 		foreground = (info?.foreground_processes ?? []).flatMap((p) => (Number.isSafeInteger(p.pid) ? [p.pid!] : []));
 	} catch { foreground = []; }
 	const token = pane.tokens?.sb_role;

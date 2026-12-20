@@ -1,6 +1,7 @@
 import type { ClosePane } from "../terminal/operations.ts";
 import type { Live } from "./towertypes.ts";
 import { createTab, type Pane, panes, report, SEAT_LABEL, tabs, TOWER_LABEL, type Workspace, workspaces } from "../herdr.ts";
+import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { isSessionRole } from "../trainrole.ts";
 import { HEAD_TOKEN } from "./head.ts";
 import { createStow } from "./towerstow.ts";
@@ -8,7 +9,8 @@ import { proofGate, seatGate, type SeatVerdict } from "./typegate.ts";
 import { deleteService, type ServiceRecord, unbindDir, writeService } from "./towerstore.ts";
 import { type TowersCore, RECOVER_MS, FORMER_LABEL } from "./towercore.ts";
 
-export function createTowerSeat(core: TowersCore, closePane: ClosePane) {
+export function createTowerSeat(core: TowersCore & ProcessSource, closePane: ClosePane) {
+	const readProcesses = processReader(core);
 	const { run, services, kindOf, now, log, tabless, isHeadL, error, slot, noteHead, cfg, headless } = core;
 	const CLEAR = { sb_role: null, sb_order: null, sb_mark: null, sb_indent: null, sb_name: null, sb_tab: null, sb_main_tab: null, sb_member_tab: null };
 
@@ -128,7 +130,7 @@ export function createTowerSeat(core: TowersCore, closePane: ClosePane) {
 	/** What the old standing pane may lose: its own shell (the process Herdr started there, `shell_pid`) or a process that carries the run's id (its pi or the wrapper that started it). Anything else, an interpreter running the boss's script included, is the boss's own program. Unknown (an unreadable or empty list) is kept. */
 	const closable = async (pane: string, runId: string): Promise<boolean> => {
 		try {
-			const info = JSON.parse(await run(["pane", "process-info", "--pane", pane])).result?.process_info as { shell_pid?: number; foreground_processes?: { pid?: number; cmdline?: string }[] } | undefined;
+			const info = await readProcesses(pane);
 			const list = info?.foreground_processes;
 			if (!Array.isArray(list) || !list.length) return false;
 			return list.every((p) => p.cmdline?.includes(`--sb-run ${runId}`) || (typeof info?.shell_pid === "number" && p.pid === info.shell_pid));
@@ -272,7 +274,7 @@ export function createTowerSeat(core: TowersCore, closePane: ClosePane) {
 	const look = () => (core.n.looking = core.n.looking.then(reconcile).catch((cause: Error) => error("reconcile", cause.message)));
 	/** The service moves to another record (its pane closed or made between runs, a viewer made): written, its identity registered again with it, and the standing pane's state begun anew. `fresh`: the pane was just made. */
 	const reseat = async (l: Live, record: ServiceRecord, fresh: boolean): Promise<Live> => { l.record = record; writeService(slot, record); await core.hub.release(l); await core.hub.standing.detach(record.workspace); if (services.get(record.workspace) === l) services.delete(record.workspace); return core.hub.adopt(record, fresh, true); };
-	const stow = createStow<Live>({ run, closePane, api: cfg.api, log, now, stateDir: slot.stateDir, ...(core.o.stow ? { timers: core.o.stow } : {}), list: () => [...services.values()].filter((l) => !l.stopped), current: (ws) => ((l) => (l && !l.stopped ? l : undefined))(services.get(ws)), record: (l) => l.record, place: (l, record) => void (l.record = record), head: isHeadL, seated: (l) => l.seated, recovering: () => now() < core.n.recoverUntil,
+	const stow = createStow<Live>({ run, closePane, readProcesses, api: cfg.api, log, now, stateDir: slot.stateDir, ...(core.o.stow ? { timers: core.o.stow } : {}), list: () => [...services.values()].filter((l) => !l.stopped), current: (ws) => ((l) => (l && !l.stopped ? l : undefined))(services.get(ws)), record: (l) => l.record, place: (l, record) => void (l.record = record), head: isHeadL, seated: (l) => l.seated, recovering: () => now() < core.n.recoverUntil,
 		ready: (l) => l.state === "live" && l.seated && !l.stopped && !l.renewing && Boolean(l.client?.isConnected()), seat: async (l) => void ((l.seated = true), await core.hub.publish(l)), hold: (l) => ((was) => ((l.state = "registering"), (l.renewing = true), () => void ((l.state = was), (l.renewing = false))))(l.state),
 		headless, attended: () => !core.o.unattended?.(), status: (ws) => core.hub.runs.status(ws), queued: (ws) => core.hub.runs.queue(ws).filter((e) => !e.quiet).length, soon: (ws, ms) => core.hub.runs.startsWithin(ws, ms), cards: (l) => core.hub.cardsFor(l), prompt: (ws) => core.hub.standing.here(ws), reseat, lose });
 	return { proven, renew, stow, unstow, holds, locate, lose, prove, herdrChanged, look, reseat, unseat };

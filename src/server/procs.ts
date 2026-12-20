@@ -7,6 +7,7 @@ import { type Marks, readMarks } from "../procs/marker.ts";
 import { baseName, descendants, isOrphan, readTable, refOf, sameProc, type Proc, type Ref } from "../procs/table.ts";
 import { type Checkout, checkoutOf, physical, under } from "../procs/worktree.ts";
 import { startOf } from "../startof.ts";
+import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { writeJson } from "./record.ts";
 
 // The owner registry and the reaper of the server (docs/specs/2026-11-04-procs.md B, C; plan sb-procs-plan.md): a worker's pi says hello with its pid and start time, the worktree it works in, and its pane; every
@@ -540,9 +541,7 @@ export function serverPids(stateDir: string): { pid: number; started?: string }[
 	return found;
 }
 
-export interface ProtectSources {
-	/** `herdr` CLI/API runner (a pane list and each pane's process-info). */
-	run?: (args: string[]) => Promise<string>;
+export interface ProtectSources extends Partial<ProcessSource> {
 	stateDir: string;
 	/** The folder of pi's agent state: the intercom broker's pid file is `<agentDir>/intercom/broker.pid`. */
 	agentDir: string;
@@ -552,7 +551,7 @@ export interface ProtectSources {
  * The protected set (plan C): the Herdr server, every live pane's shell and foreground, the sb servers named in a `server.json` (with what they started), the intercom broker, and this server.
  * Read at each reap, not each tick. A source that cannot be read protects nothing it would have named: the reap then rests on the kill set's own rules (a pane's pi is a live owner, spared as one).
  */
-export async function protectedSet(table: readonly Proc[], { run, stateDir, agentDir, self }: ProtectSources): Promise<Protect[]> {
+export async function protectedSet(table: readonly Proc[], { run, readProcesses, stateDir, agentDir, self }: ProtectSources): Promise<Protect[]> {
 	const out: Protect[] = [{ pid: self, why: "sb-server", tree: true }];
 	for (const p of table) if (baseName(p.comm) === "herdr") out.push({ pid: p.pid, started: p.started, why: "herdr" });
 	// The start time the record names limits the protection to that process: a pid reused since is not spared.
@@ -563,10 +562,11 @@ export async function protectedSet(table: readonly Proc[], { run, stateDir, agen
 	} catch { /* no broker */ }
 	if (run) {
 		try {
+			const infoFor = processReader({ run, readProcesses });
 			const listed = (JSON.parse(await run(["pane", "list"])) as { result?: { panes?: { pane_id: string }[] } }).result?.panes ?? [];
 			for (const pane of listed) {
 				try {
-					const info = (JSON.parse(await run(["pane", "process-info", "--pane", pane.pane_id])) as { result?: { process_info?: { shell_pid?: number; foreground_processes?: { pid?: number }[] } } }).result?.process_info;
+					const info = await infoFor(pane.pane_id);
 					// The shell and the foreground are told apart: a worker's pi is its pane's foreground, and a hello may not name a shell.
 					if (typeof info?.shell_pid === "number" && info.shell_pid > 1) out.push({ pid: info.shell_pid, why: "pane" });
 					for (const f of info?.foreground_processes ?? []) if (typeof f.pid === "number" && f.pid > 1) out.push({ pid: f.pid, why: "pane-foreground", pane: pane.pane_id });

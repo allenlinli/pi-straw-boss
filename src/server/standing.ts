@@ -1,6 +1,7 @@
-import { type HerdrApi, type HerdrRun, type HerdrWorld, isStandin, type Pane, releaseStandin, reportStandin, type Sleep, STANDIN_HEAD } from "../herdr.ts";
+import { type HerdrApi, type HerdrWorld, isStandin, type Pane, releaseStandin, reportStandin, type Sleep, STANDIN_HEAD } from "../herdr.ts";
 import type { Locale } from "../locale.ts";
 import { alive as pidAlive } from "../remote.ts";
+import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import type { Log } from "./log.ts";
 import type { ServiceStatus } from "./runtypes.ts";
 import { type Standin, standinReport } from "./standin.ts";
@@ -76,8 +77,7 @@ export interface StandingTarget {
 	busyPids?(): number[];
 	paneFree?(): void;
 }
-export interface StandingOptions {
-	run: HerdrRun;
+export interface StandingOptions extends ProcessSource {
 	api: HerdrApi;
 	world: HerdrWorld;
 	sleep: Sleep;
@@ -193,13 +193,8 @@ export function createStanding(o: StandingOptions) {
 	const error = (code: string, text: string, max = 300) => log.line("error", { code, text: text.slice(0, max) });
 
 	const present = (m: Mine) => m.seen !== undefined && now() - m.seen.at < t.presentMs;
-	const processInfo = async (pane: string) => {
-		try {
-			return JSON.parse(await run(["pane", "process-info", "--pane", pane])).result?.process_info as { shell_pid?: unknown; foreground_process_group_id?: unknown; foreground_processes?: { pid?: number }[] } | undefined;
-		} catch {
-			return undefined;
-		}
-	};
+	const readProcesses = processReader(o);
+	const processInfo = (pane: string) => readProcesses(pane, "missing-on-error");
 	/** Takes the stand-in away if the server reported one; the pane may be gone, or Herdr may have cleared it already. */
 	const unreport = async (m: Mine) => {
 		if (!m.reported) return;
@@ -234,7 +229,7 @@ export function createStanding(o: StandingOptions) {
 	/** A held service waits for the boss's program to end: the pane's foreground is looked at, and the runs start again once `holdGate` says the pane is free. */
 	const lookHeld = async (m: Mine, paneId: string) => {
 		const target = m.target, info = await processInfo(paneId);
-		const pids = target.busyPids?.() ?? [], listed = Array.isArray(info?.foreground_processes) ? (info!.foreground_processes as { pid?: number }[]).map((p) => p.pid) : [];
+		const pids = target.busyPids?.() ?? [], listed = Array.isArray(info?.foreground_processes) ? info.foreground_processes.map((p) => p.pid) : [];
 		const held = holdGate({ groups, idle: idleShell(info, true, groups), gone: !groups && pids.length > 0 && pids.every((pid) => !alive(pid) && !listed.includes(pid)), clear: m.busyClear });
 		m.busyClear = held.clear;
 		// With no event waiting `paneFree` → Retry proves the pane empty by a table read, with one waiting the run's start decides (RV13-F002): no mark is set here.

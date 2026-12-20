@@ -4,7 +4,9 @@ import { herdrOperations } from "../terminal/herdr.ts";
 import type { ClosePane } from "../terminal/operations.ts";
 import { notBare, refusal, revivingAt } from "../deadpane.ts";
 import { herdrSocket } from "../endpoint.ts";
-import { type HerdrRun, type Pane, panes, result } from "../herdr.ts";
+import { type HerdrRun, type Pane, panes } from "../herdr.ts";
+import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
+import type { ProcessFacts } from "../terminal/process-facts.ts";
 import { type Cwd, readCwds } from "../procs/cwd.ts";
 import { type KillReport, reap as realReap } from "../procs/kill.ts";
 import { killSet, type Protect } from "../procs/killset.ts";
@@ -26,8 +28,7 @@ import { askProcs, type Asked } from "./procscli.ts";
 export const ATTEMPTS = 3, LOOKS = 4, LOOK_MS = 500;
 const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "nu", "elvish", "xonsh"]);
 
-export interface PaneDeps {
-	run: HerdrRun;
+export interface PaneDeps extends ProcessSource {
 	sleep(ms: number): Promise<void>;
 	now(): number;
 	/** The account's processes now; undefined where there is no table (Windows). A failed read throws. */
@@ -70,7 +71,6 @@ export interface PaneClosed {
 	/** A step that could not run; the result is then no proof that nothing is left. */
 	error?: string;
 }
-interface Info { shell_pid?: number; foreground_processes?: { pid?: number; name?: string; argv0?: string }[] }
 const refused = (why: string) => new Error(`${why}; nothing was closed`);
 export async function closePane(pane: string, { checkout, force = false }: { checkout?: string; force?: boolean }, d: PaneDeps, sendClose: ClosePane = herdrOperations(d).closePane): Promise<PaneClosed> {
 	if (d.platform === "win32") throw new Error("pane close reads the process table, which Windows does not give here: close the pane with herdr pane close and stop what it left by hand");
@@ -85,11 +85,11 @@ export async function closePane(pane: string, { checkout, force = false }: { che
 	const own = d.here ? all.find((p) => p.pane_id === d.here) : undefined;
 	if (!force && !own?.workspace_id) throw refused("this command runs in no pane Herdr lists, so the workspace it may close panes in is not known (the boss closes it with --force)");
 	// Why the pane may not be closed now: the table's rows, then the foreground and the shell's program. Asked before the first close and again before each retry (kit2-F001: a pi can start in it meanwhile).
-	const denied = (p: Pane, now: Info | undefined, row: Proc) => refusal({ pane: p, query: pane, workspace: own!.workspace_id!, tower: { pane: own!.pane_id }, reviving: d.reviving(p) }) ?? notBare(pane, now)
+	const denied = (p: Pane, now: ProcessFacts | undefined, row: Proc) => refusal({ pane: p, query: pane, workspace: own!.workspace_id!, tower: { pane: own!.pane_id }, reviving: d.reviving(p) }) ?? notBare(pane, now)
 		?? (SHELLS.has(baseName(row.comm).replace(/^-/, "")) ? undefined : `${pane} runs ${programOf(named(row, { platform: d.platform }))} in place of a shell`);
 	const early = force ? undefined : refusal({ pane: target, query: pane, workspace: own!.workspace_id!, tower: { pane: own!.pane_id }, reviving: d.reviving(target) });
 	if (early) throw refused(`${early} (--force, the boss's, closes it anyway)`);
-	const info = async () => (await result(d.run, ["pane", "process-info", "--pane", pane]))?.process_info as Info | undefined;
+	const info = async () => await processReader(d)(pane);
 	// The tree is read from the pane's shell, never from a bare foreground pid (kit2-F002): the shell is the same in the process-info answers before and after the table, so the row the table has for it is that shell.
 	const first = await info().catch(() => undefined), table = await d.read(), second = await info().catch(() => undefined);
 	if (!table) throw refused("the process table could not be read");

@@ -1,4 +1,5 @@
-import { createTab, type HerdrApi, type HerdrRun, isStandin, type Pane, panes, report, TOWER_LABEL, workspaces } from "../herdr.ts";
+import { createTab, type HerdrApi, isStandin, type Pane, panes, report, TOWER_LABEL, workspaces } from "../herdr.ts";
+import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import type { Log } from "./log.ts";
 import type { ClosePane } from "../terminal/operations.ts";
 import type { ServiceState, ServiceStatus } from "./runtypes.ts";
@@ -111,8 +112,7 @@ export function seatOpen(f: { seated: boolean; label: string | undefined; record
 }
 
 /** What the look needs of the tower service (towers.ts). `L` is its live service. */
-export interface StowPort<L> {
-	run: HerdrRun;
+export interface StowPort<L> extends ProcessSource {
 	closePane: ClosePane;
 	api: HerdrApi;
 	log: Log;
@@ -154,7 +154,8 @@ export function createStow<L>(o: StowPort<L>) {
 	const opening = new Map<string, Promise<L | undefined>>();
 	let timer: ReturnType<typeof setInterval> | undefined, looking: Promise<void> = Promise.resolve(), stopped = false;
 	const error = (code: string, text: string) => log.line("error", { code, text: text.slice(0, 300) });
-	const processInfo = (pane: string) => run(["pane", "process-info", "--pane", pane]).then((x) => JSON.parse(x).result?.process_info, () => undefined);
+	const readProcesses = processReader(o);
+	const processInfo = (pane: string) => readProcesses(pane, "missing-on-rejection");
 	const idleOf = (l: L, at: number) => {
 		const ws = o.record(l).workspace, status = o.status(ws), from = since.get(ws);
 		return idleGate({ head: o.head(l), ready: o.ready(l), cards: o.cards(l), state: status?.state, run: Boolean(status?.run) || (status?.allyRuns.length ?? 0) > 0, queued: o.queued(ws), soon: o.soon(ws, t.idleMs), idleFor: from ? at - from.at : 0, idleMs: t.idleMs });

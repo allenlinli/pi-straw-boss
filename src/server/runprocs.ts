@@ -1,5 +1,7 @@
-import type { HerdrRun, Sleep } from "../herdr.ts";
+import type { Sleep } from "../herdr.ts";
 import { rememberStart } from "../startof.ts";
+import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
+import type { ProcessFacts } from "../terminal/process-facts.ts";
 import { chain, isWrapper, leafOf, type Procs } from "./lineage.ts";
 import type { Log } from "./log.ts";
 import { isShell, programProcs } from "./standing.ts";
@@ -12,18 +14,13 @@ const WRAPPER_TRIES = 3, WRAPPER_WAIT_MS = 400;
 
 /** What `reap` reads and marks of a run. */
 export interface ProcRun { rec: Pick<RunRecord, "id" | "pane" | "pid" | "started" | "via">; unstarted?: true; forced?: boolean }
-export interface RunProcsDeps { retired?: () => boolean; run: HerdrRun; procs: Procs; sleep: Sleep; alive: (pid: number) => boolean; startOf: (pid: number) => string | undefined; startedLater: (pid: number) => Promise<string | undefined>; /** Whether a start time the table gives is remembered for `startOf` (not when a test supplies its own). */ remember: boolean; kill: (pid: number, signal: NodeJS.Signals) => void; log: Log }
+export interface RunProcsDeps extends ProcessSource { retired?: () => boolean; procs: Procs; sleep: Sleep; alive: (pid: number) => boolean; startOf: (pid: number) => string | undefined; startedLater: (pid: number) => Promise<string | undefined>; /** Whether a start time the table gives is remembered for `startOf` (not when a test supplies its own). */ remember: boolean; kill: (pid: number, signal: NodeJS.Signals) => void; log: Log }
 
 export function createRunProcs(d: RunProcsDeps) {
 	const { procs, alive, startOf, startedLater, kill, log } = d;
 	/** What Herdr lists in the pane's foreground. On Windows that is one process: the wrapper (`cmd.exe /c pi.cmd`) when pi was started through one. */
-	const paneInfo = async (pane: string): Promise<{ shell_pid?: unknown; foreground_process_group_id?: unknown; foreground_processes?: { pid?: number; argv0?: string; name?: string; cmdline?: string }[] } | undefined> => {
-		try {
-			return JSON.parse(await d.run(["pane", "process-info", "--pane", pane])).result?.process_info;
-		} catch {
-			return undefined;
-		}
-	};
+	const readProcesses = processReader(d);
+	const paneInfo = (pane: string) => readProcesses(pane, "missing-on-error");
 	const foreground = async (pane: string) => (await paneInfo(pane))?.foreground_processes;
 	/**
 	 * The boss's programs below the pane's shell in the process table, for a platform whose foreground list shows the shell alone whatever runs under it (Windows; B6 VM round 3b, N1). Not the run's own processes
@@ -56,7 +53,7 @@ export function createRunProcs(d: RunProcsDeps) {
 		return typeof pick?.pid === "number" ? pick.pid : info.every(isShell) ? "empty" : undefined;
 	};
 	/** A pi Herdr lists by name alone (Linux): the only one in the foreground, or the foreground process group's leader among several. */
-	const piByName = (all: { foreground_processes?: { pid?: number; name?: string }[]; foreground_process_group_id?: unknown } | undefined) => {
+	const piByName = (all: ProcessFacts | undefined) => {
 		const named = (all?.foreground_processes ?? []).filter((p) => p.name === "pi");
 		return { all: named, by: named.length === 1 ? named[0] : named.find((p) => p.pid === all?.foreground_process_group_id) };
 	};

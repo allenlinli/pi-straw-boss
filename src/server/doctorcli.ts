@@ -4,7 +4,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { basename, delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { agentDirOf, diagnose, type DoctorReport, type DoctorRole, gitInstallDir, type LoadStamp, packageName, pinOf, renderDoctor, settingsPackages, TOOL_PACKAGE, type ToolFact } from "../doctor.ts";
-import type { HerdrRun, Pane } from "../herdr.ts";
+import type { Pane } from "../herdr.ts";
+import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 
 // `cli.mjs doctor --session <id | prefix | pane>` (docs/how-it-works.md#the-doctor): the doctor for another session, from outside it. It cannot read that process's tools, so it gathers
 // what can be read: a fresh headless load of the same folder and settings (pi's own DefaultResourceLoader, in a child node with the session's environment dropped, so its errors are
@@ -12,9 +13,8 @@ import type { HerdrRun, Pane } from "../herdr.ts";
 // load has and the live session was refused is a fault of that process: H1 or H3, which only the in-process sb_doctor tells apart. Kept out of cli.ts, which carries a line budget.
 
 export interface FreshLoad { pi?: string; errors: { path: string; error: string }[]; tools: ToolFact[]; stamp?: LoadStamp }
-export interface DoctorCliDeps {
+export interface DoctorCliDeps extends ProcessSource {
 	env: NodeJS.ProcessEnv;
-	run: HerdrRun;
 	/** The headless load; by default a child node that imports the pi found on PATH. */
 	load?: (cwd: string, agentDir: string) => Promise<FreshLoad>;
 	headOf?: (dir: string) => Promise<string | undefined>;
@@ -134,7 +134,7 @@ export async function doctorFor(query: string, d: DoctorCliDeps): Promise<OutRep
 	const installedMs = install && existsSync(join(install, ".git", "HEAD")) ? statSync(join(install, ".git", "HEAD")).mtimeMs : undefined;
 	let startedMs: number | undefined;
 	if (pane) {
-		const info = await d.run(["pane", "process-info", "--pane", pane.pane_id]).then((t) => (JSON.parse(t) as { result?: { process_info?: { foreground_process_group_id?: number } } }).result?.process_info, () => undefined);
+		const info = await processReader(d)(pane.pane_id, "missing-on-rejection");
 		const pid = info?.foreground_process_group_id;
 		if (pid) startedMs = await (d.startOf ?? startByPs)(pid);
 	}

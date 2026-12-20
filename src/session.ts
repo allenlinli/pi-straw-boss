@@ -37,7 +37,7 @@ import { registerStandingHint } from "./standinghint.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { ARM_MESSAGE } from "./idlewake.ts";
 import { isSessionRole, TRAIN, TRAIN_EVENT, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
-
+import { herdrAfterExit, type ExitClose } from "./terminal/herdr.ts";
 /** The custom message that asks the launcher to resume the subagents a Herdr restore brought back plain. */
 const RESUME = "straw-boss-resume";
 const KID_MARK_MS = [3_000, 15_000];
@@ -46,7 +46,7 @@ const CHECKING = "Straw Boss is still asking Herdr whether this is a sub workspa
 const UNPLACED = (why: string) => `Straw Boss could not tell whether this is a sub workspace: ${why}; it asks again`;
 
 /** What the session does at its start, around each run, and at its end. */
-export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, integration, startTower, attended, bossTurn }: { mainDuty: MainDuty; runMode: RunMode; briefing: Briefing; roles: Roles; presence: Presence; membership: Membership; guard: Guard; host: ReturnType<typeof createHost>; reach: Reach; digest: Digest; control: Control; integration: IntegrationWatch; startTower(): Promise<void>; /** Whether a person is at this device (the link's policy): the points cap holds only on an unattended one, the red gate only on an attended one. */ attended(): boolean; /** The current turn was started by the boss's input (todoledger.ts): a launch it queues is `high` at least. */ bossTurn?(): boolean }) {
+export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, integration, startTower, attended, bossTurn, terminal }: { terminal?: ExitClose; mainDuty: MainDuty; runMode: RunMode; briefing: Briefing; roles: Roles; presence: Presence; membership: Membership; guard: Guard; host: ReturnType<typeof createHost>; reach: Reach; digest: Digest; control: Control; integration: IntegrationWatch; startTower(): Promise<void>; /** Whether a person is at this device (the link's policy): the points cap holds only on an unattended one, the red gate only on an attended one. */ attended(): boolean; /** The current turn was started by the boss's input (todoledger.ts): a launch it queues is `high` at least. */ bossTurn?(): boolean }) {
 	const { pi, cfg, s, guiDir, me, role, tell } = kit;
 	const { run, env, version } = cfg;
 	const who = () => pi.getSessionName() || s.ownName || me().slice(0, 8);
@@ -420,7 +420,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		// A closed session, and a tower that quits however it was asked, take their pane with them (and an emptied tab); a /reload, /new, resume or fork keeps it.
 		if ((s.closing ? !s.closing.keepPane : s.isTower) && event.reason === "quit" && env.HERDR_PANE_ID) {
 			// A herdr or sh that is not found throws; the shutdown goes on (the GUI is released below), and the pane is left open with the reason on stderr.
-			try { cfg.later(process.pid, ["pane", "close", env.HERDR_PANE_ID]); } catch (error) { process.stderr.write(`straw-boss: the pane was not closed: ${(error as Error).message}\n`); }
+			try { (terminal ?? herdrAfterExit(cfg)).closePaneAfterExit(process.pid, env.HERDR_PANE_ID); } catch (error) { process.stderr.write(`straw-boss: the pane was not closed: ${(error as Error).message}\n`); }
 		}
 		s.dashboard?.stop();
 		s.dashboard = undefined;

@@ -2,7 +2,8 @@ import { statSync } from "node:fs";
 import { type HerdrRun, type Pane, panes, type Session, workspaces } from "./herdr.ts";
 import { ledgerPath, REVIVE_TOKEN } from "./revive.ts";
 import { readRecords } from "./roles.ts";
-
+import { herdrOperations } from "./terminal/herdr.ts";
+import type { TerminalOperations } from "./terminal/operations.ts";
 // A tower closes an agent pane whose pi is gone (docs/specs/2026-11-23-tower-close-panes.md §3). Whether it may is decided by one table here, as dead.ts decides a death: the callers gather the facts, and
 // `refusal` alone gives the answer. The cheap rows come first, so process-info is asked only of a pane that passed them.
 //
@@ -74,13 +75,12 @@ export const deadList = (rows: DeadPane[]) => ({
 });
 export interface ClosedPane { text: string; pane: string; tab?: string }
 /** `here`: the tower's workspace and own pane, read at each call (a session learns them at its start). */
-export interface DeadPaneEnv { run: HerdrRun; sessions(): Promise<Session[]>; here(): { workspace: string; pane: string }; stateDir: string; now(): number; /** `process.platform` unless a test gives one. */ platform?: NodeJS.Platform }
+export interface DeadPaneEnv { run: HerdrRun; terminal?: Pick<TerminalOperations, "closePane">; sessions(): Promise<Session[]>; here(): { workspace: string; pane: string }; stateDir: string; now(): number; /** `process.platform` unless a test gives one. */ platform?: NodeJS.Platform }
 /** The refusal on Windows, before anything is read: no row of the table can prove a bare shell there. */
 export const WINDOWS_REFUSAL = "Dead agent panes are listed and closed on macOS and Linux only: on Windows Herdr's process-info names the shell alone even while a program runs under it, so no pane is proven dead; the boss closes it";
 
 export function createDeadPanes(env: DeadPaneEnv) {
-	const { run } = env;
-	const platform = env.platform ?? process.platform;
+	const { run, terminal = herdrOperations(run) } = env, platform = env.platform ?? process.platform;
 	const onWindows = () => {
 		if (platform === "win32") throw new Error(WINDOWS_REFUSAL);
 	};
@@ -120,7 +120,7 @@ export function createDeadPanes(env: DeadPaneEnv) {
 			const f = facts(query), refused = await why(f);
 			if (refused) throw new Error(refused);
 			const p = f.pane!, alone = all.filter((x) => x.tab_id === p.tab_id).length === 1;
-			await run(["pane", "close", p.pane_id]);
+			await terminal.closePane(p.pane_id);
 			if (alone) return { text: `Closed pane ${p.pane_id} (${paneWhat(p)}), whose pi was gone; it was the only pane of its tab, so its tab ${p.tab_id} closes with it.`, pane: p.pane_id, tab: p.tab_id };
 			return { text: `Closed pane ${p.pane_id} (${paneWhat(p)}), whose pi was gone; its tab ${p.tab_id} keeps its other panes.`, pane: p.pane_id };
 		},

@@ -27,6 +27,15 @@ export interface MemberOperations extends Pick<TerminalOperations, "closePane" |
 	splitMemberPane: SplitPane;
 }
 
+export interface TabFocus {
+	focusTab(tab: string): Promise<unknown>;
+}
+
+/** Schedule the close synchronously; the session must finish shutting down in its pane. */
+export interface ExitClose {
+	closePaneAfterExit(pid: number, pane: string): void;
+}
+
 /** Only a batch close can ask for the whole tab rather than a single pane. */
 export interface BatchCloseOperations extends Pick<WorkspaceOperations, "closeWorkspace"> {
 	closeTab(tab: string): Promise<unknown>;

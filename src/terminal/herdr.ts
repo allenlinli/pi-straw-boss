@@ -1,10 +1,18 @@
 import { type HerdrRun, result } from "../herdr.ts";
-import type { BatchCloseOperations, MemberOperations, TerminalOperations } from "./operations.ts";
+import type { BatchCloseOperations, ExitClose, MemberOperations, TabFocus, TerminalOperations } from "./operations.ts";
+export type { ExitClose, TabFocus } from "./operations.ts";
 
 const member = ["--env", "STRAW_BOSS_ROLE=member"] as const;
 
-/** Keep the supplied transport: creates and splits read a result, closes send once and don't parse stdout. */
-export function herdrOperations(source: HerdrRun | { run: HerdrRun }): TerminalOperations & MemberOperations & BatchCloseOperations {
+const closePaneArgs = (pane: string) => ["pane", "close", pane];
+
+/** Scheduling can throw before the helper starts. Never run the close in this process. */
+export function herdrAfterExit(source: { later(pid: number, args: string[]): void }): ExitClose {
+	return { closePaneAfterExit: (pid, pane) => source.later(pid, closePaneArgs(pane)) };
+}
+
+/** Keep the supplied transport: creates and splits read a result, closes and focus send once and don't parse stdout. */
+export function herdrOperations(source: HerdrRun | { run: HerdrRun }): TerminalOperations & MemberOperations & BatchCloseOperations & TabFocus {
 	const reply = (args: string[]) => result(typeof source === "function" ? source : source.run, args);
 	const send = (args: string[]) => typeof source === "function" ? source(args) : source.run(args);
 	const create = (cwd: string, label: string, ...env: string[]) => reply(["workspace", "create", "--cwd", cwd, "--label", label, "--no-focus", ...env]);
@@ -31,6 +39,7 @@ export function herdrOperations(source: HerdrRun | { run: HerdrRun }): TerminalO
 		closeTab: tab => send(["tab", "close", tab]),
 		splitPane: (lead, cwd) => split(lead, cwd),
 		splitMemberPane: (lead, cwd) => split(lead, cwd, ...member),
-		closePane: pane => send(["pane", "close", pane]),
+		closePane: pane => send(closePaneArgs(pane)),
+		focusTab: tab => send(["tab", "focus", tab]),
 	};
 }

@@ -5,9 +5,9 @@ import { ownFile } from "./netdata.ts";
 import { slotOf, towerId } from "./server/record.ts";
 import { towerRunsEnabled } from "./server/towerruns.ts";
 import type { Request, Reply } from "./server/socket.ts";
-
+import { herdrOperations, type TabFocus } from "./terminal/herdr.ts";
 /** A human's open-and-focus command. A linked checkout never joins and can only view an existing parent tower. */
-export async function focusTower({ cfg, s, guiDir }: Kit, join: () => Promise<void>, reach: ReturnType<typeof createReach>, existing: (req: Request) => Promise<Reply>) {
+export async function focusTower({ cfg, s, guiDir }: Kit, join: () => Promise<void>, reach: ReturnType<typeof createReach>, existing: (req: Request) => Promise<Reply>, terminal: TabFocus = herdrOperations(cfg)) {
 	const here = await place(cfg.run), all = await workspaces(cfg.run), own = all.find(w => w.workspace_id === here.workspaceId);
 	let tab: string | undefined;
 	if (own && isSub(own)) {
@@ -17,7 +17,7 @@ export async function focusTower({ cfg, s, guiDir }: Kit, join: () => Promise<vo
 		if (holder !== towerId(slotOf(dir, cfg.env), parent.workspace_id)) {
 			const resident = (await panes(cfg.run, parent.workspace_id)).find(p => p.agent === "pi" && ownFile(p.agent_session?.value, holder) && p.tokens?.sb_role === "tower");
 			if (!resident) throw new Error("The parent workspace has no live resident tower");
-			await cfg.run(["tab", "focus", resident.tab_id]); return;
+			await terminal.focusTab(resident.tab_id); return;
 		}
 		if (!towerRunsEnabled(dir)) throw new Error("The tower service is off");
 		const reply = await existing({ cmd: "view-existing-tower", workspace: parent.workspace_id, holder: parent.tokens.tower, view: true });
@@ -29,5 +29,5 @@ export async function focusTower({ cfg, s, guiDir }: Kit, join: () => Promise<vo
 		tab = ("tab" in tower && tower.tab) || (await s.c.listSessions()).find(x => x.id === tower.id)?.herdrLocation?.tab?.id;
 	}
 	if (!tab) throw new Error("The tower has no viewer tab to focus");
-	await cfg.run(["tab", "focus", tab]);
+	await terminal.focusTab(tab);
 }

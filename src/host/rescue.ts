@@ -5,6 +5,8 @@ import { artifacts } from "../netdata.ts";
 import { loopRule, type Rescue, RESCUE_HEAD, restoreProof } from "../straggler.ts";
 import { readRecord, type StragglerRecord, updateRecord } from "../stragglerrecord.ts";
 import { lineageOf, runsOf } from "../stragglerscan.ts";
+import { herdrOperations } from "../terminal/herdr.ts";
+import type { TerminalOperations } from "../terminal/operations.ts";
 import { shapeOf } from "./run-stop.ts";
 
 // The rescue call (docs/specs/2026-12-01-straggler-rescue.md §3): sb's side of a `subagent_resume`. Before it runs, the two-pis guard (two pis on one session file corrupt it), widened so a pane a
@@ -19,6 +21,7 @@ export const foreignRefusal = (pane: string) => `sb: pane ${pane} runs that sess
 
 export interface RescueDeps {
 	run: HerdrRun;
+	terminal?: Pick<TerminalOperations, "closePane">;
 	sleep: Sleep;
 	now(): number;
 	stateDir: string;
@@ -90,7 +93,7 @@ export function createRescue(d: RescueDeps) {
 			if (!(await proven(offered.launcher, offered.id, holder, readRecord(offered.launcher)))) return { block: true, reason: `sb: pane ${holder.pane_id} runs that session file and no longer shows the proof that it is the run's own idle pane (a plain pi alone in a new terminal, or its own script, idle), so it is not closed: do not resume it now.` };
 			if (!d.active()) return NO_CONTROL;
 			updateRecord(offered.launcher, (r) => void (r.runs[offered.id] = { ...offered.entry, state: "adopting", at: new Date(d.now()).toISOString() }));
-			try { await d.run(["pane", "close", holder.pane_id]); } catch (error) { return { block: true, reason: `sb: could not close pane ${holder.pane_id}, which runs that session file: ${(error as Error).message}. Do not resume it while it runs.` }; }
+			try { await (d.terminal ?? herdrOperations(d)).closePane(holder.pane_id); } catch (error) { return { block: true, reason: `sb: could not close pane ${holder.pane_id}, which runs that session file: ${(error as Error).message}. Do not resume it while it runs.` }; }
 			if (!d.active()) return NO_CONTROL;
 			const gone = await waitFor(d.sleep, async () => !(await panes(d.run).catch(() => all)).some((p) => p.pane_id === holder.pane_id), CLOSE_MS, 250);
 			if (!d.active()) return NO_CONTROL;

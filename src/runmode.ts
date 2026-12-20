@@ -6,6 +6,7 @@ import { Type } from "typebox";
 import { BOSS_MARK, BRIEF_MARK, CRASH_FLAG, cleanLabel, eventIdMark, RETURNED_FLAG } from "./eventmarks.ts";
 import { panes, type Place, TOWER_LABEL, tabs, workspaces } from "./herdr.ts";
 import { createHereMark } from "./heremark.ts";
+import { herdrOperations, type TabFocus } from "./terminal/herdr.ts";
 import { every } from "./lanface.ts";
 import { localeOf } from "./locale.ts";
 import { runWaitCommand, waitUi } from "./waitcmd.ts";
@@ -39,6 +40,7 @@ import type { MainFacts } from "./host/main-facts.ts";
 
 type Answer = { ok: boolean; error?: string; [key: string]: unknown };
 export interface RunSideDeps {
+	terminal?: TabFocus;
 	/** Replaces the control socket: one request to the sb server, answered (a test hands the run the server of its world). */
 	ask?: (request: Record<string, unknown>, deadline?: number) => Promise<Answer>;
 	/** How often a run polls, how long its claim is held, how long the server may stay out of reach (no answer, or a refusal) before the run gives up, how long a trigger may take to start the turn, and how long a pi in a tower-glyph tab waits for a server. */
@@ -256,7 +258,7 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 				const r = await ask({ cmd: "tower-memory", workspace, json, via: "run-pane" });
 				return { ok: r.ok, ...(typeof r.error === "string" ? { error: r.error } : {}), ...(typeof r.status === "number" ? { status: r.status } : {}), ...(typeof r.body === "object" && r.body !== null ? { body: Object.fromEntries(Object.entries(r.body)) } : {}) };
 			},
-			focus: async (tab) => void (await cfg.run(["tab", "focus", tab])),
+			focus: async (tab) => void (await (deps.terminal ?? herdrOperations(cfg)).focusTab(tab)),
 		});
 	}
 	// The cards that wait for the boss, from the digest every poll of a local or head run carries: a widget above the editor, which is screen only and never in the model's context. Redrawn when the lines change, gone when none are left.

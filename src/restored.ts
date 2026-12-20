@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { type Entry, FINAL, tracked } from "./orphan.ts";
 import { artifacts, ownFile, readJson } from "./netdata.ts";
 import { type Cut, continueText, cutOf, describe } from "./cut.ts";
+import { herdrOperations } from "./terminal/herdr.ts";
+import type { TerminalOperations } from "./terminal/operations.ts";
 import { type HerdrRun, panes, type Session, type Sleep, waitFor } from "./herdr.ts";
 
 // A subagent that a Herdr restart brought back as a plain pi is closed, and its launcher is asked to resume it.
@@ -24,6 +26,7 @@ import { type HerdrRun, panes, type Session, type Sleep, waitFor } from "./herdr
 
 export interface Restored {
 	run: HerdrRun;
+	terminal?: Pick<TerminalOperations, "closePane">;
 	sleep: Sleep;
 	/** This session's file, and every entry of its transcript. */
 	file(): string | undefined;
@@ -48,8 +51,7 @@ interface Launch { name: string; session: string; surface: string; autoExit?: fa
 /** `cut`: the session ends mid-turn. `told`: a worktree run was told over intercom to continue; `why`: what stopped it when it was not. */
 interface Found extends Launch { id: string; pane: string; worktree?: { path?: string; branch?: string }; cut?: Cut; told?: boolean; why?: string }
 
-const GIVE_UP = 8, REACH = 4;
-const CLOSE_MS = 5_000;
+const GIVE_UP = 8, REACH = 4, CLOSE_MS = 5_000;
 export const FOLLOW_UP = "Herdr restarted while you were working, and your pane came back without your subagent tooling. Read your session so far, finish the task you were given, and report your result.";
 const SCRIPT = /[\\/]subagent-scripts[\\/][^\\/]+\.sh$/;
 const POLICY = ".pi-herdr-subagent-policy.json";
@@ -80,8 +82,7 @@ function policyOf(file: string): { owner?: unknown; persistent?: unknown } | und
 
 export function restored(d: Restored) {
 	// The runs already acted on (this module's `resumed`) or already asked to report (orphan.ts's `nudged`) are read back from the session.
-	// `closing` is written before a pane is closed and `resumed` once the launcher has the request, so a run with the first and not the second was cut off in between.
-	// `unclosed` takes `closing` back, for a run whose pane was found open: the close never took effect.
+	// Between `closing` and `resumed`, a restart checks whether the close took effect; `unclosed` takes it back if the pane stayed open.
 	// `seen` is the terminal a run's pane had while the child ran as pi-herdr-agents started it: Herdr gives a restored pane a new terminal, so a pane in another one is proof of a restore.
 	// `continued` is written before the child is told, so a child is told at most once, whatever happens to the send.
 	const done = new Set<string>(), closing = new Set<string>(), continued = new Set<string>(), terminals = new Map<string, string>();
@@ -267,10 +268,9 @@ export function restored(d: Restored) {
 					kept.push(c);
 					continue;
 				}
-				// Written down before the close: it cannot be undone, and a run cut off after it is found again by this record.
-				d.remember({ closing: c.id });
+				d.remember({ closing: c.id }); // Record before the irreversible close so a restart can recover the run.
 				try {
-					await d.run(["pane", "close", c.pane]);
+					await (d.terminal ?? herdrOperations(d)).closePane(c.pane);
 					const gone = await waitFor(d.sleep, async () => !(await panes(d.run)).some((p) => p.pane_id === c.pane || p.agent_session?.value === c.session), CLOSE_MS, 250);
 					if (!gone) throw new Error("the pane is still open");
 					resumable.push(c);

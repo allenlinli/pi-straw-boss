@@ -2,6 +2,8 @@ import { type CloseoutRun, outcomeText, type Stop } from "../closeoutrule.ts";
 import { type HerdrRun, panes, type Sleep, waitFor } from "../herdr.ts";
 import type { PaneFact } from "../straggler.ts";
 import type { CancelResult } from "./park.ts";
+import { herdrOperations } from "../terminal/herdr.ts";
+import type { TerminalOperations } from "../terminal/operations.ts";
 
 /** What runs in a pane's foreground: the run's own `script`, exactly one plain pi, or unknown (restored.ts's proof; Windows lists no argv a plain pi can be told by). */
 export async function shapeOf(run: HerdrRun, pane: string, script: string, windows = process.platform === "win32"): Promise<PaneFact["shape"]> {
@@ -22,6 +24,7 @@ export async function shapeOf(run: HerdrRun, pane: string, script: string, windo
 
 export interface StopDeps {
 	run: HerdrRun;
+	terminal?: Pick<TerminalOperations, "closePane">;
 	sleep: Sleep;
 	active(): boolean;
 	mark(ids: string[]): void;
@@ -37,7 +40,7 @@ export async function stopRun(d: StopDeps, r: CloseoutRun & { stop: Stop }): Pro
 			const res = await d.cancel(r.id), status = res.details?.status;
 			r.outcome = status === "confirmed" || status === "requested" || status === "already-terminal" ? outcomeText("cancel", true) : outcomeText("cancel", res.details?.error ?? `the cancel answered ${status ?? "nothing"}`);
 		} else if (r.stop === "close-pane" && r.pane) {
-			await d.run(["pane", "close", r.pane]);
+			await (d.terminal ?? herdrOperations(d)).closePane(r.pane);
 			if (!d.active()) return false;
 			const gone = await waitFor(d.sleep, async () => !(await panes(d.run).catch(() => [])).some((p) => p.pane_id === r.pane), 5000, 250);
 			r.outcome = gone ? outcomeText("close-pane", true) : outcomeText("close-pane", `pane ${r.pane} was still open after 5 s`);

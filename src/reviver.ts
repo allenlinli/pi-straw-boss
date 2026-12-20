@@ -17,6 +17,8 @@ import { instructions } from './transfer/text.ts';
 import { forkPanes, forksDir, readFork } from "./fork.ts";
 import { MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
 import type { OpenerEnv, Revived, ReviveRequest } from "./opener.ts";
+import { herdrOperations } from "./terminal/herdr.ts";
+import type { TerminalOperations } from "./terminal/operations.ts";
 import { type DeadRow, deathKey, failedIn, gatherDead, keyOf, MAX_REVIVES, pick, readLedger, REVIVABLE, REVIVE_TOKEN, ReviveRefused, reviveHandoff, revivedIn, roleRefusal, sessionHeader, sessionNotes, sessionsDir, takeLock, updateLedger } from "./revive.ts";
 
 // The two openings a tower's and a main's own: the revive of a dead main or train (docs/specs/2026-11-23-tower-revive.md §4), which the opener runs on its queue (opener.ts `revive`), and a main's
@@ -52,7 +54,7 @@ export async function reviveMain(env: OpenerEnv, req: ReviveRequest): Promise<Re
 	}
 }
 async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest, undo: { fn?: () => void }): Promise<Revived> {
-	const { run, sleep } = env;
+	const { run, sleep, terminal = herdrOperations(run) } = env;
 	if (!env.stateDir) throw new ReviveRefused("this tower keeps no state folder, so it reads no role record");
 	const why = reason.trim();
 	if (!why || why.length > 300 || /[\r\n]/.test(why)) throw new ReviveRefused("reason is one line of 1 to 300 characters: why this session is revived");
@@ -143,7 +145,7 @@ async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest
 			const closedOld = await closeOldTab(env, row, paneId).catch(() => undefined);
 			return { tab: tabId, pane: paneId, main: main.id, file: row.file, ...(row.name ? { name: row.name } : {}), ...(row.kind ? { kind: row.kind } : {}), ...(train ? { train } : {}), ...(row.openedBy ? { openedBy: row.openedBy } : {}), ...(closedOld ? { closedOld } : {}) };
 		} catch (error) {
-			await run(["pane", "close", paneId]).catch(() => {}); // the pane it made, never the tab: a split the boss made there meanwhile stays (Herdr closes an emptied tab)
+			await terminal.closePane(paneId).catch(() => {}); // the pane it made, never the tab: a split the boss made there meanwhile stays (Herdr closes an emptied tab)
 			if (!(error instanceof ReviveRefused)) attempt("failed", { error: (error as Error).message.slice(0, 300) });
 			throw error;
 		}
@@ -162,12 +164,13 @@ async function closeOldTab(env: OpenerEnv, row: DeadRow, newPane: string): Promi
 	const info = JSON.parse(await env.run(["pane", "process-info", "--pane", row.record.pane])).result?.process_info as { shell_pid?: number; foreground_processes?: { pid?: number }[] } | undefined;
 	const fg = info?.foreground_processes ?? [];
 	if (!(fg.length === 1 && typeof info?.shell_pid === "number" && fg[0]!.pid === info.shell_pid)) return undefined;
-	await env.run(["pane", "close", row.record.pane]);
+	await (env.terminal ?? herdrOperations(env)).closePane(row.record.pane);
 	return row.record.tab;
 }
 /** What a main's own handover needs (docs/specs/2026-11-23-tower-revive.md §8): the same safe start as an open, in the main's own workspace. */
 export interface SuccessorEnv {
 	stateDir: string;
+	terminal?: Pick<TerminalOperations, "closePane">;
 	run: HerdrRun;
 	sleep: Sleep;
 	workspaceId: string;
@@ -195,7 +198,7 @@ export const successorPrompt = (r: SuccessorRequest) => [
  * path as its first prompt. A failure closes the tab it made. The caller holds the one-successor rule.
  */
 export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Promise<Successor> {
-	const { run, sleep } = env;
+	const { run, sleep, terminal = herdrOperations(run) } = env;
 	if (isRoleLabel(tabLabel(r.from.name).trim())) throw new OpenLimitError("this main's name is the label of a tower's or a train's tab; rename it first");
 	await assertSettingsSafe([env.cwd]);
 	const { tabId, paneId } = await createTab(run, env.workspaceId, env.cwd, ["STRAW_BOSS_ROLE=main"], tabLabel(r.from.name));
@@ -214,7 +217,7 @@ export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Pro
 		if (sent.status !== "sent") throw new Error(`The successor ${main.name ?? main.id} did not take the handoff: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
 		return { tab: tabId, pane: paneId, main: main.id, name: r.from.name };
 	} catch (error) {
-		await run(["pane", "close", paneId]).catch(() => {}); // the pane it made, never the tab (Herdr closes an emptied tab)
+		await terminal.closePane(paneId).catch(() => {}); // the pane it made, never the tab (Herdr closes an emptied tab)
 		throw error;
 	}
 }

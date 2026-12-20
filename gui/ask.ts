@@ -1,58 +1,41 @@
 import type { Ask, Pending } from "../src/ask.ts";
-import type { Answerable, Reply, Then } from "../src/owners.ts";
+import type { Answerable, Choice, Reply } from "../src/owners.ts";
+import { access, answered, controlsOf, type DialogState, keyOf, panelChange, resultOf } from "./ask/flow.ts";
 import { actions, choices, type Group, mark, option, question, say, sendButton, statusLine, wire } from "./askview.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
 import { openThen } from "./terminalthen.ts";
+export { cancellable } from "./ask/flow.ts";
 
-// The dialog a waiting unit has open, in the alert dialog and above the composer in the session view. A dialog its session's bridge relays
-// (robot_hand's selector, an ask_user_question questionnaire) is answered here: the page sends which choice or words,
-// never keys, and the owner in that session checks the answer against its own copy of the dialog. Anything else (two dialogs at once, a
-// question the server cannot match) shows read-only, to answer in the terminal (Show terminal opens it here).
-// A secret_drop wait is shown read-only on every page (SB-F001): a secret is entered in the terminal only. An answer that was not confirmed
-// is never sent again as a new one: Check again resends the same answer, which the server and the bridge recognise by its id. A panel belongs
-// to its dialog (its id and digest): the net's updates leave what the user picked, typed, and noted, even across a spell the server shows the
-// dialog read-only (an answer on its way) or not at all, and only another dialog starts afresh.
+// In alerts and above the composer, answer a relayed selector or questionnaire with choices or words, never keys. The owner checks its own copy.
+// Unmatched or multiple dialogs stay read-only; Show terminal opens the session except for secret_drop, entered in the terminal only (SB-F001).
+// Picks, words and notes belong to the dialog and digest, even across read-only or missing snapshots. Check again resends the same answer by id.
 
 export type AnswerPost = (action: "answer", body: Record<string, unknown>) => Promise<Answer>;
-type Pick = { choice?: number; answers?: Reply[] };
+interface Pick { choice?: number; answers?: Reply[] }
 const how = (a: Ask) => (a.multiple ? m.ask_several() : a.freeform && a.options.length ? m.ask_own_words() : "");
-/** One question, read-only: its header tag, the question, its context, its options, and (in a list of several) how it is answered. */
 const block = (a: Ask, list: boolean) => h("div", { class: "ask-one" }, a.header && h("b", { class: "ask-head" }, a.header), question(a.question), a.context && h("div", { class: "ask-ctx" }, a.context),
 	a.options.length > 0 && h("ol", { class: "ask-opts", "aria-label": m.options() }, ...a.options.map((o) => h("li", { class: "ask-opt" }, h("b", null, o.title), o.description && h("small", null, o.description)))), list && how(a) && h("small", { class: "ask-how" }, how(a)));
 /** C0 and C1 controls but tab and newline, and Unicode format characters (bidi overrides, zero-width marks), drawn as U+FFFD: the text is shown as text, and the digest covers the raw one. */
 export const visible = (s: string) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cf}]/gu, "\ufffd");
 /** The choices a page offers, with their indexes: all of them on every page, one that acts on the GUI's computer (robot_hand's clipboard) too; its note says where it acts. */
 export const offered = (a: Answerable) => (a.select?.choices ?? []).map((c, i) => ({ ...c, i }));
-/** One question's answer from what is picked, typed, and noted. */
 export const replyOf = (picks: Set<number>, text: string, note: string): Reply => ({ ...(picks.size ? { choices: [...picks].sort((a, b) => a - b) } : {}), ...(text.trim() ? { text } : {}), ...(note.trim() ? { note } : {}) });
 export const bodyOf = (a: Answerable, pick: Pick, answerId: string) => ({ dialog: a.dialog, digest: a.digest, answerId, ...pick });
-/** The body of a cancel: the dialog and its digest under an answerId of its own, and nothing else. */
-export const cancelOf = (a: Answerable, answerId: string) => ({ dialog: a.dialog, digest: a.digest, answerId, cancel: true });
-/** Whether the Cancel button is offered: the owner takes a cancel, and a paired device may refuse where it may pick some choice (control.ts refuses a dialog whose choices are all `hereOnly`). */
-export const cancellable = (a: Answerable, remote: boolean) => a.cancel === true && !(remote && a.select?.choices.every((c) => c.hereOnly));
+export const cancelOf = (a: Answerable, answerId: string) => ({ dialog: a.dialog, digest: a.digest, answerId, cancel: true }); // its own id, never a pick
 const REFUSED: Record<string, () => string> = { digest: m.refused_digest, "not-allowed": m.refused_not_allowed, malformed: m.refused_malformed };
-/** What the page says for a reply, and whether it may Check again (only when the outcome is not known). */
-export function said(r: Answer, cancelled = false): [tone: string, text: string, again?: true] {
-	const { outcome, reason, by } = r.body as { outcome?: string; reason?: string; by?: string };
-	if (outcome === "accepted") return ["ok", cancelled ? m.cancelled() : m.answered()];
-	if (outcome === "stale") return ["error", by === "local" ? m.stale_local() : by === "cancel" ? m.stale_cancel() : m.stale_closed()];
-	if (outcome === "rejected") return ["error", (Object.hasOwn(REFUSED, String(reason)) ? REFUSED[String(reason)]! : m.rejected)()];
-	if (outcome === "busy") return ["error", m.answer_busy()];
-	if (outcome === "unknown" || r.status === 504) return ["error", m.not_confirmed(), true];
-	return ["error", reason ?? m.refused({ status: r.status })];
+function words({ kind, reason, by, status, retry }: ReturnType<typeof resultOf>, cancelled: boolean): [tone: string, text: string, again?: true] {
+	if (kind === "accepted") return ["ok", cancelled ? m.cancelled() : m.answered()];
+	if (kind === "stale") return ["error", by === "local" ? m.stale_local() : by === "cancel" ? m.stale_cancel() : m.stale_closed()];
+	if (kind === "rejected") return ["error", (Object.hasOwn(REFUSED, String(reason)) ? REFUSED[String(reason)]! : m.rejected)()];
+	if (kind === "busy") return ["error", m.answer_busy()];
+	return retry ? ["error", m.not_confirmed(), true] : ["error", reason ?? m.refused({ status: status! })];
 }
-/** Outcomes after which this dialog takes no further answer from here (a refusal, a 4xx, or nothing sent leaves it answerable). */
-const final = (r: Answer) => ["accepted", "stale", "busy", "unknown"].includes(String(r.body.outcome)) || r.status === 504;
-/** A panel drawn for a pending. `done`: it takes no further answer from here; `sending`: its answer is on its way; `focus`: what had the focus in it
- * when it left the page (it takes it back on coming back); `lost`: the control that lost the focus by being disabled here (it takes it back when enabled); `busy`: refused while another answer was on its way, and `spell` once the server showed
- * that answer (read-only): the dialog answerable after it means that answer was refused, so this panel answers again. */
-interface Panel { copy?: string; first?: () => HTMLButtonElement | HTMLInputElement | undefined; key: string; el: HTMLElement; note: HTMLElement; send?: HTMLButtonElement; cancel?: HTMLButtonElement; controls: (HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement)[]; pick: () => Pick | undefined; done: boolean; sending: boolean; focus?: HTMLElement; lost?: HTMLButtonElement | HTMLInputElement; busy?: boolean; spell?: boolean; away?: boolean }
-/** A dialog the page may answer is known by its id and digest, under whichever call the server reads it; anything else by its call and why. */
-const keyOf = (p: Pending) => (p.answer ? `d\n${p.answer.dialog}\n${p.answer.digest}` : `c\n${p.callId}\n${p.why ?? ""}`);
+export const said = (r: Answer, cancelled = false) => words(resultOf(r), cancelled);
+/** `focus` returns when the panel comes back; `lost` when a disabled control is enabled again. */
+interface Panel extends DialogState { copy?: string; first?: () => HTMLButtonElement | HTMLInputElement | undefined; el: HTMLElement; note: HTMLElement; send?: HTMLButtonElement; cancel?: HTMLButtonElement; controls: (HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement)[]; pick: () => Pick | undefined; focus?: HTMLElement; lost?: HTMLButtonElement | HTMLInputElement; away?: boolean }
 
-/** `terminal`: the unit's key (an accepted answer's `then` opens a card for it, terminalthen.ts) and `show`, which opens the session's terminal: a read-only panel offers it (Show terminal; Zen words it `terminalLabel`), except for a secret_drop, whose mirror stays hidden. */
 /** A long question scrolls inside its card on a phone (style.css, the card's `max-height`): `data-more` is set while more of it lies below, with the words the cue says, so a list that ends under the Send row is never taken for the whole list. */
 function cue(el: HTMLElement) {
 	if (el.dataset.cued) return;
@@ -69,7 +52,6 @@ function cue(el: HTMLElement) {
 
 let whys = 0;
 export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.hostname !== "127.0.0.1", terminal?: { key: string; show(): void }, accepted?: (opened: boolean) => void, terminalLabel: () => string = m.show_terminal, box: boolean | (() => boolean) = false) {
-	const onBox = () => (typeof box === "function" ? box() : box), remoteNow = () => remote || onBox(); // a box's unit is a remote one whatever address the page has; asked when the panel is drawn, since the net may not have been read when the view opened
 	// `cur` is the panel on show, drawn for `shown`; `kept` is the newest one that answers, which comes back as it was when its dialog does.
 	let shown: Pending | undefined, cur: Panel | undefined, kept: Panel | undefined, ready = false, why: string | undefined, busy = false, leave: ReturnType<typeof setTimeout> | undefined;
 	for (const type of ["focusin", "pointerdown"]) document.addEventListener(type, (e) => cur && !cur.el.contains(e.target as Node) && (cur.lost = undefined)); // the user went elsewhere
@@ -77,9 +59,10 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 		if (!cur) return;
 		const had = document.activeElement as HTMLButtonElement | null, idle = !had || had === document.body;
 		if (!idle && had !== cur.lost) cur.lost = undefined; // the user took the focus elsewhere
-		cur.controls.forEach((c) => (c.disabled = !ready || busy || cur!.done));
-		if (cur.send) cur.send.disabled = !ready || busy || cur.done || !cur.pick();
-		if (why && !ready && !busy && !cur.done && !cur.sending) (say(cur.note, "", why), (cur.away = true)); // a remote base that takes no answer says so beside the greyed choices
+		const { disabled, away } = controlsOf(cur, ready, busy);
+		cur.controls.forEach((c) => (c.disabled = disabled));
+		if (cur.send) cur.send.disabled = disabled || !cur.pick();
+		if (why && away) (say(cur.note, "", why), (cur.away = true)); // a remote base that takes no answer says so beside the greyed choices
 		else if (cur.away) (say(cur.note, "", ""), (cur.away = false));
 		if (had && cur.el.contains(had) && had.disabled) cur.lost = had; // a browser moves the focus off a disabled control, to the body
 		const back = cur.lost;
@@ -89,28 +72,24 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 		[x.sending, busy, x.spell] = [true, true, false];
 		draw();
 		say(x.note, "", m.sending());
-		const sent = post("answer", body).catch(() => undefined);
-		const r = await sent, again = h("button", { type: "button", class: "cmp-link" }, m.check_again());
+		const result = resultOf(await post("answer", body).catch(() => undefined)), again = h("button", { type: "button", class: "cmp-link" }, m.check_again());
 		again.onclick = () => void answer(x, body); // the same answer, by the same id: never a second one
-		const [tone, text, retry] = r ? said(r, body.cancel === true) : (["error", m.not_confirmed(), true] as const);
-		[x.done, x.sending, busy, x.busy] = [!r || final(r), false, false, r?.body.outcome === "busy"];
-		say(x.note, tone, text, ...(retry ? [again] : []));
+		const [tone, text] = words(result, body.cancel === true);
+		[x.done, x.sending, busy, x.busy] = [result.done, false, false, result.busy];
+		say(x.note, tone, text, ...(result.retry ? [again] : []));
 		// An accepted answer that leaves a step in a terminal opens it, whichever view this is (terminalthen.ts): `terminal` is how this view shows the session's.
-		const then = r?.body.outcome === "accepted" ? (r.body.then as Then | undefined) : undefined, instead = then && openThen(then, { key: terminal?.key ?? "", command: x.copy, answerId: String(body.answerId ?? "") });
+		const { then } = result, instead = then && openThen(then, { key: terminal?.key ?? "", command: x.copy, answerId: String(body.answerId ?? "") });
 		if (instead) say(x.note, tone, `${text} ${instead}`);
 		draw();
 		x.note.scrollIntoView?.({ block: "nearest" }); // a long panel scrolls: its outcome must be read
-		if (accepted && r?.body.outcome === "accepted") setTimeout(() => accepted(Boolean(then) && !instead), then && !instead ? 0 : 1200); // an alert's dialog closes once its answer landed, after its outcome shows; at once when it sent the user to a terminal
+		if (accepted && result.kind === "accepted") setTimeout(() => accepted(Boolean(then) && !instead), then && !instead ? 0 : 1200); // an alert's dialog closes once its answer landed, after its outcome shows; at once when it sent the user to a terminal
 	}
-	/** A select: its title as written, one choice per row with where it acts, Copy command (the browser's clipboard; it answers nothing). */
-	function select(x: Panel, a: Answerable) {
+	function select(x: Panel, a: Answerable, mayPick: (c: Choice) => boolean) {
 		let chosen: number | undefined;
-		const opts = offered(a).map((c) => option("radio", visible(c.label), [c.note && visible(c.note)], () => ((chosen = c.i), opts.forEach((o, k) => mark(o, offered(a)[k]!.i === c.i)), draw()), c.i + 1)); // the terminal's numbers
-		const copy = a.select?.copy !== undefined && h("button", { type: "button", class: "cmp-link" }, m.copy_command());
+		const all = offered(a), opts = all.map((c) => option("radio", visible(c.label), [c.note && visible(c.note)], () => ((chosen = c.i), opts.forEach((o, k) => mark(o, k === c.i)), draw()), c.i + 1)); // the terminal's numbers
+		const copy = a.select?.copy !== undefined && h("button", { type: "button", class: "cmp-link" }, m.copy_command()); // the browser's clipboard; it answers nothing
 		if (copy) (copy.disabled = !navigator.clipboard), (copy.onclick = () => void navigator.clipboard.writeText(a.select!.copy!).then(() => say(x.note, "ok", m.copied()), () => say(x.note, "error", m.clipboard_refused())));
-		const refused = (c: { hereOnly?: true; next?: string }) => (remoteNow() && c.hereOnly === true) || (onBox() && c.next === "pane"); // on a box's unit the box refuses what only this computer may give, and an answer that opens a pane (decisions 7 and 8)
-		const usable = opts.filter((_, k) => !refused(offered(a)[k]!)); // a choice only this computer may give is shown on a paired device, disabled and out of `controls`, which draw() enables, but in the key group so the numbers keep their places (control.ts refuses it as well)
-		const off = opts.filter((o) => !usable.includes(o));
+		const usable = opts.filter((_, k) => mayPick(all[k]!)), off = opts.filter(o => !usable.includes(o)); // disabled choices keep their numbers but stay out of controls, which draw() enables
 		off.forEach((o) => (o.disabled = true));
 		const why = off.length > 0 ? h("p", { class: "ask-why ask-reason", id: `ask-why-${++whys}` }, m.ask_here_only()) : undefined; // one reason for every choice this page may not make (WC: the disabled choice says why)
 		if (why) off.forEach((o) => o.setAttribute("aria-describedby", why.id));
@@ -119,7 +98,6 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 		x.controls = usable;
 		return [h("pre", { class: "ask-title" }, visible(a.select!.title)), choices("radiogroup", m.choices(), ...opts), ...(why ? [why] : []), actions(x.send, x.cancel, copy)];
 	}
-	/** A questionnaire: per question its options (one, or several), its own words, and a note; it goes when every question has an answer. */
 	function questions(x: Panel, a: Answerable) {
 		const state = a.questions!.map(() => ({ picks: new Set<number>(), text: h("textarea", { rows: "1", maxlength: "8192", class: "ask-own", placeholder: m.own_answer_placeholder(), "aria-label": m.own_answer() }), note: h("input", { type: "text", maxlength: "2048", class: "ask-own ask-memo", placeholder: m.note_placeholder(), "aria-label": m.note() }) }));
 		const groups: Group[] = [], blocks = a.questions!.map((q, i) => {
@@ -132,24 +110,24 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 			}));
 			s.text.oninput = () => (q.multiple || (s.picks.clear(), opts.forEach((b) => mark(b, false))), draw());
 			x.controls.push(...opts, s.text, s.note);
-			groups.push({ opts, multiple: Boolean(q.multiple), own: s.text, note: s.note, answered: () => s.picks.size > 0 || s.text.value.trim() !== "" });
+			groups.push({ opts, multiple: Boolean(q.multiple), own: s.text, note: s.note, answered: () => answered(s.picks, s.text.value) });
 			return h("div", { class: "ask-one" }, q.header && h("b", { class: "ask-head" }, q.header), question(q.question), choices(q.multiple ? "group" : "radiogroup", m.options(), ...opts), s.text, s.note);
 		});
-		x.pick = () => (state.every((s) => s.picks.size || s.text.value.trim()) ? { answers: state.map((s) => replyOf(s.picks, s.text.value, s.note.value)) } : undefined);
+		x.pick = () => (groups.every(g => g.answered()) ? { answers: state.map((s) => replyOf(s.picks, s.text.value, s.note.value)) } : undefined);
 		x.first = wire(x.el, groups, () => x.send);
 		return [...blocks, actions(x.send, x.cancel)];
 	}
 	function build(p: Pending): Panel {
-		const asks = p.asks ?? (p.ask ? [p.ask] : []), list = asks.length > 1, a = p.answer;
-		const x: Panel = { copy: a?.select?.copy, key: keyOf(p), el: h("section", { class: "ask" }), note: statusLine(), controls: [], pick: () => undefined, done: false, sending: false };
+		const asks = p.asks ?? (p.ask ? [p.ask] : []), list = asks.length > 1;
+		const { answer: a, secret, remote: elsewhere, cancel, usable, retain } = access(p, remote, typeof box === "function" ? box() : box); // the net may not have been read when the view opened
+		const x: Panel = { retain, copy: a?.select?.copy, key: keyOf(p), el: h("section", { class: "ask" }), note: statusLine(), controls: [], pick: () => undefined, done: false, sending: false };
 		if (a) (x.send = sendButton()).onclick = () => void (x.pick() && answer(x, bodyOf(a, x.pick()!, crypto.randomUUID())));
-		const noSecret = p.tool === "secret_drop"; // never an answerable secret, on any page, whatever it was sent (SB-F001): it gets no Cancel to press either, not even a detached one
-		if (a && !noSecret && cancellable(a, remoteNow())) (x.cancel = h("button", { type: "button", class: "ask-cancel" }, m.cancel())).onclick = () => void answer(x, cancelOf(a, crypto.randomUUID())); // no pick needed: it ends the dialog the way Escape does in the terminal, the owner's own cancelled result
+		if (a && cancel) (x.cancel = h("button", { type: "button", class: "ask-cancel" }, m.cancel())).onclick = () => void answer(x, cancelOf(a, crypto.randomUUID())); // no pick needed: it ends the dialog the way Escape does in the terminal, the owner's own cancelled result
 		const term = h("p", { class: "ask-term" }, p.why && asks.length ? p.why : `${list ? m.answer_them() : m.answer_it()} ${list || !asks[0] ? "" : how(asks[0])}`.trim());
-		const show = terminal && p.tool !== "secret_drop" && h("button", { type: "button", class: "cmp-link" }, terminalLabel());
+		const show = terminal && !secret && h("button", { type: "button", class: "cmp-link" }, terminalLabel());
 		if (show) show.onclick = terminal.show;
 		const during = p.answer?.twin && p.tool && p.tool !== "dialog" ? [h("p", { class: "ask-why" }, m.opened_during({ tool: p.tool }))] : []; // a dialog bound to the one call in flight may be unrelated to it
-		x.el.append(...during, ...(a && !noSecret ? (a.select ? select(x, a) : questions(x, a)) : [...(asks.length ? asks.map((y) => block(y, list)) : [h("p", { class: "ask-why" }, noSecret ? (remoteNow() ? m.secret_remote() : m.secret_terminal()) : (p.why ?? m.waits_dialog()))]), actions(noSecret ? h("p", { class: "ask-term" }, m.answer_it()) : term, show)]), x.note);
+		x.el.append(...during, ...(a ? (a.select ? select(x, a, usable) : questions(x, a)) : [...(asks.length ? asks.map((y) => block(y, list)) : [h("p", { class: "ask-why" }, secret ? (elsewhere ? m.secret_remote() : m.secret_terminal()) : (p.why ?? m.waits_dialog()))]), actions(secret ? h("p", { class: "ask-term" }, m.answer_it()) : term, show)]), x.note);
 		if (x.cancel) x.controls.push(x.cancel); // draw() enables it with the rest
 		return x;
 	}
@@ -157,39 +135,31 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 	const show = (p?: Pending, x?: Panel) => {
 		const had = document.activeElement as HTMLElement | null;
 		if (cur && cur !== x) cur.focus = cur.el.contains(had) ? had! : undefined;
-		[shown, cur, kept] = [p, x, x?.send ? x : kept];
+		[shown, cur, kept] = [p, x, x?.retain ? x : kept];
 		root.replaceChildren(...(x ? [x.el] : []));
 		if (x) cue(x.el);
 		draw();
 		if (x?.focus && (!document.activeElement || document.activeElement === document.body)) x.focus.focus();
 	};
 	return {
-		/** Puts the focus on the form's first question's chosen option (or its first), when the panel on show answers and takes it; false when it has nothing to answer. */
-		enter() {
-			const to = cur && !cur.done ? cur.first?.() : undefined;
-			return Boolean(to && !to.disabled && (to.focus(), true));
-		},
-		/** Presses the panel's Cancel as the button does, when it offers one that may be pressed now; false when it does not (Zen's Esc then skips the card instead). */
-		cancel() {
-			const b = cur && !cur.done ? cur.cancel : undefined;
-			return Boolean(b && !b.disabled && (b.click(), true));
-		},
+		/** Focus the chosen or first option of the first question. */
+		enter() { const to = cur && !cur.done ? cur.first?.() : undefined; return Boolean(to && !to.disabled && (to.focus(), true)); },
+		/** Press the panel's Cancel; when it cannot be pressed, Zen's Esc skips the card instead. */
+		cancel() { const b = cur && !cur.done ? cur.cancel : undefined; return Boolean(b && !b.disabled && (b.click(), true)); },
 		sending: () => busy, // any answer from this panel set is on its way (the panel on show may be another by then)
 		/** The unit's pending dialog now, and whether it can be answered or its pane brought forward (it waits and the stream is up). */
 		update(next: Pending | undefined, can: boolean, reason?: string) {
 			[ready, why] = [can, reason];
 			if (next) leave = void clearTimeout(leave);
-			// An answer sent from here stays on show for its dialog, and for six seconds after the unit moved on (from the first update without it), so its outcome can be read.
-			if (!next && (cur?.done || cur?.sending)) leave ??= setTimeout(() => ((leave = undefined), show()), 6000);
-			else if (!next) show();
-			// The same dialog keeps its panel, under whichever call it is read; so does the call the server shows read-only while an answer from here
-			// is on its way or settled. The dialog back from a read-only spell gets its panel back as the user left it; another dialog starts afresh.
-			else if (cur && (keyOf(next) === cur.key || (!next.answer && (cur.done || cur.sending) && next.callId === shown?.callId))) {
-				if ((cur.busy || cur.sending) && !next.answer) cur.spell = true; // while its own answer is on its way, a read-only echo may be the other one
-				else if (cur.busy && cur.spell && next.answer) [cur.done, cur.busy] = [false, false], say(cur.note, "", m.other_answer());
+			const change = panelChange(next, shown?.callId, cur, kept);
+			if (change === "linger") leave ??= setTimeout(() => ((leave = undefined), show()), 6000); // from the first update without the unit, so the outcome can be read
+			else if (change === "clear") show();
+			else if (change === "build" || change === "restore") show(next, change === "build" ? build(next!) : kept);
+			else if (cur) {
+				if (change === "spell") cur.spell = true;
+				if (change === "reopen") [cur.done, cur.busy] = [false, false], say(cur.note, "", m.other_answer());
 				shown = next;
 			}
-			else show(next, kept?.key === keyOf(next) && !kept.done ? kept : build(next));
 			draw();
 		},
 	};

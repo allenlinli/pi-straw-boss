@@ -5,7 +5,9 @@ import { test, type TestContext } from "node:test";
 import { launchPiSubagent } from "@weihung1017/maestro/adapters/pi/launch";
 import { launchOperationsFromSurface } from "@weihung1017/maestro/adapters/pi/launch-operations";
 import { shellQuote } from "@weihung1017/maestro/core/shell";
-import { hostSurfaceBinding as binding } from "../src/host/host-surface.ts";
+import { hostSurfaceBinding as binding, registerOrcaQuit } from "../src/host/host-surface.ts";
+import { OrcaNetLinks } from "../src/host/orca-net-links.ts";
+import { fakePi } from "./host-fake.ts";
 
 const config = { mode: "grouped", maxPerTab: 8, direction: "right" } as const;
 const key = (id: string) => ({ handle: `term_${id}`, worktreeId: "repo::/工作", incarnationId: `inc-${id}` });
@@ -107,6 +109,7 @@ test("only fresh local identity evidence renews a lease; replacement cannot be r
 	assert.deepEqual(w.files(), []);
 	w.rows([parent, one]);
 	assert.equal((await w.host.inspectSurface(id)).kind, "present");
+	assert.deepEqual(w.files(), []);
 });
 
 test("parent invalidation withdraws the display without changing owned surface inspection", async t => {
@@ -146,6 +149,47 @@ test("owner replacement and process exit unlink just that owner, without revivin
 	const exits = process.listeners("exit").filter(fn => !before.has(fn));
 	assert.equal(exits.length, 1);
 	exits[0]!(0);
+	assert.deepEqual(w.files(), []);
+});
+
+test("reload keeps the current owner, quit retires it and subsequent inspections cannot write", async t => {
+	const w = world(t), f = fakePi("host");
+	registerOrcaQuit(f.pi);
+	await w.send(await w.create());
+	const first = w.record();
+	await f.emit("session_shutdown", { reason: "reload" });
+	assert.deepEqual(w.record(), first);
+	const next = fakePi("host");
+	registerOrcaQuit(next.pi);
+	await next.emit("session_shutdown", { reason: "quit" });
+	await w.host.listSurfaces();
+	assert.deepEqual(w.files(), []);
+});
+
+test("canaries outside the assignment prefix never become labels, even across quotes; retirement wins over late receipts", t => {
+	const w = world(t), links = new OrcaNetLinks();
+	t.after(links.stop);
+	const canary = ` PI_SUBAGENT_NAME='canary' PI_SUBAGENT_AGENT='canary' `;
+	for (const prefix of ["", "'", "\\", "\n", " /", "密", "a".repeat(512)]) {
+		const value = shellQuote(prefix + canary);
+		const finish = links.begin(parent, one);
+		finish(`cd ${value} && PI_CODING_AGENT_DIR=${value} PI_SUBAGENT_NAME=${shellQuote("O'Brien")} pi ${value} ${canary}`);
+		assert.deepEqual(w.record().children, [{ ...key("one"), name: "O'Brien" }]);
+		links.forget(one);
+	}
+	const finish = links.begin(parent, two);
+	links.stop();
+	finish("pi");
+	assert.deepEqual(w.files(), []);
+});
+
+test("a filesystem failure leaves launch, inspection and close intact", async t => {
+	const w = world(t);
+	writeFileSync(join(w.dir, ".."), "not a directory");
+	const id = await w.create();
+	await w.send(id);
+	assert.equal((await w.host.inspectSurface(id)).kind, "present");
+	await w.host.closeSurface(id);
 	assert.deepEqual(w.files(), []);
 });
 

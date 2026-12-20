@@ -6,6 +6,7 @@ import { shellQuote } from "@weihung1017/maestro/core/shell";
 import { AcquisitionUncertainError, type CreateSurfaceOptions, type SurfaceInfo, type SurfaceProvider } from "@weihung1017/maestro/core/surface-provider";
 import type { PaneInspection, SurfaceHandle } from "@weihung1017/maestro/core/types";
 import { scriptText } from "./herdr/terminal.ts";
+import { OrcaNetLinks } from "./orca-net-links.ts";
 import { LaunchPolicy, type LaunchScript } from "./launch-policy.ts";
 import { close, currentTerminals, orcaContext, place, send, terminals, waitForGraph, type OrcaContext, type OrcaInventory, type OrcaTerminal } from "./orca-cli.ts";
 
@@ -20,6 +21,8 @@ interface Split {
 export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 	readonly name = "orca";
 	readonly #context: OrcaContext;
+	readonly #links = new OrcaNetLinks();
+	readonly stopLinks = this.#links.stop;
 	#parent?: OrcaTerminal;
 	readonly #maxPerTab: number;
 	#placement = Promise.resolve();
@@ -41,8 +44,12 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 		return this.#parent ??= parent;
 	}
 
+	#inventory(timeoutMs?: number) {
+		return terminals(timeoutMs).then(this.#links.observer());
+	}
+
 	isAvailable(): boolean {
-		try { this.#verifyParent(currentTerminals()); return true; } catch { return false; }
+		try { this.#verifyParent(this.#links.observer()(currentTerminals())); return true; } catch { return false; }
 	}
 	setupHint(): string { return "Orca needs its CLI on PATH and a verifiable local terminal and worktree. Restart Pi in that pane."; }
 
@@ -69,7 +76,7 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 	async #place(opts: CreateSurfaceOptions): Promise<string> {
 		if (!isAbsolute(opts.cwd)) throw new Error("Orca launch requires an absolute cwd");
 		opts.signal?.throwIfAborted();
-		const list = await terminals(), parent = this.#verifyParent(list);
+		const list = await this.#inventory(), parent = this.#verifyParent(list);
 		const anchor = opts.placement?.kind === "tab" ? undefined : this.#anchor(list, parent);
 		opts.signal?.throwIfAborted();
 		const id = `orca-${randomUUID()}`;
@@ -90,7 +97,12 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 
 	#observe(id: string, list: OrcaInventory): Split | null {
 		const owned = this.#lookup(id);
-		if (!owned || list.present(owned.terminal)) return owned;
+		if (!owned) return null;
+		// An inspection can begin before dispatch and complete after send. Its original
+		// observer did not yet track this child, but the owner now knows it is invalid.
+		try { if (list.present(owned.terminal)) return owned; }
+		catch (error) { this.#links.forget(owned.terminal); throw error; }
+		this.#links.forget(owned.terminal);
 		this.#owned.set(id, null);
 		return null;
 	}
@@ -106,14 +118,15 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 		// Only the newly created, connected and writable split. Never infer readiness from a prompt.
 		const owned = this.#lookup(id);
 		if (!owned) throw new Error("Orca split already closed");
-		await waitForGraph(list => list.pending(owned.terminal.handle) ? undefined : this.#fresh(id, list), opts?.timeoutMs, true);
+		const observe = this.#links.observer();
+		await waitForGraph(list => observe(list).pending(owned.terminal.handle) ? undefined : this.#fresh(id, list), opts?.timeoutMs, true);
 	}
 
 	protected async dispatchScript(id: string, command: string, script: LaunchScript): Promise<string> {
 		const { scriptPath, scriptPreamble } = script;
 		if (!/^# Subagent (launch|resume) script for /.test(scriptPreamble)) throw new Error("Orca supports Pi scripts only");
 		if (!isAbsolute(scriptPath) || /[\x00-\x1f\x7f]/.test(scriptPath)) throw new Error("Unsafe Orca launch path");
-		const owned = this.#fresh(id, await terminals());
+		const owned = this.#fresh(id, await this.#inventory());
 		owned.started = true;
 		// A split inherits Orca's folder, not necessarily the requested cwd (notably on resume). Keep
 		// Maestro's command intact, send only the quoted script path, and exit the shell with the job.
@@ -121,14 +134,19 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 		const line = `exec ${buildScriptLaunchCommand({ scriptPath, platform: process.platform })}`;
 		mkdirSync(dirname(scriptPath), { recursive: true });
 		writeFileSync(scriptPath, scriptText(command, { scriptPreamble, before }), { flag: "wx", mode: 0o600 });
+		const finish = this.#links.begin(this.#parent!, owned.terminal);
 		try { await send(owned.terminal, line); }
-		catch { throw new AcquisitionUncertainError("Orca script dispatch unconfirmed", { kind: "command-dispatch", surfaceId: id }); }
+		catch {
+			finish();
+			throw new AcquisitionUncertainError("Orca script dispatch unconfirmed", { kind: "command-dispatch", surfaceId: id });
+		}
+		finish(command);
 		return scriptPath;
 	}
 
 	async listSurfaces(opts?: { timeoutMs?: number }): Promise<SurfaceInfo[]> {
 		const ids = [...this.#owned].filter(([, value]) => value).map(([id]) => id);
-		const list = await terminals(opts?.timeoutMs), surfaces: SurfaceInfo[] = [];
+		const list = await this.#inventory(opts?.timeoutMs), surfaces: SurfaceInfo[] = [];
 		for (const id of ids) {
 			const owned = this.#observe(id, list);
 			if (owned) surfaces.push({ id, group: owned.terminal.tabId, workspaceId: owned.terminal.worktreeId });
@@ -138,14 +156,14 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 
 	async inspectSurface(id: string): Promise<PaneInspection> {
 		try {
-			if (!this.#lookup(id) || !this.#observe(id, await terminals())) return { kind: "missing" };
+			if (!this.#lookup(id) || !this.#observe(id, await this.#inventory())) return { kind: "missing" };
 			return { kind: "present", agentStatus: "unknown", observedAt: Date.now() };
 		} catch { return { kind: "unavailable" }; }
 	}
 
 	async closeSurface(id: string): Promise<void> {
 		if (!this.#lookup(id)) return;
-		const owned = this.#observe(id, await terminals());
+		const owned = this.#observe(id, await this.#inventory());
 		if (!owned) return;
 		if (owned.closing) throw new Error("Orca closure already requested");
 		owned.closing = true;
@@ -157,7 +175,8 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 
 	async waitForSurfaceAbsence(id: string, opts?: { timeoutMs?: number }): Promise<void> {
 		if (!this.#lookup(id)) return;
-		await waitForGraph(list => this.#observe(id, list) ? undefined : true, opts?.timeoutMs);
+		const observe = this.#links.observer();
+		await waitForGraph(list => this.#observe(id, observe(list)) ? undefined : true, opts?.timeoutMs);
 	}
 
 	// Maestro reads ordinary child results from the session transcript and .exit. Its screen fallback

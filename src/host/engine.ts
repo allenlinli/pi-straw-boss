@@ -7,7 +7,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createPiExtension, maestroBuildInfo } from "@weihung1017/maestro/pi";
 import { loadAgentDefaults, resolveEffectivePersistent } from "@weihung1017/maestro/pi/subagents/catalog";
-import { hostSurfaceBinding } from "./host-surface.ts";
+import { hostSurfaceBinding, registerOrcaQuit } from "./host-surface.ts";
 import { borderLine, createWidgetController } from "./widgets.ts";
 import { RunRows } from "./run-rows.ts";
 import { registerMessageRenderers } from "./renderers.ts";
@@ -80,6 +80,7 @@ export default function sbHost(pi: ExtensionAPI): void {
 	});
 	stampedLoad(() => {
 		extension(api);
+		registerOrcaQuit(api);
 		registerRows(api);
 		api.on("session_start", (_event, ctx) => { if (controlsHost(ctx.sessionManager, pi)) resumeNotices(api); });
 	}, stampSources);

@@ -1370,5 +1370,16 @@ test("headless runs type into no pane (docs/specs/2026-11-23-lite-b2-d-e-f.md §
 		assert.doesNotMatch(text, /startPi|"agent", "start"|send-keys|send-text/, `${file} starts or types into no pane`);
 	}
 	// The pane path (runstart.ts `launch` with herdr.ts `startPi`) stays behind `towerRuns.headless` off for this release; the release that deletes it makes this test the full §4.8 rule.
-	assert.match(readFileSync(join(root, "src/server/runstart.ts"), "utf8"), /if \(active\.headless \|\| headlessOn\(\)\) return launchKid\(/);
+	const source = (file: string) => readFileSync(join(root, "src", file), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+	const start = source("server/runstart.ts"), placement = source("coordination/domain/run-placement.ts");
+	assert.match(placement, /^export function launchPlacement\(f: LaunchFacts\): Placement \{\s*return f\.activeHeadless \|\| f\.configuredHeadless \? "server-child" : "pane";\s*\}$/m);
+	assert.match(start, /^import \{ launchPlacement, missingRunSeat \} from "\.\.\/coordination\/domain\/run-placement\.ts";$/m);
+	// Check the first statements of launch, not a call left somewhere after the pane path.
+	const launch = start.split(/^\tconst launch = async [^{]+\{\s*/m);
+	assert.equal(launch.length, 2);
+	assert.deepEqual(launch[1]!.split("\n", 3).map(line => line.trim()), [
+		"const { rec, svc } = active, id = rec.id;",
+		'if (launchPlacement({ activeHeadless: active.headless, get configuredHeadless() { return headlessOn(); } }) === "server-child") return launchKid(active, [...runArgs(active, name), ...extra]);',
+		"writeRun(slot, rec);",
+	]);
 });

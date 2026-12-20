@@ -1,3 +1,4 @@
+import { launchPlacement, missingRunSeat } from "../coordination/domain/run-placement.ts";
 import { type AllyItem, type Active, type Svc } from "./runtypes.ts";
 import { iso, phrase } from "./phrase.ts";
 import { fieldsOf } from "../header.ts";
@@ -64,10 +65,16 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 	const release = () => {
 		for (const svc of [...blocked]) (blocked.delete(svc), poke(svc));
 	};
+	// A present seat needs neither a settings read nor a viewer check. Later stages read the setting anew.
+	const missingSeat = (svc: Svc) => missingRunSeat({
+		hasPane: Boolean(svc.ref.record().pane),
+		get headless() { return headlessOn(); },
+		get reopenViewer() { return svc.ref.viewer?.(); },
+	});
 	const begin = async (svc: Svc) => {
 		if (c.n.stopped || svc.run || svc.state !== "standing" || !c.o.enabled() || !waitingOf(svc).some((e) => !e.quiet)) return;
 		if (!svc.ref.live()) return; // the identity registers first: runs reply under it. The service pokes again when it is live.
-		if (!svc.ref.record().pane && (!headlessOn() || svc.ref.viewer?.())) return void svc.ref.seat?.("run"); // its pane (a headless viewer) closed between runs: made first
+		if (missingSeat(svc)) return void svc.ref.seat?.("run");
 		if (c.n.slots >= c.o.max()) return void blocked.add(svc);
 		c.n.slots++;
 		svc.state = "waking";
@@ -165,7 +172,7 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 	/** Starts pi in the run's pane, finds its process, and waits for its claim; a start that fails ends the run as crashed. */
 	const launch = async (active: Active, name: string, extra: string[] = []) => {
 		const { rec, svc } = active, id = rec.id;
-		if (active.headless || headlessOn()) return launchKid(active, [...runArgs(active, name), ...extra]);
+		if (launchPlacement({ activeHeadless: active.headless, get configuredHeadless() { return headlessOn(); } }) === "server-child") return launchKid(active, [...runArgs(active, name), ...extra]);
 		writeRun(slot, rec);
 		for (let attempt = 1; ; attempt++) {
 			let started = false;
@@ -341,7 +348,7 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 			}
 			if (c.n.stopped || !c.o.enabled() || svc.refusedAt !== undefined && now() - svc.refusedAt < t.refuse) return;
 			if (!svc.ref.live()) return; // the identity registers first; the service pokes again when it is live
-			if (!svc.ref.record().pane && (!headlessOn() || svc.ref.viewer?.())) return void svc.ref.seat?.("ally"); // the ally pane is split off the standing pane (or the headless viewer comes back), which is made first
+			if (missingSeat(svc)) return void svc.ref.seat?.("ally");
 			if (c.n.slots >= c.o.max()) return void blocked.add(svc);
 			await beginAlly(svc, device, items).catch((cause: Error) => error("ally-begin", cause.message));
 		}

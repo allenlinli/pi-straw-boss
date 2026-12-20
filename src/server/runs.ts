@@ -1,3 +1,4 @@
+import { recordedPlacement, rememberRunPane, restartPlan } from "../coordination/domain/run-placement.ts";
 import { RUNS_SHOWN, type LocalRunRow, type ServiceState, type ServiceStatus, type ServiceRef, type Active, type Svc, type RunsOptions } from "./runtypes.ts";
 import { iso, phrase } from "./phrase.ts";
 import type { Requester } from "../autostate.ts";
@@ -57,9 +58,14 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 		for (const rec of records.filter((r) => !r.outcome)) {
 			// A damaged local queue does not own the ally inbox or its reconnects.
 			if (svc.queueBlocked && (rec.kind !== "ally" || !rec.device || !validRun(rec, ws))) continue;
-			// A headless run was the last server's child: it drained or died with it, and nothing reconnects (its claim is refused). Its events follow the crash flag rule below.
-			// Older builds wrote the tabless start before marking it headless. No pane run starts without a pane.
-			if (rec.headless || (!rec.pane && rec.pid === undefined && !rec.claimed)) {
+			const placement = recordedPlacement({
+				headless: rec.headless,
+				get hasPane() { return Boolean(rec.pane); },
+				get pid() { return rec.pid; },
+				get claimed() { return rec.claimed; },
+			});
+			// The last server's children drained or died with it. Their events follow the crash flag rule below.
+			if (placement !== "pane") {
 				try { writeRun(slot, { ...rec, outcome: "quit", endedAt: iso(now()), detail: "the sb server that started it went away" }); } catch (cause) { error("run-record", (cause as Error).message); }
 				continue;
 			}
@@ -212,18 +218,18 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 		herdrLost() {
 			c.n.herdrLostAt = now();
 		},
-		/** A new Herdr server took over: the takeover is counted until `settled` (claims are held meanwhile), and every live run ends with outcome `herdr-restart`. */
+		/** A new Herdr server took over: pane claims wait until takeover ends, and pane runs end with outcome `herdr-restart`. */
 		takeoverBegin() {
 			c.n.pendingTakeovers++;
 			for (const a of [...byRun.values()]) {
 				// An old ally pane is never marked restored: its run ends with the restart, and a pi Herdr resumed there is answered "none" (no run of its own, no keys from the server); the boss closes the pane.
-				if (a.rec.kind !== "ally" && !a.headless) restored.set(a.rec.pane, now() + t.restored);
+				if (rememberRunPane({ kind: a.rec.kind, get headless() { return a.headless; } })) restored.set(a.rec.pane, now() + t.restored);
 			}
 		},
 		async takeoverEnd() {
 			const runs = [...byRun.values()];
 			// A headless run is the server's child, not Herdr's: it goes on (docs/specs/2026-11-23-lite-b2-d-e-f.md §4.4, A Herdr restart).
-			for (const a of runs) if (!a.headless) await finish(a, "herdr-restart");
+			for (const a of runs) if (restartPlan(a.headless).terminal === "finish") await finish(a, "herdr-restart");
 			c.n.pendingTakeovers = Math.max(0, c.n.pendingTakeovers - 1);
 			if (!c.n.pendingTakeovers) c.n.herdrLostAt = undefined;
 		},
@@ -518,7 +524,7 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 		 */
 		async drain(ms: number) {
 			c.n.stopped = true;
-			const live = [...byRun.values()].filter((a) => !a.ended && a.headless);
+			const live = [...byRun.values()].filter((a) => !a.ended && restartPlan(a.headless).server === "drain");
 			for (const a of live) if (a.rec.conversation) c.o.kids!.ring(a.rec.workspace).add("· the sb server restarts; your next word resumes this session");
 			for (let waited = 0; waited < ms && live.some((a) => !gone(a) && a.idleSince === undefined && a.closing === undefined); waited += 200) await c.o.sleep(200);
 			// A run cut off mid-turn may have handled what it took: those events come back flagged (`left` keeps them), as after a stop.

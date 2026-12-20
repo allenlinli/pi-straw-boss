@@ -8,14 +8,12 @@ import type { Ask } from "./host.ts";
 import { type Snooze, snoozeOf, withSnooze } from "./snooze.ts";
 import type { Kit } from "./state.ts";
 import { snapshotScan } from "./todo.ts";
+import { ledgerScan } from "./todo/replay.ts";
+import { launchFacts } from "./queue/launch.ts";
 import { ownsBoard } from "./trainrole.ts";
 import { ownTickets, ticketIndex, type TicketRow } from "./ticketindex.ts";
 
-// A main's capacity facts (docs/specs/2026-11-24-capacity.md): its own session writes `<state dir>/capacity/<session>.json` from its todo list (read as the board's auto-fill reads it) and from the pause seam, whenever
-// either changes. The seam is `straw-boss:pause` on pi's in-process event bus, which pi-agent-basic's quota resume emits in the session that stopped; nothing of basic is imported. A pause clears on `resumed` or when
-// the session starts a new turn. The sb server joins the files with what runs (server/capwatch.ts).
-// The stale reminder's snoozes (docs/specs/2026-11-28-stale-snooze.md) live here too, set by `boss_snooze`: kept across a /reload as the pause is, a todo's gone with the todo, a passed one at the next turn.
-
+// A main writes its own capacity file on change. The server joins these files with what runs (server/capwatch.ts).
 /** Refused writes of a session that is not its tab's main. */
 export const NOT_MAIN = "Only the main agent of a tab has a line on the work board; a chatter, a demoted main, a tower, or a subagent does not";
 
@@ -27,16 +25,17 @@ export interface CapFill {
 }
 
 export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): CapFill {
-	const dir = capDir(join(guiDir, "board")), snapshotOf = snapshotScan();
+	const dir = capDir(join(guiDir, "board")), snapshotOf = snapshotScan(), ledger = ledgerScan();
 	let background: Background | undefined, indexWaits = waitIndexer(), hadTurn = false;
 	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], tickets: TicketRow[] = [], last: string | undefined, wrote: string | undefined, restored = false;
 	const branch = (): readonly unknown[] => { try { return ctx?.sessionManager?.getBranch() ?? []; } catch { return []; } }; // a replaced session's context throws
 	// The whole ledger is projected again only when its snapshot changed (snapshotScan hands back the same one until a todo write): a refresh runs at every tool call (Performance in the stale-snooze spec).
-	let seen: { snapshot: unknown; view: ReturnType<typeof todosOf>; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined, handed: typeof seen;
-	const listed = () => ((snapshot) => (seen?.snapshot === snapshot && seen ? seen : (seen = { snapshot, view: todosOf(snapshot, "board"), list: capTasksOf(snapshot) })))(snapshotOf(branch()));
-	/** The name the user or the agent gave the session; pi's default (none, or the session id) is no name. */
+	let seen: { snapshot: unknown; committed?: unknown; view: ReturnType<typeof todosOf>; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined, handed: typeof seen;
+	const listed = (): NonNullable<typeof seen> => {
+		const entries = branch(), committed = ledger(entries), snapshot = committed ?? snapshotOf(entries);
+		return seen && seen.snapshot === snapshot ? seen : (seen = { snapshot, committed, view: todosOf(snapshot, "board"), list: capTasksOf(snapshot) });
+	};
 	const named = (id: string) => ((name) => (name === id || name === id.slice(0, 8) ? "" : name))(pi.getSessionName()?.trim() ?? "");
-	/** The board line (B1): what the auto-fill wrote to the board folder before, from the same list and name; its `at` moves only when its text does. A main that handed over has none (G4). */
 	const lineFor = (id: string, { snapshot, view }: NonNullable<typeof seen>): Line | undefined => {
 		const d = state.saved.successor ? undefined : deriveBoard({ name: named(id), todos: view, more: view?.[0]?.orderedPage ? undefined : moreOf(snapshot), root: ctx?.cwd ?? process.cwd(), at: cfg.now() });
 		if (!d) return undefined;
@@ -66,7 +65,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 				const open = new Set(list.filter((t) => t.status !== "completed").map((t) => t.id));
 				if (held.some((id) => !open.has(id))) snoozes = snoozes.filter((s) => s.todo === undefined || open.has(s.todo));
 				tickets = ticketIndex.build(todosOf(snapshot) ?? [], tickets, cfg.now()); // the owner lookup's index, built with the rest only when the list changed
-				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...indexWaits(snapshot, cfg.now(), state.saved.manualThrough), ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))), ...(tickets.length ? { tickets } : {}) }];
+				[at.keep, at.facts] = [JSON.stringify(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), { ...indexWaits(snapshot, cfg.now(), state.saved.manualThrough), ...launchFacts(at.committed, list, id), ...capOfTodos(list, snapshot), ...openOf(list, snapshot, new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : [])))), ...(tickets.length ? { tickets } : {}) }];
 				at.key = JSON.stringify(at.facts);
 			}
 			line = lineFor(id, at);

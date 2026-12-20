@@ -1,5 +1,29 @@
 import { type CapTask, DEFAULT_POINTS, nameKey } from "../capacity.ts";
-import { orderKey, type Tier } from "../priority.ts";
+import { isTier, orderKey, type Tier } from "../priority.ts";
+import { isSnapshotV1 } from "../todo/replay.ts";
+import { UID } from "../todo/fields.ts";
+import type { LaunchTier } from "./tiers.ts";
+
+/** Only committed, complete ledger facts identify a ticket across edits. Tool-result rows and legacy lists are not proofs. */
+export function ownLedger(snapshot: unknown, session: string) {
+	if (!isSnapshotV1(snapshot) || snapshot.sessionId !== session || snapshot.partial === true) return;
+	const ids = new Set<number>(), uids = new Set<string>();
+	for (const task of snapshot.tasks) {
+		if (ids.has(task.id) || task.id >= snapshot.nextId) return;
+		ids.add(task.id);
+		if (task.status === "completed" || task.status === "deleted") continue;
+		const priority = (task.metadata as { priority?: unknown } | undefined)?.priority;
+		if ((priority !== undefined && !isTier(priority)) || typeof task.uid !== "string" || !UID.test(task.uid) || uids.has(task.uid)) return;
+		uids.add(task.uid);
+	}
+	return snapshot;
+}
+
+export function launchFacts(snapshot: unknown, tasks: readonly CapTask[], session: string): { launchTiers?: LaunchTier[] } {
+	if (!ownLedger(snapshot, session)) return {};
+	const { open, tierOf } = launchGraph(tasks);
+	return open.length ? { launchTiers: open.map(t => ({ id: t.id, uid: t.uid!, tier: tierOf(t.id) })) } : {};
+}
 
 /** A dependent lends its tier to each unfinished prerequisite, including through todos with no launch. */
 export function launchGraph(tasks: readonly CapTask[]) {

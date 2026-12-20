@@ -11,6 +11,8 @@ import { lineageHead } from "./pool/lineage.ts";
 import { noteAdmitted } from "./host/jobenv.ts";
 import { isTier, type Tier } from "./priority.ts";
 import { type Launch, launchOf } from "./queue/launch.ts";
+import { raise } from "./queue/tiers.ts";
+import { itemKey } from "./peertargets.ts";
 import { redText } from "./redwhy.ts";
 import { createLog, type Log } from "./server/log.ts";
 import { FILES } from "./server/record.ts";
@@ -51,13 +53,14 @@ export function registerDelegated(pi: Pick<ExtensionAPI, "on">, stateDir: string
 	const cap = createWorkerCap(deviceRoom(stateDir, () => child, () => true), { delegated: true, ...(isTier(tier) ? { tier } : {}) }); // the row says whether the device is attended
 	pi.on("tool_call", (event) => void cap.admit(event.toolCallId, event.input, undefined, event.toolName));
 }
-const MIN = 60_000, tierRank = { low: 1, normal: 2, high: 3, urgent: 4 } as const;
-const raise = (tier: Tier, to: Tier | undefined): Tier => (to && tierRank[to] > tierRank[tier] ? to : tier);
+const MIN = 60_000;
 const ordinal = (n: number) => `${n}${["th", "st", "nd", "rd"][n % 100 >= 11 && n % 100 <= 13 ? 0 : n % 10] ?? "th"}`;
 const todos = (ids: readonly number[]) => (ids.length === 1 ? `todo #${ids[0]} is` : `todos ${ids.slice(0, -1).map((n) => `#${n}`).join(", ")} and #${ids.at(-1)} are`);
 /** The refusal at red: the level with since when, the readings that hold it with their figures and how it clears (redwhy.ts), the ticket's place and the queue's size, and the open prerequisites (`blockers`) it waits on, which no grant passes (review RV-F001). */
 function fullLoad(r: Room, t: Ticket, place: number, size: number, now: number, blockers: readonly number[]): string {
-	return `sb: this computer is under full load (red${r.levelSince !== undefined ? ` for ${Math.max(0, Math.floor((now - r.levelSince) / MIN))} min` : ""}). ${redText(r, totalmem(), now)} The launch of «${t.name || "unnamed"}» (${t.tier}) waits as ${ordinal(place)} of ${size}.${blockers.length ? ` It starts only after ${todos(blockers)} done; finish ${blockers.length === 1 ? "it" : "them"} or removeBlockedBy, then call subagent again.` : ""} Do other work; sb sends a grant when it may start, then call subagent again with the same name, or subagent_cancel with that name to withdraw it.`;
+	const status = `sb: this computer is under full load (red${r.levelSince !== undefined ? ` for ${Math.max(0, Math.floor((now - r.levelSince) / MIN))} min` : ""}). ${redText(r, totalmem(), now)} The launch of «${t.name || "unnamed"}» (${t.tier}) waits as ${ordinal(place)} of ${size}.`;
+	if (t.uid) return `${status} Todo #${t.todo} (item: "${t.uid}").${blockers.length ? ` Wait until ${todos(blockers)} done.` : ""} Use todo update for metadata.priority; board_read {only:"priority"} shows syntax and verifies without starting. Never relaunch to check. Do other work. After a grant or verified urgent promotion, check subagents_list, then start once with the same name and item when ready. To withdraw, use subagent_cancel with that name.`;
+	return `${status}${blockers.length ? ` It starts only after ${todos(blockers)} done; finish ${blockers.length === 1 ? "it" : "them"} or removeBlockedBy, then call subagent again.` : ""} Do other work; sb sends a grant when it may start, then call subagent again with the same name, or subagent_cancel with that name to withdraw it.`;
 }
 /** The row shows a launch: it lists the main's session with a running worker of the launch's (folded) name. */
 const shows = (r: Room, h: Holder) => (h.worker.startsWith("pool:") ? (r.pool?.claims ?? []).some((c) => `pool:${c.uid}` === h.worker) : h.self ? h.session !== "" && (r.mains ?? []).some((m) => m.session === h.session) : h.worker !== "" && (r.mains?.find((m) => m.session === h.session)?.workers ?? []).some((w) => nameKey(w) === h.worker));
@@ -114,11 +117,13 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 		return (mine.find((t) => t.status === "in_progress") ?? mine[0])?.points ?? DEFAULT_POINTS;
 	};
 	/** A launch's `item` as a todo uid: a uid as it is, a `<session8>#<id>` ref through the main's own list (review F002). */
-	const uidOf = (item: unknown, branch?: () => readonly unknown[]): string | undefined => {
+	const uidOf = (item: unknown, tasks: ReturnType<typeof capTasksOf>): string | undefined => {
 		if (typeof item !== "string") return undefined;
-		const ref = /#(\d+)$/.exec(item);
-		if (!ref) return item;
-		return (todosOf(snapshotOf(entries(branch))) ?? []).find((t) => t.id === Number(ref[1]))?.uid;
+		const key = itemKey(item);
+		if (!key || "uid" in key) return item;
+		const session = device?.session();
+		if (key.session !== session && key.session.toLowerCase() !== session?.slice(0, 8).toLowerCase()) return;
+		return tasks.find(t => t.id === key.id)?.uid;
 	};
 	/** The attended device's red gate (docs/specs/2026-12-05-load-gate.md §2): green, amber, or no fresh row passes; so do the exempt; a grant passes once; the rest queues. A ticket that cannot be written fails open. */
 	const atRed = (toolCallId: string, agent: string, givenName: unknown, f: Launch, tier: Tier): { block: true; reason: string } | undefined => {
@@ -129,13 +134,13 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 		try { had = q?.find(me, name); } catch { /* unreadable: none */ }
 		// The ticket of this name is marked starting, which the server leaves alone, and goes once the launch starts (review RV-F004).
 		const pass = () => void (had && (starting.set(toolCallId, had.id), mark(had.id, now)));
+		if (had && (isStarting(had, now) || [...starting.values()].includes(had.id))) return { block: true, reason: `sb: «${had.name}» is already starting; wait for that launch's result before calling subagent with this name again.` };
 		if (!red) return pass();
 		if (f.tier === "urgent" || side.train?.() || !q) return pass();
-		// A grant is checked again at each call: a launch of that name already starting does not pass on it twice, and a todo that gained an open prerequisite since queues (#292).
-		if (had && liveGrant(had, now) && (isStarting(had, now) || [...starting.values()].includes(had.id))) return { block: true, reason: `sb: «${had.name}» is already starting on its grant; wait for that launch's result before calling subagent with this name again.` };
+		// A todo that gained an open prerequisite after the grant queues again (#292).
 		if (had && liveGrant(had, now) && !f.needs.length) return pass();
 		let got: ReturnType<Queue["add"]>;
-		try { got = q.add({ session: me, name, tier, points: f.points, ...(f.todo !== undefined ? { todo: f.todo } : {}), needs: f.needs }); } catch (error) { return void device!.log?.("admit-error", { text: (error as Error).message.slice(0, 200) }); }
+		try { got = q.add({ session: me, name, tier, points: f.points, ...(f.todo !== undefined ? { todo: f.todo } : {}), ...(f.uid && { uid: f.uid }), needs: f.needs }); } catch (error) { return void device!.log?.("admit-error", { text: (error as Error).message.slice(0, 200) }); }
 		if (got.created) device!.log?.("admit-queued", { id: got.ticket.id, tier: got.ticket.tier, points: got.ticket.points, session: me });
 		const { place, size } = placeOf(q.all(), got.ticket.id, now);
 		return { block: true, reason: fullLoad(r, got.ticket, place, size, now, f.blockers) };
@@ -149,13 +154,17 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 			const { agent, name, item: given } = (input ?? {}) as { agent?: unknown; name?: unknown; item?: unknown };
 			if (tool !== "subagent" || typeof agent !== "string" || dutyOfAgent(agent) !== "worker") return undefined;
 			// The launch's effective tier, high at least in a turn the boss started (D5 A), and in a subagent at least its own: its ticket's at red, and its launch script's SB_TIER and SB_TODO (load-gate §5).
-			const f = launchOf(capTasksOf(snapshotOf(entries(branch))), name, uidOf(given, branch)), tier = raise(raise(f.tier, side.bossTurn?.() ? "high" : undefined), side.tier);
+			const tasks = capTasksOf(snapshotOf(entries(branch))), uid = uidOf(given, tasks);
+			const f = launchOf(tasks, name, uid), tier = raise(raise(f.tier, side.bossTurn?.() ? "high" : undefined), side.tier);
 			if (typeof name === "string") noteAdmitted(name, tier, f.uid);
 			if (!device) return undefined;
 			if (side.delegated || device.attended()) return atRed(toolCallId, agent, name, f, tier);
 			const budget = device.budget();
 			if (budget === undefined) return undefined;
-			const me = device.session() ?? "", need = agent === "writer" ? WRITER_POINTS : weight(name, branch), item = given === undefined ? f.uid : uidOf(given, branch);
+			const me = device.session() ?? "", need = agent === "writer" ? WRITER_POINTS : weight(name, branch);
+			// Keep the unattended claim transfer independent of the launch queue's item lookup.
+			const ref = typeof given === "string" && /#(\d+)$/.exec(given);
+			const item = given === undefined ? f.uid : ref ? todosOf(snapshotOf(entries(branch)))?.find(t => t.id === Number(ref[1]))?.uid : typeof given === "string" ? given : undefined;
 			let got: ReturnType<typeof admitPoints>;
 			try {
 				const listed = device.room()?.mains?.some((m) => m.session === me), own = listed ? undefined : runningWorkers(w => weight(w, branch)); // no row counts this main's workers: its registry does

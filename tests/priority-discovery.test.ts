@@ -40,7 +40,7 @@ async function main(t: TestContext) {
 		const reply = await a.tool("board_read", { only: "priority", ...(name && { name }) });
 		const view = reply.details as View;
 		assert.ok(Array.isArray(view.tickets) && Array.isArray(view.todos), "priority read returns the main's launches and todos");
-		return { ...view, text: reply.content[0]!.text };
+		return { ...view, text: (reply.content[0] as { text: string }).text };
 	};
 	const caps = () => readCaps(dir, time, true);
 	const tick = (level: QueueLook["level"] = "red", rows: QueueLook["caps"] = caps()) => watch.tick({ now: time, live: new Set([session]), level, caps: rows, log: () => {} });
@@ -101,6 +101,27 @@ test("missing, stale, partial, foreign and recycled-id facts cannot promote a ti
 	a.entries.push({ customType: "todo/v1", data: { v: 1, sessionId: session, tasks, nextId: 5 } }); await a.fire("turn_end");
 	assert.equal(tick().tickets[0]?.tier, "normal"); assert.equal((await inspect()).tickets[0]?.verified, false);
 	queue.withdraw(session, "schema"); assert.deepEqual(tick("red", [c]).tickets, []); assert.deepEqual((await inspect()).tickets, []);
+});
+
+test("a live grant keeps its timestamp across a promotion; borrowed urgency is not stored on the ticket", async t => {
+	const { dispatch, item, proof, change, tick, queue, session, inspect, edit } = await main(t);
+	assert.ok(dispatch("schema", item(1))?.block);
+	const grant = tick("amber").tickets[0]!; assert.ok(grant.granted);
+	proof(); assert.equal((await change(3, "urgent")).isError, false);
+	assert.deepEqual(tick().tickets, [{ ...grant, tier: "urgent" }]);
+	assert.equal((await inspect()).tickets[0]?.state, "granted");
+	queue.told(grant.id, false);
+	assert.equal((await edit({ action: "update", id: 3, status: "completed" })).isError, false);
+	assert.deepEqual(queue.find(session, "schema"), { ...grant, granted: { ...grant.granted, untold: true } });
+});
+
+test("unbound legacy tickets and a foreign session reference cannot borrow an urgent todo's number", async t => {
+	const { session, queue, change, proof, dispatch, tick, inspect } = await main(t);
+	const legacy = queue.add({ session, name: "old", todo: 1, tier: "normal", points: 1 }).ticket;
+	proof(); assert.equal((await change(3, "urgent")).isError, false);
+	assert.deepEqual(tick().tickets, [legacy]); assert.equal((await inspect()).tickets[0]?.verified, false);
+	assert.ok(dispatch("foreign", "deadbeef#1")?.block);
+	assert.equal(queue.find(session, "foreign")?.todo, undefined);
 });
 
 test("prompt, board_read and load notice lead to the guarded priority API without a probe launch", async t => {

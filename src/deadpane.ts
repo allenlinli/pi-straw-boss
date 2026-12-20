@@ -81,8 +81,7 @@ export interface DeadPaneEnv extends ProcessSource { terminal?: Pick<TerminalOpe
 export const WINDOWS_REFUSAL = "Dead agent panes are listed and closed on macOS and Linux only: on Windows Herdr's process-info names the shell alone even while a program runs under it, so no pane is proven dead; the boss closes it";
 
 export function createDeadPanes(env: DeadPaneEnv) {
-	const { run, terminal = herdrOperations(run) } = env, info = processReader(env);
-	const platform = env.platform ?? process.platform;
+	const { run, terminal = herdrOperations(run) } = env, info = processReader(env), platform = env.platform ?? process.platform;
 	const onWindows = () => {
 		if (platform === "win32") throw new Error(WINDOWS_REFUSAL);
 	};

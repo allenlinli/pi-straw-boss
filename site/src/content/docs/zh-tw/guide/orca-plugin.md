@@ -5,6 +5,10 @@ description: 在 Orca 查看本機 pi 工作階段及其子代理，並切換到
 
 SB Net 會列出 Git 工作樹與一般資料夾工作區中的本機 pi 工作階段。子代理列在派出它的工作階段下方。點選一列就能切換到對應的終端窗格，即使兩個子代理同名也不會切錯。
 
+下圖兩個同名的 `hold` 子代理分別在 `GitTest` 和 `FolderTest`。點選哪一列，就切到哪個子代理的終端窗格。底色只表示滑鼠停在哪一列，不代表目前焦點在哪個窗格。
+
+<img src="/pi-straw-boss/docs/img/orca-sb-net.png" width="350" alt="Orca 的 SB Net 面板中，GitTest 和 FolderTest 各有一個正在工作的 hold 子代理" />
+
 ## 安裝並開啟
 
 此面板已在 macOS 上用 Orca 1.4.316、pi 1.10.0 和 SB Net 0.1.0 驗證。請啟用 Orca 的 pi 整合，讓面板能顯示代理狀態，並使用 pi 的預設代理目錄（`~/.pi/agent`）。

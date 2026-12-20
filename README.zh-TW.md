@@ -6,6 +6,10 @@
 
 **[說明文件](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/)** · **[直接在瀏覽器試用](https://wayne930242.github.io/pi-straw-boss/?link=live)**（用假資料跑的展示頁，不用安裝任何東西）
 
+在 Orca，可用 [SB Net 外掛](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/guide/orca-plugin/) 查看本機 pi 工作階段和子代理。下圖兩個同名的 `hold` 子代理分別在 `GitTest` 和 `FolderTest`；點選哪一列，就切到哪個子代理的終端窗格。
+
+<img src="docs/orca-sb-net.png" width="350" alt="Orca 的 SB Net 面板中，GitTest 和 FolderTest 各有一個正在工作的 hold 子代理">
+
 ![標準檢視的工作地圖。上方的 Straw Link 顯示 3 位隊友有 2 位上線，另有 1 件事待決定、1 件加入申請待審查。](docs/gui-home-zh-TW.png)
 
 從工作地圖上方或「禪模式」選單都能開啟「團隊」。
@@ -54,7 +58,7 @@ pi-straw-boss 讓它們能找到彼此、互相協調，不需要排程器，也
 pi install npm:pi-straw-boss
 ```
 
-需要在 [Herdr](https://herdr.dev) 0.9.4 以上的版本裡執行 pi、安裝 Herdr 的 pi 整合（`herdr integration install pi`），以及 [pi-intercom](https://www.npmjs.com/package/pi-intercom) 0.18.1 以上；sb server 需要它，安裝時不會一併裝上（`pi install npm:pi-intercom`）。安裝也會一併帶來子代理派工（`subagent`、`subagent_cancel`、`subagent_resume`、`subagents_list`），由 sb 以 Maestro 引擎當宿主，任何 pi session 都能用，沒有 pi-intercom 也能派工。裝了 pi-intercom 0.19.0 以上版本，父 session 還可以用 `subagent_steer` 補充指示給執行中的子代理。Straw Boss 取代已停用的 pi-herdr-agents 宿主。若還載入舊宿主，請執行啟動警告列出的 `pi remove` 指令，再用 `/reload`（[子代理宿主](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/)）。合併火車另外需要宣告了[合併火車契約](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/guide/merge-train/#合併火車契約)的 `integrating` 與 `deploying` skill。Windows 支援仍屬實驗性質。工作契約需要 pi-anchorloop 3.15.0 以上版本。sb 隨附它的智慧體所用的角色（`worker`、`designer`、`writer`、`reader`、`scout`、`planner`、`reviewer`、`media-tester`、`visual-tester`、`adversarial-reviewer`）；請解除安裝 pi-herdr-roles，它的同名角色會互相衝突。規劃者用 `coordinating`，交出計畫就停；偵察者用 `investigating`，審查者用 `inspecting`。可搭配的選用套件見[安裝](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/guide/install/)。
+若要使用 Herdr 的協調功能，需要在 [Herdr](https://herdr.dev) 0.9.4 以上的版本裡執行 pi、安裝 Herdr 的 pi 整合（`herdr integration install pi`），以及 [pi-intercom](https://www.npmjs.com/package/pi-intercom) 0.18.1 以上；sb server 需要它，安裝時不會一併裝上（`pi install npm:pi-intercom`）。安裝也會一併帶來子代理派工（`subagent`、`subagent_cancel`、`subagent_resume`、`subagents_list`），由 sb 以 Maestro 引擎當宿主，任何 pi session 都能用，沒有 pi-intercom 也能派工。裝了 pi-intercom 0.19.0 以上版本，父 session 還可以用 `subagent_steer` 補充指示給執行中的子代理。Straw Boss 取代已停用的 pi-herdr-agents 宿主。若還載入舊宿主，請執行啟動警告列出的 `pi remove` 指令，再用 `/reload`（[子代理宿主](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/)）。合併火車另外需要宣告了[合併火車契約](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/guide/merge-train/#合併火車契約)的 `integrating` 與 `deploying` skill。Windows 支援仍屬實驗性質。工作契約需要 pi-anchorloop 3.15.0 以上版本。sb 隨附它的智慧體所用的角色（`worker`、`designer`、`writer`、`reader`、`scout`、`planner`、`reviewer`、`media-tester`、`visual-tester`、`adversarial-reviewer`）；請解除安裝 pi-herdr-roles，它的同名角色會互相衝突。規劃者用 `coordinating`，交出計畫就停；偵察者用 `investigating`，審查者用 `inspecting`。可搭配的選用套件見[安裝](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/guide/install/)。
 
 ## 快速開始
 

@@ -6,6 +6,10 @@ English | [繁體中文](https://github.com/wayne930242/pi-straw-boss/blob/main/
 
 **[Documentation](https://wayne930242.github.io/pi-straw-boss/docs/)** · **[Try the browser view live](https://wayne930242.github.io/pi-straw-boss/?link=live)** (a demo with made-up agents, nothing to install)
 
+In Orca, [SB Net](https://wayne930242.github.io/pi-straw-boss/docs/guide/orca-plugin/) shows local pi sessions and their subagents. The two subagents named `hold` below belong to `GitTest` and `FolderTest`; each row opens its own terminal pane.
+
+<img src="docs/orca-sb-net.png" width="350" alt="Orca SB Net panel with a working hold subagent under each of GitTest and FolderTest">
+
 ![The work map in Standard view. Straw Link shows two of three teammates online, one decision and one join request.](docs/gui-home.png)
 
 Open **Teams** above the map or from the **Zen** menu.
@@ -54,7 +58,7 @@ pi-straw-boss lets them find each other and coordinate, without a scheduler or a
 pi install npm:pi-straw-boss
 ```
 
-It needs pi inside [Herdr](https://herdr.dev) 0.9.4 or newer, Herdr's pi integration (`herdr integration install pi`), and [pi-intercom](https://www.npmjs.com/package/pi-intercom) 0.18.1 or newer, which the sb server needs and the install does not bring (`pi install npm:pi-intercom`).
+The Herdr workflow needs pi inside [Herdr](https://herdr.dev) 0.9.4 or newer, Herdr's pi integration (`herdr integration install pi`), and [pi-intercom](https://www.npmjs.com/package/pi-intercom) 0.18.1 or newer, which the sb server needs and the install does not bring (`pi install npm:pi-intercom`).
 The install brings subagent dispatch too (`subagent`, `subagent_cancel`, `subagent_resume`, `subagents_list`), hosted by sb on the Maestro engine, from any pi session; dispatch works without pi-intercom. With pi-intercom 0.19.0 or newer, the parent can also correct a running child with `subagent_steer`. Straw Boss replaces the retired pi-herdr-agents host. If it is still loaded, follow the startup warning's `pi remove` command and then `/reload` ([The subagent host](https://wayne930242.github.io/pi-straw-boss/docs/reference/how-it-works/the-subagent-host/)).
 The merge train also needs `integrating` and `deploying` skills that declare the [merge-train contract](https://wayne930242.github.io/pi-straw-boss/docs/guide/merge-train/#the-merge-train-contract).
 Windows support is experimental.

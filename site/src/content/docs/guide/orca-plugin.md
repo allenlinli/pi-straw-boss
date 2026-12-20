@@ -5,6 +5,10 @@ description: See local pi sessions and their subagents in Orca, and switch to th
 
 SB Net lists local pi sessions in Git worktrees and ordinary folder workspaces. Each child appears under the session that launched it. Select a row to switch to its terminal, even when two children have the same name.
 
+In this example, selecting either `hold` row opens the corresponding terminal pane in `GitTest` or `FolderTest`. The shaded row is under the pointer; it does not indicate which terminal has focus.
+
+<img src="/pi-straw-boss/docs/img/orca-sb-net.png" width="350" alt="Orca SB Net panel with a working hold subagent under each of GitTest and FolderTest" />
+
 ## Install and open
 
 The panel was verified on macOS with Orca 1.4.316, pi 1.10.0, and SB Net 0.1.0. Enable Orca's pi integration for agent status and use pi's default agent directory (`~/.pi/agent`).

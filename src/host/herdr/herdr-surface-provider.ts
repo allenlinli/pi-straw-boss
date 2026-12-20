@@ -44,45 +44,30 @@ import {
 } from "./herdr-pane.ts";
 import { isHerdrAvailable } from "./herdr-cli.ts";
 import { runScriptInPane, terminalSetupHint } from "./terminal.ts";
-import { join } from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { admittedExports, jobExports, readJobThreads } from "../jobenv.ts";
-import { parentExports } from "../parentlink.ts";
-import { checkReview } from "../../review/start.ts";
-import { agentOf, niceLine, readWorkerNice } from "../workernice.ts";
+import { LaunchPolicy, type LaunchScript, type LaunchSettings } from "../launch-policy.ts";
 
-export class HerdrSurfaceProvider implements SurfaceProvider {
+export class HerdrSurfaceProvider extends LaunchPolicy implements SurfaceProvider {
 	readonly name = "herdr";
 	readonly #paneConfig: PaneConfig;
 
 	readonly #resolveScriptShell: ScriptShellResolver | undefined;
-	readonly #platform: NodeJS.Platform | undefined;
-	readonly #workerNice: () => number;
-	readonly #jobThreads: () => number;
 
-	constructor(options: {
+	constructor(options: LaunchSettings & {
 		paneConfig: PaneConfig;
 		/** Absolute bash path for launch scripts on Windows. */
 		resolveScriptShell?: ScriptShellResolver;
-		/** Defaults to the host platform; injected by tests. */
-		platform?: NodeJS.Platform;
-		/** sb: the niceness of a worker's launch (`capacity.workerNice` of sb's config.json, read at each launch); injected by tests. */
-		workerNice?: () => number;
-		jobThreads?: () => number;
 	}) {
-		this.#paneConfig = options.paneConfig;
-		this.#resolveScriptShell = options.resolveScriptShell;
-		this.#platform = options.platform;
-		this.#jobThreads = options.jobThreads ?? (() => readJobThreads(join(getAgentDir(), "straw-boss")));
-		this.#workerNice = options.workerNice ?? (() => readWorkerNice(join(getAgentDir(), "straw-boss")));
+		const { paneConfig, resolveScriptShell } = options;
+		super(options);
+		this.#paneConfig = paneConfig;
+		this.#resolveScriptShell = resolveScriptShell;
 	}
 
 	isAvailable(): boolean {
 		return isHerdrAvailable();
 	}
 
-	async createSurface(opts: CreateSurfaceOptions): Promise<string> {
-		await checkReview(false);
+	protected placeSurface(opts: CreateSurfaceOptions): Promise<string> {
 		const placement = opts.placement ?? { kind: "grouped" };
 		if (placement.kind === "grouped") {
 			return createHerdrGroupedSurface(
@@ -109,32 +94,8 @@ export class HerdrSurfaceProvider implements SurfaceProvider {
 		return sendHerdrCommand(surfaceId, command);
 	}
 
-	async runScript(
-		surfaceId: string,
-		command: string,
-		options: { scriptPath: string; scriptPreamble: string },
-	): Promise<string> {
-		await checkReview(true);
-		return runScriptInPane(surfaceId, command, {
-			...options,
-			resolveShell: this.#resolveScriptShell,
-			platform: this.#platform,
-			before: this.launchLines(command),
-		});
-	}
-
-	launchLines(command: string): string | undefined {
-		if (!agentOf(command) && !/(?:^|\s)PI_SUBAGENT_NAME='/.test(command)) return undefined;
-		return [this.workerLine(command), jobExports(this.#jobThreads()), admittedExports(command), parentExports(command)].filter(Boolean).join("\n") || undefined; // SB_TIER and SB_TODO: a worker the admission noted; the parent link of a launch with item (parentlink.ts)
-	}
-
-	/** sb: a worker's launch runs below normal priority (workernice.ts); none for other agents, at 0, on Windows, or when the setting cannot be read. */
-	workerLine(command: string): string | undefined {
-		try {
-			return niceLine(command, this.#workerNice(), this.#platform ?? process.platform);
-		} catch {
-			return undefined;
-		}
+	protected dispatchScript(surfaceId: string, command: string, script: LaunchScript): Promise<string> {
+		return runScriptInPane(surfaceId, command, { ...script, resolveShell: this.#resolveScriptShell });
 	}
 
 	readScreen(surfaceId: string, lines?: number): Promise<string> {

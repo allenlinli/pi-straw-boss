@@ -7,7 +7,7 @@ import { AcquisitionUncertainError, type CreateSurfaceOptions, type SurfaceInfo,
 import type { PaneInspection, SurfaceHandle } from "@weihung1017/maestro/core/types";
 import { scriptText } from "./herdr/terminal.ts";
 import { LaunchPolicy, type LaunchScript } from "./launch-policy.ts";
-import { close, currentTerminals, orcaContext, send, split, terminals, type OrcaContext, type OrcaInventory, type OrcaTerminal } from "./orca-cli.ts";
+import { close, currentTerminals, orcaContext, place, send, terminals, waitForGraph, type OrcaContext, type OrcaInventory, type OrcaTerminal } from "./orca-cli.ts";
 
 interface Split {
 	terminal: OrcaTerminal;
@@ -21,11 +21,14 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 	readonly name = "orca";
 	readonly #context: OrcaContext;
 	#parent?: OrcaTerminal;
+	readonly #maxPerTab: number;
+	#placement = Promise.resolve();
 	readonly #owned = new Map<string, Split | null>(); // null: observed absent; never revive on handle reuse
 
-	constructor(context: OrcaContext) {
+	constructor(context: OrcaContext, maxPerTab: number) {
 		super({});
 		this.#context = context;
+		this.#maxPerTab = maxPerTab;
 	}
 
 	#verifyParent(list: OrcaInventory): OrcaTerminal {
@@ -43,17 +46,39 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 	}
 	setupHint(): string { return "Orca needs its CLI on PATH and a verifiable local terminal and worktree. Restart Pi in that pane."; }
 
-	protected async placeSurface(opts: CreateSurfaceOptions): Promise<string> {
+	// Serialize only placement. Concurrent launches must see earlier splits before choosing an anchor.
+	protected placeSurface(opts: CreateSurfaceOptions): Promise<string> {
+		const placed = this.#placement.then(() => this.#place(opts));
+		this.#placement = placed.then(() => {}, () => {});
+		return placed;
+	}
+
+	#anchor(list: OrcaInventory, parent: OrcaTerminal): OrcaTerminal | undefined {
+		let candidate = list.count(parent.tabId) < this.#maxPerTab ? parent : undefined;
+		for (const [id, owned] of this.#owned) {
+			if (!owned) continue;
+			const { terminal } = owned;
+			try { if (!this.#observe(id, list)) continue; }
+			catch { continue; } // Stale or unverifiable splits cannot anchor a new one.
+			if (candidate === parent && terminal.tabId === parent.tabId) candidate = undefined;
+			if (!owned.closing && list.count(terminal.tabId) < this.#maxPerTab) candidate = terminal;
+		}
+		return candidate;
+	}
+
+	async #place(opts: CreateSurfaceOptions): Promise<string> {
 		if (!isAbsolute(opts.cwd)) throw new Error("Orca launch requires an absolute cwd");
+		opts.signal?.throwIfAborted();
 		const list = await terminals(), parent = this.#verifyParent(list);
+		const anchor = opts.placement?.kind === "tab" ? undefined : this.#anchor(list, parent);
 		opts.signal?.throwIfAborted();
 		const id = `orca-${randomUUID()}`;
 		try {
-			const terminal = await split(parent, list);
+			const terminal = await place(parent, list, anchor);
 			this.#owned.set(id, { terminal, cwd: opts.cwd, started: false, closing: false });
 			return id;
 		} catch {
-			throw new AcquisitionUncertainError("Orca split unconfirmed; do not retry or close a guessed pane", { kind: "surface-create", placement: "split" });
+			throw new AcquisitionUncertainError("Orca placement unconfirmed; do not retry or close a guessed pane", { kind: "surface-create", placement: anchor ? "split" : "tab" });
 		}
 	}
 
@@ -79,7 +104,9 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 
 	async waitForShellReady(id: string, opts?: { timeoutMs?: number }): Promise<void> {
 		// Only the newly created, connected and writable split. Never infer readiness from a prompt.
-		this.#fresh(id, await terminals(opts?.timeoutMs));
+		const owned = this.#lookup(id);
+		if (!owned) throw new Error("Orca split already closed");
+		await waitForGraph(list => list.pending(owned.terminal.handle) ? undefined : this.#fresh(id, list), opts?.timeoutMs, true);
 	}
 
 	protected async dispatchScript(id: string, command: string, script: LaunchScript): Promise<string> {
@@ -122,12 +149,15 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 		if (!owned) return;
 		if (owned.closing) throw new Error("Orca closure already requested");
 		owned.closing = true;
-		await close(owned.terminal);
-		await this.waitForSurfaceAbsence(id);
+		try {
+			await close(owned.terminal);
+			await this.waitForSurfaceAbsence(id);
+		} finally { owned.closing = false; }
 	}
 
 	async waitForSurfaceAbsence(id: string, opts?: { timeoutMs?: number }): Promise<void> {
-		if (this.#lookup(id) && this.#observe(id, await terminals(opts?.timeoutMs))) throw new Error("Orca terminal is still present");
+		if (!this.#lookup(id)) return;
+		await waitForGraph(list => this.#observe(id, list) ? undefined : true, opts?.timeoutMs);
 	}
 
 	// Maestro reads ordinary child results from the session transcript and .exit. Its screen fallback

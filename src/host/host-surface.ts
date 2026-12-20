@@ -53,7 +53,7 @@ export const hostSurfaceBinding: HostSurfaceBinding = {
 	resolve: resolveHerdrBinding,
 	createProvider(binding, paneConfig, resolveScriptShell) {
 		const context = orcaContext();
-		if (context) return owners[OWNER] = new OrcaProvider(context);
+		if (context) return owners[OWNER] = new OrcaProvider(context, paneConfig.maxPerTab);
 		delete owners[OWNER];
 		return createHerdrProvider(binding, paneConfig, resolveScriptShell);
 	},

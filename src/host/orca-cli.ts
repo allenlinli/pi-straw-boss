@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { Deadline } from "@weihung1017/maestro/core/deadline";
 import { execFileExe, execFileSyncExe } from "../exe.mjs";
 
 export interface OrcaContext {
@@ -61,7 +63,8 @@ function inventory(reply: Fields) {
 	const byHandle = new Map<string, Fields>();
 	for (const item of rows) {
 		const row = fields(item);
-		if (!handle(row.handle) || byHandle.has(row.handle)) throw new Error("Ambiguous Orca terminal inventory");
+		if (!handle(row.handle) || byHandle.has(row.handle) || !text(row.tabId) || !text(row.worktreeId) || !text(row.executionHostId))
+			throw new Error("Ambiguous Orca terminal inventory");
 		byHandle.set(row.handle, row);
 	}
 	function live(id: string): OrcaTerminal {
@@ -83,6 +86,12 @@ function inventory(reply: Fields) {
 	}
 	return {
 		live, contains,
+		count: (tab: string) => [...byHandle.values()].filter(row => row.tabId === tab).length,
+		has: (id: string) => byHandle.has(id),
+		pending(id: string) {
+			const row = byHandle.get(id);
+			return !row || row.orphaned === true || row.connected === false || row.writable === false || row.ptyId === null;
+		},
 		present(terminal: OrcaTerminal): boolean {
 			if (!contains(terminal)) return false;
 			const row = live(terminal.handle);
@@ -104,13 +113,42 @@ export async function terminals(timeoutMs?: number): Promise<OrcaInventory> {
 	return inventory(await request(listArgs, timeoutMs));
 }
 
-export async function split(parent: OrcaTerminal, before: OrcaInventory): Promise<OrcaTerminal> {
-	const receipt = fields((await request(["split", "--terminal", parent.handle, "--direction", "horizontal"], 30_000)).split);
-	if (!handle(receipt.handle) || receipt.tabId !== parent.tabId) throw new Error("Missing Orca split receipt");
-	const after = await terminals(), child = after.live(receipt.handle);
-	if (!after.present(parent) || before.contains(child) || child.tabId !== parent.tabId || child.leafId !== receipt.leafId ||
-		child.worktreeId !== parent.worktreeId || child.worktreePath !== parent.worktreePath) throw new Error("Unverified Orca split");
-	return child;
+/** Retry only observations of a graph in transition, never the operation that changed it. */
+export async function waitForGraph<T>(observe: (list: OrcaInventory) => T | undefined, timeoutMs = 5_000, starting = false): Promise<T> {
+	const deadline = Deadline.after(timeoutMs);
+	for (;;) {
+		const list = await terminals(deadline.remainingMs()).catch(error => {
+			// Orca can decline to list while it is spawning the new PTY.
+			if (!starting) throw error;
+			return undefined;
+		});
+		deadline.remainingMs();
+		const value = list && observe(list);
+		if (value !== undefined) return value;
+		await delay(Math.min(200, deadline.remainingMs()));
+	}
+}
+
+export async function place(parent: OrcaTerminal, before: OrcaInventory, anchor?: OrcaTerminal): Promise<OrcaTerminal> {
+	const selector = parent.worktreeId.startsWith("folder:") ? parent.worktreeId : `id:${parent.worktreeId}`;
+	const receipt = anchor
+		? fields((await request(["split", "--terminal", anchor.handle, "--direction", "horizontal"], 30_000)).split)
+		: fields((await request(["create", "--worktree", selector], 30_000)).terminal);
+	const { handle: id, tabId } = receipt;
+	if (!handle(id) || before.has(id) || !text(tabId) || (anchor
+		? tabId !== anchor.tabId || !text(receipt.leafId)
+		: before.count(tabId) || receipt.worktreeId !== parent.worktreeId || !text(receipt.ptyId)))
+		throw new Error("Unverified Orca placement receipt");
+	return waitForGraph(after => {
+		if (after.pending(id)) return undefined;
+		const child = after.live(id);
+		if (!after.present(parent) || before.contains(child) || child.tabId !== tabId ||
+			child.worktreeId !== parent.worktreeId || child.worktreePath !== parent.worktreePath ||
+			(anchor ? !after.present(anchor) || child.leafId !== receipt.leafId : child.ptyId !== receipt.ptyId) ||
+			(receipt.incarnationId !== undefined && receipt.incarnationId !== child.incarnationId))
+			throw new Error("Unverified Orca placement");
+		return child;
+	}, 5_000, true);
 }
 
 export async function send(target: OrcaTerminal, line: string): Promise<void> {

@@ -107,6 +107,25 @@ test("duplicates, remote, changed path and truncation cannot redirect a click", 
 	assert.deepEqual(w.focused, []);
 });
 
+test("a verified child can dispatch a verified grandchild; incompatible generations never join", async t => {
+	const w = await world(t);
+	w.state.agents.push(agent("term_c"));
+	w.record.parent = identity("term_b");
+	w.record.children = [{ ...identity("term_c"), role: "worker", name: "review" }];
+	const second = join(w.dir, randomUUID() + ".json");
+	w.save(second);
+	const [root] = await w.rows();
+	const child = root.children[0], grandchild = child.children[0];
+	await w.focus(child.id);
+	await w.focus(grandchild.id);
+	assert.deepEqual(w.focused, [{ terminalId: "term_b" }, { terminalId: "term_c" }]);
+	w.record.parent.incarnationId += "changed";
+	w.save(second);
+	await w.focus(grandchild.id);
+	assert.equal(w.focused.length, 2);
+	assert.equal((await w.rows())[0].children.length, 0);
+});
+
 test("folder leases, duplicate handles, events racing a click and disposal", async t => {
 	const w = await world(t);
 	w.state.projectKind = "folder";
@@ -137,6 +156,28 @@ test("only private UUID regular records; no cleanup", async t => {
 	w.save();
 	chmodSync(w.dir, 0o755);
 	assert.ok((await w.rows()).every(r => !r.children.length));
+});
+
+test("frame schedules lease refresh, recovers and cancels heartbeat on close", async () => {
+	const { createNet } = await load("panel.js");
+	let attempts = 0;
+	const timers = new Map<number, () => void>();
+	const panel = createNet({
+		on: () => {}, onView: () => {}, now: () => 0,
+		request: () => ({ offline: ++attempts === 2, projects: [], refreshMs: 1234 }),
+		setTimer: (fn: () => void, ms: number) => { timers.set(ms, fn); return ms; }, clearTimer: (ms: number) => timers.delete(ms),
+	});
+	panel.start();
+	await Promise.resolve();
+	timers.get(1234)!();
+	timers.delete(1234);
+	await Promise.resolve();
+	timers.get(2000)!();
+	timers.delete(2000);
+	await Promise.resolve();
+	assert.ok(timers.has(1234));
+	panel.dispose();
+	assert.equal(timers.size, 0);
 });
 
 test("collapsed verified unknown does not imply an unverified pane", async () => {

@@ -1,17 +1,17 @@
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { childActivity, type Mark, sessionActivity } from "./coordination/domain/marks.ts";
 import { type Duty, dutyOfAgent } from "./duty.ts";
 import type { Pane, Session } from "./herdr.ts";
 import { boardRows } from './transfer/board-record.ts';
+export { commanding, type Mark } from "./coordination/domain/marks.ts";
 
 // The tower dashboard's data, without its screen: the marks, the rows, and the subagents a session launched. It imports no pi-tui,
 // typebox, or pi-coding-agent (tests/pure-imports.test.ts walks the graph), so the server can load it where pi is not on disk.
 // A child's activity stays in its launcher's artifacts/subagent-activity. boardRows also checks the live controller's receipt.
 
-/** `commanding`: itself idle while a subagent of it works or waits, or a monitor of it runs (see `commanding`). */
-export type Mark = "working" | "waiting" | "idle" | "done" | "error" | "unknown" | "commanding";
-/** One line of the tree. `net` rows are tab (0) > session (1) > subagent (2); `towers` rows are flat. */
-/** `ended`: a subagent whose run is over (pi-herdr-agents recorded it done, or its pane is gone or back at a shell); its parent has the result. */
+/** One line of the tree. `net` rows are tab (0) > session (1) > subagent (2); `towers` rows are flat.
+ * `ended` includes a missing pi; `finished` requires a completion record. Neither says the parent received a result. */
 export interface Row { group: "net" | "towers"; depth: number; mark: Mark; text: string; /** A subagent's full name as pi-herdr-agents launched it (`PI_SUBAGENT_NAME`), when its row shows another (the script's file name): what a todo's `owner` holds. */ alias?: string; steeredAt?: string; agent?: string; kind?: string; note?: string; workspace?: string; id?: string; file?: string; pane?: string; ended?: boolean; finished?: boolean; /** A subagent's kind (D16): the agent role its launch script names, or a main's `sb_duty` (dashboard.ts). */ duty?: Duty }
 
 const HERDR_MARK: Record<string, Mark> = { working: "working", blocked: "waiting", idle: "idle", done: "done" };
@@ -19,16 +19,10 @@ const RECENT_MS = 10 * 60_000;
 const MAX_CHILDREN = 8;
 
 export const markOf = (status?: string): Mark => HERDR_MARK[status ?? ""] ?? "unknown";
-/** A session is waiting when its pane is blocked on a question, else working or idle by its intercom status, else by Herdr's own. */
 export function sessionMark(s: Session, pane?: Pane): Mark {
 	const busy = s.status ? s.status !== "idle" : undefined;
-	return pane?.agent_status === "blocked" ? "waiting" : busy === undefined ? markOf(pane?.agent_status) : busy ? "working" : "idle";
+	return sessionActivity(markOf(pane?.agent_status), busy);
 }
-/**
- * A session that is idle itself but commands work shows as commanding, not idle: a subagent of it is working, waiting, or commanding, or one of its
- * monitors runs (`monitoring`). Its own state wins: working and waiting stay as they are, and a finished subagent counts for nothing.
- */
-export const commanding = (mark: Mark, subs: Mark[], monitoring = false): Mark => (mark === "idle" && (monitoring || subs.some((m) => m === "working" || m === "waiting" || m === "commanding")) ? "commanding" : mark);
 
 /** Whether a session file is the child `id`'s: pi-herdr-agents names it `<timestamp>_<id>-<hex>-<hex>-<hex>.jsonl`, so `kid` does not match `kid-2`'s or `kidney`'s. */
 export const ownFile = (file: string | undefined, id: string) => new RegExp(`_${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(-[0-9a-f]{1,8}-[0-9a-f]{1,8}-[0-9a-f]{1,4})?\\.jsonl$`).test(file ?? "");
@@ -274,17 +268,18 @@ function localCandidates(file: string, all: Pane[], now: number, displaySurfaces
 		})
 		.map(({ id, path, at, found, pane, resumeAt }) => {
 			const activity = readJson(path), launch = found?.launch;
-			// A child whose pane is gone, or back at a shell prompt, has finished.
-			const live: Mark = pane?.agent !== 'pi' ? 'done' : only && activity.phase === 'waiting' && pane.agent_status === 'idle' ? 'waiting' : markOf(pane.agent_status);
-			const recordedDone = activity.phase === "done" && !(launch?.persistent && (live === "working" || live === "commanding")); // a persistent specialist stays available after done and its recorder stops writing: its phase stays done while a later subagent_send task runs
-			const mark: Mark = recordedDone && (live === "working" || live === "commanding") ? "done" : live; // a pi pane still working after the child recorded done is winding down: the map, the drawer's tag and the badge follow `ended`
+			const { mark, ended, finished } = childActivity({
+				pi: pane?.agent === "pi" ? markOf(pane.agent_status) : undefined,
+				recorded: activity.phase === "done" ? "completion" : activity.phase === "waiting" ? "question" : undefined,
+				persistent: launch?.persistent ?? false, transferred: !!only,
+			});
 			// Only a pi pane's session file is the child's transcript; a reused pane running another agent is not read.
 			const file = (pane?.agent === "pi" ? pane.agent_session?.value : undefined) ?? launch?.session;
 			const name = pane?.label || (found?.name ?? id.slice(0, 8));
 			const stamp = steered.has(`${id}.json`) && readJson(join(steerDir, `${id}.json`))?.at, lastSteer = typeof stamp === "number" && Number.isFinite(new Date(stamp).getTime()) ? new Date(stamp).toISOString() : undefined;
 			const doing = activity.toolActive ? String(activity.toolName) : String(activity.phase ?? "");
-			const ended = pane?.agent !== "pi" || recordedDone, agent = agentOfSession(file) ?? launch?.agent ?? firstLaunchAgent(file), duty = dutyOfAgent(agent);
-			return { at, resumeAt, launch: `${dir}/${id}`, row: { group: "net" as const, depth: 2, mark, text: name, ...(launch?.name && launch.name !== name ? { alias: launch.name } : {}), kind: "subagent", ...(agent ? { agent } : {}), ...(duty ? { duty } : {}), workspace: pane?.workspace_id, id, file, pane: pane?.agent === "pi" ? pane.pane_id : undefined, ...(typeof lastSteer === "string" && { steeredAt: lastSteer }), ...(ended && { ended }), ...(recordedDone && { finished: true }), note: { working: doing, waiting: "waiting on a question", done: "finished" }[mark as "working"] } };
+			const agent = agentOfSession(file) ?? launch?.agent ?? firstLaunchAgent(file), duty = dutyOfAgent(agent);
+			return { at, resumeAt, launch: `${dir}/${id}`, row: { group: "net" as const, depth: 2, mark, text: name, ...(launch?.name && launch.name !== name ? { alias: launch.name } : {}), kind: "subagent", ...(agent ? { agent } : {}), ...(duty ? { duty } : {}), workspace: pane?.workspace_id, id, file, pane: pane?.agent === "pi" ? pane.pane_id : undefined, ...(typeof lastSteer === "string" && { steeredAt: lastSteer }), ...(ended && { ended }), ...(finished && { finished }), note: { working: doing, waiting: "waiting on a question", done: "finished" }[mark as "working"] } };
 		});
 	return rows;
 }

@@ -1,6 +1,7 @@
 import { headTowerOf, type Pane, type Session, type Workspace } from "./herdr.ts";
 import { HEAD_KEY } from "./headkey.ts";
-import { type Mark, sessionMark } from "./netdata.ts";
+import { type Mark, towerActivity } from "./coordination/domain/marks.ts";
+import { sessionMark } from "./netdata.ts";
 import type { Queued, Ref, TowerService, TowerView } from "./net.ts";
 
 // The head tower in the net snapshot (docs/specs/2026-11-04-head-tower.md, The GUI channel): the head unit the page draws, and the registry entry that makes the session key `sb-head` findable before the head exists.
@@ -19,9 +20,8 @@ export interface HeadSeam { key: string; asks(): HeadAskRow[]; chapters(): HeadC
 /** `state` is `absent` until the head exists. `mark` is the tower unit's rule, so an idle conversation is `idle`, never `waiting`. `said` drives the crown's dot; `line` is the first line (≤ 160) of the head's newest assistant text, the head band's line when no ask is live (docs/specs/2026-11-07-head-band.md). */
 export interface HeadUnit { key: string; name: string; mark: Mark; state: "absent" | TowerService["state"]; service?: TowerService; queued?: Queued[]; asks: HeadAskRow[]; said?: number; line?: string }
 
-/** What a tower the sb server runs shows as its mark: the live run is working unless the boss is the one being waited for, a service with no run is idle; no service, the pane's own mark. */
-export const serviceMark = (service: TowerService | undefined, towerMark: Mark): Mark => (!service ? towerMark : service.run ? (towerMark === "idle" || towerMark === "unknown" ? (service.conversation?.idle && !service.conversation.closing ? "idle" : "working") : towerMark) : towerMark === "commanding" ? towerMark : "idle");
-
+const towerFacts = (service?: TowerService) => service && ({ running: !!service.run, conversationIdle: !!service.conversation?.idle, closing: !!service.conversation?.closing });
+export const serviceMark = (service: TowerService | undefined, towerMark: Mark): Mark => towerActivity("workspace", towerMark, towerFacts(service));
 interface Input {
 	all: Workspace[];
 	sessions: Session[];
@@ -43,5 +43,5 @@ export function headUnit({ all, sessions, ps, services, seam, readable, keep }: 
 	const file = chapters.at(-1)?.file ?? (view ? readable(runFile) : undefined), name = me?.name ?? "head tower";
 	keep({ key: seam.key, base: workspace?.workspace_id ?? HEAD_KEY, name, role: "head", file, pane: pane?.pane_id, chapters });
 	const service = view ? (rest as TowerService) : undefined, said = seam.said(file), line = seam.line(file);
-	return { head: { key: seam.key, name, mark: service ? serviceMark(service, me ? sessionMark(me, pane) : "unknown") : "idle", state: service?.state ?? "absent", ...(service ? { service: { ...service, allyRuns: [] } } : {}), ...(queue?.length ? { queued: queue } : {}), asks: seam.asks(), ...(said !== undefined ? { said } : {}), ...(line ? { line } : {}) } };
+	return { head: { key: seam.key, name, mark: towerActivity("head", me ? sessionMark(me, pane) : "unknown", towerFacts(service)), state: service?.state ?? "absent", ...(service ? { service: { ...service, allyRuns: [] } } : {}), ...(queue?.length ? { queued: queue } : {}), asks: seam.asks(), ...(said !== undefined ? { said } : {}), ...(line ? { line } : {}) } };
 }

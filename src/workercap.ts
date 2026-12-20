@@ -9,7 +9,8 @@ import { dutyOfAgent } from "./duty.ts";
 import { todosOf } from "./items.ts";
 import { lineageHead } from "./pool/lineage.ts";
 import { noteAdmitted } from "./host/jobenv.ts";
-import { isTier, orderKey, type Tier } from "./priority.ts";
+import { isTier, type Tier } from "./priority.ts";
+import { type Launch, launchOf } from "./queue/launch.ts";
 import { redText } from "./redwhy.ts";
 import { createLog, type Log } from "./server/log.ts";
 import { FILES } from "./server/record.ts";
@@ -119,17 +120,6 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 		if (!ref) return item;
 		return (todosOf(snapshotOf(entries(branch))) ?? []).find((t) => t.id === Number(ref[1]))?.uid;
 	};
-	/** The launch's todo in the main's whole ledger (by `item`, else the open todo its `name` owns): its effective tier (its own, or the highest of the todos that wait on it, priority.ts), its points, its uid, its open prerequisites transitively, and the direct ones (`blockers`). */
-	type Launch = { tier: Tier; points: number; todo?: number; uid?: string; needs: number[]; blockers: number[] };
-	const launchOf = (name: unknown, item: unknown, branch?: () => readonly unknown[]): Launch => {
-		const open = capTasksOf(snapshotOf(entries(branch))).filter((t) => t.status !== "completed"), byId = new Map(open.map((t) => [t.id, t])), uid = uidOf(item, branch);
-		const mine = open.filter((t) => typeof name === "string" && t.owner !== undefined && nameKey(t.owner) === nameKey(name)), todo = (uid ? open.find((t) => t.uid === uid) : undefined) ?? mine.find((t) => t.status === "in_progress") ?? mine[0];
-		if (!todo) return { tier: "normal", points: DEFAULT_POINTS, needs: [], blockers: [] };
-		const needsOf = (id: number) => (byId.get(id)?.blockedBy ?? []).filter((p) => byId.has(p)), needs = new Set<number>(), stack = needsOf(todo.id);
-		while (stack.length && needs.size < 50) { const n = stack.pop()!; if (n !== todo.id && !needs.has(n)) (needs.add(n), stack.push(...needsOf(n))); }
-		const { ranks } = orderKey(open.map((t) => ({ id: String(t.id), queuedAt: 0, ...(t.tier ? { tier: t.tier } : {}) })), open.flatMap((t) => needsOf(t.id).map((p) => [String(t.id), String(p)] as const)));
-		return { tier: ranks.get(String(todo.id))?.tier ?? "normal", points: todo.points ?? DEFAULT_POINTS, todo: todo.id, ...(todo.uid ? { uid: todo.uid } : {}), needs: [...needs], blockers: needsOf(todo.id).filter((n) => n !== todo.id).sort((a, b) => a - b) };
-	};
 	/** The attended device's red gate (docs/specs/2026-12-05-load-gate.md §2): green, amber, or no fresh row passes; so do the exempt; a grant passes once; the rest queues. A ticket that cannot be written fails open. */
 	const atRed = (toolCallId: string, agent: string, givenName: unknown, f: Launch, tier: Tier): { block: true; reason: string } | undefined => {
 		const r = device!.room(), q = device!.queue, now = device!.now?.() ?? Date.now(), me = device!.session() ?? "", name = typeof givenName === "string" ? givenName : "", red = r?.pressure === "red" && !r.unattended && (agent !== "writer" || memoryOver(r, PRESSURE.redOut));
@@ -159,7 +149,7 @@ export function createWorkerCap(device?: DeviceSide, side: Admission = {}) {
 			const { agent, name, item: given } = (input ?? {}) as { agent?: unknown; name?: unknown; item?: unknown };
 			if (tool !== "subagent" || typeof agent !== "string" || dutyOfAgent(agent) !== "worker") return undefined;
 			// The launch's effective tier, high at least in a turn the boss started (D5 A), and in a subagent at least its own: its ticket's at red, and its launch script's SB_TIER and SB_TODO (load-gate §5).
-			const f = launchOf(name, given, branch), tier = raise(raise(f.tier, side.bossTurn?.() ? "high" : undefined), side.tier);
+			const f = launchOf(capTasksOf(snapshotOf(entries(branch))), name, uidOf(given, branch)), tier = raise(raise(f.tier, side.bossTurn?.() ? "high" : undefined), side.tier);
 			if (typeof name === "string") noteAdmitted(name, tier, f.uid);
 			if (!device) return undefined;
 			if (side.delegated || device.attended()) return atRed(toolCallId, agent, name, f, tier);

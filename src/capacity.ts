@@ -5,6 +5,7 @@ import { BOARD, type BoardItem, clean, cleanPlan, cleanText, type Count, safeSes
 import type { Plan } from "./boardplan.ts";
 import { readTickets, type TicketRow } from "./ticketindex.ts";
 import { isTier, type Tier } from "./priority.ts";
+import { type LaunchTier, readLaunchTiers } from "./queue/tiers.ts";
 import { todoDeadlines } from "./todoledger.ts";
 import type { Todo } from "./items.ts";
 import { type PoolFacts, poolCap } from "./pool/cap.ts";
@@ -14,7 +15,6 @@ import { readSnoozes, type Snooze, snoozeEnd, snoozeId, type WatchFact } from ".
 import { adjustWho, budgetNow, type CapAdjust } from "./capadjust.ts";
 import { type MemorySignal, PRESSURE, type PressureReading, redSpan } from "./pressurefigures.ts";
 import { redWhy } from "./redwhy.ts";
-
 export { PRESSURE, type PressureReading } from "./pressurefigures.ts";
 
 // Device capacity on the work board (docs/specs/2026-11-24-capacity.md): what each main has running and ready in points, and the device row the sb server writes once a minute from them, the
@@ -43,7 +43,7 @@ export interface CapTodo { id: number; subject: string; until?: number }
  */
 export interface Line { at: number; now: string; items: BoardItem[]; count?: Count; who?: string; plan?: Plan }
 /** What a main writes: its in-progress todos that have an owner (`doing`), its pending todos whose blockers are all done (`ready`), its open todos (the count, and each: `todos`), its pause, and its snoozes of the stale reminder. */
-export interface MainCap extends WaitIndex { /** The pi process that has taken a turn; a new `pi -c` can reuse the same session id. */ turnPid?: number; background?: Background; v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line; /** Its todos with a ticket (ticketindex.ts): read only with the local wait index, never in a board or device row. */ tickets?: TicketRow[] }
+export interface MainCap extends WaitIndex { /** Private: effective tiers of open ledger items, never a device or board field. */ launchTiers?: LaunchTier[]; /** The pi process that has taken a turn; a new `pi -c` can reuse the same session id. */ turnPid?: number; background?: Background; v: 1; session: string; updated: number; doing: Job[]; ready: Job[]; open: number; deadlines?: number[]; pause?: Pause; todos?: CapTodo[]; /** Past the listed todos: the earliest deferral end of the open ones the file does not list, 0 when one of them is not deferred (r3-F004). */ rest?: number; snoozes?: Snooze[]; /** Its board line (B1). */ line?: Line; /** Its todos with a ticket (ticketindex.ts): read only with the local wait index, never in a board or device row. */ tickets?: TicketRow[] }
 
 const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
 interface PriorityFacts { tier?: Tier; ticket?: string; labels?: string[] }
@@ -161,7 +161,7 @@ export function readCaps(dir: string, at: number = Date.now(), withWaits = false
 		const key = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`, keep = old && old.key === key && at - old.checked < REVALIDATE_MS;
 		now.set(path, keep ? old : { key, checked: at, caps: capOf(path, name) });
 		const caps = keep ? old.caps : now.get(path)!.caps;
-		return withWaits ? caps : caps.map(c => { if (!c.waits && !c.closed && !c.waitTodos && !c.tickets) return c; const { waits: _w, closed: _c, waitTodos: _t, tickets: _ids, ...ordinary } = c; return ordinary; });
+		return withWaits ? caps : caps.map(c => { if (!c.waits && !c.closed && !c.waitTodos && !c.tickets && !c.launchTiers) return c; const { waits: _w, closed: _c, waitTodos: _t, tickets: _ids, launchTiers: _tiers, ...ordinary } = c; return ordinary; });
 	});
 }
 const REVALIDATE_MS = 10 * MIN;
@@ -175,7 +175,7 @@ function capOf(path: string, name: string): MainCap[] {
 	const pause = p?.reason === "quota" && at !== undefined ? { reason: "quota" as const, at, ...(until !== undefined ? { until } : {}), ...(detail ? { detail } : {}) } : undefined;
 	const todos = Array.isArray(raw.todos) ? raw.todos.slice(0, TODOS).flatMap((t: Record<string, unknown> | null): CapTodo[] => (Number.isInteger(t?.id) && (t!.id as number) >= 1 ? [{ id: t!.id as number, subject: clean(t!.subject, SUBJECT), ...(num(t!.until, 0, 8.64e15) !== undefined ? { until: t!.until as number } : {}) }] : [])) : undefined;
 	const snoozes = readSnoozes(raw.snoozes), line = lineOf(raw.line), background = backgroundOf(raw.background);
-	return [{ ...readWaitIndex(raw), ...(typeof raw.turnPid === "number" && raw.turnPid > 0 && { turnPid: raw.turnPid }), ...(Array.isArray(raw.tickets) && { tickets: readTickets(raw.tickets) }), v: 1, session, ...(background && { background }), updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) }];
+	return [{ ...readWaitIndex(raw), ...readLaunchTiers(raw), ...(typeof raw.turnPid === "number" && raw.turnPid > 0 && { turnPid: raw.turnPid }), ...(Array.isArray(raw.tickets) && { tickets: readTickets(raw.tickets) }), v: 1, session, ...(background && { background }), updated: raw.updated as number, doing: jobsOf(raw.doing), ready: jobsOf(raw.ready, 200), ...(Array.isArray(raw.deadlines) ? { deadlines: raw.deadlines.slice(0, 200).filter((n) => num(n, 0, 8.64e15) !== undefined) } : {}), open: typeof raw.open === "number" && raw.open >= 0 ? Math.min(Math.floor(raw.open), OPEN_MAX) : 0, ...(pause ? { pause } : {}), ...(todos ? { todos } : {}), ...(todos && num(raw.rest, 0, 8.64e15) !== undefined ? { rest: raw.rest as number } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) }];
 }
 /** The reader's check of a line: the board's caps again by cutting, a count within 0..total..OPEN_MAX (independent of the display cut), a plan through `cleanPlan`; none without a time and a `now`. */
 function lineOf(raw: unknown): Line | undefined {

@@ -1,4 +1,3 @@
-import type { LinkSummary } from "./link/holdertypes.ts";
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { commanding, type Mark, markOf, type Row, sessionMark, subagentsOfAll } from "./netdata.ts";
@@ -6,99 +5,21 @@ import { attention } from "./coordination/domain/projection.ts";
 import { tabsOf } from "./coordination/domain/roster.ts";
 import { sessionRoster } from "./coordination/session-roster.ts";
 import { cutCards } from "./waitbudget.ts";
-import { type HeadChapter, type HeadSeam, type HeadUnit, headUnit, serviceMark } from "./nethead.ts";
+import { type HeadChapter, type HeadSeam, headUnit, serviceMark } from "./nethead.ts";
 import { type HerdrRun, type HerdrWorld, isHead, isSub, type Pane, parentOf, type Session, type Workspace, worldOf } from "./herdr.ts";
-import { type Pending, type Relayed, withPending } from "./ask.ts";
-import type { Shelf } from "./documents.ts";
-import type { Background } from "./background.ts";
-import type { Monitor } from "./monitors.ts";
+import { type Relayed, withPending } from "./ask.ts";
 import { canonical } from "./history.ts";
 import type { EventReader } from "./history/file.ts";
-import { type NetEvent, type Tick, trackActivity } from "./activity.ts";
-import type { TodoSum } from "./todo.ts"; import type { AskView } from "./asktypes.ts";
-import { type CoordinatorDuty, type Duty, isCoordinatorDuty } from "./duty.ts";
-import { type TrainId, trainFromToken } from "./trainrole.ts";
+import { trackActivity } from "./activity.ts";
+import { type CoordinatorDuty, isCoordinatorDuty } from "./duty.ts";
+import { trainFromToken } from "./trainrole.ts";
 import type { NetLoad, YardJoin, Yards } from "./train/yardview.ts";
-import type { BoardSeam, BoardViewRow, CapView } from "./boardview.ts";
-import type { PoolRow } from "./pool/view.ts";
+import type { BoardSeam } from "./boardview.ts";
 import type { TrustAsk } from "./trust/types.ts";
+import type { AutoSnap, Base, BossWait, Net, Outpost, Queued, Tab, TowerService, Unit, WaitCardView } from "./contracts/snapshot.ts";
+export type { AutoSnap, Base, BossWait, MemoryProposal, MemorySummary, Net, Outpost, Queued, RemoteBox, RunDialog, Tab, TowerService, Unit, WaitCardView, WaitPressView } from "./contracts/snapshot.ts";
 
-// The whole straw net as one JSON-able snapshot for the browser view: every workspace as a base with its tower, tabs, agents,
-// and subagents (linked to their launcher the way the tower dashboard links them), and sub workspaces as outposts.
-
-/** `since`, `ticks`, `todo`, and the net's `events`: what it did lately (activity.ts). */
-type Lately = { background?: Background; since?: number; ticks?: Tick[]; todo?: TodoSum };
-/** `key` names the unit in routes and the API; `control` says a live pi pane backs it. `outside` units are pi panes the net does not hold (D1). */
-/** A message typed while the agent works, waiting in pi's queue: `steer` reaches it at its next turn, `followUp` when the run ends. */
-/** `start`: an event of a tower the sb server has not started yet; it waits for the run to start and is queued behind no turn (a pi's own queue says `steer` or `followUp`). */
-export interface Queued { text: string; as: "steer" | "followUp" | "start"; /** Why a tower's message waits with no start under way (as `followUp`): the service is off, a start was refused a moment ago, the run slots are full, the tower's pi is not live, or the standing seat is not proven. */ why?: "off" | "refused" | "full" | "offline" | "unproven" }
-/** `ended`: a subagent whose run is over (Row.ended); the page clears its finished alert. */
-export interface Unit extends Shelf, Lately { steeredAt?: string; queued?: Queued[]; monitors?: Monitor[]; id: string; key: string; control: boolean; name: string; /** A subagent's full name when its row shows another (Row.alias): a todo's owner and `/boss send` name it so. */ alias?: string; role: "main" | "member" | "train" | "subagent" | "outside"; /** A main's kind, from its pane's `sb_duty` token (docs/specs/2026-11-09-agent-kinds.md §2); a launched subagent's, from the agent role its launch script names (D16). */ duty?: Duty; /** A train's project and code (its pane's `sb_train` token). */ train?: TrainId; mark: Mark; note?: string; subs: Unit[]; pending?: Pending; ended?: boolean; /** How many open questions to the boss this unit asks (docs/specs/2026-11-28-boss-asks.md); the server counts them into the page's reading. */ asks?: number }
-export interface Tab { id: string; label: string; units: Unit[] }
-export interface Outpost extends Lately { id: string; label: string; mark: Mark }
-/** A run's proposal the boss has not answered; `cites` is the boss message it comes from. */ export interface MemoryProposal { id: string; op: "add" | "retire"; kind: "standing" | "decision"; text: string; target?: string; cites?: string }
-/**
- * A wait for the boss as the page sees it (docs/specs/2026-11-07-wait-cards.md): `card` and `press` as stored, with the raiser's session id replaced by its unit `key` when the net has the unit (buildNet); `cut`: the card went over the snapshot's budget (waitbudget.ts) and is only its `text`,
- * which the page reads whole with the memory route's `read`.
- */
-export interface BossWait { id: string; text: string; at: string; answered?: string; /** A wait the boss declined or the tower resolved, kept until the sweep drops it (24 h): `outcome` is what became of it and `ended` when. It is no longer open: no alert, no count. */ state?: "resolved"; outcome?: string; ended?: string; card?: WaitCardView; press?: WaitPressView; /** Recorded or open while auto mode is on: silent until the boss is back (auto-mode spec §6). */ parked?: true; /** The return panel listed it when auto mode ended: no alert again (auto-mode spec §8). */ listed?: true; /** A parked card auto mode's end gave back and closed (auto-return spec, AR-D3, AR-D4): to its raiser, to its tower, or closed with nobody to take it. */ returned?: "raiser" | "tower" | "gone"; cut?: true }
-export interface WaitCardView {
-	type: "action" | "choice" | "secret"; lang: "zh-TW" | "en"; happened: string; do: string; url?: string; command?: string; after?: string; options?: { label: string; then: string }[]; secret?: { name: string };
-	from?: { /** On the server; the net swaps it for `key`. */ id?: string; name: string; role: string; workspace?: string; tab?: string; gone?: true; key?: string };
-}
-export interface WaitPressView { act: "done" | "choose" | "secret" | "decline" | "restate"; option?: number; reason?: string; at: string; main?: { status: "delivered" | "queued" | "gone" | "failed" | "asked"; at: string }; secretAsked?: string }
-export interface MemorySummary { rev: number; standing: number; decisions: number; waits: number; /** The open waits for the boss, with their text; `answered`: when the boss answered it (their message named it) and the tower has not resolved it yet. */ bossWaits: BossWait[]; /** What runs proposed and the boss has neither confirmed nor rejected. */ proposals: MemoryProposal[]; /** The memory file cannot be read: nothing in it can be changed until it is fixed. */ problem?: string }
-/** A workspace tower as the page sees it. The queue becomes `queued` rows; file paths and event readers stay in the server's registry. */
-export interface TowerService {
-	/** The tower's memory in counts (src/server/towermemory.ts): the standing instructions, decisions, and waits the panel opens. */
-	memory?: MemorySummary;
-	state: "standing" | "waking" | "running" | "closing" | "held";
-	paneRetry?: true;
-	queued: number;
-	run?: { id: string; kind: "local" | "ally"; startedAt: string };
-	/** The live local run is a boss conversation (the hand copy of runs.ts `ConversationStatus`; times are epoch milliseconds). */
-	conversation?: { since: string; resumed: boolean; why?: string; turns: number; idle: boolean; idleAt?: number; idleMs: number; capAt: number; closing?: true };
-	/** The live local run is an event run the boss spoke into (runs.ts `ServiceStatus.bossIn`). */
-	bossIn?: { id: string; since: string };
-	/** The last local runs, oldest first (runs.ts `LocalRunRow`); `key` is the read-only unit that shows an event run's comms, added while its session file is known. */
-	localRuns?: { id: string; kind: "conversation" | "event"; resumed?: boolean; why?: string; startedAt: string; endedAt?: string; outcome?: string; note?: string; key?: string }[];
-	/** `key`: the read-only unit that shows the run's comms (the net adds it while the run's session file is known; the file itself never reaches the page). */
-	allyRuns: { id: string; device: string; label: string; startedAt: string; key?: string }[];
-	lastRun?: { endedAt: string; outcome: string }; crashes?: number; // `crashes`: runs that crashed or timed out in the loop window, when any did
-	notices: { id: string; level: "info" | "warning" | "error"; kind: string; text: string; at: number; detail?: string; retryAt?: number; /** A backoff's (runinfra.ts): why, and how many in a row. */ cause?: string; n?: number }[];
-	parked: { id: string; kind: string; from?: string; first: string }[];
-	/** Runs are headless (`towerRuns.headless`): no run has a pane. `viewer`: a viewer pane runs, which the Terminal tab mirrors; without one the comms are where runs show. */
-	headless?: true; viewer?: true;
-}
-/** A dialog a headless run waits on (src/server/runkids.ts): pi's own select, confirm, or input, or an approval the server raised (`approval`). This computer's page shows it; a paired device never gets it. */
-export interface RunDialog {
-	key: string; workspace: string; method: string; title: string; message?: string; options?: string[]; approval?: true;
-	/** When it came (epoch ms): Zen takes the one that waited longest first (docs/specs/2026-11-24-zen-f.md §2.2). */ at?: number;
-	/** Whose run: this computer's tower (`local`), the head's (`head`), or a teammate's on this computer (`ally`). */ run?: "local" | "head" | "ally";
-	/** The tower's base label, or for an ally run the teammate's device. */ label?: string;
-	/** The wait card a run's `boss_wait_ask` shows with it: Zen draws that card and not this one (ZF-3). */ wait?: { workspace: string; id: string };
-}
 export type TowerView = TowerService & { queue: Queued[]; file?: string; /** A server-issued event session only. No id selects the tower's comms. */ eventReader?(workspace: string, id?: string): EventReader | undefined; /** The session files of the live ally runs, by run id. */ allyFiles?: Record<string, string>; /** The session files of the recent event runs, by run id. */ eventFiles?: Record<string, string> };
-/**
- * A base that is an unattended box's, shown through an operate session (docs/specs/2026-11-07-link-operate.md §6.4; src/server/operatehost.ts makes it): the controller's own net reading adds it, the box never sends it. `device` and `short` are the
- * box's id and short id and `label` its roster label; `team` names the team (or teams) the sessions came on; `scope` says whether the box's own units are in; `can` lists the page actions the box lets through, so the ⋯ menus hide the rest. `state`:
- * `live`, `unreachable` (no frame for 45 s: greyed, `seen` is the last frame's time in epoch ms) or `ended` (the box refused or closed the session: an otherwise empty base with `why`, a word of a known set).
- */
-export interface RemoteBox {
-	device: string; short: string; label: string; team: string; scope: "team" | "box"; can: string[]; state: "live" | "unreachable" | "ended"; why?: string; seen?: number;
-	/** A base two sessions of the box show (one per team) whose sessions differ: the units whose own session's state, scope or reach differs from the base's, by unit key (a unit's actions go to the session that shows it). */
-	units?: Record<string, { state: "live" | "unreachable"; scope: "team" | "box"; can: string[] }>;
-}
-export interface Base { id: string; label: string; mark: Mark; /** Only on a base of an unattended box (RemoteBox). */ box?: RemoteBox; tower: ({ name: string; mark: Mark; key: string; control: boolean; service?: TowerService; pending?: Pending; queued?: Queued[]; monitors?: Monitor[]; subs: Unit[]; asks?: number } & Shelf & Lately) | null; tabs: Tab[]; outposts: Outpost[]; outside: Unit[] }
-/**
- * `trust`: the folders whose agents wait for a trust decision (trust/serve.ts). `link`: Straw Link's teammates' bases, the notices it raises, and the confirms waiting for the boss; absent
- * when Straw Link is not set up or says nothing. `yards`: the trains of this computer, per project, from the trainboard files (docs/specs/2026-11-07-train-workers.md §11.1, server/trainyard.ts); `load`: the 1-minute load average and the core count
- * for the header chip, given only with `yards`, and not on Windows. Both are absent with the merge train off and stay on this computer: the board message, a remote turn and the operate slice never carry them.
- * `board`: the work board of THIS computer as the boss's own page shows it (boardview.ts, docs/specs/2026-11-09-board-view.md); allies' boards are not in it, and like `yards` it never reaches the link, a remote turn, or the operate slice.
- */
-/** Auto mode as the boss own page shows it (docs/specs/2026-11-09-auto-mode.md, section 7): present only while it is on or the head request waits for the boss confirm (`pending`: the id the confirm names, what the boss said, when it lapses). Like `board` it never reaches the link, a remote turn, or the operate slice. */
-export interface AutoSnap { on: boolean; since?: string; pending?: { id: string; said: string; expires: number } }
-export interface Net { bases: Base[]; /** The head tower (nethead.ts); present when the server runs the tower service. */ head?: HeadUnit; trust?: TrustAsk[]; events?: NetEvent[]; link?: LinkSummary; linkStatus?: import("./link/guistatus.ts").GuiLinkStatus; yards?: Yards; load?: NetLoad; board?: BoardViewRow[]; /** The device capacity row with the board (boardview.ts `capView`). */ capacity?: CapView; /** Open and claimed pool items. Paired browsers receive the same rows without `ticket` or `waitsOn` (server/guireadings.ts). */ pool?: PoolRow[]; auto?: AutoSnap; /** This server can switch auto mode (the primary slot's, attended): the page shows the chip only then. */ autoable?: true; /** The open questions to the boss on this computer (docs/specs/2026-11-28-boss-asks.md); like `board`, never sent to the link, a remote turn or the operate slice. */ asks?: AskView[] }
 /** What the server may read for a key: the registry entry is the allow list, and paths never come from the browser. */
 export interface Ref { key: string; base: string; name: string; role: string; file?: string; guard?: EventReader; pane?: string; /** The head tower's chapters, oldest first (the last is `file`): the history chains through them (watch.ts). */ chapters?: HeadChapter[] }
 export interface Found extends Ref { live: boolean; successor?: string }

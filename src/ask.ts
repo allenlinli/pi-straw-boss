@@ -3,7 +3,8 @@ import { type EventReader, openSession, readerKey, readSession } from "./history
 import { commanding } from "./coordination/domain/marks.ts";
 import { relayedActivity } from "./coordination/domain/projection.ts";
 import { type Json, parse } from "./items.ts";
-import type { Base, Net, Queued, Ref, Unit } from "./net.ts";
+import type { Net, Queued, Ref, Unit } from "./net.ts";
+import { attachRelay, unitsOf } from "./coordination/relay.ts";
 import type { Answerable, Dialog } from "./owners.ts";
 import { type Background, backgroundText } from "./background.ts";
 import type { Monitor } from "./monitors.ts";
@@ -120,22 +121,12 @@ export const waitsForLinkRequest = async (file: string) => (await pendingOf(file
 /** The dialogs bridges relay, by unit key, and how they join what the file says (dialogs.ts); `docsOf`, the documents they list. */
 export interface Relayed { dialogsOf(key: string): Dialog[] | undefined; merge(key: string, file: Pending | undefined, dialogs: Dialog[], readable: boolean, calls?: OpenCall[]): Pending; docsOf?(key: string): Pick<Unit, "docs" | "docsCut"> | undefined; queuedOf?(key: string): Queued[] | undefined; monitorsOf?(key: string): Monitor[] | undefined; backgroundOf?(key: string): Background | undefined; todoOf?(key: string): TodoSum | undefined }
 
-type ObservedUnit = (Unit | NonNullable<Base["tower"]>) & Pick<Unit, "ended" | "note">;
-const unitsOf = (b: Base): ObservedUnit[] => [...(b.tower ? [b.tower, ...b.tower.subs] : []), ...[...b.tabs.flatMap((t) => t.units), ...b.outside].flatMap((u) => [u, ...u.subs])];
 /** Adds what each waiting unit waits on (and takes a subagent that still watches a running monitor out of the finished), and the documents each unit shows, to a snapshot. A unit with a relayed dialog waits even before Herdr reports its pane blocked. */
 export async function withPending(net: Net, fileOf: (key: string) => string | Ref | undefined, relayed?: Relayed, queue?: ReadonlyMap<string, Background>): Promise<Net> {
 	const jobs: Promise<unknown>[] = [];
 	for (const b of net.bases)
 		for (const u of unitsOf(b)) {
-			const dialogs = relayed?.dialogsOf(u.key);
-			Object.assign(u, relayed?.docsOf?.(u.key));
-			const queued = relayed?.queuedOf?.(u.key);
-			if (queued?.length && !["standing", "waking", "held"].includes((u as { service?: { state: string } }).service?.state ?? "running")) u.queued = queued; // a tower the server has not started has no pi to queue: its rows are the service's own (`start`), whatever a bridge on its old pane relays
-			const monitors = relayed?.monitorsOf?.(u.key); if (monitors?.length) u.monitors = monitors;
-			const background = relayed?.backgroundOf?.(u.key); if (background || queue?.has(u.key)) u.background = queue?.get(u.key) ?? background;
-			const monitoring = monitors?.some(x => x.status === "running") ?? false;
-			const todo = relayed?.todoOf?.(u.key); if (todo) u.todo = todo;
-			// The board's queue position can replace the displayed background, but only the relay reports work here.
+			const { dialogs, background, monitoring } = attachRelay(u, relayed, queue);
 			const activity = relayedActivity({
 				mark: u.mark, base: b.mark, live: u.control, ended: Boolean(u.ended), tower: u === b.tower,
 				background: Boolean(background), monitoring, question: Boolean(dialogs?.length),

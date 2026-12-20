@@ -4,6 +4,7 @@ import type { Requester } from "../autostate.ts";
 import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
 import type { TowerView } from "../net.ts";
+import type { TerminalOperations } from "../terminal/operations.ts";
 import { readPointer, sessionsRoot } from "./bossconv.ts";
 import { reportSession } from "./eventsession.ts";
 import { eventReader as bindEvent } from "./eventreader.ts";
@@ -27,14 +28,14 @@ import { createRunCalls } from "./runcalls.ts";
 // and a handoff note. The server watches it: too long, idle without a note, crashed, or gone with a Herdr restart. One local run per workspace; at most `towerRuns.max` runs on the machine.
 // This file holds no pi dependency: it runs in the server's bundle.
 
-export function createRuns(o: RunsOptions) {
+export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "closePane" | "splitPane">) {
 	const c = createRunCore(o);
 	const { services, slot, noticeOf, now, error, byRun, withoutTaken, ledger, blocked, t, waitingOf, of, confirms, confirmCalls, liveById, heldRuns, standingOf, itemsOf, headRun, restored, append, releaseRecovery, liftBackoff, liveRun, isHeadSvc, log, win, newId, byToken, reap, headlessOn } = c;
 	const runconv = createRunConv(c);
 	const { markBossIn, markFresh, holdFresh, conversationStatus, keepPointer } = runconv;
-	const runend = createRunEnd(c);
+	const runend = createRunEnd(c, terminal?.closePane.bind(terminal));
 	const { ensureWatcher, terminate, finish, callStarted, callEnded, gone, tick } = runend;
-	const runstart = createRunStart(c);
+	const runstart = createRunStart(c, terminal?.splitPane.bind(terminal));
 	const { schedule, poke, heldUntil, pokeAlly, markAllies, proveEmpty } = runstart;
 	const runcalls = createRunCalls(c);
 	const { claim, trust, paneRole, poll, taken, acted, done, present, releaseRun, bossOver, closeBossRun } = runcalls;

@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { Control } from "../closemain.ts";
 import { panes, workspaces } from "../herdr.ts";
+import type { WorkspaceOperations } from "../terminal/operations.ts";
 import { fieldsOf } from "../header.ts";
 import { nameOf } from "../reach.ts";
 import { isSessionRole } from "../trainrole.ts";
@@ -29,7 +30,7 @@ import { type Entry, memoryTool, readMemory } from "./towermemory.ts";
 import { appendQuiet, readQueue } from "./towerstore.ts";
 import type { TowersCore } from "./towercore.ts";
 
-export function createTowerRunTool(core: TowersCore) {
+export function createTowerRunTool(core: TowersCore, terminal?: WorkspaceOperations) {
 	const { now, slot, error, log, run, services, headless, headLive } = core;
 	const answered = answeredAsks(now); // run id → asks it answered: kept out of a route, as the Mac closes an answered ask
 	/** The tools a run calls, done as the workspace's tower identity (runtools.ts). A failure that comes after the run has gone is told to the next run as a notice. */
@@ -153,7 +154,7 @@ export function createTowerRunTool(core: TowersCore) {
 						const typed = typeof request.typed === "string" && Number.isInteger(request.seq) ? { text: request.typed, run: who.id, seq: request.seq as number } : undefined;
 						return autoAnswer(on, core.o.auto.bossAuto(on, { ...(event ? { event } : {}), ...(typed ? { typed } : {}) }, { session: who.id }));
 					},
-					openWorkspace: (a) => workspaceOpen({ stateDir: slot.stateDir, run, ensure: (r) => core.hub.ensure(r), now, home: core.o.env.HOME ?? "", agentDir: core.o.env.PI_CODING_AGENT_DIR ?? "", log: (e, f) => log.line(e, f), notice: (w, t, k) => core.hub.runs.notice(w, t, k) }, a),
+					openWorkspace: (a) => workspaceOpen({ stateDir: slot.stateDir, run, workspaces: terminal, ensure: (r) => core.hub.ensure(r), now, home: core.o.env.HOME ?? "", agentDir: core.o.env.PI_CODING_AGENT_DIR ?? "", log: (e, f) => log.line(e, f), notice: (w, t, k) => core.hub.runs.notice(w, t, k) }, a),
 				} satisfies HeadPort);
 				const done = await headTool(head, name, args, extra);
 				return (core.hub.runs.acted(who.id, done.settles ?? []), done);

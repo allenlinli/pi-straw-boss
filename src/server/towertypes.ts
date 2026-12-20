@@ -5,6 +5,7 @@ import type { Session } from "../intercom/session.ts";
 import type { Opened, opener, OpenRequest } from "../opener.ts";
 import type { Reach } from "../reach.ts";
 import type { Config } from "../state.ts";
+import type { TerminalOperations } from "../terminal/operations.ts";
 import type { IntercomModule } from "./intercom.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
@@ -34,6 +35,7 @@ import type { SlipDeps } from "./towerdirect.ts";
 export interface TowersOptions {
 	slot: Slot;
 	cfg: Config;
+	terminal?: TerminalOperations;
 	env: NodeJS.ProcessEnv;
 	/** A new client of the broker (the server's `IntercomModule.connect`); each identity has one of its own. */
 	connect: IntercomModule["connect"];

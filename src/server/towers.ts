@@ -40,7 +40,8 @@ import { createTowerRunTool } from "./towerruntool.ts";
 // keeps the opener's ledger and the `close-main` channel. Each identity has one pi-intercom connection and one headless kit for opening, closing and sending.
 
 export { RUN_SEND_CAP_MS } from "./towercore.ts";
-export function createTowers(o: TowersOptions, closePane: ClosePane = herdrOperations(o.cfg.run).closePane): Towers {
+export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
+	const terminal = o.terminal, closePane = close ?? terminal?.closePane.bind(terminal) ?? herdrOperations(o.cfg.run).closePane;
 	const core = createTowersCore(o, {
 		get runs() { return runs; },
 		get proven() { return proven; },
@@ -89,8 +90,7 @@ export function createTowers(o: TowersOptions, closePane: ClosePane = herdrOpera
 				if (!await l.control!.notify(s.id, { text, key, state })) log.line("tower-health-not-taken", { workspace: ws, session: s.id, state });
 			}));
 		},
-		allyEnded: (end) => allyReceipts({ slot, now, unattended: () => core.o.unattended?.() === true, answered: (run, ask) => answered.has(run, ask), label: () => core.o.ally?.selfLabel?.() ?? "the box", log: (event, facts) => log.line(event, facts), send: (ws, device, text, inReplyTo) => core.o.link ? core.o.link({ op: "send", device, text, reply: false, inReplyTo }, services.get(ws)?.record.id ?? "", true) : Promise.reject(new Error("no link holder")) })(end), ...core.o.runs });
-
+		allyEnded: (end) => allyReceipts({ slot, now, unattended: () => core.o.unattended?.() === true, answered: (run, ask) => answered.has(run, ask), label: () => core.o.ally?.selfLabel?.() ?? "the box", log: (event, facts) => log.line(event, facts), send: (ws, device, text, inReplyTo) => core.o.link ? core.o.link({ op: "send", device, text, reply: false, inReplyTo }, services.get(ws)?.record.id ?? "", true) : Promise.reject(new Error("no link holder")) })(end), ...core.o.runs }, terminal);
 	const gate = createGate({ slot, now, sleep, log: (event, facts) => log.line(event, facts), notice: (workspace, text, key) => runs.notice(workspace, text, key) });
 	const standing = createStanding({ run, api: cfg.api, world: cfg.world, sleep, now, log, command: core.o.promptCommand ?? (() => undefined), timers: core.o.standing, ...(core.o.standingWait ? { wait: core.o.standingWait } : {}), ...(core.o.runs?.platform ? { platform: core.o.runs.platform } : {}), ...(core.o.runs?.alive ? { alive: core.o.runs.alive } : {}), locale: () => localeOf(core.o.env, slot.stateDir), attended: () => !core.o.unattended?.(), once: () => headless() });
 	const { release, publish, register } = createTowerIdentity(core);
@@ -100,7 +100,7 @@ export function createTowers(o: TowersOptions, closePane: ClosePane = herdrOpera
 	// --- the head tower ------------------------------------------------------------------------------------------------------------------------------------------------------
 
 	const head = createHead<Live>({
-		slot, run, api: cfg.api, env: core.o.env, log, sleep, now, registerMs: core.o.registerMs ?? REGISTER_WAIT_MS, enabled: core.o.enabled, stopped: () => core.n.stopped, activate, live: headLive,
+		slot, run, workspaces: terminal, api: cfg.api, env: core.o.env, log, sleep, now, registerMs: core.o.registerMs ?? REGISTER_WAIT_MS, enabled: core.o.enabled, stopped: () => core.n.stopped, activate, live: headLive,
 		holder: (workspace) => { const l = services.get(workspace); return l && !l.stopped ? l : undefined; }, recovering: () => now() < core.n.recoverUntil,
 		locate, prove: (l, pane) => prove(l, pane), lose, adopt: (record) => adopt(record, true, true),
 		answer: (l, opened) => ({ ...answer(l, opened), tab: l.record.tab, pane: l.record.pane }),
@@ -157,7 +157,7 @@ export function createTowers(o: TowersOptions, closePane: ClosePane = herdrOpera
 		}
 		return out;
 	};
-	const { answered, runToolFor, runApproveFor } = createTowerRunTool(core);
+	const { answered, runToolFor, runApproveFor } = createTowerRunTool(core, terminal);
 
 	// Auto mode and the towers (§6): the waits open when it turns on are parked, and a raiser is told once under `wait_parked`. The head's memory is read under its constant key while no head service stands, as the list reads it, so its parked cards go back (as `gone`) with the rest (AR-F002).
 	const targets = (): Target[] => ((ts) => (ts.some((t) => t.head) ? ts : [...ts, { workspace: HEAD_KEY, label: headLabel(localeOf(core.o.env, slot.stateDir)), head: true as const }]))([...services.values()].map((l) => ({ workspace: l.record.workspace, label: l.record.label, ...(isHeadL(l) ? { head: true as const } : {}) })));
@@ -259,7 +259,7 @@ export function createTowers(o: TowersOptions, closePane: ClosePane = herdrOpera
 			if (sweep) void revoker.sweep(true);
 		},
 		owns: (id) => [...services.values()].some((l) => l.record.id === id),
-		poolWorker: (w) => poolWorkerDoor({ slot, live: () => [...services.values()].filter((l) => !l.stopped && l.state === "live" && !isHeadL(l)), answered, o: core.o, now, log, run, tower: (project) => void openTower({ run, towers: () => api, now, home: core.o.env.HOME ?? "", agentDir: core.o.env.PI_CODING_AGENT_DIR ?? "" }, project, undefined, core.o.unattended?.() !== true).catch((cause: Error) => error("pool-tower", cause.message)) }, w), // a pool item's worker, by code (Phase C)
+		poolWorker: (w) => poolWorkerDoor({ slot, live: () => [...services.values()].filter((l) => !l.stopped && l.state === "live" && !isHeadL(l)), answered, o: core.o, now, log, run, tower: (project) => void openTower({ run, workspaces: terminal, towers: () => api, now, home: core.o.env.HOME ?? "", agentDir: core.o.env.PI_CODING_AGENT_DIR ?? "" }, project, undefined, core.o.unattended?.() !== true).catch((cause: Error) => error("pool-tower", cause.message)) }, w), // a pool item's worker, by code (Phase C)
 		watchSend: async (workspace, session, text, facts) => ((l) => (l && l.state === "live" && !l.stopped && !isHeadL(l) && l.control ? l.control.notify(session, { text, ...facts }) : Promise.resolve(false)))(services.get(workspace)),
 		async viewExisting(ws, holder) {
 			await activate();

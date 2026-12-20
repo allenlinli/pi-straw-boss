@@ -76,8 +76,7 @@ import { readTowerRuns } from "./towerruns.ts";
 import { packageRoot, VERSION } from "./version.ts";
 
 // The sb server process (docs/specs/2026-10-26-sb-backend.md). It owns the control socket and `server.json`, holds an intercom session of its own through the headless kit, and
-// takes the stop and restart requests. B2 moves the GUI in (guihost.ts). B3: the primary server also runs the Straw Link holder (link/service.ts) and answers its `link` requests; the
-// tower service moves in with the later step.
+// runs the GUI and towers. The primary server also runs the Straw Link holder (link/service.ts) and answers its `link` requests.
 
 /** The exit code of a `serve` server that was asked to restart: a supervisor (launchd `KeepAlive`, systemd `Restart=on-failure`) starts it again. */
 export const SERVE_RESTART_CODE = 75;
@@ -132,8 +131,10 @@ export interface ServerOptions {
 	ledgerSweep?: Pick<LedgerSweepOptions, "every" | "exec">;
 	watch?: HerdrWatch;
 	herdr?: HeadlessDeps;
+	/** Shared by the tower service and the link holder. Without it each path keeps its own Herdr runner. */
+	terminal?: TowersOptions["terminal"];
 	/** Replaces the tower service's timers and the like, for tests. */
-	towers?: Partial<TowersOptions>;
+	towers?: Partial<Omit<TowersOptions, "terminal">>;
 	/** Replaces the owner registry's seams (the process table, the kill sequence, the tick), for tests. */
 	procs?: StartProcs["over"];
 	/** The stall watch's seams (stallops.ts), for tests: without them a test run has no watch. */
@@ -160,9 +161,8 @@ export interface ServerHandle {
 	shutdown(code?: number): Promise<void>;
 }
 
-
 export async function runServer(o: ServerOptions): Promise<ServerHandle> {
-	const { slot, env, mode, by } = o;
+	const { slot, env, mode, by, terminal } = o;
 	const now = o.now ?? Date.now, sleep = o.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 	const platform = o.platform ?? process.platform, pid = o.pid ?? process.pid, version = o.version ?? VERSION;
 	// Liveness is judged the way requesters judge it: an injected check is for tests, and a server never takes a record of another pid for a live one by default.
@@ -722,7 +722,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		slot, cfg, env, connect: () => mod.connect(), online: () => online(), log, pid, startedAt, enabled: () => towerRuns().enabled, server: serverTools, unattended,
 		link: async (body, from) => (!slot.primary ? { ok: false, code: "no_link", error: NO_LINK } : link ? link.request(body, from, true) : { ok: false, code: "no_holder", error: "The link holder is not running in the sb server yet; ask again in a moment" }),
 		sessions: () => (client ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))),
-		promptCommand: (workspace) => promptCommand(cliBeside(), slot.stateDir, workspace), ...((auto ?? follower) ? { auto: (auto ?? follower)! } : {}), ...o.towers,
+		promptCommand: (workspace) => promptCommand(cliBeside(), slot.stateDir, workspace), ...((auto ?? follower) ? { auto: (auto ?? follower)! } : {}), ...o.towers, terminal,
 		// A seam that watches the runs (tests) sees every signal too, and does not take the place of the notice to the controllers.
 		kidsPort: { pages: () => guiHost?.pages() ?? 0, ...o.towers?.kidsPort },
 		runs: { ...o.towers?.runs, signal: (sig) => { const r = runNotice(sig), sent = reporter?.notify(r.key, r.notice, r.scope); o.towers?.runs?.signal?.(sig); return sent; } },
@@ -810,7 +810,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			capAdjust: waitsHub!.capAdjust, jobs: waitsHub!.jobs.sink, owner: { answer: (ticket, project) => answerForPeer(ownerOps, ticket, project) }, // a box's worker cap moved by a teammate's standing main (capadjustops.ts), and the job wire (jobops.ts); their presence puts `cap.adjust` and `job.v1` in the caps
 			// The tower service takes part in the holder's work (B6): an ask answered by a `tower-reply` is the main's, messages for a tower identity the server runs wake an ally run, and a `forward` answer reaches its run.
 			tower: { asks: { take: (q) => ((t) => ((wait) => (t && wait ? { ...t, wait } : t))(t ? waitsHub?.router.answered(q.ask) : undefined))(asks.take(q)) }, waits: waitsHub!.holder, waitOps: (body, from) => waitsHub!.op(body, from), served: (identity) => towers?.allyWaiting(identity), confirmed: (to, dialogId, allow) => towers?.confirmed(dialogId, allow) ?? false, servedTowers: () => towers?.servedTowers() ?? [],
-				openTower: towerOpener({ run: cfg.run, towers: () => towers, now, home: o.link?.home ?? homedir(), agentDir: env.PI_CODING_AGENT_DIR ?? join(o.link?.home ?? homedir(), ".pi", "agent"),
+				openTower: towerOpener({ run: cfg.run, workspaces: terminal, towers: () => towers, now, home: o.link?.home ?? homedir(), agentDir: env.PI_CODING_AGENT_DIR ?? join(o.link?.home ?? homedir(), ".pi", "agent"),
 					failed: (from, project, error) => void unitsOut().notify(`tower-open/${from}/${project}/${Math.floor(now() / 600_000)}`, { kind: "tower-open-failed", unit: allyLabel(project), text: `Could not open a tower for ${project}: ${error.message}` }, { device: from }) }) },
 		});
 		linkFirst = link.start();

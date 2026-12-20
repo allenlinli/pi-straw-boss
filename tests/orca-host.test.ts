@@ -19,7 +19,7 @@ const launch = () => binding.createLaunchProvider({ paneConfig, parent,
 });
 const row = (id: string) => ({ handle: `term_${id}`, executionHostId: "local", worktreeId: "repo::/work", worktreePath: "/work", tabId: "tab",
 	leafId: `leaf-${id}`, ptyId: `pty-${id}`, incarnationId: `instance-${id}`, connected: true, writable: true });
-const main = row("main"), other = row("other"), child = row("child");
+const main = row("main"), other = { ...row("other"), tabId: "another" }, child = row("child");
 
 // Exercise the real CLI boundary without a fallback PATH, a terminal or a running service.
 function world(t: TestContext) {
@@ -33,10 +33,23 @@ const args = process.argv.slice(2), op = args[1], arg = key => args[args.indexOf
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args)+'\\n');
 if (args[0] !== 'terminal' || arg('--environment') !== 'local' || !args.includes('--json')) process.exit(2);
 let result;
-if (op === 'list') result = { terminals:s.rows, totalCount:s.rows.length, truncated:false, hostScope:{hostIds:['local'],omittedHostIds:[]}, ...s.list };
-if (op === 'split') { s.rows.push(s.child); result = { split:{handle:s.child.handle,tabId:s.child.tabId,leafId:s.child.leafId} }; }
+if (op === 'list') {
+  const rows = s.nextRows ?? s.rows;
+  delete s.nextRows;
+  result = { terminals:rows, totalCount:rows.length, truncated:false, hostScope:{hostIds:['local'],omittedHostIds:[]}, ...s.list };
+}
+if (op === 'split' || op === 'create') {
+  const target = s.children?.shift() ?? s.child;
+  s.rows.push(target);
+  if (s.unready) s.nextRows = [...s.rows.slice(0,-1), { ...target, ...s.unready }];
+  result = op === 'split' ? { split:{handle:target.handle,tabId:target.tabId,leafId:target.leafId} } : { terminal:target };
+}
 if (op === 'send') result = { send:{ handle:arg('--terminal'), accepted:true, bytesWritten:Buffer.byteLength(arg('--text'))+1 } };
-if (op === 'close') { if (!s.keep) s.rows = s.rows.filter(r => r.handle !== arg('--terminal')); result = { close:{handle:arg('--terminal'),ptyKilled:true} }; }
+if (op === 'close') {
+  if (s.delayClose) s.nextRows = s.rows;
+  if (!s.keep) s.rows = s.rows.filter(r => r.handle !== arg('--terminal'));
+  result = { close:{handle:arg('--terminal'),ptyKilled:true} };
+}
 fs.writeFileSync(file, JSON.stringify(s));
 if (s.fail === op) { console.error('private diagnostic'); process.exit(1); }
 console.log(JSON.stringify({ok:true, result:s.override?.[op] ?? result}));
@@ -156,10 +169,35 @@ test("cancel needs independent evidence of absence; a later replacement is not a
 	const w = world(t), { create, host } = w.start(), id = await create();
 	w.set({ rows: [main, child, other], keep: true });
 	await assert.rejects(async () => host.closeSurface(id));
-	await assert.rejects(async () => host.waitForSurfaceAbsence(id));
+	await assert.rejects(async () => host.waitForSurfaceAbsence(id, { timeoutMs: 1 }));
 	w.set({});
 	await host.waitForSurfaceAbsence(id);
 	w.set({ rows: [main, child, other] });
 	await host.closeSurface(id);
+	assert.equal(w.calls("close").length, 1);
+});
+
+test("concurrent launches split the parent once, respect maxPerTab and split only an owned new tab", async t => {
+	const w = world(t), { create } = w.start();
+	const second = { ...row("second"), tabId: "new-tab" }, third = { ...row("third"), tabId: "new-tab" };
+	w.set({ children: [child, second, third] });
+	const ids = await Promise.all([create(), create(), create()]);
+	assert.equal(new Set(ids).size, 3);
+	assert.deepEqual(w.calls("split").map(a => a[a.indexOf("--terminal") + 1]), [main.handle, second.handle]);
+	assert.equal(w.calls("create").length, 1);
+	const open = w.calls("create")[0]!;
+	assert.equal(open[open.indexOf("--worktree") + 1], `id:${main.worktreeId}`);
+	assert.ok(!open.includes("--focus"));
+});
+
+test("pending split, shell and close recheck the graph, not the mutation", async t => {
+	const w = world(t), { create, provider, host } = w.start();
+	w.set({ unready: { orphaned: true, tabId: "pty:pending" } });
+	const id = await create();
+	w.set({ rows: [main, other, child], nextRows: [main, other, { ...child, connected: false, writable: false }], delayClose: true });
+	await provider.waitForShellReady(id);
+	await host.closeSurface(id);
+	assert.equal((await host.inspectSurface(id)).kind, "missing");
+	assert.equal(w.calls("split").length, 1);
 	assert.equal(w.calls("close").length, 1);
 });

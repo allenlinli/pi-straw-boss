@@ -107,7 +107,7 @@ export type OrcaInventory = ReturnType<typeof inventory>;
 
 /** Maestro's availability check is synchronous. Launch rechecks the pinned parent asynchronously. */
 export function currentTerminals(): OrcaInventory {
-	return inventory(result(String(execFileSyncExe("orca", args(listArgs), { timeout: 3_000, maxBuffer, stdio: "pipe" }))));
+	return inventory(result(String(execFileSyncExe("orca", args(listArgs), { timeout: 3_000, killSignal: "SIGKILL", maxBuffer, stdio: "pipe" }))));
 }
 export async function terminals(timeoutMs?: number): Promise<OrcaInventory> {
 	return inventory(await request(listArgs, timeoutMs));

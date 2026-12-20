@@ -3,6 +3,8 @@ import { trainDoor } from "./train/door.ts";
 import { recordRetry, type Retry, UnconfirmedRetry } from "./train/retry.ts";
 import { requestKey } from "./train/preflight.ts";
 import { createTab, report, panes, startPi, type HerdrRun, type Pane, type Session, type Sleep, workspaces } from "./herdr.ts";
+import { herdrOperations } from "./terminal/herdr.ts";
+import type { TerminalOperations } from "./terminal/operations.ts";
 import { ForwardAsBefore, INTEGRATOR, integMark, integratorHandoff, integratorOf, keptIntegrators, ledgerProjects, liveIntegrator, MAX_OPENED_INTEGRATORS } from "./integrator.ts";
 import { type CoordinatorDuty, isCoordinatorDuty, type MainKind } from "./duty.ts";
 import { assertSettingsSafe, SettingsRefused } from "./trust/settings.ts";
@@ -41,6 +43,7 @@ const INTEGRATOR_REREAD_MS = 2_000;
 
 export interface OpenerEnv {
 	run: HerdrRun;
+	terminal?: Pick<TerminalOperations, "closePane">;
 	sleep: Sleep;
 	/** A local run's route guard, checked just before tab creation by resolved sender id. */
 	pendingRouteEvent?(run: string, sender: string): boolean;
@@ -153,7 +156,7 @@ export function opener(env: OpenerEnv) {
 		} finally { turn.end?.(); }
 	};
 	const openHeld = async ({ request, sender: asked, localRun, label: asked_label, peer, role, project, within, dry, duty, worker, model, thinking, thinkingBias, pick, topic, fork, senderId, adopt, pool, poolClaim, remote, receipts, retry }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
-		const { run, sleep } = env;
+		const { run, sleep, terminal = herdrOperations(run) } = env;
 		const badTopic = topic === undefined ? undefined : topicProblem(topic, role); // opens nothing and is not remembered, so the request may come again fixed
 		if (badTopic) throw new OpenLimitError(badTopic);
 		if (pool !== undefined && !poolEnabled(env.stateDir ?? "")) throw new OpenLimitError("Nothing opened: the work pool is off on this computer (config.json pool.enabled: false)"); // review F018
@@ -346,7 +349,7 @@ export function opener(env: OpenerEnv) {
 			unpool(); // a pool item whose main did not open goes back to the pool
 			dropDeparture(departed);
 			// Nothing was handed over, so no work is lost with the pane it made; it closes alone, never the tab: a split the boss made there during the waits stays, and Herdr closes the tab its last pane leaves.
-			await run(["pane", "close", paneId]).catch(() => {});
+			await terminal.closePane(paneId).catch(() => {});
 			throw error;
 		}
 	};

@@ -2,11 +2,11 @@ import type { Reply } from "./control.ts";
 import { type HerdrRun, panes, type Session, type Sleep } from "./herdr.ts";
 import { closeAll } from "./closeall.ts";
 import { trainFromToken, trainLabel } from "./trainrole.ts";
+import { herdrOperations } from "./terminal/herdr.ts";
+import type { BatchCloseOperations } from "./terminal/operations.ts";
 
-// What the page's close buttons ask for. Closing is each session's own (index.ts): its bridge is asked to quit it as /boss close does, and its
-// shutdown clears its tokens (a tower's clears the base's mains). One unit closes its own pane afterwards; for a squad or a base every agent
-// of the net in it (mains, members, and the base's tower) quits first, then the tab or the workspace closes with what is left in it (shells,
-// subagents). A session that refuses or does not answer stops the batch before anything closes, and so does one still running after EXIT_MS.
+// As in /boss close, each session's bridge handles its quit and shutdown clears its tokens. A unit closes its own pane; a batch closes the tab or workspace with any remaining shells and subagents.
+// Any refusal, missing answer or session still running after EXIT_MS stops the batch before the tab or workspace closes.
 // The session that runs the server is asked last of all, through nothing: closing its tab or base ends it with the rest.
 // A session that quit is told to `forget`, so the route an ally run left for a main it opened for a device goes with the main (the operate page's close-unit and close-tab arrive here). A batch tells it once everything quit; a unit's close is answered once accepted, and the wait for the exit and the `forget` run on behind the answer (the operate relay gives up on a request after 20 s, the wait is up to EXIT_MS).
 // The tower the sb server runs (a service) has no pi and no bridge: its Quit tower ends the service (towers.ts close: the tab goes, the base's mains become members), and a squad or base closes without asking its identity or the pi of a run in its pane, and ends the service when its tab closes with them.
@@ -16,10 +16,10 @@ import { trainFromToken, trainLabel } from "./trainrole.ts";
 //   POST /<token>/api/close/all {workspace} or {by}    that base, or the base of session `by`, is checked, then closes as above (closeall.ts)
 
 const EXIT_MS = 30_000, JOINED = new Set(["main", "member", "tower"]);
-export interface CloserDeps { /** The sb server's own towers: `of` names the workspace whose service a unit key is the tower of, `owns` says an intercom id is a service's identity, `has` that the service stands in the workspace (every session in its standing pane is then its own: the identity and the pi of a live, event, or hand run), `end` closes the tower as the boss (a service has no pi to ask). */ tower?: { of(key: string): string | undefined; owns(id: string): boolean; has(workspace: string): boolean; end(workspace: string): Promise<{ ok: boolean; error?: string }> }; run: HerdrRun; sleep: Sleep; me(): string; sessions(): Promise<Session[]>; ask(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; check?(key: string): Promise<{ reason?: string } | undefined>; /** A session that quit after it accepted a close, or in a batch that closed: the server drops what it kept for it (an `opened` route of an ally run's main, allyroute.ts). It must not throw. */ forget?(session: string): void; /** A unit's close that went on behind its answer and did not end in a `forget`: for the server's log. It must not throw. */ note?(event: string, facts: Record<string, string | number | boolean | undefined>): void }
+export interface CloserDeps { terminal?: BatchCloseOperations; /** The sb server's own towers: `of` names the workspace whose service a unit key is the tower of, `owns` says an intercom id is a service's identity, `has` that the service stands in the workspace (every session in its standing pane is then its own: the identity and the pi of a live, event, or hand run), `end` closes the tower as the boss (a service has no pi to ask). */ tower?: { of(key: string): string | undefined; owns(id: string): boolean; has(workspace: string): boolean; end(workspace: string): Promise<{ ok: boolean; error?: string }> }; run: HerdrRun; sleep: Sleep; me(): string; sessions(): Promise<Session[]>; ask(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; check?(key: string): Promise<{ reason?: string } | undefined>; /** A session that quit after it accepted a close, or in a batch that closed: the server drops what it kept for it (an `opened` route of an ally run's main, allyroute.ts). It must not throw. */ forget?(session: string): void; /** A unit's close that went on behind its answer and did not end in a `forget`: for the server's log. It must not throw. */ note?(event: string, facts: Record<string, string | number | boolean | undefined>): void }
 const no = (status: number, error: string, reason: string): Reply => ({ status, body: { error, reason } });
 
-export function createCloser({ run, sleep, me, sessions, ask, check, tower, forget, note }: CloserDeps) {
+export function createCloser({ run, terminal = herdrOperations(run), sleep, me, sessions, ask, check, tower, forget, note }: CloserDeps) {
 	let busy = false;
 	const name = (s: Session) => s.name ?? s.id.slice(0, 8);
 
@@ -48,7 +48,7 @@ export function createCloser({ run, sleep, me, sessions, ask, check, tower, forg
 			const ended = await tower!.end(workspace).catch((e: Error) => ({ ok: false, error: e.message }));
 			if (!ended.ok) return no(409, "refused", ended.error ?? "The tower did not close.");
 		}
-		await run(tab ? ["tab", "close", tab] : ["workspace", "close", workspace]).catch(() => {}); // it may have closed itself with its last pane
+		await (tab ? terminal.closeTab(tab) : terminal.closeWorkspace(workspace)).catch(() => {}); // it may have closed itself with its last pane
 		for (const s of targets) forget?.(s.id);
 		return { status: 200, body: { closed: targets.length } };
 	}

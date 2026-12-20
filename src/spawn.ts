@@ -11,7 +11,9 @@ import type { Intents } from "./trust/intent.ts";
 import { assertSettingsSafe, type SettingsRefusal, SettingsRefused } from "./trust/settings.ts";
 import { waitPastTrust } from "./trust/wait.ts";
 import { type Hidden, HiddenError, hasHidden, platformHidden } from "./hidden.ts";
-import { createTab, type HerdrCall, type HerdrRun, isHead, isSub, type Pane, panes, report, result, type Sleep, startPi, type Workspace, workspaces } from "./herdr.ts";
+import { createTab, type HerdrCall, type HerdrRun, isHead, isSub, type Pane, panes, report, type Sleep, startPi, type Workspace, workspaces } from "./herdr.ts";
+import { herdrOperations } from "./terminal/herdr.ts";
+import type { MemberOperations } from "./terminal/operations.ts";
 import { isSessionRole } from "./trainrole.ts";
 
 // What the page opens by itself, each pi started in a folder picked from the home folder. A base starts with no tower: it opens with one member
@@ -41,7 +43,7 @@ const MAX_DIRS = 500, MAX_LABEL = 64;
 
 /** `live` says whether a session is still on the net, so a tower token its tower left behind does not count; `sessionAt` names the session in a pane, so the page can go to it. */
 /** `lock` is the one-open-at-a-time flag: the host owns it, as it owns `deploys` and `openings`, so the spawns of one host (a GUI that stops and starts in the process) never open at once. */
-export interface SpawnDeps { stateDir?: string; lock?: { busy: boolean }; run: HerdrRun; sleep: Sleep; call?: HerdrCall; live(sessionId: string): Promise<boolean>; sessionAt?(paneId: string): Promise<string | undefined>; home?: string; hidden?: Hidden; deploys?: ReturnType<typeof createDeploys>; trustDir?: string; openings?: Openings; intents?: Intents; note?(event: string, facts: Record<string, string>): void }
+export interface SpawnDeps { terminal?: MemberOperations; stateDir?: string; lock?: { busy: boolean }; run: HerdrRun; sleep: Sleep; call?: HerdrCall; live(sessionId: string): Promise<boolean>; sessionAt?(paneId: string): Promise<string | undefined>; home?: string; hidden?: Hidden; deploys?: ReturnType<typeof createDeploys>; trustDir?: string; openings?: Openings; intents?: Intents; note?(event: string, facts: Record<string, string>): void }
 
 const no = (status: number, error: string, reason: string): Reply => ({ status, body: { error, reason } });
 const OUTSIDE = no(400, "not_allowed", "Only folders in your home folder, outside hidden folders, can be picked.");
@@ -96,7 +98,7 @@ export async function makeDir(parent: unknown, name: unknown, home = homedir(), 
 	return real ? { status: 200, body: { path: real, created: made } } : no(409, "not_a_folder", `${clean} exists here and is not a folder you can pick.`);
 }
 
-export function createSpawn({ stateDir, run, sleep, call, live, sessionAt, home = homedir(), hidden = platformHidden, deploys = createDeploys(), trustDir, openings = createOpenings(), intents, note, lock = { busy: false } }: SpawnDeps) {
+export function createSpawn({ stateDir, run, terminal = herdrOperations(run), sleep, call, live, sessionAt, home = homedir(), hidden = platformHidden, deploys = createDeploys(), trustDir, openings = createOpenings(), intents, note, lock = { busy: false } }: SpawnDeps) {
 	const pick = (path: unknown) => pickable(path, home, hidden);
 	/** Records an opening; a file system's cause (it has the path) goes to the log, and the reply says only that the record could not be kept. */
 	const keep = (id: string, opening: Opening) => {
@@ -182,11 +184,11 @@ export function createSpawn({ stateDir, run, sleep, call, live, sessionAt, home 
 		if (prompt) return deliver(d, paneId, prompt, track);
 	}
 	/** Runs `open` on what was just created, and closes it again when the open fails: nothing was typed into it yet, so nothing is lost with it. A new tab goes by its one pane (Herdr closes the emptied tab), so a split the boss made there during the join wait stays. */
-	const orClose = async (close: string[], open: () => Promise<Reply | undefined>) => {
+	const orClose = async (close: () => Promise<unknown>, open: () => Promise<Reply | undefined>) => {
 		try {
 			return await open();
 		} catch (error) {
-			await run(close).catch(() => {});
+			await close().catch(() => {});
 			throw error;
 		}
 	};
@@ -199,7 +201,7 @@ export function createSpawn({ stateDir, run, sleep, call, live, sessionAt, home 
 		const name = basename(dir) || dir;
 		await assertSettingsSafe([dir]);
 		const { tabId, paneId } = await createTab(run, ws.workspace_id, dir, ["STRAW_BOSS_ROLE=main"], name);
-		const failed = await orClose(["pane", "close", paneId], async () => {
+		const failed = await orClose(() => terminal.closePane(paneId), async () => {
 			// sb_open_main authorises exactly one pi in this shell to promote itself (index.ts consumes it).
 			await report(run, "pane", paneId, { sb_open_main: "1" });
 			return boot(d, paneId, `main · ${name}`, prompt, "main");
@@ -212,24 +214,22 @@ export function createSpawn({ stateDir, run, sleep, call, live, sessionAt, home 
 		const ws = await base(workspaceId);
 		if ("status" in ws) return ws;
 		if (await towered(ws)) return no(409, "has_tower", "This base has a tower: open a new main instead, in a tab of its own.");
-		let created: { tabId: string; paneId: string; close: string[] };
+		let created: { tabId: string; paneId: string };
 		if (tabId === undefined) {
 			if (!dir) return OUTSIDE;
 			await assertSettingsSafe([dir]);
-			const opened = await createTab(run, ws.workspace_id, dir, ["STRAW_BOSS_ROLE=member"], basename(dir) || dir);
-			created = { ...opened, close: ["pane", "close", opened.paneId] };
+			created = await createTab(run, ws.workspace_id, dir, ["STRAW_BOSS_ROLE=member"], basename(dir) || dir);
 		} else {
 			// The new member sits beside the tab's main, or its first pane, in the picked folder, else in that pane's.
 			const lead = await leadOf(ws.workspace_id, tabId);
 			if (!lead) return no(404, "not_found", "That tab is not open any more.");
 			const cwd = dir ?? (await pick(lead.cwd)) ?? (await baseDir(ws.workspace_id));
 			await assertSettingsSafe([cwd]);
-			const split = await result(run, ["pane", "split", lead.pane_id, "--direction", "right", "--cwd", cwd, "--no-focus", "--env", "STRAW_BOSS_ROLE=member"]);
-			const paneId: string = split.pane.pane_id;
-			created = { tabId: lead.tab_id, paneId, close: ["pane", "close", paneId] };
+			const paneId = await terminal.splitMemberPane(lead.pane_id, cwd);
+			created = { tabId: lead.tab_id, paneId };
 			dir = cwd;
 		}
-		const failed = await orClose(created.close, () => boot(d, created.paneId, `chatter · ${basename(dir!) || dir}`, prompt));
+		const failed = await orClose(() => terminal.closePane(created.paneId), () => boot(d, created.paneId, `chatter · ${basename(dir!) || dir}`, prompt));
 		return failed ?? opened(ws.workspace_id, created.tabId, created.paneId);
 	}
 
@@ -264,22 +264,21 @@ export function createSpawn({ stateDir, run, sleep, call, live, sessionAt, home 
 		const again = id && (await reopened(d, id, dir, prompt, joinWaitMs));
 		if (again) return again;
 		await assertSettingsSafe([dir]);
-		const created = await result(run, ["workspace", "create", "--cwd", dir, "--label", label, "--no-focus", "--env", "STRAW_BOSS_ROLE=member"]);
-		const workspaceId: string = created.workspace.workspace_id, paneId: string = created.root_pane.pane_id;
-		const record = { workspace: workspaceId, tab: created.tab.tab_id as string, pane: paneId, dir, label: (created.workspace.label as string | undefined) ?? label };
+		const { workspace, pane, tab, label: returnedLabel } = await terminal.createMemberWorkspace(dir, label);
+		const record = { workspace, tab, pane, dir, label: returnedLabel ?? label };
 		let delivery: Delivery = prompt ? "pending" : "none";
 		// Created by this request a moment ago, with nothing in it but the member attempt: a base is never left empty.
-		const failed = await orClose(["workspace", "close", workspaceId], async () => {
+		const failed = await orClose(() => terminal.closeWorkspace(workspace), async () => {
 			if (id) {
 				keep(id, { ...record, delivery }); // before pi starts: a restart in the join wait leaves the id known
 			}
-			return boot(d, paneId, `chatter · ${basename(dir) || dir}`, prompt, undefined, joinWaitMs, id ? (state) => void keep(id, { ...record, delivery: (delivery = state) }) : (state) => void (delivery = state), dir);
+			return boot(d, pane, `chatter · ${basename(dir) || dir}`, prompt, undefined, joinWaitMs, id ? (state) => void keep(id, { ...record, delivery: (delivery = state) }) : (state) => void (delivery = state), dir);
 		}).catch((error) => {
 			if (id) try { openings.drop(id); } catch {} // the workspace is closed with the throw: the id is free again, and the failure that is reported is the first
 			return Promise.reject(error);
 		});
 		// A reply that is not a throw (the first message did not arrive) leaves the workspace, its pi joined: the record stays, so a repeat finds it instead of making a second base.
-		return failed ?? opened(workspaceId, created.tab.tab_id, paneId, delivered(d, delivery, Boolean(prompt)));
+		return failed ?? opened(workspace, tab, pane, delivered(d, delivery, Boolean(prompt)));
 	}
 
 	/** Closes the progress of an open on its reply; a refusal names the step it failed at. */

@@ -3,17 +3,17 @@ import { basename, join } from "node:path";
 import { classify, type Death, deathOf } from "./childdead.ts";
 import { cutOf, describe } from "./cut.ts";
 import { CONFIRM_MS, LOOKS } from "./dead.ts";
-import { type HerdrRun, type Pane, panes, result, type Session, type Sleep } from "./herdr.ts";
+import { type HerdrRun, type Pane, panes, type Session, type Sleep } from "./herdr.ts";
+import { herdrOperations } from "./terminal/herdr.ts";
+import type { TerminalOperations } from "./terminal/operations.ts";
 import { encoded, lastText, RESULT } from "./inherit.ts";
 import { artifacts, readJson } from "./netdata.ts";
 import { tracked } from "./orphan.ts";
 import { DAY_MS, LOOP_MS, sessionHeader } from "./revive.ts";
 import { line } from "./safetext.ts";
 
-// A subagent whose own pi dies while its launcher lives is revived by the launcher's Straw Boss (docs/specs/2026-11-24-worker-revive.md). pi-herdr-agents delivers the death as a failed
-// `subagent_result` and lets the run go; childdead.ts tells a death from any other ending. This look, on the launcher's 15 s timer, confirms it in two looks a minute apart, starts the run's own launch
-// command again in a new pane of the launcher's tab with a revive notice as its first message, and then watches the revived pi in pi-herdr-agents' place: its `.exit` is delivered as inherit.ts
-// delivers an inherited run's. Every step is an entry in the launcher's session (`{workerRevive}`), written before it acts, keyed by the failure's own entry: a death is acted on once, across a reload.
+// After two looks a minute apart confirm a death (childdead.ts), the launcher restarts the run beside itself and watches its `.exit` (docs/specs/2026-11-24-worker-revive.md).
+// Each `{workerRevive}` entry precedes its action and names the failure entry, so a reload cannot revive that death twice.
 
 export const REVIVED = "straw-boss-child-revived";
 const KEY = "workerRevive", RESULT_TYPE = "subagent_result", FINALS = new Set([RESULT_TYPE, "subagent_ping"]), NOTE = "Straw Boss: this is no report of ", START_MS = 60_000, CLOSE_LOOKS = 8, HEAD = 1024 * 1024;
@@ -31,13 +31,13 @@ export interface Launch { name: string; id?: string; /** When its script was gen
 
 export interface ChildRevive {
 	run: HerdrRun;
+	terminal?: Pick<TerminalOperations, "splitPane" | "closePane">;
 	sleep: Sleep;
 	now(): number;
 	/** The launcher's session file, and every entry of its transcript. */
 	file(): string | undefined;
 	entries(): Entry[];
-	/** The launcher's own pane, beside which a revived run opens. */
-	pane(): string | undefined;
+	pane(): string | undefined; // the launcher's own pane, beside which a revived run opens
 	sessions(): Promise<Session[]>;
 	/** A tower launches no subagents and revives none. */
 	active(): boolean;
@@ -132,7 +132,7 @@ function factsOf(file: string, ps: Pane[], list: Session[] | undefined) {
 }
 
 export function childRevive(d: ChildRevive) {
-	// The looks that found a death dead (`seen`), held by someone else (`taken`), and a revived pi gone (`gone`); a reload starts them again.
+	const terminal = d.terminal ?? herdrOperations(d);
 	const seen: Looks = new Map(), gone: Looks = new Map();
 	const closing = new Map<string, { pane: string; looks: number }>();
 	let busy = false, stopped = false;
@@ -181,7 +181,7 @@ export function childRevive(d: ChildRevive) {
 		const { death } = o, base = { death: o.id, file: death.file, name: launch.name };
 		mark({ ...base, step: "reviving", at: d.now() });
 		let pane: string | undefined;
-		const close = async () => void (pane && (await d.run(["pane", "close", pane]).catch(() => {})));
+		const close = async () => void (pane && (await terminal.closePane(pane).catch(() => {})));
 		const fail = async (why: string) => {
 			await close();
 			mark({ ...base, step: "failed", at: d.now(), why });
@@ -200,7 +200,7 @@ export function childRevive(d: ChildRevive) {
 		try {
 			const lead = d.pane();
 			if (!lead || !(await panes(d.run)).some((p) => p.pane_id === lead)) return await fail("Herdr does not list this session's own pane, so there is no tab to open it in");
-			pane = (await result(d.run, ["pane", "split", lead, "--direction", "right", "--cwd", launch.folder, "--no-focus"])).pane.pane_id as string;
+			pane = await terminal.splitPane(lead, launch.folder);
 			await d.run(["pane", "rename", pane, launch.name]).catch(() => {});
 			mark({ ...base, step: "reviving", at: d.now(), pane }); // a reload can close it (review RV-F005)
 			// Once more, just before pi starts: two pis on one session file corrupt it.
@@ -281,14 +281,14 @@ export function childRevive(d: ChildRevive) {
 			for (const [file, c] of closing) {
 				const p = ps.find((x) => x.pane_id === c.pane);
 				if (!p || ++c.looks > CLOSE_LOOKS) closing.delete(file);
-				else if (!p.agent) (closing.delete(file), await d.run(["pane", "close", c.pane]).catch(() => {}));
+				else if (!p.agent) (closing.delete(file), await terminal.closePane(c.pane).catch(() => {}));
 			}
 			for (const m of cutOff) {
 				const p = ps.find((x) => x.agent_session?.value === m.file);
 				if (p) mark({ ...m, step: "revived", at: now, pane: p.pane_id });
 				else if (now - m.at < (d.startMs ?? START_MS)) continue; // its pi may still be starting
 				else {
-					if (m.pane) await d.run(["pane", "close", m.pane]).catch(() => {});
+					if (m.pane) await terminal.closePane(m.pane).catch(() => {});
 					mark({ ...m, step: "failed", at: now, why: "the revive was cut off before its pi started" });
 					send(REVIVED, `Straw Boss: the revive of subagent ${said(m.name)} (sessionPath ${m.file}) was cut off before its pi started (this session reloaded). Straw Boss does not try again.${resumeWords(m.name, m.file)}`, { name: m.name, sessionFile: m.file }, true);
 				}

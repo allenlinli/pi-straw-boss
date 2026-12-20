@@ -2,8 +2,10 @@ import { createTab, type HerdrRun, isStandin, panes, report, type Sleep, startPi
 import { assertSettingsSafe } from "./trust/settings.ts";
 import { waitPastTrust } from "./trust/wait.ts";
 import { towerContextArgs } from "./server/runcontext.ts";
+import { herdrOperations } from "./terminal/herdr.ts";
+import type { TerminalOperations } from "./terminal/operations.ts";
 
-export interface TowerEnv { run: HerdrRun; sleep: Sleep; live(sessionId: string): Promise<boolean>; moveFirst(tabId: string): Promise<void>; model?: string; trustDir?: string }
+export interface TowerEnv { run: HerdrRun; terminal?: Pick<TerminalOperations, "closePane">; sleep: Sleep; live(sessionId: string): Promise<boolean>; moveFirst(tabId: string): Promise<void>; model?: string; trustDir?: string }
 
 const TOWER_WAIT_MS = 60_000;
 const opening = new Map<string, Promise<{ id: string; opened: boolean }>>();
@@ -17,7 +19,7 @@ export function ensureTower(env: TowerEnv, workspace: Workspace, cwd: string) {
 	return pending;
 }
 
-async function open({ run, sleep, live, moveFirst, model, trustDir }: TowerEnv, workspace: Workspace, cwd: string) {
+async function open({ run, terminal = herdrOperations(run), sleep, live, moveFirst, model, trustDir }: TowerEnv, workspace: Workspace, cwd: string) {
 	const ws = workspace.workspace_id;
 	const held = async () => {
 		const id = (await workspaces(run)).find((w) => w.workspace_id === ws)?.tokens?.tower;
@@ -28,10 +30,8 @@ async function open({ run, sleep, live, moveFirst, model, trustDir }: TowerEnv, 
 	// Found before a tab is claimed or made: a broken install fails the opening with nothing left behind.
 	const context = towerContextArgs();
 
-	// A leftover tower tab is reused: a pane already running pi only needs its token awaited, a shell prompt gets pi started.
-	// The tab is told apart by the `sb_role=tower` pane token that only Straw Boss writes; a tab merely labelled "tower"
-	// (a pi-herdr-agents subagent can be named so) is someone else's. A tab whose token was cleared (its tower quit) is still ours when it has
-	// exactly the tower label (the glyph), one pane, and no agent in it.
+	// Reuse a marked tower, waiting for its pi or starting one at a shell. A subagent can be named "tower" too.
+	// Without the mark, only the exact tower glyph on a tab with one unclaimed shell identifies a leftover.
 	let paneId: string, created: string | undefined;
 	let running = false;
 	const here = await panes(run, ws);
@@ -49,7 +49,7 @@ async function open({ run, sleep, live, moveFirst, model, trustDir }: TowerEnv, 
 		if (!marked) await report(run, "pane", paneId, { sb_role: "tower" });
 		await moveFirst(reused.tab_id);
 		// Other shell-only leftovers are closed; failing to close one leaves a harmless tab, so it does not stop the tower.
-		for (const extra of bare.slice(1)) await run(["pane", "close", extra.pane_id]).catch(() => {}); // its one pane, never the tab: Herdr closes the emptied tab, and a pane split there since the look stays
+		for (const extra of bare.slice(1)) await terminal.closePane(extra.pane_id).catch(() => {}); // its one pane, never the tab: Herdr closes the emptied tab, and a pane split there since the look stays
 	} else {
 		const dir = workspace.worktree?.checkout_path ?? cwd;
 		await assertSettingsSafe([dir]);
@@ -71,7 +71,7 @@ async function open({ run, sleep, live, moveFirst, model, trustDir }: TowerEnv, 
 	}
 	// A trust question the tower waits on is not counted (trust/wait.ts); one nobody answers fails the opening, and a tab this opening made goes with it (a leftover tab is the user's to keep).
 	const id = await waitPastTrust(sleep, held, TOWER_WAIT_MS, 1000, trustDir ? { dir: trustDir, pane: paneId } : undefined).catch(async (error: unknown) => {
-		if (created) await run(["pane", "close", paneId]).catch(() => {}); // the pane it made, never the tab (Herdr closes an emptied tab)
+		if (created) await terminal.closePane(paneId).catch(() => {}); // the pane it made, never the tab (Herdr closes an emptied tab)
 		throw error;
 	});
 	if (!id) throw new Error(`The tower of ${workspace.label} did not publish its token within ${TOWER_WAIT_MS / 1000} s (pane ${paneId})`);

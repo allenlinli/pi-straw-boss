@@ -2,7 +2,9 @@ import type { Control } from "./closemain.ts";
 import { collect, startDashboard } from "./dashboard.ts";
 import type { Digest } from "./digest.ts";
 import { liveUrl } from "./handover.ts";
-import { headOf, report, waitFor, workspaces, panes, place } from "./herdr.ts";
+import { headOf, report, workspaces, panes, place } from "./herdr.ts";
+import { herdrOperations } from "./terminal/herdr.ts";
+import type { TerminalOperations } from "./terminal/operations.ts";
 import type { Membership } from "./membership.ts";
 import type { Presence } from "./presence.ts";
 import type { Reach } from "./reach.ts";
@@ -16,13 +18,11 @@ const SETTLE_MS = 2000, HANDOVER_RETRY_MS = 1000;
 const SCREEN_EVENTS = ["pane.created", "pane.closed", "pane.updated", "pane.moved", "pane.exited", "pane.agent_detected", "tab.created", "tab.closed", "tab.renamed", "tab.moved", "tab.focused", "workspace.focused", "workspace.created", "workspace.updated", "workspace.metadata_updated", "workspace.renamed", "workspace.moved", "workspace.reordered", "workspace.closed"];
 
 /** A session that is a tower (`STRAW_BOSS_ROLE=tower`, or marked so in its session) takes the role: its marks, its tools, its dashboard. */
-export function createTower({ pi, cfg, s, guiDir, me, tell }: Kit, { membership, presence, tools, control, digest, roles, reach }: { membership: Membership; presence: Presence; tools: Tools; control: Control; digest: Digest; roles: Roles; reach: Reach }) {
+export function createTower({ pi, cfg, s, guiDir, me, tell }: Kit, { membership, presence, tools, control, digest, roles, reach, terminal }: { terminal?: Pick<TerminalOperations, "closePane">; membership: Membership; presence: Presence; tools: Tools; control: Control; digest: Digest; roles: Roles; reach: Reach }) {
 	const { run, world, sleep, events } = cfg;
 	return async function startTower() {
 		s.at = await place(run);
-		// With the tower service on, a resident tower of this build (opened by an older session, or brought back by a Herdr restore) hands its workspace to the sb server at its start,
-		// before any agent learns its id, and quits; its pane becomes the standing pane (docs/specs/2026-10-26-sb-backend.md, Migration from resident towers). A server that cannot
-		// take it, or a workspace another tower holds, leaves it resident as before.
+		// Before publishing its id, offer the service this tower's pane. On adoption the tower quits, leaving a standing pane; otherwise it stays resident (docs/specs/2026-10-26-sb-backend.md).
 		if (towerRunsEnabled(guiDir)) {
 			try {
 				// The server may have adopted the pane while the reply was lost; `ensure-tower` is idempotent, so one more ask tells (and a server that really failed fails again).
@@ -55,7 +55,7 @@ export function createTower({ pi, cfg, s, guiDir, me, tell }: Kit, { membership,
 			s.closing = { keepPane: true }; // its pane goes with it already
 			roles.forget();
 			// Its own pane only, never the tab: a split beside it is not this tower's, and Herdr closes a tab its last pane leaves (boss 2026-11-27).
-			await run(["pane", "close", s.at.paneId]);
+			await (terminal ?? herdrOperations(run)).closePane(s.at.paneId);
 			return;
 		}
 		s.holdsTower = true;

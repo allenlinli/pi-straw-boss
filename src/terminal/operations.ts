@@ -20,3 +20,14 @@ export interface TerminalOperations extends WorkspaceOperations {
 	closePane: ClosePane;
 	splitPane: SplitPane;
 }
+
+/** The page starts a member in the new shell. Ordinary splits and server workspaces have no such role. */
+export interface MemberOperations extends Pick<TerminalOperations, "closePane" | "closeWorkspace"> {
+	createMemberWorkspace(cwd: string, label: string): Promise<CreatedWorkspace & { readonly label?: string | null }>;
+	splitMemberPane: SplitPane;
+}
+
+/** Only a batch close can ask for the whole tab rather than a single pane. */
+export interface BatchCloseOperations extends Pick<WorkspaceOperations, "closeWorkspace"> {
+	closeTab(tab: string): Promise<unknown>;
+}

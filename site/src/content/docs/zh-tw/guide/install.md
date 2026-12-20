@@ -7,10 +7,19 @@ description: 安裝 pi-straw-boss 與它需要的套件。
 pi install npm:pi-straw-boss
 ```
 
-這個擴充套件在 [Herdr](https://herdr.dev) 之外什麼都不做。
-Herdr worktree 工作區裡的子智慧體與 session 不會加入網：由啟動它們的 session 代為發言。
+Straw Boss 的通訊網、塔台與 GUI 整合需要 [Herdr](https://herdr.dev)。Herdr worktree 工作區裡的子智慧體與 session 不會加入網：由啟動它們的 session 代為發言。
+
+## 在 Orca 本機派工
+
+1. 在 Orca 的 worktree 裡開一個本機終端。確認新開的終端 shell 都能從 `PATH` 找到 `pi` 和 `orca`，再在這個終端啟動 `pi`。
+2. 請 Pi 派出一個 Pi 子智慧體。沒有 Herdr 環境時，Straw Boss 會自動辨識 Orca 本機終端，為子智慧體開一個窗格。分頁的窗格數達到上限後，下一個子智慧體會在同一個 worktree 裡另開分頁。不必另裝 Orca 技能。
+3. 結果會送回派工的 session。要停止仍在執行的子智慧體，請同一個 session 取消。若你移動或重啟窗格，Straw Boss 可能無法再確認那是原本的窗格。這時請自行核對後再關閉。
+
+本機派工、結果回傳與取消已在 macOS 上用 Orca CLI 1.4.316 和 pi 1.10.0 驗證。這個選項只提供獨立的 Pi 派工，不會在 Orca 提供 Straw Boss 通訊網、塔台或 GUI 核准。其他智慧體宿主、Orca 遠端終端、Windows 上的 Orca，以及其他終端應用程式都不在這個選項的支援範圍內。
 
 ## 需求
+
+Herdr session 需要：
 
 - **在 Herdr 0.9.4 或更新版本裡執行的 pi。**
 - **Herdr 的 pi 整合**，即 `herdr integration install pi`。沒有它，Herdr 不會為 pane 裡的 pi session 命名，該 session 也就無法加入網。缺少這個整合時，每個 session 會在啟動 20 秒後警告一次。

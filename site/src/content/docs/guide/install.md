@@ -7,10 +7,19 @@ description: Install pi-straw-boss and the packages it needs.
 pi install npm:pi-straw-boss
 ```
 
-The extension does nothing outside [Herdr](https://herdr.dev).
-Subagents and sessions in Herdr worktree workspaces never join the net: the session that launched them speaks for them.
+Use [Herdr](https://herdr.dev) for the Straw Boss network, towers, and GUI integration. Subagents and sessions in Herdr worktree workspaces never join the net: the session that launched them speaks for them.
+
+## Local Pi dispatch in Orca
+
+1. Open a local terminal in an Orca worktree. Make sure `pi` and `orca` are on `PATH` in new terminal shells, then start `pi` in that terminal.
+2. Ask Pi to launch a Pi subagent. When there is no Herdr context, Straw Boss detects the local Orca terminal automatically and opens a pane for the child. Once the tab reaches its pane limit, the next child opens in a new tab in the same worktree. No extra Orca skill is required.
+3. The launching session receives the result. To stop a running child, ask that same session to cancel it. If you move or restart the pane, Straw Boss may no longer be able to verify it. In that case, check the pane yourself before closing it.
+
+Local dispatch, result delivery, and cancellation were verified on macOS with Orca CLI 1.4.316 and pi 1.10.0. This is standalone Pi dispatch only. It does not provide the Straw Boss network, towers, or GUI approvals in Orca. Other agent hosts, remote Orca terminals, Windows in Orca, and other terminal apps are outside this option's scope.
 
 ## Requirements
+
+For Herdr sessions:
 
 - **pi inside Herdr 0.9.4 or newer.**
 - **Herdr's pi integration**, `herdr integration install pi`. Without it Herdr does not name a pane's pi session, and the session cannot join the net. Each session warns once, 20 s after its start, when the integration is missing.

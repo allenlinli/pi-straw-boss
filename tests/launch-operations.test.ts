@@ -13,6 +13,7 @@ import { createKit, type Config } from "../src/state.ts";
 import { herdrOperations } from "../src/terminal/herdr.ts";
 import { createTower } from "../src/tower.ts";
 import { ensureTower } from "../src/towertab.ts";
+import { fakePi } from "./host-fake.ts";
 
 const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb-launch-"))), dir = join(home, "my project");
 mkdirSync(dir);
@@ -128,9 +129,11 @@ for (const inject of [false, true]) {
 			if (args.includes("--clear-token")) order.push("clear");
 			return ok({ pane: { ...lead, workspace_id: "base" }, workspaces: [workspace], panes: [{ pane_id: "rival", tab_id: "earlier", agent: "pi", tokens: { sb_role: "tower" } }] });
 		});
-		const kit = createKit({} as never, { env: {}, stateDir: home, run: r.deps.run, sleep } as Config);
+		const cfg: Partial<Config> = { env: {}, stateDir: home, run: r.deps.run, sleep };
+		const kit = createKit(fakePi("tower").pi, cfg as Config);
 		kit.s.saved.tower = true;
-		kit.s.c = { listSessions: async () => [] } as unknown as typeof kit.s.c;
+		const channel: Partial<typeof kit.s.c> = { listSessions: async () => [] };
+		kit.s.c = channel as typeof kit.s.c;
 		const deps = { terminal: r.deps.terminal, membership: { connect() {}, connected: sleep }, roles: { forget: () => order.push("forget") }, reach: { handOver: async () => ({ resident: true }) } };
 		const start = createTower(kit, deps as unknown as Parameters<typeof createTower>[1]);
 		kit.cfg.run = async () => assert.fail("tower must capture its runner");

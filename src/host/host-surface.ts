@@ -1,4 +1,5 @@
 // Copied from pi-herdr-agents f1590cb, without the Core provider (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { HerdrBinding } from "@weihung1017/maestro/core/config/herdr-config";
 import type { PaneConfig } from "@weihung1017/maestro/core/config/pane-config";
 import type { SurfaceProvider } from "@weihung1017/maestro/core/surface-provider";
@@ -49,9 +50,17 @@ export function createLaunchSurfaceProvider(
 // one run session; its Orca owner must also own the splits that later cancellation will name.
 const OWNER = Symbol.for("pi-straw-boss/orca-owner/v1");
 const owners = globalThis as typeof globalThis & { [OWNER]?: OrcaProvider };
+
+// A reload adopts the existing provider. Capture it, so a retired API cannot stop a new owner.
+export function registerOrcaQuit(pi: ExtensionAPI) {
+	const stop = owners[OWNER]?.stopLinks;
+	if (stop) pi.on("session_shutdown", event => { if (event.reason === "quit") stop(); });
+}
+
 export const hostSurfaceBinding: HostSurfaceBinding = {
 	resolve: resolveHerdrBinding,
 	createProvider(binding, paneConfig, resolveScriptShell) {
+		owners[OWNER]?.stopLinks?.(); // A provider from before this feature may still own the global slot.
 		const context = orcaContext();
 		if (context) return owners[OWNER] = new OrcaProvider(context, paneConfig.maxPerTab);
 		delete owners[OWNER];

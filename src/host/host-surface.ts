@@ -4,6 +4,8 @@ import type { PaneConfig } from "@weihung1017/maestro/core/config/pane-config";
 import type { SurfaceProvider } from "@weihung1017/maestro/core/surface-provider";
 import type { ScriptShellResolver } from "@weihung1017/maestro/core/script-launch";
 import { HerdrSurfaceProvider } from "./herdr/herdr-surface-provider.ts";
+import { orcaContext } from "./orca-cli.ts";
+import { OrcaProvider } from "./orca.ts";
 import { createPiScriptShellResolver } from "@weihung1017/maestro/adapters/pi/script-shell";
 import type { PiLaunchSnapshot } from "@weihung1017/maestro/runtime/pi-run-session-types";
 import type { HostSurfaceBinding } from "@weihung1017/maestro/runtime/host-surface-binding";
@@ -12,7 +14,7 @@ import {
 	herdrMarkerSessionReader,
 } from "./marker-transport.ts";
 
-/** sb's host runs the legacy Herdr surface only (split panes): a `herdr.backend` of `core` in the config is not read. */
+/** Both split providers use Maestro's non-native launch path, never Herdr Core. */
 export function resolveHerdrBinding(): HerdrBinding {
 	return { backend: "legacy" };
 }
@@ -43,16 +45,25 @@ export function createLaunchSurfaceProvider(
 	});
 }
 
-/**
- * The terminal host's runtime composition: the legacy Herdr binding, the owning
- * provider, the per-launch legacy pane provider, and this pane's socket marker
- * transport. The run session never discovers any of these itself.
- */
+// Maestro retains the owner on /reload but calls the new binding for each launch. A process has
+// one run session; its Orca owner must also own the splits that later cancellation will name.
+const OWNER = Symbol.for("pi-straw-boss/orca-owner/v1");
+const owners = globalThis as typeof globalThis & { [OWNER]?: OrcaProvider };
 export const hostSurfaceBinding: HostSurfaceBinding = {
 	resolve: resolveHerdrBinding,
-	createProvider: createHerdrProvider,
-	createLaunchProvider: createLaunchSurfaceProvider,
+	createProvider(binding, paneConfig, resolveScriptShell) {
+		const context = orcaContext();
+		if (context) return owners[OWNER] = new OrcaProvider(context);
+		delete owners[OWNER];
+		return createHerdrProvider(binding, paneConfig, resolveScriptShell);
+	},
+	createLaunchProvider(snapshot) {
+		if (owners[OWNER]) return owners[OWNER];
+		if (orcaContext()) throw new Error("Restart Pi to switch the terminal host to Orca");
+		return createLaunchSurfaceProvider(snapshot);
+	},
 	markers() {
+		if (owners[OWNER] || orcaContext()) return undefined;
 		const path = process.env.HERDR_SOCKET_PATH;
 		return path
 			? {

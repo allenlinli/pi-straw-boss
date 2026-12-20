@@ -69,7 +69,23 @@ export function snapshot(live, root, now, previous) {
 		unique(parents, r.parent.handle, r);
 		for (const child of r.children) unique(children, child.handle, { r, child });
 	}
-	const rows = new Map();
+	// Only roots start a traversal. A cycle has no root (or a duplicate incoming claim).
+	const seen = new Set();
+	function descend(parent, record, depth) {
+		if (!record || depth >= 8) return;
+		for (const child of record.children) {
+			const handle = child.handle, item = live.get(handle), next = parents.get(handle);
+			if (seen.has(handle) || children.get(handle)?.r !== record || item?.s.raw !== child.worktreeId) continue;
+			if (parents.has(handle) && (!next || next.parent.worktreeId !== child.worktreeId || next.parent.incarnationId !== child.incarnationId)) continue;
+			seen.add(handle);
+			const childId = id(key(parent.id, record.file, item.session, child.incarnationId));
+			const row = { id: childId, name: childLabel(child.name), role: ["worker", "reviewer", "scout"].includes(child.role) ? child.role : null,
+				status: item.status, verified: true, children: [] };
+			parent.children.push(row);
+			targets.set(childId, handle);
+			descend(row, next, depth + 1);
+		}
+	}
 	for (const [handle, item] of live) {
 		const { s, session, status } = item;
 		const r = parents.get(handle);
@@ -79,20 +95,12 @@ export function snapshot(live, root, now, previous) {
 		const identity = key(session, r?.file, r?.parent.incarnationId, verified);
 		const row = { id: id(identity), name: "pi", role: "pi", status, verified, children: [] };
 		if (verified) targets.set(row.id, handle);
-		rows.set(handle, row);
+		if (verified) descend(row, r, 0);
+		else row.withheld = true;
 		if (!groups.has(s.p)) groups.set(s.p, new Map());
 		const spaces = groups.get(s.p);
 		if (!spaces.has(s)) spaces.set(s, []);
 		spaces.get(s).push(row);
-	}
-	for (const [handle, edge] of children) {
-		if (!edge || parents.has(handle)) continue;
-		const { r, child } = edge, parent = rows.get(r.parent.handle), item = live.get(handle);
-		if (!parent?.verified || parents.get(r.parent.handle) !== r || item?.s.raw !== child.worktreeId) continue;
-		const childId = id(key(parent.id, item.session, child.incarnationId));
-		parent.children.push({ id: childId, name: childLabel(child.name), role: ["worker", "reviewer", "scout"].includes(child.role) ? child.role : null,
-			status: item.status, verified: true, children: [] });
-		targets.set(childId, handle);
 	}
 	const projects = [...groups].map(([p, spaces]) => ({ id: id(key("project", p.id)), name: label(p.name, "Project"),
 		worktrees: [...spaces].map(([s, agents]) => ({ id: id(key("workspace", s.w.id, s.raw)), name: label(s.w.name, "Workspace"), agents })) }));

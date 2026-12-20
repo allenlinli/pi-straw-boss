@@ -62,6 +62,7 @@ function agentsOf(list, depth, seen) {
 		role: ROLES.has(a.role) ? a.role : null,
 		status: Object.hasOwn(STATUS, a.status) ? STATUS[a.status] : "unk",
 		verified: a.verified === true,
+		withheld: a.withheld === true,
 		children: agentsOf(a.children, depth + 1, seen),
 	}));
 }
@@ -103,7 +104,7 @@ export function viewOf(state, collapsed, locale) {
 		};
 		if (a.verified) {
 			node.children = a.children.map((c) => agentNode(c, depth + 1, key));
-		} else if (a.children.length > 0) {
+		} else if (a.withheld || a.children.length > 0) {
 			node.children = [{ key: keyOf("n", a.id), kind: "note", depth: depth + 1, parent: key, name: t.withheld, children: [], statuses: [] }];
 			node.noteOnly = true;
 		}

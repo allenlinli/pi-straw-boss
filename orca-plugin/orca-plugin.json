@@ -7,7 +7,7 @@
   "engines": { "orca": ">=1.4.316" },
   "execution": "trusted-worker",
   "main": "worker.mjs",
-  "capabilities": ["workspace:read", "workspace:write", "agent:read"],
+  "capabilities": [{ "kind": "workspace:read" }, { "kind": "workspace:write" }, { "kind": "agent:read" }],
   "contributes": {
     "panels": [{ "id": "net", "title": "SB Net", "icon": "bot", "entry": "panel.html", "ui": "html" }],
     "events": [

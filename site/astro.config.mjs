@@ -69,6 +69,7 @@ export default defineConfig({
 						"guide/straw-link",
 						"guide/unattended-device",
 						"guide/herdr-plugins",
+						"guide/orca-plugin",
 						"guide/process-hygiene",
 					],
 				},

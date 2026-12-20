@@ -30,7 +30,7 @@ async function world(t: test.TestContext) {
 		events: { on: (key: string, fn: () => void) => { events.set(key, fn); return { dispose: () => events.delete(key) }; } },
 		host: { call: async (method: string, input: unknown) => {
 			if (method === "workspace.list") return { workspaces: state.workspaces, truncated: false };
-			if (method === "project.list") return { projects: [{ id: "p", name: "same", hostId: "local", kind: state.projectKind }], truncated: false };
+			if (method === "project.list") return { projects: [{ id: "p", name: "same", hostId: "local", kind: state.projectKind, path: "/private/repo" }], truncated: false };
 			if (method === "terminal.focus") { focused.push(input); return { focused: true }; }
 			assert.deepEqual(input, { workspaceId: "opaque" });
 			if (method === "agents.list") { state.during(); return { agents: state.agents }; }
@@ -124,6 +124,37 @@ test("a verified child can dispatch a verified grandchild; incompatible generati
 	await w.focus(grandchild.id);
 	assert.equal(w.focused.length, 2);
 	assert.equal((await w.rows())[0].children.length, 0);
+});
+
+test("folder project leases require exact paths on both endpoints, including at click time", async t => {
+	const w = await world(t);
+	w.state.projectKind = "folder";
+	const space = w.state.workspaces[0];
+	space.kind = "folder";
+	const [parent] = await w.rows();
+	assert.equal(parent.children.length, 1);
+	const child = parent.children[0];
+	await w.focus(parent.id);
+	await w.focus(child.id);
+	for (const endpoint of [w.record.parent, w.record.children[0]]) {
+		endpoint.worktreeId += "2";
+		w.save();
+		await w.focus(child.id);
+		if (endpoint === w.record.parent) await w.focus(parent.id);
+		endpoint.worktreeId = "p::/private/repo";
+		w.save();
+	}
+	w.state.workspaces.push({ ...space, id: "other" });
+	await w.focus(child.id);
+	w.state.workspaces.pop();
+	w.state.now += 30001;
+	await w.focus(child.id);
+	w.state.now = w.record.updatedAt;
+	space.path += "2";
+	w.record.parent.worktreeId = w.record.children[0].worktreeId = `p::${space.path}`;
+	w.save();
+	assert.ok((await w.rows()).every(row => !row.children.length));
+	assert.deepEqual(w.focused, [{ terminalId: "term_a" }, { terminalId: "term_b" }]);
 });
 
 test("folder leases, duplicate handles, events racing a click and disposal", async t => {

@@ -136,7 +136,8 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 test("only the net, the GUI host and the reader name the yards: the code that builds the board message, a remote turn's reading and the operate wire never mention them", () => {
 	const mention = /\.yards\b|\byards\??:|\btrainyard|yardview|readYards|\bYards\b/;
 	const holders = sources(SRC).filter((f) => mention.test(readFileSync(join(SRC, f), "utf8")));
-	assert.deepEqual(holders.sort(), ["net.ts", "server/autowatch.ts", "server/carops.ts", "server/guihost.ts", "server/main.ts", "server/trainyard.ts", "server/watchops.ts", "server/watchread.ts", "train/carfacts.ts", "train/yardview.ts"], "a new place that reads or carries the yards must be added here on purpose");
+	// contracts/snapshot.ts declares Net.yards but never reads it. tests/snapshot-contract.test.ts keeps the contract type-only.
+	assert.deepEqual(holders.sort(), ["contracts/snapshot.ts", "net.ts", "server/autowatch.ts", "server/carops.ts", "server/guihost.ts", "server/main.ts", "server/trainyard.ts", "server/watchops.ts", "server/watchread.ts", "train/carfacts.ts", "train/yardview.ts"], "a new place that reads or carries the yards must be added here on purpose");
 	for (const f of sources(SRC).filter((f) => f.startsWith("link/") || ["boardread.ts", "board.ts", "boardauto.ts", "server/towerbrief.ts", "server/runtools.ts", "operateslice.ts", "operateroutes.ts", "remote.ts"].includes(f) || f.startsWith("server/operate")))
 		assert.ok(!mention.test(readFileSync(join(SRC, f), "utf8")), `${f} must not know the yards`);
 });

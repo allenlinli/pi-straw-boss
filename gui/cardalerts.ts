@@ -2,18 +2,14 @@ import type { ConfirmView } from "../src/link/holdertypes.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
 import type { MemoryProposal, Net, RunDialog } from "../src/net.ts";
 import type { Alert } from "./alerts.ts";
+import { waitKey } from "./attention.ts";
 import { remoteDialog } from "./linkdialogmodel.ts";
 import { dialogState } from "./linkmodel.ts";
 import { m } from "./sentences.ts";
 import { labelOf, type PairRequest } from "./pairs.ts";
 
-// The questions Zen shows as cards beyond a unit's dialog (docs/specs/2026-11-01-zen-view.md, Link cards), read from what the server holds: the snapshot's Link confirms and notices and its towers' memory proposals, and the pending list of pair requests. Nothing
-// here is kept: a request the server stopped listing (answered at the computer, timed out) is gone from the next reading, and the item goes with it. Standard does not use these (alerts.ts `alertsOf` is its set).
-
-/**
- * What waits on the boss apart from a unit's own dialog, a trust question and a tower's wait: a confirm a teammate's tower asked (`confirm`), a dialog an unattended device forwarded (`dialog`, whose question is the alert's `pending`),
- * a pair request, and a memory proposal of a tower run. Standard has them in the Link button, the Wi-Fi notice and the tower's notices; Zen draws each as a card.
- */
+// Zen adds these cards to alertsOf (docs/specs/2026-11-01-zen-view.md, Link cards). A request disappears when the server stops listing it.
+/** For a forwarded dialog, the question itself is on the alert's `pending`. */
 export type BossCard =
 	| { kind: "confirm"; confirm: ConfirmView }
 	| { kind: "dialog"; device: string; dialogId: string; digest: string; line: string }
@@ -65,12 +61,8 @@ export function explainer(say: (line: string) => void, why: (key: string) => str
 	};
 }
 
-/** The key of a wait's alert (waits.ts `waitAlerts`). */
-const waitKey = (ws: string, id: string) => `wait\u001f${ws}\u001f${id}`;
-/**
- * The dialogs headless runs wait on, as Zen's cards (docs/specs/2026-11-24-zen-f.md §2, §7.5), added to `alerts`: one card per dialog, blocking, aged from when it came (`at`). A dialog a run's `boss_wait_ask` draws (`wait`) is no card of its own: it is that wait card,
- * which is then `asked` (it blocks while the run's turn holds on it, ZF-3). `unit` is the tower's key (the head's for a head run), so the card's context is that tower's log.
- */
+/** Each run dialog blocks on its own card, except `boss_wait_ask`: mark the existing wait card `asked` instead (ZF-3).
+ * Check the wait's workspace first. Only a head run can also refer to a wait under the head's key. */
 export function withRuns(alerts: Map<string, Alert>, net: Net | undefined, dialogs: RunDialog[], at: number): Map<string, Alert> {
 	if (!dialogs.length) return alerts;
 	const out = new Map(alerts);

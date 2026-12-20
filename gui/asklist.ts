@@ -1,4 +1,5 @@
 import type { AskView } from "../src/asktypes.ts";
+import { waitKey } from "./attention.ts";
 import { m } from "./sentences.ts";
 import { ago, html, sync, text } from "./render.ts";
 
@@ -7,8 +8,8 @@ import { ago, html, sync, text } from "./render.ts";
 
 const KIND: Record<AskView["kind"], () => string> = { boss: m.ask_kind_boss, dialog: m.ask_kind_dialog, wait: m.ask_kind_wait, link: m.ask_kind_link };
 const rowEl = () => html(`<li class="ask-row"><a class="ask-open"><b class="ask-id"></b><em class="ask-kind"></em><span class="ask-subject"></span><span class="ask-who"></span><span class="ask-blocks"></span><span class="age"></span></a><button type="button" class="ask-term"></button></li>`);
-/** The alert a row opens: a wait card's is the card (gui/waits.ts), a dialog's or a boss question's is its unit's. */
-export const askAlert = (a: AskView) => (a.wait && a.ws ? `wait\u001f${a.ws}\u001f${a.wait}` : a.unit);
+/** Open the wait card when the row identifies one, otherwise the unit. */
+export const askAlert = (a: AskView) => (a.wait && a.ws ? waitKey(a.ws, a.wait) : a.unit);
 
 function fill(el: HTMLElement, a: AskView) {
 	el.dataset.kind = a.kind;

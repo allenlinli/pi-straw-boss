@@ -105,8 +105,9 @@ test("the panel subscribes to net.changed before its first request and draws the
 	// The status reaches screen readers and the tooltip, since the narrow panel shows only the dot.
 	assert.match(row(v, "retry-review").label, /retry-review.*等你處理/);
 	assert.match(row(v, "retry-review").title, /等你處理/);
-	// Indent guides: queue-scout closes the pi's subtree, cache layer closes the project's.
-	assert.deepEqual(row(v, "queue-scout").guides, [false, false, true]);
+	// Indent guides: queue-scout closes the pi's and the worktree's subtrees, cache layer the project's.
+	assert.deepEqual(row(v, "queue-scout").guides, [false, true, true]);
+	assert.deepEqual(row(v, "retry-worker").guides, [false, false, false]);
 	assert.deepEqual(row(v, "cache layer").guides, [true, true]);
 	net.dispose();
 });
@@ -478,7 +479,7 @@ test("the page draws rows as text, marks the tree for assistive tech, and a clic
 	assert.deepEqual(m.b.calls[1]!.input, { id: "retry-worker" });
 	// A click on a project row folds it; nothing is sent.
 	m.byName(evil).dispatch("click");
-	assert.equal(m.rows().length, 6);
+	assert.equal(m.rows().length, 7);
 	assert.equal(m.b.calls.length, 2);
 	m.panel.dispose();
 	assert.equal(m.events.size, 0);
@@ -530,7 +531,7 @@ test("the page is self-contained: local files only, no markup from data, no logs
 	assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
 	assert.doesNotMatch(js, /console\.|localStorage|<input|<textarea|terminal\.|sendText/);
 	assert.doesNotMatch(html, /<input|<textarea|<button/);
-	for (const symbol of ["folder", "branch", "bot", "wrench", "search", "binoculars", "chev", "warn", "network"]) assert.match(html, new RegExp(`<symbol id="i-${symbol}"`));
+	for (const symbol of ["folder", "branch", "bot", "wrench", "search", "binoculars", "chev-down", "chev-right", "warn", "network"]) assert.match(html, new RegExp(`<symbol id="i-${symbol}"`));
 	// Fixed status colours from the approved frames, by Orca's light and dark class on <html>.
 	for (const colour of ["#f2c14e", "#f47c9c", "#5fcf8f", "#d99a0b", "#d6336c", "#2b9a5b"]) assert.ok(css.includes(colour), colour);
 	assert.match(css, /html\.light/);

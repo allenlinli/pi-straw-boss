@@ -1,0 +1,179 @@
+/* SB Net panel. Everything but the status and notice colours comes from Orca's theme (--orca-*);
+   the fixed colours follow Orca's light or dark class on <html>, as in the approved frames. */
+
+:root {
+	--c-work: #f2c14e;
+	--c-wait: #f47c9c;
+	--c-wait-text: #f47c9c;
+	--c-done: #5fcf8f;
+	--c-idle: #8a8a93;
+	--c-unk: #8a8a93;
+	--c-warn-fill: #2a2115;
+	--c-warn-line: #6b5321;
+	--c-warn-icon: #f2c14e;
+	--c-warn-text: #f5d58a;
+	--fg: var(--orca-foreground, #e4e4e7);
+	--muted: var(--orca-muted-foreground, #a1a1aa);
+	--accent: var(--orca-accent, #2a2a30);
+	--col: 48px;
+}
+
+html.light {
+	--c-work: #d99a0b;
+	--c-wait: #d6336c;
+	--c-wait-text: #c2255c;
+	--c-done: #2b9a5b;
+	--c-idle: #8c8c96;
+	--c-unk: #8c8c96;
+	--c-warn-fill: #fff8e6;
+	--c-warn-line: #e9c46a;
+	--c-warn-icon: #a86b00;
+	--c-warn-text: #6b4a00;
+	--fg: var(--orca-foreground, #18181b);
+	--muted: var(--orca-muted-foreground, #52525b);
+	--accent: var(--orca-accent, #e6e6ea);
+}
+
+html[lang="en"] { --col: 64px; }
+
+* { box-sizing: border-box; }
+
+html, body {
+	margin: 0;
+	padding: 0;
+	background: transparent;
+	color: var(--fg);
+	font-family: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Segoe UI", sans-serif);
+	font-size: 13px;
+	-webkit-font-smoothing: antialiased;
+}
+
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+.ic { flex: none; color: var(--muted); display: block; }
+
+/* Header: SB NET on the left, the count on the right. */
+.head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	height: 30px;
+	padding: 4px 12px 0;
+	font-size: 11px;
+	color: var(--muted);
+	white-space: nowrap;
+}
+.head .title { font-weight: 600; letter-spacing: 0.06em; }
+.head .summary { overflow: hidden; text-overflow: ellipsis; }
+
+/* Straw Boss unreachable. */
+.notice {
+	display: flex;
+	gap: 8px;
+	margin: 0 8px 8px;
+	padding: 9px 10px;
+	min-height: 56px;
+	border: 1px solid var(--c-warn-line);
+	border-radius: 6px;
+	background: var(--c-warn-fill);
+}
+.notice .warn { color: var(--c-warn-icon); margin-top: 1px; }
+.notice .ntext { min-width: 0; }
+.notice .ntitle { font-size: 13px; font-weight: 600; color: var(--c-warn-text); line-height: 18px; }
+.notice .ndetail { font-size: 12px; color: var(--muted); line-height: 18px; margin-top: 2px; }
+
+/* No pi yet. */
+.empty { padding: 76px 20px 0; text-align: center; }
+.empty .ic { margin: 0 auto 14px; }
+.empty .etitle { font-size: 14px; font-weight: 600; color: var(--fg); margin-bottom: 8px; }
+.empty .ebody { font-size: 12px; color: var(--muted); line-height: 18px; }
+
+/* The tree: one 26px row is the whole target. */
+.tree { padding-bottom: 8px; }
+
+.row {
+	position: relative;
+	display: flex;
+	align-items: center;
+	height: 26px;
+	padding: 0 8px 0 calc(10px + var(--d, 0) * 14px);
+	outline: none;
+	user-select: none;
+	-webkit-user-select: none;
+}
+.row::before {
+	content: "";
+	position: absolute;
+	inset: 1px 4px;
+	border-radius: 5px;
+	pointer-events: none;
+}
+.row > * { position: relative; }
+
+.guide {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: calc(16px + var(--g, 0) * 14px);
+	width: 1px;
+	background: var(--orca-border, #2e2e34);
+	pointer-events: none;
+}
+.guide.last { bottom: 3px; }
+
+.chev { flex: none; width: 12px; height: 12px; margin-right: 4px; }
+.row .kind { margin-right: 6px; }
+
+.name {
+	flex: 1;
+	min-width: 0;
+	margin-right: 6px;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: var(--fg);
+	line-height: 26px;
+}
+.k-project .name { font-weight: 600; }
+
+.st { flex: none; display: flex; align-items: center; gap: 2px; width: calc(var(--col) + 18px); margin-right: 4px; }
+.st.roll { width: 16px; margin-right: 0; }
+.st .label { width: var(--col); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.st .label.s-wait { color: var(--c-wait-text); font-weight: 500; }
+
+/* Status: colour and shape, so the dot alone tells them apart. */
+.dot { flex: none; display: block; overflow: visible; }
+.dot .core, .dot .halo { fill: none; stroke: none; }
+.s-work .core { fill: var(--c-work); }
+.s-wait .core { fill: var(--c-wait); }
+.s-wait .halo { stroke: var(--c-wait); stroke-width: 1; }
+.s-done .core { stroke: var(--c-done); stroke-width: 1.5; }
+.s-idle .core { stroke: var(--c-idle); stroke-width: 1.5; }
+.s-unk .core { stroke: var(--c-unk); stroke-width: 1.25; stroke-dasharray: 2 1.6; }
+
+/* Row states: hover, press, current pane, keyboard focus, disabled. */
+.row.live:not(.off):hover::before { background: color-mix(in srgb, var(--accent) 65%, transparent); }
+.row.live:not(.off):active::before { background: color-mix(in srgb, var(--accent) 85%, var(--fg) 15%); }
+.row.cur::before { background: var(--accent); }
+.row.cur .name { font-weight: 500; }
+.row.cur .kind { color: var(--fg); }
+.row:focus-visible::before { box-shadow: inset 0 0 0 1.5px var(--orca-ring, #7c93ff); }
+.row.off .chev, .row.off .kind, .row.off .name, .row.off .st { opacity: 0.5; }
+
+.k-note .notetext {
+	margin-left: 16px;
+	min-width: 0;
+	font-size: 12px;
+	color: var(--muted);
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+/* Narrow sidebar: the dot stays, the word goes (it is still in the row's label and tooltip). */
+@media (max-width: 239.98px) {
+	.st { width: 16px; margin-right: 0; }
+	.st .label { display: none; }
+	.head .summary { display: none; }
+}

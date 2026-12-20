@@ -63,7 +63,7 @@ function inventory(reply: Fields) {
 	const byHandle = new Map<string, Fields>();
 	for (const item of rows) {
 		const row = fields(item);
-		if (!handle(row.handle) || byHandle.has(row.handle) || !text(row.tabId) || !text(row.worktreeId) || !text(row.executionHostId))
+		if (!handle(row.handle) || byHandle.has(row.handle) || !text(row.tabId) || !text(row.worktreeId))
 			throw new Error("Ambiguous Orca terminal inventory");
 		byHandle.set(row.handle, row);
 	}

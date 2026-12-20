@@ -7,9 +7,7 @@ import { remoteDialog } from "./linkdialogmodel.ts";
 import { dialogState } from "./linkmodel.ts";
 import { m } from "./sentences.ts";
 import { labelOf, type PairRequest } from "./pairs.ts";
-
-// Zen adds these cards to alertsOf (docs/specs/2026-11-01-zen-view.md, Link cards). A request disappears when the server stops listing it.
-/** For a forwarded dialog, the question itself is on the alert's `pending`. */
+// Zen adds cards to Standard's alertsOf while the server lists them (docs/specs/2026-11-01-zen-view.md, Link cards). A forwarded question is on `pending`.
 export type BossCard =
 	| { kind: "confirm"; confirm: ConfirmView }
 	| { kind: "dialog"; device: string; dialogId: string; digest: string; line: string }
@@ -44,10 +42,7 @@ export function cardAlerts(net: Net, at: number, { pairs = [], pairsAt = at }: C
 	return out;
 }
 
-/**
- * A question a box forwarded that waits and is not the card on the screen says why, once, to `say` (the page's console): in the 2026-11-05 trial such a card stayed off a Zen page with nothing to show for it. `why` is the model's reason
- * for an item (zenmodel.ts), none while it is the card.
- */
+/** Log zenmodel.ts's reason once per change: a forwarded question went missing without a trace in the 2026-11-05 trial. */
 export function explainer(say: (line: string) => void, why: (key: string) => string | undefined) {
 	const told = new Map<string, string>();
 	return (alerts: Map<string, Alert>) => {
@@ -61,8 +56,8 @@ export function explainer(say: (line: string) => void, why: (key: string) => str
 	};
 }
 
-/** Each run dialog blocks on its own card, except `boss_wait_ask`: mark the existing wait card `asked` instead (ZF-3).
- * Check the wait's workspace first. Only a head run can also refer to a wait under the head's key. */
+/** Run dialogs block from `at` with the tower's log as context (docs/specs/2026-11-24-zen-f.md §2, §7.5).
+ * `boss_wait_ask` marks the existing wait card `asked` instead (ZF-3): workspace first, head fallback only for a head run. */
 export function withRuns(alerts: Map<string, Alert>, net: Net | undefined, dialogs: RunDialog[], at: number): Map<string, Alert> {
 	if (!dialogs.length) return alerts;
 	const out = new Map(alerts);

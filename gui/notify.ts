@@ -5,15 +5,12 @@ import { audio, type SoundClass } from "./audio.ts";
 import { prefs } from "./prefs.ts";
 import { soundOf } from "./themesounds.ts";
 import { pageThemes } from "./themes/manifest.ts";
-
-// Per browser: reminders default on and sounds off. Background music and weather play elsewhere.
-// Web Audio gain works on iPhone, which ignores an audio element's volume.
-
+// Per browser: reminders default on, sounds off. Only questions ring (boss, 2026-11-24); finishes and failures stay silent, as does the supply board.
+// Music and weather play elsewhere. Web Audio gain works on iPhone, which ignores an audio element's volume.
 export interface Notifier { signal(fresh: Alert[]): void; /** Zen: the system notification for a card that waits while the page is hidden or unfocused, one for each card, those behind the card on the screen included (no clip). */ remind(a: Alert): void; /** The question clip, when Sound effects is on: new link notices that need the boss (linkbar.ts). */ chime(): void; /** The two classes' switches and volumes as the settings page has them (the Zen menu and its palette drive the same). */ sound: Record<SoundClass, Switch> }
 /** A class's switch and volume. `try` is the sample after a volume change (Background has none: what it plays is already audible). `onChange` is called after any change, a local one or another tab's (the Zen menu redraws, the music follows). */
 export interface Switch { on(): boolean; volume(): number; set(on: boolean): void; setVolume(v: number): void; try(): void; onChange(fn: () => void): void }
 
-/** Mounts the settings page's reminder switch (`#remind`) and the two sound classes' switches with their volumes (`#effects`, `#effects-vol`, `#background`, `#background-vol`) and returns what plays a snapshot's new alerts. */
 export function mountNotify(open: (a: Alert) => void, waitingUrl = pageThemes().standard.sounds!.waiting!): Notifier {
 	const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 	const remindBtn = $<HTMLButtonElement>("remind");

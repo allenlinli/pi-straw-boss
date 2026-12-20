@@ -10,6 +10,7 @@ import { World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
 
 interface View {
+	running: string[] | null;
 	todos: { id: number; item: string; own: string; effective: string; launch: string; blockers: number[] }[];
 	tickets: { id: string; queuedAt: number; name: string; queued: string; state: string; verified: boolean }[];
 }
@@ -124,6 +125,25 @@ test("unbound legacy tickets and a foreign session reference cannot borrow an ur
 	assert.equal(queue.find(session, "foreign")?.todo, undefined);
 });
 
+test("priority inspection shows a matching host worker even after its ticket was taken, without exposing the run record", async t => {
+	const { dispatch, item, inspect, cap, proof, change } = await main(t);
+	const slots = globalThis as Record<symbol, unknown>, registry = Symbol.for("pi-subagents/runtime"), previous = slots[registry];
+	t.after(() => { if (previous === undefined) delete slots[registry]; else slots[registry] = previous; });
+	const runs = new Map<string, unknown>(); slots[registry] = { runningSubagents: runs };
+	assert.ok(dispatch("schema", item(1))?.block);
+	proof(); assert.equal((await change(3, "urgent")).isError, false);
+	assert.deepEqual((await inspect()).running, []);
+	assert.equal(dispatch("schema", item(1)), undefined);
+	runs.set("run", { id: "run", name: "Schema", agent: "worker", sessionFile: "/private/child.jsonl", task: "private work" });
+	assert.equal((await inspect()).tickets[0]?.state, "running");
+	cap.ran("schema");
+	const view = await inspect("#1");
+	assert.deepEqual(view.tickets, []); assert.deepEqual(view.running, ["Schema"]);
+	assert.doesNotMatch(JSON.stringify(view), /private|subagents_list/);
+	runs.clear(); assert.deepEqual((await inspect()).running, []);
+	delete slots[registry]; assert.equal((await inspect()).running, null, "no registry is not evidence that nobody is running");
+});
+
 test("prompt, board_read and load notice lead to the guarded priority API without a probe launch", async t => {
 	const { a, w, dispatch, item, inspect } = await main(t);
 	const prompt = (await a.run())["straw-boss"]!;
@@ -132,7 +152,8 @@ test("prompt, board_read and load notice lead to the guarded priority API withou
 	const reason = dispatch("schema", item(1))!.reason;
 	assert.match(reason, /board_read \{only:"priority"\}/); assert.match(reason, /metadata\.priority/);
 	const { text } = await inspect();
-	for (const term of ["todo {action:\"update\"", "metadata:{priority:", "low", "normal", "high", "urgent", "boss", "team_work", "pickup", "ttt", "show", "blockedBy", "item", "once", "same name", "subagents_list"]) assert.ok(text.includes(term), term);
+	assert.doesNotMatch(`${reason}\n${text}`, /subagents_list/); assert.match(reason, /running/);
+	for (const term of ["todo {action:\"update\"", "metadata:{priority:", "low", "normal", "high", "urgent", "boss", "team_work", "pickup", "ttt", "show", "blockedBy", "item", "once", "same name", "running"]) assert.ok(text.includes(term), term);
 	const member = w.agent({ id: "member", pane: "wA:p2", tab: "wA:t1" }); await member.start();
 	const reply = await member.call("board_read", { only: "priority" });
 	assert.equal(reply.isError, true); assert.doesNotMatch(JSON.stringify(reply.result), /schema|t_[a-z2-7]{10}/);

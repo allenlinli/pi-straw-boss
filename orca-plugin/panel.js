@@ -99,7 +99,7 @@ export function viewOf(state, collapsed, locale) {
 		const actionable = a.verified && !state.stale;
 		const node = {
 			key, kind: "agent", depth, parent, id: a.id, role: a.role, verified: a.verified, icon: ICON[a.role] ?? (top ? "bot" : "wrench"), name: a.name,
-			status, actionable, disabled: !actionable, current: actionable && state.focused === a.id, children: [], statuses: [status],
+			status, actionable, disabled: !actionable, current: actionable && state.focused === a.id, children: [], statuses: [status, ...(!a.verified ? ["unverified"] : [])],
 		};
 		if (a.verified) {
 			node.children = a.children.map((c) => agentNode(c, depth + 1, key));
@@ -130,7 +130,7 @@ export function viewOf(state, collapsed, locale) {
 			const rollup = expanded === false && n.kind !== "agent" ? worst(n.statuses) : null;
 			// A verified agent whose state sb does not know is not "unverified": it keeps the dashed dot only.
 			const statusText = status ? (status === "unk" && n.verified ? t.unknown : t.status[status]) : null;
-			const shownStatus = statusText ?? (rollup ? t.status[rollup] : null);
+			const shownStatus = statusText ?? (rollup === "unk" && !n.statuses.includes("unverified") ? t.unknown : rollup ? t.status[rollup] : null);
 			const extra = n.kind === "agent" && n.disabled ? [t.disabled] : [];
 			const parts = [n.name, ...(n.role && n.role !== "pi" ? [t.role[n.role]] : []), ...(shownStatus ? [shownStatus] : []), ...extra];
 			rows.push({
@@ -213,9 +213,11 @@ export function createNet(deps) {
 		if (inFlight) { again = true; return; }
 		inFlight = true;
 		again = false;
-		let tree = null;
+		let tree = null, refreshMs;
 		try {
-			tree = parseTree(await deps.request("net.tree", {}));
+			const answer = await deps.request("net.tree", {});
+			tree = parseTree(answer);
+			refreshMs = answer?.refreshMs;
 		} catch {
 			tree = null;
 		}
@@ -225,6 +227,8 @@ export function createNet(deps) {
 			state = { loaded: true, projects: tree.projects, focused: tree.focused, stale: false, at: deps.now() };
 			cancelRetry();
 			backoff = 0;
+			// The frame owns the heartbeat: hidden panels close and idle workers can restart.
+			if (!again && Number.isFinite(refreshMs)) retry = deps.setTimer(() => { retry = null; void refresh(); }, Math.max(100, refreshMs));
 		} else {
 			// Keep the last tree the panel saw; the worker's own copy only when the panel has none.
 			const projects = state.at === null && tree ? tree.projects : state.projects;

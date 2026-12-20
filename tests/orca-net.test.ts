@@ -20,7 +20,7 @@ async function world(t: test.TestContext) {
 	const save = (path = file) => writeFileSync(path, JSON.stringify(record), { mode: 0o600 });
 	save();
 	const workspace = { id: "opaque", projectId: "p", name: "same", hostId: "local", path: "/private/repo", kind: "worktree" };
-	const state = { now: record.updatedAt, truncated: false, workspaces: [workspace], agents: [agent("term_a"), { ...agent("term_b"), state: "waiting" }], during: () => {} };
+	const state = { projectKind: "git", handles: ["term_a", "term_b", "term_c"], now: record.updatedAt, truncated: false, workspaces: [workspace], agents: [agent("term_a"), { ...agent("term_b"), state: "waiting" }], during: () => {} };
 	const focused: unknown[] = [];
 	const handlers = new Map<string, (input: unknown, context: object) => Promise<{ projects: { worktrees: { agents: Row[] }[] }[] }>>();
 	const events = new Map<string, () => void>();
@@ -30,12 +30,12 @@ async function world(t: test.TestContext) {
 		events: { on: (key: string, fn: () => void) => { events.set(key, fn); return { dispose: () => events.delete(key) }; } },
 		host: { call: async (method: string, input: unknown) => {
 			if (method === "workspace.list") return { workspaces: state.workspaces, truncated: false };
-			if (method === "project.list") return { projects: [{ id: "p", name: "same", hostId: "local", kind: "git" }], truncated: false };
+			if (method === "project.list") return { projects: [{ id: "p", name: "same", hostId: "local", kind: state.projectKind }], truncated: false };
 			if (method === "terminal.focus") { focused.push(input); return { focused: true }; }
 			assert.deepEqual(input, { workspaceId: "opaque" });
 			if (method === "agents.list") { state.during(); return { agents: state.agents }; }
 			assert.equal(method, "terminal.list");
-			return { terminals: ["term_a", "term_b", "term_c"].map(id => ({ id })), truncated: state.truncated };
+			return { terminals: state.handles.map(id => ({ id })), truncated: state.truncated };
 		} },
 	}, root, () => state.now);
 	t.after(stop);
@@ -105,6 +105,23 @@ test("duplicates, remote, changed path and truncation cannot redirect a click", 
 	workspace.path += "2";
 	assert.ok((await w.rows()).every(r => !r.children.length));
 	assert.deepEqual(w.focused, []);
+});
+
+test("folder leases, duplicate handles, events racing a click and disposal", async t => {
+	const w = await world(t);
+	w.state.projectKind = "folder";
+	Object.assign(w.state.workspaces[0], { kind: "folder", hostId: null });
+	w.record.parent.worktreeId = w.record.children[0].worktreeId = "folder:p";
+	w.save();
+	const id = (await w.rows())[0].children[0].id;
+	w.state.handles.push("term_b");
+	await w.focus(id);
+	w.state.handles.pop();
+	w.state.during = () => w.events.get("workspace.removed")!();
+	await w.focus(id);
+	assert.deepEqual(w.focused, []);
+	w.stop();
+	assert.equal(w.events.size, 0);
 });
 
 test("only private UUID regular records; no cleanup", async t => {

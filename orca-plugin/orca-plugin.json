@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 2,
+  "id": "sb-net",
+  "name": "SB Net",
+  "version": "0.1.0",
+  "description": "Show local pi dispatches from Straw Boss and switch to their terminals.",
+  "engines": { "orca": ">=1.4.316" },
+  "execution": "trusted-worker",
+  "main": "worker.mjs",
+  "capabilities": ["workspace:read", "workspace:write", "agent:read"],
+  "contributes": {
+    "panels": [{ "id": "net", "title": "SB Net", "icon": "bot", "entry": "panel.html", "ui": "html" }],
+    "events": [
+      { "on": "agent.status.changed" },
+      { "on": "workspace.created" },
+      { "on": "workspace.removed" },
+      { "on": "workspace.changed" }
+    ]
+  }
+}

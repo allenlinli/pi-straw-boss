@@ -67,8 +67,13 @@ export const hostSurfaceBinding: HostSurfaceBinding = {
 		return createHerdrProvider(binding, paneConfig, resolveScriptShell);
 	},
 	createLaunchProvider(snapshot) {
-		if (owners[OWNER]) return owners[OWNER];
-		if (orcaContext()) throw new Error("Restart Pi to switch the terminal host to Orca");
+		const context = orcaContext();
+		if (owners[OWNER]) {
+			if (context && "sessionId" in context && snapshot.parent.cwd !== context.cwd)
+				throw new Error("Orca chat launch requires the original worktree as the parent cwd");
+			return owners[OWNER];
+		}
+		if (context) throw new Error("Restart Pi to switch the terminal host to Orca");
 		return createLaunchSurfaceProvider(snapshot);
 	},
 	markers() {

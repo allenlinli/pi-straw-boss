@@ -8,7 +8,7 @@ import type { PaneInspection, SurfaceHandle } from "@weihung1017/maestro/core/ty
 import { scriptText } from "./herdr/terminal.ts";
 import { OrcaNetLinks } from "./orca-net-links.ts";
 import { LaunchPolicy, type LaunchScript } from "./launch-policy.ts";
-import { close, currentTerminals, orcaContext, place, send, terminals, waitForGraph, type OrcaContext, type OrcaInventory, type OrcaTerminal } from "./orca-cli.ts";
+import { close, currentChat, currentTerminals, orcaContext, place, readChat, send, terminals, waitForGraph, type OrcaChat, type OrcaContext, type OrcaInventory, type OrcaTerminal } from "./orca-cli.ts";
 
 interface Split {
 	terminal: OrcaTerminal;
@@ -23,7 +23,7 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 	readonly #context: OrcaContext;
 	readonly #links = new OrcaNetLinks();
 	readonly stopLinks = this.#links.stop;
-	#parent?: OrcaTerminal;
+	#parent?: OrcaTerminal | OrcaChat;
 	readonly #maxPerTab: number;
 	#placement = Promise.resolve();
 	readonly #owned = new Map<string, Split | null>(); // null: observed absent; never revive on handle reuse
@@ -34,12 +34,18 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 		this.#maxPerTab = maxPerTab;
 	}
 
-	#verifyParent(list: OrcaInventory): OrcaTerminal {
-		const context = orcaContext();
-		if (!context || context.handle !== this.#context.handle || context.worktreeId !== this.#context.worktreeId)
+	#verifyParent(list: OrcaInventory, chat?: OrcaChat): OrcaTerminal | OrcaChat {
+		const context = orcaContext(), pinned = this.#parent;
+		if ("sessionId" in this.#context) {
+			if (!chat || !context || !("sessionId" in context) || context.sessionId !== this.#context.sessionId || context.cwd !== this.#context.cwd ||
+				(pinned && (!("paneKey" in pinned) || pinned.paneKey !== chat.paneKey || pinned.worktreeId !== chat.worktreeId || pinned.identityKey !== chat.identityKey)))
+				throw new Error("Orca chat or worktree changed; restart Pi in the original workspace");
+			return this.#parent ??= chat;
+		}
+		if (!context || !("handle" in context) || context.handle !== this.#context.handle || context.worktreeId !== this.#context.worktreeId)
 			throw new Error("Orca context changed; restart Pi in its original pane");
 		const parent = list.live(context.handle);
-		if (parent.worktreeId !== context.worktreeId || (this.#parent && !list.present(this.#parent)))
+		if (parent.worktreeId !== context.worktreeId || (pinned && (!("handle" in pinned) || !list.present(pinned))))
 			throw new Error("Orca parent does not match this session");
 		return this.#parent ??= parent;
 	}
@@ -49,9 +55,20 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 	}
 
 	isAvailable(): boolean {
-		try { this.#verifyParent(this.#links.observer()(currentTerminals())); return true; } catch { return false; }
+		try {
+			const chat = "sessionId" in this.#context ? currentChat(this.#context) : undefined;
+			this.#verifyParent(this.#links.observer()(currentTerminals()), chat);
+			return true;
+		} catch { return false; }
 	}
-	setupHint(): string { return "Orca needs its CLI on PATH and a verifiable local terminal and worktree. Restart Pi in that pane."; }
+	setupHint(): string { return "Orca needs its CLI on PATH and a verifiable local terminal or Pi chat in its original worktree."; }
+
+	// Read the terminal graph last: no extra CLI round trips between verifying a fresh PTY and sending.
+	async #beforeLaunch() {
+		const chat = "sessionId" in this.#context ? await readChat(this.#context) : undefined;
+		const list = await this.#inventory();
+		return { list, parent: this.#verifyParent(list, chat) };
+	}
 
 	// Serialize only placement. Concurrent launches must see earlier splits before choosing an anchor.
 	protected placeSurface(opts: CreateSurfaceOptions): Promise<string> {
@@ -76,8 +93,8 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 	async #place(opts: CreateSurfaceOptions): Promise<string> {
 		if (!isAbsolute(opts.cwd)) throw new Error("Orca launch requires an absolute cwd");
 		opts.signal?.throwIfAborted();
-		const list = await this.#inventory(), parent = this.#verifyParent(list);
-		const anchor = opts.placement?.kind === "tab" ? undefined : this.#anchor(list, parent);
+		const { list, parent } = await this.#beforeLaunch();
+		const anchor = "handle" in parent && opts.placement?.kind !== "tab" ? this.#anchor(list, parent) : undefined;
 		opts.signal?.throwIfAborted();
 		const id = `orca-${randomUUID()}`;
 		try {
@@ -108,7 +125,6 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 	}
 
 	#fresh(id: string, list: OrcaInventory): Split {
-		this.#verifyParent(list);
 		const owned = this.#observe(id, list);
 		if (!owned || owned.started || owned.closing) throw new Error("Orca split is no longer fresh");
 		return owned;
@@ -119,14 +135,19 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 		const owned = this.#lookup(id);
 		if (!owned) throw new Error("Orca split already closed");
 		const observe = this.#links.observer();
-		await waitForGraph(list => observe(list).pending(owned.terminal.handle) ? undefined : this.#fresh(id, list), opts?.timeoutMs, true);
+		await waitForGraph(list => {
+			if (observe(list).pending(owned.terminal.handle)) return undefined;
+			if ("handle" in this.#context) this.#verifyParent(list);
+			return this.#fresh(id, list);
+		}, opts?.timeoutMs, true);
 	}
 
 	protected async dispatchScript(id: string, command: string, script: LaunchScript): Promise<string> {
 		const { scriptPath, scriptPreamble } = script;
 		if (!/^# Subagent (launch|resume) script for /.test(scriptPreamble)) throw new Error("Orca supports Pi scripts only");
 		if (!isAbsolute(scriptPath) || /[\x00-\x1f\x7f]/.test(scriptPath)) throw new Error("Unsafe Orca launch path");
-		const owned = this.#fresh(id, await this.#inventory());
+		const { list, parent } = await this.#beforeLaunch();
+		const owned = this.#fresh(id, list);
 		owned.started = true;
 		// A split inherits Orca's folder, not necessarily the requested cwd (notably on resume). Keep
 		// Maestro's command intact, send only the quoted script path, and exit the shell with the job.
@@ -134,13 +155,13 @@ export class OrcaProvider extends LaunchPolicy implements SurfaceProvider {
 		const line = `exec ${buildScriptLaunchCommand({ scriptPath, platform: process.platform })}`;
 		mkdirSync(dirname(scriptPath), { recursive: true });
 		writeFileSync(scriptPath, scriptText(command, { scriptPreamble, before }), { flag: "wx", mode: 0o600 });
-		const finish = this.#links.begin(this.#parent!, owned.terminal);
+		const finish = "handle" in parent ? this.#links.begin(parent, owned.terminal) : undefined;
 		try { await send(owned.terminal, line); }
 		catch {
-			finish();
+			finish?.();
 			throw new AcquisitionUncertainError("Orca script dispatch unconfirmed", { kind: "command-dispatch", surfaceId: id });
 		}
-		finish(command);
+		finish?.(command);
 		return scriptPath;
 	}
 

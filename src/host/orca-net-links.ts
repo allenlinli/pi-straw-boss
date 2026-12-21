@@ -97,7 +97,7 @@ export class OrcaNetLinks {
 
 	#publish() {
 		const context = orcaContext(), parent = this.#parent;
-		if (!this.#agent || !parent || !context || context.handle !== parent.handle || context.worktreeId !== parent.worktreeId || this.#agent !== profile()) return this.stop();
+		if (!this.#agent || !parent || !context || !("handle" in context) || context.handle !== parent.handle || context.worktreeId !== parent.worktreeId || this.#agent !== profile()) return this.stop();
 		const children = [...this.#children].flatMap(([child, fields]) => fields ? [{ ...identity(child), ...fields }] : []);
 		if (!children.length) return this.#remove();
 		try {

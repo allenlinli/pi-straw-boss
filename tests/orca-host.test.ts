@@ -24,7 +24,8 @@ const main = row("main"), other = { ...row("other"), tabId: "another" }, child =
 
 const orcaSessionId = "29582312-ccdb-4ac9-90ff-b7540b3d435b", instanceId = "1f9aaefc-e49b-4cc2-a492-7a92647f97ae";
 const identity = { executionHostId: "local", instanceId, key: `wt2:local:${instanceId}` };
-const worktree = { path: process.cwd(), id: `repo::${process.cwd()}`, identity };
+const address = { environment: "local", worktree: `identity:${identity.key}` };
+const worktree = { path: process.cwd(), id: `repo::${process.cwd()}`, identity, address };
 const place = { orcaSessionId, kind: "chat", agent: "pi", hostId: "local", worktreeId: worktree.id, paneKey: `structured-agent-session-${orcaSessionId}:leaf` };
 const chat = { orcaSessionId, kind: "chat", places: [place] };
 const chatEnv = { ORCA_STRUCTURED_SESSION: "1", ORCA_AGENT_SESSION_ID: orcaSessionId };
@@ -130,7 +131,8 @@ test("structured chat never falls back to a marker socket or guesses a session, 
 	process.env = env;
 	for (const invalid of [
 		{ fail: "show" }, { fail: "current" }, { chat: { ...chat, orcaSessionId: instanceId } }, { chat: { ...chat, kind: "terminal" } },
-		{ chat: { ...chat, places: [] } }, { chat: { ...chat, places: [place, place] } },
+		{ chat: { ...chat, places: [] } }, { chat: { ...chat, places: [place, place] } }, { chat: { ...chat, truncated: true } },
+		{ worktree: { ...worktree, address: null } }, { worktree: { ...worktree, address: { ...address, environment: "remote" } } },
 		...[{ orcaSessionId: instanceId }, { agent: "other" }, { hostId: "ssh" }, { kind: "terminal" }, { paneKey: "" }, { worktreeId: main.worktreeId }]
 			.map(change => ({ chat: { ...chat, places: [{ ...place, ...change }] } })),
 		...[{ path: "/wrong" }, { id: main.worktreeId }, { identity: undefined }, { identity: { ...identity, executionHostId: "ssh" } }, { identity: { ...identity, key: "wrong" } }]
@@ -150,7 +152,8 @@ test("chat pin is rechecked before create and again after readiness before send"
 	assert.ok(host.isAvailable());
 	const changed = [
 		{ chat: { ...chat, places: [{ ...place, paneKey: "moved" }] } },
-		{ worktree: { ...worktree, identity: { ...identity, instanceId: orcaSessionId, key: `wt2:local:${orcaSessionId}` } } },
+		{ worktree: { ...worktree, identity: { ...identity, instanceId: orcaSessionId, key: `wt2:local:${orcaSessionId}` },
+			address: { ...address, worktree: `identity:wt2:local:${orcaSessionId}` } } },
 		{ chat: { ...chat, places: [place, { ...place, hostId: "ssh" }] } },
 	];
 	for (const change of changed) {

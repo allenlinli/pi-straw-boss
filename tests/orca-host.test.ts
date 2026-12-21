@@ -35,7 +35,12 @@ function world(t: TestContext, structured = false) {
 	const dir = mkdtempSync(join(parent.cwd, "orca-")), state = join(dir, "state"), log = join(dir, "calls");
 	const old = process.env;
 	process.env = { ...old, PATH: dir, ...(structured ? chatEnv : { TERM_PROGRAM: "Orca", ORCA_TERMINAL_HANDLE: main.handle, ORCA_WORKTREE_ID: main.worktreeId }) };
-	if (structured) process.env.PI_CODING_AGENT_DIR = dir;
+	if (structured) {
+		delete process.env.TERM_PROGRAM;
+		delete process.env.ORCA_TERMINAL_HANDLE;
+		delete process.env.ORCA_WORKTREE_ID;
+		process.env.PI_CODING_AGENT_DIR = dir;
+	}
 	t.after(() => { process.env = old; });
 	writeFileSync(join(dir, "orca"), `#!${process.execPath}
 const fs = require('node:fs'), file = ${JSON.stringify(state)}, s = JSON.parse(fs.readFileSync(file));

@@ -137,6 +137,41 @@ test("the releaser can plan, not create trains, send departures or change car fa
 	assert.equal(await guard(a, "call_tower", { why: "shared", message: "release on hold" }), undefined);
 });
 
+test("both release peers require the project's integration target, with ws01 specific to moldplan-center", async () => {
+	for (const [n, duty] of ["integrator", "releaser"].entries()) {
+		const peer = await tab(duty, n + 1, "acme", duty);
+		const prompt = (await peer.run())["straw-boss"];
+		assert.match(prompt, /project's integration verification target/);
+		assert.match(prompt, /moldplan-center requires `ws01`/);
+		assert.match(prompt, /never assume a target/i);
+	}
+});
+
+test("a blocked report can identify a train without sending a departure", async () => {
+	const r = await tab("r", 1, "acme", "releaser");
+	const message = "project: acme\ncode: 2026-12-21-a\nmissing: ws01 deployment ID";
+	assert.equal(await guard(r, "call_tower", { why: "blocked", message }), undefined);
+	assert.equal((await guard(r, "call_tower", { why: "shared", message }))?.block, true);
+	assert.equal((await guard(r, "call_tower", { why: "blocked", message: `train:\n${message}` }))?.block, true);
+});
+
+test("production anywhere in an environment list blocks integration", async () => {
+	const i = await tab("i", 1, "acme", "integrator");
+	for (const command of ["scripts/deploy.sh -e staging,production", "scripts/deploy.sh -e production,staging", "scripts/deploy.sh -e 'dev,staging,production'", "mpi deploy fonstar staging,production web", "mpi batch deploy --env=dev,prod,staging", "scripts/deploy.sh -eproduction,dev"]) {
+		assert.equal((await guard(i, "bash", { command }))?.block, true, command);
+	}
+	assert.equal(await guard(i, "bash", { command: "scripts/deploy.sh -e dev,staging" }), undefined);
+});
+
+test("the release lane determines production, not a tenant named prod", async () => {
+	const i = await tab("i", 1, "acme", "integrator");
+	for (const command of ["mpi release deploy x --lane staging --tenant prod", "mpi release deploy x --tenant=production --lane=staging"]) {
+		assert.equal(await guard(i, "bash", { command }), undefined, command);
+		assert.equal((await guard(i, "bash", { command: `${command} --lane production` }))?.block, true);
+		assert.equal((await guard(i, "bash", { command: `${command} && mpi release deploy x --lane production` }))?.block, true);
+	}
+});
+
 test("only an integrator is blocked from production deploys; reads and integration staging stay open", async () => {
 	const i = await tab("i", 1, "acme", "integrator"), r = await tab("r", 2, "acme", "releaser");
 	for (const tool of ["bash", "MonitorCreate"]) {

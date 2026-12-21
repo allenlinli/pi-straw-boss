@@ -78,6 +78,7 @@ test("off: no assembled prompt names the integrator, a car slip, or the train; t
 	}
 	const files = readdirSync(set.dir!).sort();
 	assert.ok(!files.includes("integrator.md"), "the integrator prompt is never loaded");
+	assert.ok(!files.includes("releaser.md"), "the releaser prompt is not offered with integration off");
 	assert.ok(files.includes("apps-config.md") && files.includes("planning.md"));
 	for (const file of ["apps-config.md", "planning.md"]) {
 		const text = readFileSync(join(set.dir!, file), "utf8");

@@ -13,6 +13,7 @@ async function tab(id: string, n: number, project = "acme", duty?: string, off =
 	const cwd = join(world.stateDir, id), pane = `wA:p${n}`;
 	mkdirSync(join(cwd, ".straw-boss"), { recursive: true });
 	writeFileSync(join(cwd, ".straw-boss", "apps.json"), JSON.stringify({ integration: { project }, apps: [{ name: "web", integration: {} }] }));
+	if (n > 2) world.herdr.addTab(`wA:t${n}`, id);
 	const a = world.agent({ id, pane, tab: `wA:t${n}`, deps: { cwd: () => cwd }, env: off ? { STRAW_BOSS_INTEGRATION: "off" } : {}, entries: duty ? [{ customType: "straw-boss", data: { duty } }] : [] });
 	world.herdr.pane(pane).cwd = a.cwd = cwd;
 	await a.start();
@@ -43,6 +44,28 @@ test("/boss releaser and boss_duty share an exclusive project seat, rebrief and 
 	assert.equal(mark(2).sb_duty, "releaser");
 });
 
+test("the slash command promotes an unowned tab, never displaces a main and frees its seat on demotion", async () => {
+	const cwd = join(world.stateDir, "solo");
+	mkdirSync(join(cwd, ".straw-boss"), { recursive: true });
+	writeFileSync(join(cwd, ".straw-boss", "apps.json"), JSON.stringify({ integration: { project: "acme" } }));
+	const fresh = (id: string, n: number) => world.agent({ id, pane: `wA:p${n}`, tab: "wA:t1", deps: { cwd: () => cwd } });
+	const a = fresh("a", 1), m = fresh("m", 2);
+	await a.start();
+	await a.command("releaser");
+	await m.start();
+	await m.command("releaser");
+	await world.quiet();
+	assert.equal(mark(1).sb_duty, "releaser");
+	assert.equal(mark(2).sb_role, "member");
+	assert.match(mark(2).sb_order, /^\d+\.07\./);
+	await m.command();
+	await world.quiet();
+	assert.equal(mark(1).sb_role, "member");
+	await change(m);
+	await world.quiet();
+	assert.equal(mark(2).sb_duty, "releaser");
+});
+
 test("two simultaneous declarations cannot both win; closing the holder frees its project", async () => {
 	const mains = [await tab("a", 1), await tab("b", 2)];
 	const results = await Promise.allSettled(mains.map(a => change(a)));
@@ -69,7 +92,7 @@ test("call_peer delivers the landing and the question only within the project, a
 	const i = await tab("i", 1, "acme", "integrator"), other = await tab("other", 2, "elsewhere"), a = await tab("a", 3);
 	await i.tool("boss_rename", { name: "integ acme" });
 	const prompt = (await i.run())["straw-boss"];
-	assert.match(prompt, /call_peer.*releaser/);
+	assert.match(prompt, /every landing and on request.*call_peer.*releaser/);
 	await change(other);
 	const message = "app: web; version: v1; ws01 deployment ID: d12; cars: head; tickets: A-1; holds: none";
 	const notify = () => i.tool("call_peer", { to: "releaser", message });
@@ -83,12 +106,33 @@ test("call_peer delivers the landing and the question only within the project, a
 	await assert.rejects(notify(), /no live releaser/i);
 });
 
+test("the releaser refuses a cross-project integrator even when its name matches", async () => {
+	const i = await tab("foreign", 1, "foreign", "integrator"), r = await tab("r", 2, "acme", "releaser");
+	await i.tool("boss_rename", { name: "integ acme" });
+	await assert.rejects(r.tool("call_peer", { to: "integrator", message: "Ready?", ask: true }), /verify both release peers/);
+	assert.equal(world.broker.delivered.some(m => m.message.includes("Ready?")), false);
+});
+
+test("a handover opens a coordinator until its predecessor gives up release duty", async () => {
+	const a = await tab("a", 1, "acme", "releaser"), handoff = join(world.stateDir, "handoff.md");
+	world.autoMains({ cwd: () => a.cwd! });
+	writeFileSync(handoff, "Check the release plan.");
+	await a.tool("boss_handover", { handoff, reason: "handoff" });
+	const next = world.agents.find(x => x.id.startsWith("opened-"))!;
+	assert.equal(world.herdr.pane(next.pane).tokens.sb_duty, "coordinator");
+	assert.match(world.broker.delivered.find(m => m.to === next.id)!.message, /Claim boss_duty releaser/);
+	await assert.rejects(change(next), /already has a releaser/);
+	await change(a, "coordinator");
+	await change(next);
+});
+
 test("the releaser can plan, not create trains, send departures or change car fates", async () => {
 	const a = await tab("r", 1, "acme", "releaser");
 	const task = { subject: "depart", metadata: { sb: { kind: "train", v: 1 } } };
 	assert.equal(await guard(a, "todo", { action: "create", subject: "check the plan" }), undefined);
 	for (const data of [task, { tasks: [task] }]) assert.equal((await guard(a, "todo", { action: "create", ...data }))?.block, true);
 	assert.equal((await guard(a, "call_tower", { why: "shared", message: "train:\nproject: acme\ncode: 2026-12-21-a\napp: web" }))?.block, true);
+	assert.equal((await guard(a, "call_tower", { why: "shared", message: '{"project":"acme","code":"2026-12-21-a"}' }))?.block, true);
 	assert.equal((await guard(a, "train_car", { state: "landed" }))?.block, true);
 	assert.equal(await guard(a, "call_tower", { why: "shared", message: "release on hold" }), undefined);
 });
@@ -100,6 +144,6 @@ test("only an integrator is blocked from production deploys; reads and integrati
 			assert.equal((await guard(i, tool, { command }))?.block, true, command);
 			assert.equal(await guard(r, tool, { command }), undefined, command);
 		}
-		for (const command of ["mpi release status", "mpi release verify plan --lane production", "mpi deploy waydosoft01 staging web", "echo 'mpi release deploy plan --lane production'"]) assert.equal(await guard(i, tool, { command }), undefined, command);
+		for (const command of ["mpi release status", "mpi release deploy --help", "mpi release verify plan --lane production", "echo mpi release deploy plan --lane production", "mpi deploy waydosoft01 staging web", "echo 'mpi release deploy plan --lane production'"]) assert.equal(await guard(i, tool, { command }), undefined, command);
 	}
 });

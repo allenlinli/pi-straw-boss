@@ -10,7 +10,7 @@ import { poolEnabled } from "./pool/store.ts";
 
 const LABEL_GRACE_MS = 10_000;
 const LOCATION_LABELS = ["tab", "workspace"] as const;
-const PROMPTS = ["main", "tower", "member", "member-no-main", "train", "integrator", "standing", "worker"];
+const PROMPTS = ["main", "tower", "member", "member-no-main", "train", "integrator", "releaser", "standing", "worker"];
 /** What a run was briefed with: the role and a main's kind. A plan's graph is no part of it (docs/specs/2026-11-23-lite-main.md §1): the dispatch rules are main.md's, for a coordinator and an integrator; a standing main has a prompt of its own. */
 interface Briefed { name: string | undefined; duty: string }
 /** A steer's `details`: what it tells, and what it was written against (`null`: it replaces the whole role prompt, whatever the model held; every steer since 0.83.0 is one); it signs the role prompt it carries (`sig`). */
@@ -25,7 +25,7 @@ export function createBriefing({ pi, cfg, s, role, guiDir, tell }: Kit, mainDuty
 	pi.registerMessageRenderer(ENTRY, roleView);
 	let prompts: Record<string, string> = {}, files: PromptSet | undefined;
 	/** The files of a role's prompt, in order: a main's is `main.md`, then its kind's addendum; a standing main's is `standing.md` alone (docs/specs/2026-11-26-standing-prompt.md: main.md's dispatch and done rules are not its own). */
-	const partsOf = (name: string, duty: string): string[] => (name !== "main" ? [name] : duty === "standing" || duty === "worker" ? [duty] : ["main", ...(duty === "integrator" ? ["integrator"] : [])]);
+	const partsOf = (name: string, duty: string): string[] => (name !== "main" ? [name] : duty === "standing" || duty === "releaser" || duty === "worker" ? [duty] : ["main", ...(duty === "integrator" ? ["integrator"] : [])]);
 	const stateOf = (): Briefed => {
 		const current = role();
 		return { name: current === "member" && !s.mainId ? "member-no-main" : current, duty: current === "main" ? mainDuty.now() : "" };
@@ -73,7 +73,7 @@ export function createBriefing({ pi, cfg, s, role, guiDir, tell }: Kit, mainDuty
 		load(isIdle: () => boolean = () => false) {
 			idle = isIdle;
 			files = promptSet({ promptDir: cfg.promptDir, stateDir: guiDir, env: cfg.env, warn: (text) => tell(text, "warning") });
-			prompts = Object.fromEntries(PROMPTS.map((name) => [name, files!.read(name)]));
+			prompts = Object.fromEntries(PROMPTS.filter(name => !files!.off || name !== "releaser").map((name) => [name, files!.read(name)]));
 			[section, labels, labelDeadline, told, flight, running] = [undefined, undefined, undefined, undefined, undefined, false];
 		},
 		/** Whether the loaded prompts have integration off; before they are loaded, the switch is read as `promptSet` will read it. */

@@ -23,6 +23,7 @@ const unit = (n: Net) => n.bases[0]!.tabs[0]!.units[0]!;
 test("Unit.duty comes from sb_duty on a main only, and an unknown value is ignored", () => {
 	assert.equal(unit(net({ sb_duty: "standing" })).duty, "standing");
 	assert.equal(unit(net({ sb_duty: "integrator" })).duty, "integrator");
+	assert.equal(unit(net({ sb_duty: "releaser" })).duty, "releaser");
 	assert.equal(unit(net({ sb_duty: "wizard" })).duty, undefined);
 	assert.equal(unit(net({ sb_duty: "standing" }, "member")).duty, undefined, "a member has no kind");
 	assert.equal(unit(net({})).duty, undefined);
@@ -47,11 +48,13 @@ test("roleWord: the kind word is the same in every theme; a main's graph follows
 	assert.equal(roleWord("main", "coordinator", "fan-out/fan-in"), "協調者 · 分支匯流");
 	assert.equal(roleWord("main", "integrator", "single-loop"), "整合員 · 單一迴圈");
 	assert.equal(roleWord("main", "standing"), "值守");
+	assert.equal(roleWord("main", "releaser"), "發布者");
 	assert.equal(roleWord("member", undefined, "orchestrator-worker"), "聊天者", "no kind and no graph for a chatter");
 	assert.equal(roleWord("main", undefined, "orchestrator-worker"), "主智慧體 · 多工編排");
 	locale = "en";
 	assert.equal(roleWord("main", "coordinator", "orchestrator-worker"), "coordinator · orchestrated");
 	assert.equal(roleWord("main", "standing"), "on watch");
+	assert.equal(roleWord("main", "releaser"), "releaser");
 	locale = "zh-TW";
 });
 

@@ -27,6 +27,7 @@ import { AFTER_GATES, type OnBase, phaseRefusals, recutRefusals } from "./train/
 import { type FactStep, stepWaits, type TrainFacts, type Wait, waitMessage } from "./train/waits.ts";
 import { type Acceptor, buildBoard, buildYard, freezeStep, frozenText, type Row, specHash } from "./trainboard.ts";
 import type { MainDuty } from "./mainduty.ts";
+import { releaseRefusal } from "./releaseguard.ts";
 import { forwardedSlip, manifestWithSlips } from "./manifestslips.ts";
 import type { Roles } from "./roles.ts";
 import { ENTRY, type Kit } from "./state.ts";
@@ -738,8 +739,10 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		remember(ctx);
 		const input = event.input, refusal = abort.tool(String(event.toolName), input, ctx.sessionManager);
 		if (refusal) return { block: true, reason: refusal } satisfies Block;
-		if (event.toolName === "call_tower") return isObject(input) ? departure(input, ctx) : undefined;
 		if (!isObject(input)) return undefined;
+		const reason = env.isMain() && releaseRefusal(env.duty(), String(event.toolName), input);
+		if (reason) return { block: true, reason } satisfies Block;
+		if (event.toolName === "call_tower") return departure(input, ctx);
 		let reasons: string[];
 		// Beside the ledger, a train's steps register their check as sb's runner check before the tool sees the call (train/runnercheck.ts).
 		if (event.toolName === "todo" && ledger && env.train()) { const refused = withRunnerChecks(input, (id) => ((row) => row !== undefined && isStep(row))(rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch())).rows.find((r) => r.id === id))); if (refused.length) return { block: true, reason: refused.join("\n") } satisfies Block; }

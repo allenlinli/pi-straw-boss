@@ -1492,6 +1492,7 @@
 	"yard_integrator_switched": "{kind}: changed kind",
 	"kind_coordinator": "coordinator",
 	"kind_integrator": "integrator",
+	"kind_releaser": "releaser",
 	"kind_standing": "on watch",
 	"kind_worker": "worker",
 	"kind_scout": "scout",

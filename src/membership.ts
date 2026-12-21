@@ -12,10 +12,10 @@ import { CLAIM_MS, fatal, tabChannels } from "./tabchannel.ts";
 export { CONNECT_MS } from "./tabchannel.ts";
 /** How long a rollback waits for the owner's ack of the step-down before it claims anyway (rotate review round 4, F008). */
 export const RESIGN_ACK_MS = 3000;
-interface Parts { presence: Presence; election: Election; guard: Guard; briefing: Briefing; roles: Roles; openTower: Reach["openTower"]; register(): void; onMain?(): void; control(): { register(): void } }
+interface Parts { presence: Presence; election: Election; guard: Guard; briefing: Briefing; roles: Roles; openTower: Reach["openTower"]; register(): void; mainChanged(): void; onMain?(): void; control(): { register(): void } }
 
 /** Joining the tab's net: its intercom channel, the events that change the session's role, and becoming the tab's main. */
-export function createMembership(kit: Kit, { presence, election, guard, briefing, roles, openTower, register, onMain, control }: Parts) {
+export function createMembership(kit: Kit, { presence, election, guard, briefing, roles, openTower, register, mainChanged, onMain, control }: Parts) {
 	const { pi, cfg, s, me, tell } = kit, { run, sleep, autoTower } = cfg;
 	let joining: Promise<void> | undefined;
 	// The owner still decides claims on a tab it left, but events there no longer change this session's role.
@@ -68,7 +68,7 @@ export function createMembership(kit: Kit, { presence, election, guard, briefing
 			const tab = location?.tab?.id === s.at.tabId ? location.tab.label : s.at.tabId;
 			s.info = { tab, workspace: ws?.label ?? s.at.workspaceId, main: nameOf(sessions.find((x) => x.id === s.mainId)) }; // `main` is for boss_promote's answer only: the role prompt names no other session (briefing.ts)
 			s.isMain = s.mainId === me();
-			if (s.isMain !== wasMain) (tell(`This session is ${s.isMain ? "now" : "no longer"} the main agent of ${s.info.tab}`), briefing.rebrief());
+			if (s.isMain !== wasMain) (mainChanged(), tell(`This session is ${s.isMain ? "now" : "no longer"} the main agent of ${s.info.tab}`), briefing.rebrief());
 			else if (Boolean(s.mainId) !== hadMain) briefing.rebrief();
 			await presence.publish(sessions);
 			if (s.isMain && !wasMain) {

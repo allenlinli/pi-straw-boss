@@ -95,7 +95,7 @@ test("the sidebar marks: one Nerd Font glyph per kind, each one code point, all 
 	const taken = [TOWER_LABEL, HEAD_LABEL, MARK.member, MARK.main];
 	for (const mark of Object.values(KIND_MARK)) assert.ok(!taken.includes(mark), "not the tower's, the head's, or a member's glyph");
 	// glyphnames.json 3.5.1: md-ship_wheel, md-lighthouse, md-wrench, md-binoculars, md-pencil_ruler, md-magnify, md-dog; fa-code_fork, fa-train.
-	assert.deepEqual(KIND_MARK, { coordinator: "\u{f0833}", integrator: "\uf126", standing: "\u{f09ff}", train: "\uf238", worker: "\u{f05b7}", scout: "\u{f00a5}", planner: "\u{f1353}", reviewer: "\u{f0349}" });
+	assert.deepEqual(KIND_MARK, { coordinator: "\u{f0833}", integrator: "\uf126", releaser: "\uf135", standing: "\u{f09ff}", train: "\uf238", worker: "\u{f05b7}", scout: "\u{f00a5}", planner: "\u{f1353}", reviewer: "\u{f0349}" });
 	assert.equal(MARK.main, "\uf005", "a main with no known kind keeps the star");
 });
 

@@ -1,4 +1,5 @@
-import { isMainKind, type MainKind } from "./duty.ts";
+import { releaseSeat } from "./release.ts";
+import { isCoordinatorDuty, isMainKind, type MainKind } from "./duty.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { todosOfBranch } from "./todo.ts";
 import { integrationOff } from "./trainswitch.ts";
@@ -10,10 +11,14 @@ import { integrationOff } from "./trainswitch.ts";
 export const INTEG_NAME = /^integ \S+$/;
 
 export interface MainDuty {
-	/** What this main runs as: its declared kind, `coordinator` when none; `integrator` only while the guard and the loaded prompts both have integration on. */
+	/** What this main runs as: its declared kind, `coordinator` when none; `integrator` and `releaser` only while the guard and the loaded prompts both have integration on. */
 	now(): MainKind;
 	/** Whether integration is on for both reads (the train guard's and the prompts'). */
 	integrationOn(): boolean;
+	/** The same preconditions for boss_duty and /boss releaser. */
+	change(duty: string, reason: string): { from: MainKind | undefined; already?: true };
+	/** Take or release a project seat when this session becomes or ceases to be main. */
+	mainChanged(): void;
 	/** Writes a kind entry (all four fields), sets `s.duty`, and returns what it was. */
 	write(duty: MainKind, why: string, source?: "boss_duty"): { from: MainKind | undefined };
 	/** The migration (§2): only while `s.duty` is unset and integration is on. Returns the sign that matched, if one did. */
@@ -31,23 +36,48 @@ export function createMainDuty(kit: Kit): MainDuty {
 	const listeners: Parameters<MainDuty["onWrite"]>[0][] = [];
 	let off: () => boolean | undefined = () => undefined, guarded: (() => boolean) | undefined;
 	const integrationOn = () => (guarded ? guarded() : !integrationOff(cfg.env, guiDir)) && off() !== true;
-	const hasTrainTodo = () => (todosOfBranch(s.branch()) ?? []).some((t) => t.sb?.kind === "train");
+	const seat = releaseSeat(kit), trains = () => (todosOfBranch(s.branch()) ?? []).filter((t) => t.sb?.kind === "train");
+	const available = (duty: string) => (duty !== "integrator" && duty !== "releaser") || integrationOn();
 	return {
 		integrationOn,
 		onWrite: (cb) => void listeners.push(cb),
 		promptsOff: (read) => void (off = read),
 		trainOn: (read) => void (guarded = read),
-		now: () => (s.duty === "integrator" && !integrationOn() ? "coordinator" : (s.duty ?? "coordinator")),
+		now: () => s.duty && available(s.duty) ? s.duty : "coordinator",
+		mainChanged() {
+			if (!s.isMain || this.now() !== "releaser") return seat.leave();
+			try { seat.take(); } catch (error) {
+				kit.tell(`Cannot restore release duty: ${(error as Error).message}. Staying coordinator.`, "warning");
+				this.write("coordinator", "release seat unavailable on promotion");
+			}
+		},
+		change(duty, reason) {
+			const why = reason.replace(/\s+/g, " ").trim(), role = kit.role();
+			if (role === "member") throw new Error("Only a tab's main agent has a kind; call boss_promote first if your work grows");
+			if (role === "train") throw new Error("A train's kind is fixed: train");
+			if (role !== "main") throw new Error("Only a tab's main agent has a kind");
+			if (s.remoteOrigin) throw new Error("A teammate's turn cannot change this main's kind");
+			if (s.duty === "worker" || duty === "worker") throw new Error("A worker's kind is fixed: a worker is opened for a teammate's device and ends with its final report");
+			if (!isCoordinatorDuty(duty) || !available(duty)) throw new Error(`Integration is off on this computer: no ${duty}`);
+			if (!why || why.length > 200) throw new Error("reason is required: one line of 1 to 200 characters");
+			if (s.duty === duty) return { from: duty, already: true };
+			const open = s.duty === "integrator" && trains().filter(t => t.status !== "completed").length;
+			if (open) throw new Error(`${open} of your trains are forming or departing: depart or return them first`);
+			return this.write(duty, why, "boss_duty");
+		},
 		write(duty, why, source) {
 			const from = isMainKind(s.duty) ? s.duty : undefined;
-			pi.appendEntry(ENTRY, { duty, dutyFrom: from ?? null, dutyWhy: why, dutyAt: cfg.now() });
+			if (duty === "releaser" && s.isMain) seat.take();
+			try { pi.appendEntry(ENTRY, { duty, dutyFrom: from ?? null, dutyWhy: why, dutyAt: cfg.now() }); }
+			catch (error) { if (from !== "releaser") seat.leave(); throw error; }
+			if (duty !== "releaser") seat.leave();
 			s.duty = duty;
 			for (const cb of listeners) cb({ from, to: duty, why, source });
 			return { from };
 		},
 		migrate(name) {
 			if (s.duty !== undefined || !integrationOn() || kit.role() !== "main") return undefined;
-			const sign = name !== undefined && INTEG_NAME.test(name) ? "name" : hasTrainTodo() ? "train todos" : undefined;
+			const sign = name !== undefined && INTEG_NAME.test(name) ? "name" : trains().length ? "train todos" : undefined;
 			if (sign) this.write("integrator", `migrated: ${sign}`);
 			return sign;
 		},

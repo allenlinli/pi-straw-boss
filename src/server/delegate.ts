@@ -11,7 +11,7 @@ export const DELEGATE_TAKE_MS = 10 * 60_000;
 /** The trust the delegate needs on this device: the level at which a teammate's turns run as local ones, and at which it may answer this device's questions for the boss (holddialogs.ts `takeDialogAnswer`, `takeUnitStop`). */
 export const DELEGATE_LEVEL = "dispatch";
 /** The raisers whose cards stay the boss's (a strict train target's auth or approval comes from them), by the kind of their pane (unitstop.ts `kindOfPane`). */
-export const BOSS_ONLY_KINDS: ReadonlySet<string> = new Set(["train", "integrator"]);
+export const BOSS_ONLY_KINDS: ReadonlySet<string> = new Set(["train", "integrator", "releaser"]);
 /** What a router keeps of a card it sent the delegate: the tower's card, its run and raiser and due, to raise it as it was; or the router's own wait whose card it was. */
 export type Approval = { origin: "tower"; run: string; card: Omit<Card, "from">; from?: Raiser; dueMin?: number } | { origin: "router"; n: number };
 /** The words a delegate's answer is shown in: cleaned to one line, as a card's text is. */

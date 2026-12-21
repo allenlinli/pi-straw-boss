@@ -38,7 +38,7 @@ export function cardedOf(wire: { state: string; owner: string }, text: string): 
 
 /** How long an out wait may stay open, told, or carded since its last state change before its raiser hears it once (field 2026-12-05: two hours of silence). */
 export const NUDGE_MS = 15 * 60_000;
-const KINDS = new Set(["coordinator", "integrator", "standing", "train"]), STATES = new Set(["idle", "working", "blocked", "done", "unknown"]);
+const KINDS = new Set(["coordinator", "integrator", "releaser", "standing", "train"]), STATES = new Set(["idle", "working", "blocked", "done", "unknown"]);
 /** A main as the raiser's line says it: its kind and state in the words this build knows, never a name a peer wrote. */
 const asSaid = (m: MainStatus) => `${KINDS.has(m.kind ?? "") ? m.kind : "main"} ${STATES.has(m.state) ? m.state : "unknown"}`;
 /**

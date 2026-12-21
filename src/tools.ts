@@ -8,7 +8,7 @@ import { priorityView } from "./queue/inspect.ts";
 import type { CapFill } from "./capfill.ts";
 import type { BossPair } from "./bosspair.ts";
 import type { Digest } from "./digest.ts";
-import { COORDINATOR_DUTIES, isCoordinatorDuty } from "./duty.ts";
+import { COORDINATOR_DUTIES } from "./duty.ts";
 import { INTEG_NAME, type MainDuty } from "./mainduty.ts";
 import type { Membership } from "./membership.ts";
 import { type CloseMain, type Control, handedNotice, refuseStanding, remoteCloseTarget } from "./closemain.ts";
@@ -30,7 +30,6 @@ import { snapshotOfBranch } from "./todo.ts";
 import { handoverSnapshot, owesList, writeHandoverTodos } from "./handovertodo.ts";
 import { manualWaits } from './transfer/waits.ts';
 import { ticketHandoff } from "./teamwork.ts";
-import { todosOf } from "./items.ts";
 import { integrationOff } from "./trainswitch.ts";
 import { isRoleLabel, trainLabel } from "./trainrole.ts";
 import { trustDir } from "./trust/files.ts";
@@ -200,24 +199,12 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		},
 		// A main's kind (docs/specs/2026-11-09-agent-kinds.md §3). `integrator` is left out while integration is off.
 		addDuty() {
-			const kinds = COORDINATOR_DUTIES.filter((d) => d !== "integrator" || mainDuty.integrationOn());
-			tool("boss_duty", `Switch duty: coordinator (default) plans and dispatches; ${kinds.includes("integrator") ? "integrator runs project merge trains; " : ""}standing watches one system or machine indefinitely, not finishing tasks. The new prompt arrives as a message.`,
-				Type.Object({ duty: Type.Union(kinds.map((d) => Type.Literal(d))), reason: Type.String({ description: "One line of at most 200 characters, why now." }) }),
+			const kinds = COORDINATOR_DUTIES.filter((d) => (d !== "integrator" && d !== "releaser") || mainDuty.integrationOn());
+			tool("boss_duty", `Switch duty: coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system indefinitely, not finishing tasks. New prompt by message.`,
+				Type.Object({ duty: Type.String({ enum: kinds }), reason: Type.String({ description: "Why now, one line, ≤200 chars." }) }),
 				async ({ duty, reason }) => {
-					const why = reason.replace(/\s+/g, " ").trim();
-					if (role() === "member") throw new Error("Only a tab's main agent has a kind; call boss_promote first if your work grows");
-					if (role() === "train") throw new Error("A train's kind is fixed: train");
-					if (role() !== "main") throw new Error("Only a tab's main agent has a kind");
-					if (s.remoteOrigin) throw new Error("A teammate's turn cannot change this main's kind");
-					if (s.duty === "worker" || duty === "worker") throw new Error("A worker's kind is fixed: a worker is opened for a teammate's device and ends with its final report");
-					if (!isCoordinatorDuty(duty) || (duty === "integrator" && !mainDuty.integrationOn())) throw new Error("Integration is off on this computer: no integrator");
-					if (!why || why.length > 200) throw new Error("reason is required: one line of 1 to 200 characters");
-					if (s.duty === duty) return { text: `Your kind is already ${duty}${duty === "standing" ? await standingTwinWarning() : ""}`, details: { duty } };
-					if (s.duty === "integrator") {
-						const open = (todosOf(snapshotOfBranch(s.branch())) ?? []).filter((t) => t.sb?.kind === "train" && t.status !== "completed").length;
-						if (open) throw new Error(`${open} of your trains are forming or departing: depart or return them first`);
-					}
-					const { from } = mainDuty.write(duty, why, "boss_duty");
+					const { from, already } = mainDuty.change(duty, reason);
+					if (already) return { text: `Your kind is already ${duty}${duty === "standing" ? await standingTwinWarning() : ""}`, details: { duty } };
 					return { text: `Your kind is now ${duty} (was ${from ?? "none"}).${duty === "standing" ? await standingTwinWarning() : ""}`, details: { duty, from: from ?? null } };
 				});
 		},
@@ -269,7 +256,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 						noteLedger(guiDir, { kind: "handover", id: next.main, session: me(), workspace: s.at.workspaceId }, cfg.now(), (text) => tell(text, "warning")); // the ledger's `handover` (server/ledger.ts): the successor's id
 						const told = await openTower(undefined, false).then((tower) => post(tower.id, handedNotice(name, me(), next), "call_tower", "tower", false, undefined, "milestone", { handedTo: next.main })).then((r) => r.status === "sent", () => false);
 						const closer = told ? "your workspace's tower was told too" : "no tower of this workspace took the notice";
-						return { text: `Opened your successor in tab ${next.tab} (session ${next.main}) and handed it ${path}. ${todos.written ? `Wrote ${todos.count} tasks to ${todos.path}.` : `No todos file written (0 tasks exported): ${todos.reason}.`} When it tells you it took over, give up your role as your rule says: boss_duty coordinator (if you are standing or integrator), boss_rename to "old ${name} (handed over to ${next.main.slice(0, 8)})", leave transferred monitors and loops alone, and end your turn. Its takeover reaches sb too: sb then closes this session and its pane once nothing of yours runs (no subagent, monitor, loop, watch, dialog, or queued message), under auto mode too, and sends a subagent result that reaches you meanwhile to your successor itself; do not ask the boss to close you (${closer}).${forked && ` ${forked}`}${reminder}`, details: { ...next, towerTold: told, todos } };
+						return { text: `Opened your successor in tab ${next.tab} (session ${next.main}) and handed it ${path}. ${todos.written ? `Wrote ${todos.count} tasks to ${todos.path}.` : `No todos file written (0 tasks exported): ${todos.reason}.`} When it tells you it took over, give up your role as your rule says: boss_duty coordinator (if you are standing, integrator or releaser), boss_rename to "old ${name} (handed over to ${next.main.slice(0, 8)})", leave transferred monitors and loops alone, and end your turn. Its takeover reaches sb too: sb then closes this session and its pane once nothing of yours runs (no subagent, monitor, loop, watch, dialog, or queued message), under auto mode too, and sends a subagent result that reaches you meanwhile to your successor itself; do not ask the boss to close you (${closer}).${forked && ` ${forked}`}${reminder}`, details: { ...next, towerTold: told, todos } };
 					} finally {
 						s.handing = false;
 					}

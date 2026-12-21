@@ -11,7 +11,7 @@ const task = (id: number, status: string, metadata?: unknown) => ({ id, subject:
 const entries = (tasks: unknown[]) => [{ type: "custom", customType: "rpiv-todo-state", data: snap(tasks) }];
 
 test("the three coordinator kinds and the three graphs, in the spec's words", () => {
-	assert.deepEqual([...COORDINATOR_DUTIES], ["coordinator", "integrator", "standing"]);
+	assert.deepEqual([...COORDINATOR_DUTIES], ["coordinator", "integrator", "releaser", "standing"]);
 	assert.deepEqual([...GRAPHS], ["single-loop", "fan-out/fan-in", "orchestrator-worker"]);
 });
 

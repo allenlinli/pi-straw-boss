@@ -110,7 +110,7 @@ export type PromptSet = ReturnType<typeof promptSet>;
 /** Brings the copy in line with the sources at each load: a file is rewritten (by rename, so a session that reads it meanwhile sees the old or the new, never half) when its text differs, and a file no source has, integrator.md, or a temp file left by a crash is removed. */
 function copyWithout(promptDir: string, dir: string): string {
 	mkdirSync(dir, { recursive: true });
-	const names = readdirSync(promptDir).filter((file) => file.endsWith(".md") && file !== "integrator.md");
+	const names = readdirSync(promptDir).filter((file) => file.endsWith(".md") && file !== "integrator.md" && file !== "releaser.md");
 	for (const file of readdirSync(dir)) if (file.endsWith(".tmp") || (file.endsWith(".md") && !names.includes(file))) rmSync(join(dir, file), { force: true });
 	for (const file of names) {
 		const text = strip(readFileSync(join(promptDir, file), "utf8"), true);

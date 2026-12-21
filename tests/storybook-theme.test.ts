@@ -39,7 +39,7 @@ test("the theme brings no nouns and no sentences (every word is Standard's), and
 	assert.equal(theme.sprite, at("gui/themes/storybook/sprite.svg"));
 	assert.ok(Buffer.byteLength(theme.sprite) <= 30_000);
 	assert.deepEqual([...theme.sprite.matchAll(/<symbol id="storybook-([^"]+)" viewBox="[^"]+" fill="currentColor">/g)].map(m => m[1]).sort(),
-		["brand", "comms", "coordinator", "crown", "doc", "integrator", "main", "member", "outpost", "outside", "planner", "reviewer", "scout", "standing", "subagent", "tower", "user", "worker"]);
+		["brand", "comms", "coordinator", "crown", "doc", "integrator", "main", "member", "outpost", "outside", "planner", "releaser", "reviewer", "scout", "standing", "subagent", "tower", "user", "worker"]);
 	assert.deepEqual(badgeOf(manifests, "storybook", "day"), { dot: "#e0902b", ring: "#fbf5e9", text: "#3a3150" });
 	assert.deepEqual(badgeOf(manifests, "storybook", "night"), { dot: "#ffd37e", ring: "#111a35", text: "#111a35" });
 	assert.equal(typeof theme.mount, "function");

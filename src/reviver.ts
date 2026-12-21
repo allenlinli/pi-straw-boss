@@ -190,7 +190,7 @@ export interface Successor { tab: string; pane: string; main: string; name: stri
 export const successorPrompt = (r: SuccessorRequest) => [
 	`Straw Boss: main ${r.from.name} (session ${r.from.id}) opened this tab for you with boss_handover and handed its work over to you; its reason: ${r.reason}.`,
 	...instructions(r, 'handover'),
-	`Your kind is already ${r.duty ?? "coordinator"} and your name is the old main's. Then tell ${r.from.name} with call_peer (to: caller) that you took over; it gives up its role after that.`,
+	r.duty === "releaser" ? "Take over as coordinator first. Tell the old main with call_peer (to: caller) to give up release duty. Claim boss_duty releaser before any release work; if occupied, stop and report the hold." : `Your kind is already ${r.duty ?? "coordinator"} and your name is the old main's. Then tell ${r.from.name} with call_peer (to: caller) that you took over; it gives up its role after that.`,
 ].join("\n");
 
 /**
@@ -203,7 +203,7 @@ export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Pro
 	await assertSettingsSafe([env.cwd]);
 	const { tabId, paneId } = await createTab(run, env.workspaceId, env.cwd, ["STRAW_BOSS_ROLE=main"], tabLabel(r.from.name));
 	try {
-		await report(run, "pane", paneId, { sb_open_main: "1", sb_handover_from: r.from.id, ...(r.openedBy ? { sb_opened_by: r.openedBy } : {}), ...(r.duty ? { sb_open_duty: r.duty } : {}) });
+		await report(run, "pane", paneId, { sb_open_main: "1", sb_handover_from: r.from.id, ...(r.openedBy ? { sb_opened_by: r.openedBy } : {}), ...(r.duty ? { sb_open_duty: r.duty === "releaser" ? "coordinator" : r.duty } : {}) });
 		await startPi(run, sleep, `next-${randomUUID().slice(0, 8)}`, paneId, ["--name", r.from.name, ...restartFlags(env.stateDir, r.from.id, r.duty)]);
 		const main = await waitPastTrust(sleep, async () => {
 			const tokens = (await panes(run, env.workspaceId)).find((p) => p.pane_id === paneId)?.tokens;

@@ -38,7 +38,7 @@ export interface Who { code?: string; project?: string; integrator?: boolean; /*
  * linked worktree whose sessions hang under their launcher); the head tower's workspace is no base: its pane is keyed `000.0` by the head service wherever the workspace stands, and while it exists the
  * bases are numbered from 001, so no base ties with it (HH1-F005). A pane's slot is its place among its tab's panes, so every member has a key of its own.
  * An integrator's tab sits right after the tower and its subagents (`WWW.05.TTT.R.PPP`, its own tab place `TTT`, so two integrators in a workspace are two blocks), the trains after it by code and project
- * (`WWW.06.YYMMDDLL.HHHHHHHH`, the letters left-padded with `0`, then eight hex digits of the project name's hash), the other tabs after both (`WWW.1`):
+ * (`WWW.06.YYMMDDLL.HHHHHHHH`, the letters left-padded with `0`, then eight hex digits of the project name's hash), then the releaser (`WWW.07`) and other tabs (`WWW.1`):
  * a train's key depends on its own code and project alone, so a train ending moves no other row (docs/specs/2026-11-07-train-workers.md §12).
  */
 export function orderKey(role: Role, pane: Pane, ps: Pane[], all: Workspace[], tabList: HerdrTab[], who: Who = {}): string | undefined {
@@ -48,11 +48,12 @@ export function orderKey(role: Role, pane: Pane, ps: Pane[], all: Workspace[], t
 	if (role === "train") return who.code !== undefined && isCode(who.code) && isName(who.project) ? `${part(base)}.06.${who.code.slice(2, 4)}${who.code.slice(5, 7)}${who.code.slice(8, 10)}${shortCode(who.code).slice(4).padStart(2, "0")}.${createHash("sha256").update(who.project).digest("hex").slice(0, 8)}` : undefined;
 	const tab = tabList.findIndex((t) => t.tab_id === pane.tab_id), slot = ps.filter((p) => p.tab_id === pane.tab_id).findIndex((p) => p.pane_id === pane.pane_id);
 	if (tab < 0 || slot < 0) return undefined;
-	return who.integrator ? `${part(base)}.05.${part(tab)}.${role === "main" ? 0 : 1}.${part(slot)}` : `${part(base)}.1.${part(tab)}.${role === "main" ? 0 : 1}.${part(slot)}`;
+	const lane = who.integrator || who.duty === "integrator" ? "05" : who.duty === "releaser" ? "07" : "1";
+	return `${part(base)}.${lane}.${part(tab)}.${role === "main" ? 0 : 1}.${part(slot)}`;
 }
 
-/** Whether the main of the member's tab publishes `sb_duty=integrator`: the member sorts beside it. Any session can write that token, which misplaces one sidebar row at worst; this reverses TT-F002 for display only (docs/specs/2026-11-09-agent-kinds.md §2). */
-const integratorTab = (pane: Pane, ps: Pane[]) => ps.some((p) => p.tab_id === pane.tab_id && p.tokens?.sb_role === "main" && p.tokens.sb_duty === "integrator");
+/** The duty the main of the member's tab publishes: the member sorts beside it. Any session can write that token, which misplaces one sidebar row at worst; this reverses TT-F002 for display only (docs/specs/2026-11-09-agent-kinds.md §2). */
+const tabDuty = (pane: Pane, ps: Pane[]) => ps.find((p) => p.tab_id === pane.tab_id && p.tokens?.sb_role === "main")?.tokens?.sb_duty;
 
 /** A step token from text that came from a board file: control and bidi characters out, at most 24 characters. */
 const clean = (text: string) => Array.from(text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\n]/g, " ")).slice(0, 24).join("").trim();
@@ -108,7 +109,8 @@ const markOf = (role: Role, who: Who): string | null =>
 export async function netTokens(run: HerdrRun, place: Place, role: Role, name: string, now = Date.now(), world: HerdrWorld = worldOf(run), who: Who & { step?: string } = {}): Promise<{ own: Record<string, string | null>; kids: Kid[]; joined: Set<string>; waiting: boolean }> {
 	const { panes: ps, workspaces: all, tabs: tabList } = await world(place.workspaceId);
 	const pane = ps.find((p) => p.pane_id === place.paneId);
-	const mine: Who = { ...(role === "train" && who.code !== undefined && isCode(who.code) && isName(who.project) ? { code: who.code, project: who.project } : {}), ...(role === "main" && who.integrator ? { integrator: true } : {}), ...(role === "main" && who.duty ? { duty: who.duty } : {}), ...(role === "member" && pane && integratorTab(pane, ps) ? { integrator: true } : {}) };
+	const parent = role === "member" && pane && tabDuty(pane, ps);
+	const mine: Who = { ...(role === "train" && who.code !== undefined && isCode(who.code) && isName(who.project) ? { code: who.code, project: who.project } : {}), ...(role === "main" && who.integrator ? { integrator: true } : {}), ...(role === "main" && who.duty ? { duty: who.duty } : {}), ...(isCoordinatorDuty(parent) ? { duty: parent } : {}) };
 	const key = pane && orderKey(role, pane, ps, all, tabList, mine);
 	const children = subagentsOfAll(ps, now, MAX_KIDS, true);
 	// Never clear another publisher's pane: a former child may now belong to a resumer, even before it has sb tokens.

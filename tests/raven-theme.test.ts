@@ -11,7 +11,7 @@ import { declarations, rulesOf, split } from "./css-rules.ts";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const at = (path: string) => readFileSync(join(root, path), "utf8");
 const ROLES = ["user", "crown", "tower", "main", "member", "subagent", "outpost", "outside", "comms", "doc"];
-const KINDS = ["coordinator", "integrator", "standing", "worker", "scout", "planner", "reviewer"];
+const KINDS = ["coordinator", "integrator", "releaser", "standing", "worker", "scout", "planner", "reviewer"];
 const ICONS = [...ROLES, "brand"]; // the ten roles and the header's brand mark (the crest, where Standard has its antenna glyph)
 /** The supply board's marks (docs/specs/2026-11-24-capacity-supply/spec.md): a unit (a bat), a free slot (an empty grave), a lit slot (a grave with its candle), the barracks (the keep's gate), a quota pause (a coffin), a stale main (circling crows), and a teammate device (a grave in fog). */
 const SUPPLY = ["unit", "slot", "lit", "barracks", "paused", "stale", "fog"];

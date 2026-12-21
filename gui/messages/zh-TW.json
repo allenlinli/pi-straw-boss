@@ -1273,6 +1273,7 @@
 	"yard_integrator_switched": "{kind}：已換種類",
 	"kind_coordinator": "協調者",
 	"kind_integrator": "整合員",
+	"kind_releaser": "發布者",
 	"kind_standing": "值守",
 	"kind_worker": "工作者",
 	"kind_scout": "偵察",

@@ -164,7 +164,7 @@ export function opener(env: OpenerEnv) {
 		if (fork !== undefined && (role !== undefined || peer)) throw new OpenLimitError("A fork opens a main of this computer for the main that forked: no role, and no teammate's device");
 		if (role !== undefined && role !== TRAIN && role !== INTEGRATOR && role !== WORKER) throw new OpenLimitError(`role must be "train" or "integrator" when given, not ${JSON.stringify(role).slice(0, 40)}`);
 		// The kind the new main starts with (§6): it reaches the pi as `sb_open_duty`, consumed with `sb_open_main` (session.ts). A project's integrator is opened by the door alone, which keeps one per project.
-		if (duty !== undefined && !isCoordinatorDuty(duty)) throw new OpenLimitError(`duty must be "coordinator" or "standing" when given, not ${JSON.stringify(duty).slice(0, 40)}`);
+		if (duty !== undefined && (!isCoordinatorDuty(duty) || duty === "releaser")) throw new OpenLimitError(`duty must be "coordinator" or "standing" when given, not ${JSON.stringify(duty).slice(0, 40)}`);
 		if (duty !== undefined && role === TRAIN) throw new OpenLimitError("A train's kind is fixed: train; open it with no duty");
 		if (duty === INTEGRATOR && role !== INTEGRATOR) throw new OpenLimitError("An integrator is opened with role \"integrator\" on a car slip, which keeps one per project; duty takes coordinator or standing");
 		const openDuty: MainKind | undefined = role === INTEGRATOR ? INTEGRATOR : role === WORKER ? WORKER : (duty as CoordinatorDuty | undefined);

@@ -16,7 +16,7 @@ SB Net 會列出 Git 工作樹與一般資料夾工作區中的本機 pi 工作�
 1. 將 pi 套件釘在指定版本，接著在 pi 執行 `/reload`。npm 套件內附 `orca-plugin/`，但安裝 pi 套件不會替你在 Orca 安裝或授權外掛。
 
    ```bash
-   pi install npm:pi-straw-boss@0.182.0
+   pi install npm:pi-straw-boss@0.183.0
    ```
 
 2. 在 Orca 的本機終端，以絕對路徑安裝外掛。下列路徑適用於使用 pi 預設代理目錄、為目前使用者安裝 npm 套件的情況：

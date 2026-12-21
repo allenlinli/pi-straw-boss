@@ -16,7 +16,7 @@ The panel was verified on macOS with Orca 1.4.316, pi 1.10.0, and SB Net 0.1.0. 
 1. Pin the pi package, then run `/reload` in pi. The npm package includes `orca-plugin/`; installing it in pi does not install or approve anything in Orca.
 
    ```bash
-   pi install npm:pi-straw-boss@0.182.0
+   pi install npm:pi-straw-boss@0.183.0
    ```
 
 2. In a local Orca terminal, install the plugin from its absolute path. This is the path for a user-wide npm install with pi's default agent directory:

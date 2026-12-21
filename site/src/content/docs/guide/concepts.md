@@ -111,6 +111,7 @@ A main sets its kind with `boss_duty`.
 | --- | --- | --- |
 | `coordinator` (default) | Plans and dispatches work | Ship's wheel |
 | `integrator` | One project's [merge trains](/pi-straw-boss/docs/guide/merge-train/) | Two arrows joining |
+| `releaser` | One project's [customer deployments](/pi-straw-boss/docs/guide/releaser/) after integration | Rocket |
 | `standing` | One system or machine, with no end | Lighthouse |
 | *train* (a role, not a `boss_duty` kind) | One merge train | Locomotive |
 

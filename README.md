@@ -82,6 +82,7 @@ See [Delegating a check](https://wayne930242.github.io/pi-straw-boss/docs/guide/
 | Command | What it does |
 | --- | --- |
 | `/boss` | Take over as this tab's main agent. |
+| `/boss releaser` | Assign a [releaser][releaser-guide] to check deployable versions with the integrator. |
 | `/boss status`, `/boss tower` | Show the mains and towers; open the tower. |
 | `/boss head <message>` | Talk to the head tower. |
 | `/boss gui` | Open the net in the browser. `/boss gui remote` pairs a phone over your tailnet. |
@@ -92,6 +93,8 @@ See [Delegating a check](https://wayne930242.github.io/pi-straw-boss/docs/guide/
 | `/boss roles-check [folder]` | Check each role's `tools:` names against this session's tools. |
 | `/boss park`, `/boss unpark` | Park a main's subagents while the machine is overloaded, and resume them later (`all`: every main). |
 | `/boss wrap` | Choose whether to save unfinished personal todos to the local `ttt` backlog or leave them in the conversation before closing. |
+
+[releaser-guide]: https://wayne930242.github.io/pi-straw-boss/docs/guide/releaser/
 
 Every tool and command: [Commands](https://wayne930242.github.io/pi-straw-boss/docs/reference/commands/).
 

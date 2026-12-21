@@ -85,6 +85,8 @@ Integrators:
 - Integrators you already run under names of their own (such as `integ web` and `integ api`) stay: the tower opens none beside them and forwards each slip to the one that runs that app's trains.
 - On a shared box, a main opened for a teammate's device sends its car slip the same way.
 
+For customer deployments after landing, assign a [releaser](/pi-straw-boss/docs/guide/releaser/) to check eligible versions with the integrator and obtain separate deployment approval.
+
 ## Find a car
 
 Run `/boss cars` to see the cars and their states in the terminal. In the browser, open the coordinator's unit card and choose **See this train** on a car to jump to its train in the yard. See [Cars and the yard](/pi-straw-boss/docs/guide/browser-view/#cars-and-the-yard).

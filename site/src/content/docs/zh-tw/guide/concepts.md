@@ -111,6 +111,7 @@ sb 的提醒不會代貼，pi 的交接檔也不能代替工單上的留言。
 | --- | --- | --- |
 | `coordinator`（預設，GUI 稱協調者） | 規劃並派工 | 舵輪 |
 | `integrator`（整合員） | 一個專案的[合併火車](/pi-straw-boss/docs/zh-tw/guide/merge-train/) | 兩支箭頭匯合 |
+| `releaser`（發布者） | 整合後負責專案的[客戶部署](/pi-straw-boss/docs/zh-tw/guide/releaser/) | 火箭 |
 | `standing`（值守） | 負責某個系統或機器，沒有終點 | 燈塔 |
 | *火車*（是角色，不是 `boss_duty` 的種類） | 一列合併火車 | 火車頭 |
 

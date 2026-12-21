@@ -77,6 +77,7 @@ pi install npm:pi-straw-boss
 | 指令 | 作用 |
 | --- | --- |
 | `/boss` | 接手成為這個分頁的主智慧體。 |
+| `/boss releaser` | 指派[發布者][releaser-guide]，向整合員確認可部署的版本。 |
 | `/boss status`、`/boss tower` | 列出主智慧體和塔台；打開塔台。 |
 | `/boss head <訊息>` | 和主塔台說話。 |
 | `/boss gui` | 在瀏覽器打開整張網。`/boss gui remote` 讓手機透過 tailnet 配對。 |
@@ -87,6 +88,8 @@ pi install npm:pi-straw-boss
 | `/boss roles-check [資料夾]` | 把每個角色 `tools:` 列的工具名稱，和這個 session 的工具比對。 |
 | `/boss park`、`/boss unpark` | 機器負載過大時停放主智慧體的子智慧體，之後再恢復（`all`：每個主智慧體）。 |
 | `/boss wrap` | 關閉前，選擇把未完成的個人待辦存入專案的本機 `ttt` 看板（Backlog），或留在原對話。 |
+
+[releaser-guide]: https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/guide/releaser/
 
 所有工具和指令見[指令](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/reference/commands/)。
 

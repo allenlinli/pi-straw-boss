@@ -3,8 +3,7 @@ import { lex } from "./procs/guard.ts";
 import { isManifest } from "./server/towergate.ts";
 import { trainFromRequest } from "./trainrole.ts";
 
-// Guard direct deploy calls (including shell wrappers), not mentions in a status report.
-// Like the worktree guard this catches accidents, not arbitrary programs or shell expansion.
+// Catch direct deployments and shell wrappers, not arbitrary programs or shell expansion.
 function production(command: string, depth = 0): boolean {
 	let words: string[] = [];
 	for (const token of [...lex(command), { op: "" }]) {
@@ -34,7 +33,6 @@ function production(command: string, depth = 0): boolean {
 	return false;
 }
 
-/** Train todos (including ledger guards and imports) already require integrator in trainguard.ts. */
 export function releaseRefusal(duty: string, name: string, input: Record<string, unknown>) {
 	if (duty === "releaser") {
 		const text = name === "call_tower" && typeof input.message === "string" && input.message;

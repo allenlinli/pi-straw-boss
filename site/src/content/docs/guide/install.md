@@ -11,11 +11,25 @@ Use [Herdr](https://herdr.dev) for the Straw Boss network, towers, and GUI integ
 
 ## Local Pi dispatch in Orca
 
-1. Open a local terminal in an Orca worktree. Make sure `pi` and `orca` are on `PATH` in new terminal shells, then start `pi` in that terminal.
-2. Ask Pi to launch a Pi subagent. When there is no Herdr context, Straw Boss detects the local Orca terminal automatically and opens a pane for the child. Once the tab reaches its pane limit, the next child opens in a new tab in the same worktree. No extra Orca skill is required.
-3. The launching session receives the result. To stop a running child, ask that same session to cancel it. If you move or restart the pane, Straw Boss may no longer be able to verify it. In that case, check the pane yourself before closing it.
+Make sure the launching session can find `orca` on `PATH` and new terminal shells can find both `pi` and `orca`.
+No extra Orca skill is required.
+Outside Herdr, ask Pi to launch a Pi subagent from either of these local Orca sessions:
 
-Local dispatch, result delivery, and cancellation were verified on macOS with Orca CLI 1.4.316 and pi 1.10.0. For a sidebar that lists those sessions and their children, install the optional [SB Net plugin for Orca](/pi-straw-boss/docs/guide/orca-plugin/). Neither local dispatch nor the panel provides the Herdr network, towers, or GUI approvals in Orca. Other agent hosts, remote Orca terminals, Windows in Orca, and other terminal apps are outside this option's scope.
+- Open a Pi chat at the root of the Orca worktree, not in a subdirectory.
+  Straw Boss opens a new terminal tab in that worktree for each child.
+- Start `pi` in a local Orca terminal.
+  Straw Boss opens a pane for the child, or a new tab in the same worktree once the tab reaches its pane limit.
+
+The result goes back to the session that launched the child.
+To stop a running child, ask that same session to cancel it.
+If you move or restart a pane, Straw Boss may no longer be able to verify it.
+Check the pane yourself before closing it.
+
+For launches from a terminal, dispatch, result delivery, and cancellation were verified on macOS with Orca CLI 1.4.316 and pi 1.10.0.
+The optional [SB Net plugin for Orca](/pi-straw-boss/docs/guide/orca-plugin/) lists children under their parent terminal in the sidebar.
+A chat has no terminal of its own, so SB Net does not link the children to the chat.
+Neither local dispatch nor the panel provides the Herdr network, towers, or GUI approvals in Orca.
+Other agent hosts, remote Orca sessions, Orca on Windows, and other terminal apps are outside this option's scope.
 
 ## Requirements
 

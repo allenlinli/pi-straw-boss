@@ -5,7 +5,11 @@ description: pi-straw-boss 給智慧體的每個工具，以及每個 /boss 指�
 
 <!-- source: site/src/content/docs/reference/commands.md @ a1a9ac1d -->
 
-智慧體呼叫**工具**；你在 Herdr 裡的 pi session 輸入 **`/boss` 指令**。[在 Orca 本機派工](/pi-straw-boss/docs/zh-tw/guide/install/#在-orca-本機派工)時，用 `subagent` 派出 Pi 子智慧體，用 `subagent_cancel` 取消，結果會送回派工的 session。下列 Herdr 通訊網與塔台指令不適用於 Orca。
+智慧體呼叫**工具**；你在 Herdr 裡的 pi session 輸入 **`/boss` 指令**。
+[在 Orca 本機派工](/pi-straw-boss/docs/zh-tw/guide/install/#在-orca-本機派工)時，用 `subagent` 派出 Pi 子智慧體，用 `subagent_cancel` 取消。
+結果會送回派工的終端或聊天。
+從聊天派工時，SB Net 不會把子智慧體列在聊天底下。
+下列 Herdr 通訊網與塔台指令不適用於 Orca。
 `/boss` 指令只屬於老闆親自輸入：塔台 run、隊友 run 或已配對裝置的輸入框都不能輸入，除非某一列另有說明。
 `/boss` 與 `boss_promote` 在子工作區裡無法使用。
 
@@ -36,7 +40,7 @@ description: pi-straw-boss 給智慧體的每個工具，以及每個 /boss 指�
 | `pool_unplaceable` | 工作區塔台的 run | 塔台 run 唯一的工作池呼叫（它沒有 `pool` 工具）：用 `item` 和 `why` 標記工作區專案裡沒有主智慧體能接的工作池項目，效果同 pi 塔台的 `pool {action: "unplaceable"}`。sb 伺服器會通知 head tower 一次，這一輪裡專案的塔台不再收到這個項目的 `pool_waits`。 |
 | `boss_server` | 已加入的 session | sb server 的 `status`（server 沒在跑時也可用）、它的 `logs`（最多 200 行），或附理由 `restart`。老闆停掉 server 或有火車在跑時不能重啟，每分鐘最多重啟一次。主 session 也可用 `retry-tower` 喚醒自己工作區因連續當機而暫停的塔台，不必重啟 server。遠端 turn 不能使用這些操作。 |
 | `sb_doctor` | 已加入的 session 和塔台 | 這個 session 自己的工具和載入：預期的工具（`subagent*`、`intercom`、`todo`、`MonitorCreate`）有沒有註冊和啟用、是哪個子代理宿主註冊的（sb 自己的、為 pi-herdr-agents 退讓及原因，或關閉）與它的 Maestro 版本、是不是最新版，以及該做什麼：H1（什麼都沒載入：交接）、H2（未啟用：`/boss doctor fix`）、過期（reload 或交接）。斷定工具不見之前先呼叫它；見[診斷（doctor）](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-doctor/)。 |
-| `subagent` | Herdr 裡的 pi session，加入網與否、有沒有 todo 都可以；Orca 本機 Pi 派工 | 在 Herdr 分割窗格派出 worker，或在 Orca 本機窗格或新分頁派出 Pi 子智慧體：`name`、`task`，以及可選的 `agent`（角色）、`model`（精確 id、備援清單或 `task:<category>`）、`thinking`、`cwd`、`item`（從這項 todo 列出它和派工者各自負責的檢查；臨時的 scout 不需要）、`solutionSpace`、`systemPrompt`、`skills`、`tools`、`fork`、`interactive`。派出配對的 reviewer 時，要帶上 `board_read` 指定 `thread` 後讀到的最新 `review` 值；太早派工會延後啟動。它只跑一件任務，做完就結束，結果以訊息送回；不要輪詢。帶 `persistent`、`notify`、`worktree`、`accept` 的呼叫會被拒絕，並說明改用什麼做法。帶 `item` 時，sb 會先檢查那個 todo：`blockedBy` 有循環就拒絕派工；沒有 anchor 或 anchor 太含糊、blocker 已刪除或不存在，則在結果上加一行警告。見[子代理宿主](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/)。 |
+| `subagent` | Herdr 裡的 pi session，加入網與否、有沒有 todo 都可以；Orca 本機終端或本機 worktree 根目錄的 Pi 聊天 | Herdr 在分割窗格執行子智慧體。在 Orca 從終端派工會開窗格或分頁，從 Pi 聊天派工則為每個子智慧體各開一個終端分頁。請提供 `name`、`task`，以及可選的 `agent`（角色）、`model`（精確 id、備援清單或 `task:<category>`）、`thinking`、`cwd`、`item`（從這項 todo 列出它和派工者各自負責的檢查；臨時的 scout 不需要）、`solutionSpace`、`systemPrompt`、`skills`、`tools`、`fork`、`interactive`。派出配對的 reviewer 時，要帶上 `board_read` 指定 `thread` 後讀到的最新 `review` 值；太早派工會延後啟動。它只跑一件任務，做完就結束，結果以訊息送回；不要輪詢。帶 `persistent`、`notify`、`worktree`、`accept` 的呼叫會被拒絕，並說明改用什麼做法。帶 `item` 時，sb 會先檢查那個 todo：`blockedBy` 有循環就拒絕派工；沒有 anchor 或 anchor 太含糊、blocker 已刪除或不存在，則在結果上加一行警告。見[子代理宿主](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/)。 |
 | `subagent_steer` | 派出或恢復該子代理的本機父 session（聊天者與塔台除外） | 用完整的 `name` 或 `id` 指定執行中的子代理，傳送 `message`。Pi 子代理收到才算送達；`unconfirmed` 不代表可以直接重送。對 agy 子代理，`delivered` 只表示訊息已輸入它的 Herdr 窗格。若 agy 正等人回答自己的提示，或無法判斷窗格狀態，工具不會輸入文字。用 `intercom` 對 agy 子代理執行 send 或 ask 時，呼叫會被攔下，並提示改用 `subagent_steer`。 Codex 不收訊息；先取消，再帶著新指示恢復執行。 |
 | `subagent_cancel` | 派出該 worker 的 session | 結束一個執行中的 worker（`id` 或 `name`）；之後會送回一則 `cancelled` 結果，也不會改用備援模型。只給 `name` 而沒有同名子智慧體在跑時，改為撤回本 session 的排隊票，已放行但尚未啟動的票也能撤回。 |
 | `subagent_resume` | Herdr 裡的 pi session（未在 Orca 驗證） | 在新窗格接續一個已存的 worker session（`sessionPath`、`name`、`message`、`autoExit`，可加 `item` 帶入目前的檢查分工）：回覆它的 `caller_ping`、追加工作，或接手一個沒有結果就結束的 worker。沒人看著時停下的 run（[掉隊的子代理](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/#掉隊的子代理)）會附上確切的呼叫提供一次，照原樣交給這個工具；通知提供收養的窗格會先被關掉，救援後 10 分鐘內停了兩次的 session 檔一小時內會被拒絕。 |

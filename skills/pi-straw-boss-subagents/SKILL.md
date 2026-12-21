@@ -9,7 +9,7 @@ Adapted from pi-herdr-agents' operating guide (`skills/pi-herdr-agents/SKILL.md`
 
 ## What the host is
 
-pi-straw-boss hosts subagents on the Maestro engine, in a simple mode. Any pi session can dispatch: a main, a chatter, a session that never joined the net, with or without todos. Each child is a real pi in a Herdr split pane of your tab. It runs one task, exits when done, and its result comes back to you as one message. Start pi inside Herdr.
+Straw Boss runs one-task Pi subagents on Maestro. Herdr mains, chatters and unjoined sessions can dispatch into split panes with or without todos. Local Orca terminals use panes or tabs. A local Orca Pi chat at the worktree root opens a new terminal tab per child, with no SB Net parent link.
 
 The tools: `subagent`, `subagent_steer`, `subagent_cancel`, `subagent_resume`, `subagents_list`, and the `/subagent` command. A child has `caller_ping` to ask you for help, and `subagent_done` when it does not exit by itself.
 
@@ -86,4 +86,4 @@ Run `sb_doctor` (or `/boss doctor`). It names the subagent host of this pi:
 - `off`: host.json or `PI_STRAW_BOSS_HOST` turned it off.
 - `failed to load`: the engine threw; the doctor shows the error.
 
-Launching needs Herdr; steering also needs pi-intercom in both sessions. The sb server, the net and the GUI need pi-intercom, which a plain `pi install npm:pi-straw-boss` does not bring: install it with `pi install npm:pi-intercom`.
+In Orca, check `pi` and `orca` on `PATH`. Steering needs pi-intercom in both sessions. The sb server, net and GUI also need it. Install it separately with `pi install npm:pi-intercom`.

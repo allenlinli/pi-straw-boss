@@ -126,6 +126,15 @@ for (const mode of ["auto", "unattended"] as const) test(`stale: ${mode} does no
 	const w = stale(t, { [mode]: true }); w.list(free); await w.tick(121); away(w.messages[0]!);
 });
 
+test("under: a standing owner parks permission requests even on an attended device with auto off", async t => {
+	const w = stale(t, { budget: 4 });
+	w.main.duty = "standing"; w.list(free);
+	await w.tick(0); await w.tick(11);
+	assert.equal(w.messages.length, 1);
+	assert.match(w.messages[0]!, /^capacity under /);
+	away(w.messages[0]!);
+});
+
 test("stale: an open dialog suppresses a duplicate wake even on an unattended device", async t => {
 	const w = stale(t, { unattended: true, budget: 4 }); w.list(free);
 	w.main.paneStatus = "blocked"; w.main.state = "waiting";

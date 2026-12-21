@@ -53,9 +53,9 @@ const SNOOZE_END = "snooze-end:", WAKE = "wake:", NOTICE = "notice:", NOTICE_MOV
 /** `tag` is part of the flag's identity: a quota's resume time, so a new pause to another time is a new flag, told inside the 30 minutes. */
 /** `main`: the subject main's own session, told too for `under` and `stale` (field, box 2 2026-11-24: notices to the standing main and the tower alone started nothing for hours). */
 /** Device hold (docs/specs/2026-11-26-device-hold.md): `also`, the coordinator mains told too (a box's `held` and `hold-ended`); `mainOnly`, told to `main` alone (the holder's `held-room` and `hold-ended`); `mainText`, the main's copy
- *  when it is not `text` plus `MAIN_CAP_HINT`; `held`, a `stale` of a held box, whose copies end with the held hints. */
+ *  when it overrides the usual hint (`subjectStanding` rules out a local question); `held`, a `stale` of a held box, whose copies end with the held hints. */
 /** `every`: the flag's own throttle in place of the 30 minutes (a stale reminder's interval). */
-export interface CapEvent { kind: CapKind; key: string; text: string; subject?: string; workspace?: string; standing?: string; main?: string; tag?: string; also?: string[]; mainOnly?: true; mainText?: string; held?: true; every?: number }
+export interface CapEvent { kind: CapKind; key: string; text: string; subject?: string; subjectStanding?: true; workspace?: string; standing?: string; main?: string; tag?: string; also?: string[]; mainOnly?: true; mainText?: string; held?: true; every?: number }
 export interface CapDeps {
 	/** The capacity folder (`<state dir>/capacity`). */
 	dir: string;
@@ -238,7 +238,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			const ally = (kind: CapKind, a: AllySeen, since?: number): CapEvent => ((text, main) => ({ kind, key: a.key, text, ...(standing() ? { standing: standing()! } : {}), ...(main && kind === "silent" ? { main, mainText: `${text}${HOLDER_CAP_HINT}` } : {}) }))(capText(kind, dev, now, undefined, a, since), holderOf(a));
 			const of = (kind: CapKind, row: MainRow, since?: number): CapEvent => ({
 				kind, key: row.session, text: capText(kind, dev, now, row, undefined, since, bySession.get(row.session)), subject: row.session, workspace: row.workspace, ...(standing(row.session) ? { standing: standing(row.session)! } : {}),
-				...((kind === "under" || kind === "stale") && bySession.get(row.session)?.paneStatus !== "working" && !inDialog(bySession.get(row.session)) ? { main: row.session } : {}),
+				...((kind === "under" || kind === "stale") && bySession.get(row.session)?.paneStatus !== "working" && !inDialog(bySession.get(row.session)) ? { main: row.session, ...(row.standing && { subjectStanding: true as const }) } : {}),
 			});
 			// A teammate device's paused main (its board's capacity row) is told to this device's standing main and its holding main, and to the head tower only when neither took it (capops.ts `tellCap`), as a local one is, its key the device's and the entry id: not the team's, so a box in two
 			// teams is told of once (T4 review F003; `key` is `<team>:<device>`, and an entry id is the device's own).

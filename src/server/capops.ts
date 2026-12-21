@@ -89,13 +89,13 @@ export interface StartCap {
 }
 
 /** Tells an event: as a notice to the tower that hears of the main's workspace (the head tower for an ally device), to this device's standing main, and to the event's own main (`under`, `stale`)
- *  unless it is that standing main; the own main's copy ends with `MAIN_CAP_HINT`. A device hold's (docs/specs/2026-11-26-device-hold.md): the coordinators of `also` too, `mainOnly` to the main alone, and a held box's `stale` with the held hints. True when any took it. */
+ *  once, even on standing duty; only the owner gets instructions about permission. A device hold's (docs/specs/2026-11-26-device-hold.md): the coordinators of `also` too, `mainOnly` to the main alone, and a held box's `stale` with the held hints. True when any took it. */
 export async function tellCap(e: CapEvent, o: Pick<StartCap, "run" | "towers" | "tellSession" | "autoOn"> & Partial<Pick<StartCap, "stateDir" | "unattended">>, at: number, onMain?: () => void): Promise<boolean> {
 	// A quota pause, and its resume, need nothing of a tower (docs/specs/2026-12-02-tower-direct.md §5, 3.4): the tower gets its copy only when nobody else took it (RV-F001: the tower wakes only when nobody is
 	// found), or when `towerRuns.direct` is off for every kind.
 	const quiet = (e.kind === "quota" || e.kind === "resumed") && (o.stateDir === undefined || Object.values(readTowerRuns(o.stateDir).direct).some(Boolean));
 	// The stale reminder's own copy offers its snooze (docs/specs/2026-11-28-stale-snooze.md): the main alone can snooze it.
-	const hint = () => e.held ? HELD_CAP_HINT : o.autoOn?.() || o.unattended?.() ? AWAY_CAP_HINT : MAIN_CAP_HINT;
+	const hint = () => e.held ? HELD_CAP_HINT : e.subjectStanding || o.autoOn?.() || o.unattended?.() ? AWAY_CAP_HINT : MAIN_CAP_HINT;
 	const textFor = (session: string) => (session === e.main ? `${e.mainText ?? `${e.text}${hint()}`}${e.kind === "stale" ? SNOOZE_HINT : ""}` : session === e.standing && e.held ? `${e.text}${HELD_STANDING_HINT}` : e.text);
 	const tell = (session: string | undefined) => (session ? o.tellSession(session, textFor(session)).then((r) => r === "delivered" || r === "queued", () => false) : Promise.resolve(false));
 	const tellMain = async () => { const ok = await tell(e.main); if (ok) onMain?.(); return ok; };

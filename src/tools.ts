@@ -200,7 +200,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		// A main's kind (docs/specs/2026-11-09-agent-kinds.md §3). `integrator` is left out while integration is off.
 		addDuty() {
 			const kinds = COORDINATOR_DUTIES.filter((d) => (d !== "integrator" && d !== "releaser") || mainDuty.integrationOn());
-			tool("boss_duty", `Switch duty: coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system indefinitely, not finishing tasks. New prompt by message.`,
+			tool("boss_duty", `Switch duty: coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system or machine indefinitely, not finishing tasks. New prompt by message.`,
 				Type.Object({ duty: Type.String({ enum: kinds }), reason: Type.String({ description: "Why now, one line, ≤200 chars." }) }),
 				async ({ duty, reason }) => {
 					const { from, already } = mainDuty.change(duty, reason);

@@ -22,6 +22,7 @@ function rig(t: TestContext) {
 	const root = fs.mkdtempSync(join(tmpdir(), "step-refresh-")), file = boardPath(root, project, code);
 	const herdr = new FakeHerdr(), pane = herdr.addPane("wA:p1", "wA:t1");
 	const kit = {
+		pi: { on: (_event: "session_shutdown", leave: () => void) => t.after(leave) },
 		cfg: { run: herdr.runFor(pane.pane_id), detectMs: 10, events: herdr.events }, guiDir: root,
 		me: () => "train-1", role: () => "train",
 		s: { isTrain: true, train: { project, code }, kids: new Set(), c: { listSessions: async () => [] }, at: { paneId: pane.pane_id, workspaceId: "wA", tabId: "wA:t1" } },

@@ -1,10 +1,10 @@
 import type { CarState } from "./train/cars.ts";
-
-// The texts sb sends at one moment, so prompts/main.md need not carry them (docs/specs/2026-11-26-just-in-time-prompts.md; boss 2026-11-25 「提示詞可以逐步交付」): strings and tiny formatters only;
-// the code that chooses one stays where the moment happens. Each names its moment and who reads it. Imports nothing at run time, so the sb server (src/server/) takes its own from here too.
-
-/** The idle nudge (idlewake.ts, wired in wrapup.ts): a coordinator or integrator main idle 30 minutes with nothing running. */
-export const NUDGE_TEXT = "sb: you have been idle 30 minutes. A received car alone is not a wait. Only when asked to pause remaining waits, use boss_wrap with backlog: 'preview', then its token. Otherwise move waits over 30 minutes as the todo result directs. Never pool other unfinished work to wrap. If work remains: dispatch your ready todos now; none ready, take your next eligible work; or clean up stale todos. If you wait on someone other than the boss, set that todo's `metadata.waitsOn` (who) and stop. If it is done: answer the intercom asks you owe, remove the worktrees you made, complete or delete every todo, stop your monitors and loops, write a daily memory entry if you have a memory tool, then call boss_wrap with a summary naming any received car and head. Auto mode approves unless an unclaimed post has no future `until`.";
+// Just-in-time prompts shared by the session and server. Only the agent can judge the scope of a natural-language answer; pi returns it in the same turn.
+const PARK = "Do not ask locally. Park a new permission request once via call_tower why: blocked with boss.";
+const ASK = "Missing permission for a step? If the boss is online here (local turn and UI, auto off), use ask_user_question now for that step. If unavailable, park the new request once via call_tower why: blocked with boss.";
+const SCOPE = "Do not repeat a pending, unanswered or refused request on a reminder. For an existing card, use its wait_card answer; re-show only via boss_wait_ask when requested. On explicit approval, clear only the matching wait and resume only the approved work this turn without another nudge. Idle time, silence, refusal and being offline are not approval. Respect other waitsOn and until limits; continue independent authorized work now.";
+const nudge = (route: string) => `sb: you have been idle 30 minutes. ${route} ${SCOPE} A received car alone is not a wait. Only when asked to pause remaining waits, use boss_wrap with backlog: 'preview', then its token. Otherwise move waits over 30 minutes as the todo result directs. Never pool other unfinished work to wrap. If work remains: dispatch your ready todos now; none ready, take your next eligible work; or clean up stale todos. For other external blockers, set that todo's metadata.waitsOn (who). If done: answer the intercom asks you owe, remove the worktrees you made, complete or delete every todo, stop your monitors and loops, write a daily memory entry if you have a memory tool, then call boss_wrap with a summary naming any received car and head. Auto mode approves wrap-up only unless an unclaimed post has no future until.`;
+export const NUDGE_TEXT = nudge(ASK), AWAY_NUDGE = nudge(PARK);
 /** The worker's nudge (wrapup.ts): a worker opened for a teammate's device, idle 15 minutes with nothing running and no final report (docs/specs/2026-11-26-ally-workers.md). */
 export const WORKER_NUDGE = "sb: you have been idle 15 minutes. Finish the brief now, or send your final report with call_tower why: milestone (blocked or done): it is your only one, and your pane closes after it. At 60 minutes idle without it the box stops you and keeps your worktree.";
 /** `boss_wrap`'s description (wrapup.ts): every main that has the tool, on every turn. */
@@ -26,8 +26,8 @@ export const ROUTE_NOTE = "sb offers it as a pool item to one main whose topic f
 export const handedNote = (sender: string) => `(sb: handed to you because your topic covers this work. Send the result to session ${sender}, which asked for it, with intercom send (to: "${sender}"), not to the tower.)`;
 /** After a `shared` call whose message carries a car slip (link/waitcall.ts `withMoment`): the main that sent the slip. */
 export const SLIP_NOTE = "Slip sent. Complete the handoff on sb's received notice, not this forward.";
-/** A capacity notice (server/capops.ts `tellCap`): the end of the copy the main whose work it is gets (`under`, `stale`). */
-export const MAIN_CAP_HINT = " · your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) in your todos, and reply to whoever asked";
+const capHint = (route: string) => ` · ${route} ${SCOPE} · your work: claim from the pool, dispatch your ready work, or say why not (blocked, shared files, the boss) in your todos, and reply to whoever asked`;
+export const MAIN_CAP_HINT = capHint(ASK), AWAY_CAP_HINT = capHint(PARK);
 /** The stale reminder's own copy ends with how to snooze it, in the same line (docs/specs/2026-11-28-stale-snooze.md). */
 export const SNOOZE_HINT = " · or snooze this reminder: boss_snooze {why, for: \"30m\"}; watch: <your boss_watch key> waits for its next change, todo: <id> snoozes one todo";
 /** A `wait_card` message for a done or a choice (server/waitpress.ts): the main that raised the wait. */

@@ -66,7 +66,8 @@ export function idleWakes({ pi, cfg, s, role }: Kit, wakes: Wake[], first?: (ctx
 			if (role() !== "main" || s.isTrain || s.closing) return;
 			const w = wakes.find((x) => x.eligible() && (x.forLink || !s.openedBy?.startsWith("link:")));
 			if (!w || !w.clock.due(!w.underAuto && s.autoOn()) || !ctx.isIdle() || ctx.hasPendingMessages()) return;
-			if (!(await w.ready()) || !ctx.isIdle()) return;
+			// A queued answer or a whole turn can arrive while the probe awaits the server and Herdr.
+			if (!(await w.ready()) || !ctx.isIdle() || ctx.hasPendingMessages() || !w.clock.due(!w.underAuto && s.autoOn()) || s.closing) return;
 			w.clock.sent();
 			pi.sendMessage({ customType: w.customType, content: typeof w.text === "function" ? w.text() : w.text, display: true }, { triggerTurn: true });
 		} catch { /* the next look tries again */ } finally {

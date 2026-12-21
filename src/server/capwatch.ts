@@ -2,7 +2,7 @@ import { heavyMainFacts, heavyMark } from "./capheavy.ts";
 import { snoozeId } from "../snooze.ts";
 import type { CapAdjust } from "../capadjust.ts";
 import { createQueueWatch, queueDir, queueSummary } from "../capqueue.ts";
-import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, joinCaps, LOAD_SHARE, type MainCap, type MainFacts, type MainRow, pauseText, purgeCaps, readCaps, type SnoozeEnds, readDevice, readSent, roomFor, SILENT_MS, STALE_DEFAULTS, type StaleMs, THROTTLE_MS, UNDER_HOLD_MS, underFor, writeDevice, writeSent } from "../capacity.ts";
+import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, inDialog, joinCaps, LOAD_SHARE, type MainCap, type MainFacts, type MainRow, pauseText, purgeCaps, readCaps, type SnoozeEnds, readDevice, readSent, roomFor, SILENT_MS, STALE_DEFAULTS, type StaleMs, THROTTLE_MS, UNDER_HOLD_MS, underFor, writeDevice, writeSent } from "../capacity.ts";
 import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf, writeHold } from "../hold.ts";
 import type { EndedHold, Hold } from "../link/holds.ts";
 import type { Item, Links } from "../pool/rule.ts";
@@ -106,7 +106,7 @@ const on = (ally?: AllySeen) => (ally ? ` · device ${q(ally.label)} (${ally.sho
 export function capText(kind: CapKind, d: DeviceCap, now: number, row?: MainRow, ally?: AllySeen, since?: number, main?: MainFacts): string {
 	switch (kind) {
 		case "under": return `capacity under · main ${q(row!.name)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · held ${Math.floor((underFor(d, now) ?? 0) / MIN)} min`;
-		case "under-30m": return `capacity under-30m · main ${q(row!.name)} · still under 30 min after its notice at ${clock(since ?? now, now)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · ${main?.paneStatus === "working" ? "its pane is working now: ask it nothing" : "ask it to dispatch or say why"}`;
+		case "under-30m": return `capacity under-30m · main ${q(row!.name)} · still under 30 min after its notice at ${clock(since ?? now, now)} · ${row!.ready} ready (smallest ${row!.minReady} pt) · ${capLine(d, now)} · ${main?.paneStatus === "working" ? "its pane is working now: ask it nothing" : inDialog(main) ? "its pane has an open dialog: ask it nothing" : "ask it to dispatch or say why"}`;
 		case "stale": return `capacity stale · main ${q(row!.name)} · ${row!.woke ? `its snooze ended at ${clock(row!.woke.at, now)} (${q(row!.woke.why)}) · ` : ""}${todosText(row!)} · ${main?.heavyEnded !== undefined && row!.moved === main.heavyEnded ? "time since leaving the heavy-slot queue:" : !d.unattended && main?.entryUpdated !== undefined ? "work board line unchanged for" : "no recorded session or board activity for"} ${row!.moved !== undefined ? Math.floor((now - row!.moved) / MIN) : d.unattended ? "30+" : "120+"} min · state of the device: ${capLine(d, now)}`;
 		case "quota": return `capacity quota · main ${q(row!.name)}${on(ally)} · ${pauseText(row!.paused ?? {}, now)}${row!.paused?.detail ? ` · ${row!.paused.detail}` : ""}`;
 		case "resumed": return `capacity quota resumed · main ${q(row!.name)}${on(ally)}`;
@@ -170,7 +170,9 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 	const send = async (e: CapEvent, now: number): Promise<boolean> => {
 		const mark = markOf(e);
 		if (sent[mark] !== undefined && now < heldUntil(mark, sent[mark], e.every ?? THROTTLE_MS)) return d.log("capacity-held", { kind: e.kind, key: e.key }), true;
-		const told = await d.tell(e, () => { if (e.main && (e.kind === "stale" || e.kind === "under")) woken.add(e.main); }).catch(() => false);
+		// A grant or a stale notice already woke the owner. Still send under to its observers.
+		const { main, ...observers } = e, covered = e.kind === "under" && main !== undefined && woken.has(main);
+		const told = await d.tell(covered ? observers : e, () => { if (main && (e.kind === "stale" || e.kind === "under")) woken.add(main); }).catch(() => false) || covered;
 		if (told || !untold.has(mark)) d.log(told ? "capacity-told" : "capacity-untold", { kind: e.kind, key: e.key });
 		if (told) {
 			sent[mark] = now;
@@ -236,7 +238,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			const ally = (kind: CapKind, a: AllySeen, since?: number): CapEvent => ((text, main) => ({ kind, key: a.key, text, ...(standing() ? { standing: standing()! } : {}), ...(main && kind === "silent" ? { main, mainText: `${text}${HOLDER_CAP_HINT}` } : {}) }))(capText(kind, dev, now, undefined, a, since), holderOf(a));
 			const of = (kind: CapKind, row: MainRow, since?: number): CapEvent => ({
 				kind, key: row.session, text: capText(kind, dev, now, row, undefined, since, bySession.get(row.session)), subject: row.session, workspace: row.workspace, ...(standing(row.session) ? { standing: standing(row.session)! } : {}),
-				...((kind === "under" || kind === "stale") && bySession.get(row.session)?.paneStatus !== "working" ? { main: row.session } : {}),
+				...((kind === "under" || kind === "stale") && bySession.get(row.session)?.paneStatus !== "working" && !inDialog(bySession.get(row.session)) ? { main: row.session } : {}),
 			});
 			// A teammate device's paused main (its board's capacity row) is told to this device's standing main and its holding main, and to the head tower only when neither took it (capops.ts `tellCap`), as a local one is, its key the device's and the entry id: not the team's, so a box in two
 			// teams is told of once (T4 review F003; `key` is `<team>:<device>`, and an entry id is the device's own).
@@ -246,8 +248,8 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			// A held box raises no `under` for its own mains: its free room is the holder's, told there as `held-room` (D5).
 			const under = !held && underFor(dev, now) !== undefined ? dev.mains.filter((r) => r.minReady !== undefined && dev.points + r.minReady <= dev.budget!) : [], underKeys = new Set(under.map((r) => r.session));
 			const flagged: CapEvent[] = [
-				...under.map((r) => of("under", r)),
 				...dev.mains.filter((r) => r.stale && r.open > 0).map((r): CapEvent => ({ ...of("stale", r), ...(held ? { held: true as const } : {}), every })),
+				...under.map((r) => of("under", r)),
 				...dev.mains.filter((r) => r.paused).map((r) => ({ ...of("quota", r), tag: String(r.paused!.until ?? "") })),
 				...silent.map((a) => ally("silent", a)),
 				...allyPaused.map(({ a, row }) => ({ ...allyOf("quota", a, row), tag: String(row.paused!.until ?? "") })),

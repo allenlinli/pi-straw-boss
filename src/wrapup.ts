@@ -8,7 +8,10 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { armWake, idleClock as clockOf, idleWake, idleWakes } from "./idlewake.ts";
 import { engaged, watchEngaged } from "./engaged.ts";
 import { heldHere } from "./hold.ts";
-import { HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "./moments.ts";
+import { AWAY_NUDGE, HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "./moments.ts";
+import { capTasksOf } from "./capacity.ts";
+import { snapshotOfBranch } from "./todo.ts";
+import { todoDeadlines } from "./todoledger.ts";
 import type { Reach } from "./reach.ts";
 import { noteLedger } from "./server/ledger.ts";
 import type { Control } from "./closemain.ts";
@@ -16,14 +19,11 @@ import { dropWrapped, markWrapped } from "./roles.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { createProbe, type ProbeDeps } from "./stillruns.ts";
 
-// Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md, part 1; boss 2026-11-25): a coordinator or integrator main that entered sb's workflow (engaged.ts; boss 2026-12-05) idle 30 minutes is asked once whether its work is done (the nudge, an idle wake of idlewake.ts),
-// and `boss_wrap` asks the boss in this pane before it reports and closes the session as /boss close does. Auto mode and unattended devices approve without a dialog unless the main has unclaimed pool posts without a future deadline.
-// A standing main has no end, so no nudge and no boss_wrap: its own wake (idlewake.ts `armWake`) tells it to re-arm what it minds. Each call is a `wrap` event of the ledger (server/ledger.ts).
+// Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md): a nudge is not permission to wrap. Only boss_wrap reports and closes.
 
 export const CLOSE_WRAPPED = "boss_close_wrapped", CLOSE_WRAPPED_DESCRIPTION = "Close a main of this device, of any workspace, that sent its wrap milestone (boss_wrap) but is still open: asks it to quit as /boss close would. Refused for a main that sent none, and while it has a running turn, a queued message, an open dialog, a monitor, or a subagent.";
 export const IDLE_MS = 30 * 60_000, WORKER_IDLE_MS = 15 * 60_000, SUMMARY_MAX = 800, WRAP_MESSAGE = "straw-boss-wrap";
 
-/** The nudge's idle clock (idlewake.ts). */
 export const idleClock = (now: () => number, idleMs = IDLE_MS) => clockOf(now, idleMs);
 
 export interface WrapDeps extends ProbeDeps {
@@ -46,12 +46,17 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const note = (why: string) => noteLedger(guiDir, { kind: "wrap", id: me(), session: me(), workspace: s.at?.workspaceId, why }, cfg.now(), (text) => kit.tell(text, "warning"));
 	const noted = <T extends { details: unknown }>(how: Promise<T>) => how.then((r) => { const o = r.details as { wrapped?: boolean; auto?: boolean }; note(o.wrapped ? (o.auto ? "auto-wrapped" : "wrapped") : "refused"); return r; }, (error: unknown) => { note("refused"); throw error; });
 	const probe = createProbe({ cfg, s, me }, d); // what still runs for this session (stillruns.ts)
-	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), ready: async () => !(await probe.nudge()).length, customType: WRAP_MESSAGE, text: () => (held() ? HELD_NUDGE : NUDGE_TEXT), underAuto: true });
+	const ready = async () => {
+		if ((await probe.nudge()).length) return false;
+		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
+		return !open.length || open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now());
+	};
+	const text = () => held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT;
+	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), ready, customType: WRAP_MESSAGE, text, underAuto: true });
 	const worker = idleWake(cfg.now, { idleMs: WORKER_IDLE_MS, eligible: () => d.duty() === "worker", ready: async () => !(await probe.strict()).length, customType: WRAP_MESSAGE, text: WORKER_NUDGE, underAuto: true, forLink: true });
 	watchEngaged(kit); // the nudge waits for the session to enter sb's workflow (engaged.ts; boss 2026-12-05)
 	const look = idleWakes(kit, [nudge, armWake(cfg.now, d.duty, probe, held), worker], d.first);
 
-	/** Why this call may not wrap up at all, in the order the checks run; `text` is the summary as one line. */
 	const refusal = (text: string, command = false): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";
 		if (role() === "train") return "A train does not wrap up: it ends with its milestone report and the tower closes it";
@@ -63,7 +68,6 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (s.closing) return "This session is already closing";
 		if (!text || text.length > SUMMARY_MAX) return `summary is required: one paragraph of 1 to ${SUMMARY_MAX} characters`;
 	};
-	/** Approved and nothing runs: the milestone, the opener, the board, the close. */
 	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string, delivery?: WrapDelivery) => {
 		const { saved, command } = delivery ?? {};
 		const line = `${name()} (session ${me()}) wrapped up, ${unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;

@@ -214,14 +214,14 @@ export interface DeviceCap { v: 1; at: number; points: number; budget?: number; 
 const round = (n: number) => Math.round(n * 100) / 100;
 
 /** A main's stale verdict with what the reminder says: the unanswered todos and the snooze that woke it (when stale), its last move, and the snoozes that hold now. */
-export interface StaleFacts { stale: boolean; todos?: { id: number; subject: string }[]; /** The unanswered todos' count: the listed ones and those past the file's list (r2-F001). */ unanswered?: number; moved?: number; basis?: number; woke?: { at: number; why: string; id: string }; snoozes: Snooze[]; /** Not stale only because of this, for the server's log (`background`: a monitor or an armed loop; `deferred`: every open todo waits or is snoozed). */ hold?: "heavy-slot" | "pause" | "background" | "working" | "watch" | "snooze" | "deferred" }
+export interface StaleFacts { stale: boolean; todos?: { id: number; subject: string }[]; /** The unanswered todos' count: the listed ones and those past the file's list (r2-F001). */ unanswered?: number; moved?: number; basis?: number; woke?: { at: number; why: string; id: string }; snoozes: Snooze[]; /** Not stale only because of this, for the server's log (`background`: a monitor or an armed loop; `deferred`: every open todo waits or is snoozed). */ hold?: "heavy-slot" | "pause" | "background" | "working" | "dialog" | "watch" | "snooze" | "deferred" }
 type StaleMain = Pick<MainFacts, "state" | "paneStatus" | "commanding" | "duty" | "fileMtime" | "worked" | "entryUpdated" | "background" | "watches" | "heavyWaiting" | "heavyEnded"> & { session?: string; workers?: readonly string[]; points?: number };
 /** The first end the server saw of each snooze, by `snoozeId` (review F001): kept in `_sent.json`, so a later watch line, the snooze's own time, or a restart never moves it. */
 export type SnoozeEnds = Record<string, number>;
-
+export const inDialog = (main?: Pick<MainFacts, "paneStatus" | "state">) => main?.paneStatus === "blocked" || main?.state === "waiting";
 /**
  * Whether a main is stale. On an unattended device: it has open todos, runs nothing (no running worker or train, no points in use: a main commanding work is never stale), is not paused, and neither its session file nor its board entry moved for 30 minutes (whatever its state). Elsewhere the board's own rule: idle,
- * commanding nothing, not standing, and its entry over 2 hours old. A paused main is never stale, nor one whose Herdr pane is working: it is moving (boss 2026-11-26 「herdr state 還在 working 的 agent 不必被詢問」).
+ * commanding nothing, not standing, and its entry over 2 hours old. A paused main is never stale, nor one whose Herdr pane is working: it is moving (boss 2026-11-26 「herdr state 還在 working 的 agent 不必被詢問」). An open dialog holds the reminder on either device.
  * The two spans are `capacity.staleUnattendedMinutes` and `capacity.staleMinutes` (`o`); see `staleFacts` for the snoozes (docs/specs/2026-11-28-stale-snooze.md).
  */
 export const staleOf = (m: StaleMain, c: Pick<MainCap, "open" | "pause" | "deadlines" | "todos" | "rest" | "snoozes"> | undefined, unattended: boolean, now: number, o: StaleMs = STALE_DEFAULTS, ends?: SnoozeEnds): boolean => staleFacts(m, c, unattended, now, o, ends).stale;
@@ -239,7 +239,7 @@ export function staleFacts(m: StaleMain, c: Pick<MainCap, "open" | "pause" | "de
 		return { s, id, end };
 	});
 	const snoozes = ended.filter((x) => x.end === undefined).map((x) => x.s), no: StaleFacts = { stale: false, snoozes };
-	const hold = c?.pause ? "pause" : m.heavyWaiting ? "heavy-slot" : m.background ? "background" : m.paneStatus === "working" ? "working" : m.watches?.some((w) => w.ended === undefined && w.toldAt <= w.added) ? "watch" : snoozes.some((s) => s.todo === undefined) ? "snooze" : undefined; if (hold) return { ...no, hold };
+	const hold = c?.pause ? "pause" : m.heavyWaiting ? "heavy-slot" : m.background ? "background" : m.paneStatus === "working" ? "working" : inDialog(m) ? "dialog" : m.watches?.some((w) => w.ended === undefined && w.toldAt <= w.added) ? "watch" : snoozes.some((s) => s.todo === undefined) ? "snooze" : undefined; if (hold) return { ...no, hold };
 	const held = new Set(snoozes.flatMap((s) => (s.todo !== undefined ? [s.todo] : []))), todos = c?.todos?.filter((t) => !(t.until !== undefined && t.until > now) && !held.has(t.id)).map(({ id, subject }) => ({ id, subject }));
 	// Open todos the file could not list: work, never "no work" (r2-F001), unless the file says all of them are deferred past now (r3-F004).
 	const unseen = c?.todos && !(c.rest !== undefined && c.rest > now) ? Math.max(0, c.open - c.todos.length) : 0;

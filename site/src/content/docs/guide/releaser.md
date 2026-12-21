@@ -4,7 +4,7 @@ description: Give customer releases their own main agent, separate from the merg
 ---
 
 Use a **releaser** for customer deployments after the [merge train](/pi-straw-boss/docs/guide/merge-train/).
-The integrator reports what landed and was verified on `ws01`; the releaser checks what can ship and follows the project's release procedure.
+The integrator reports what landed and was verified on the project's integration target; the releaser checks what can ship and follows the project's release procedure.
 
 ## Assign release duty
 
@@ -21,9 +21,11 @@ Release duty belongs to a main agent and grants no deployment authority.
 
 1. **Ask the integrator.** On taking up the work and before each release, the releaser uses `call_peer` with `to: integrator` and `ask: true` to ask what can deploy.
    The integrator's prompt directs it to send a report after each landing and on request, using `call_peer` with `to: releaser`.
-   The report names the apps, versions, verified `ws01` deployment IDs, landed cars and their heads, tickets, and any holds.
+   The report names the apps, versions, integration targets and verified deployment IDs, landed cars and their heads, tickets, and any holds.
 2. **Check the evidence.** A landing message tells the releaser to check again; it does not authorize a release or prove that the listed version still runs.
-   The releaser needs a current answer: all included cars have landed, the exact version is verified on `ws01`, and no return, drop or other hold is open.
+   Both agents check the app's integration settings and project workflow to identify the required target (`ws01` for `moldplan-center`).
+   If the target is unknown or unverified, the release stays on hold.
+   The releaser needs a current answer: all included cars have landed, the exact version is verified on that target, and no return, drop or other hold is open.
    It checks the running version and successful deployment ID against the answer.
    If it cannot reach the integrator, the evidence is missing or conflicts, or the version has changed, the releaser stops that release and tells the tower what's missing.
 3. **Review the plan and authorize the targets.** The releaser uses `show_doc` to present a plan page with the exact targets, versions, risks, rollback steps, and verification.

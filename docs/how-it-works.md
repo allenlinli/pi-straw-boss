@@ -1615,7 +1615,8 @@ A `boss_handover` successor starts as coordinator and must claim release duty af
 
 `call_peer` with `to: releaser` looks up the lock's owner and checks that it is still a live releaser.
 For a releaser's `to: integrator` call, sb checks that the sender holds the same project's lock and that the integrator belongs to that project.
-The integrator prompt directs it to report each landing and to answer eligibility requests with app, version, verified `ws01` deployment ID, cars, heads, tickets and holds; if no releaser runs, the integrator keeps the report in its ledger.
+The integrator prompt directs it to report each landing and to answer eligibility requests with app, version, the project's integration verification target and verified deployment ID, cars, heads, tickets and holds; if no releaser runs, the integrator keeps the report in its ledger.
+Both agents check the app's integration settings and project workflow (`moldplan-center` requires `ws01`); an unknown or unverified target holds the release.
 These are agent messages, separate from the sb server's car notices to coordinators.
 The releaser's prompt requires a current integrator answer and a matching live version and deployment ID before it proceeds; a landing notice prompts a fresh check.
 The prompt also requires an explicit project grant for each customer staging target and the boss's explicit approval of the current plan page for each production target.

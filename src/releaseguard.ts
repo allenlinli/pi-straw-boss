@@ -22,12 +22,13 @@ function production(command: string, depth = 0): boolean {
 				if (args.slice(i + 1).includes("--help")) break;
 				if (args[i + 1] === "release" && args[i + 2] === "deploy") {
 					// A variable or an absent lane is not proof that this is staging.
-					const lanes = args.flatMap((a, j) => a === "--lane" ? [args[j + 1]] : a.startsWith("--lane=") ? [a.slice(7)] : []);
+					const lanes = args.slice(i + 3).flatMap((a, j, options) => a === "--lane" ? [options[j + 1]] : a.startsWith("--lane=") ? [a.slice(7)] : []);
 					if (lanes.length !== 1 || lanes[0] !== "staging") return true;
+					break; // Don't reparse the deploy subcommand and tenant as a standalone deployment.
 				}
 				if (args[i + 1] !== "deploy" && !(args[i + 1] === "batch" && args[i + 2] === "deploy")) continue;
 			} else if (tool !== "deploy.sh" && tool !== "batch-deploy-apps.sh" && tool !== "deploy") continue;
-			if (args.slice(i + 1).some(arg => /(?:^|[=:-]|^-e)prod(?:uction)?$/i.test(arg))) return true;
+			if (args.slice(i + 1).some(arg => arg.split(",").some(env => /(?:^|[=:-]|^-e)prod(?:uction)?$/i.test(env.trim())))) return true;
 		}
 	}
 	return false;
@@ -37,7 +38,8 @@ function production(command: string, depth = 0): boolean {
 export function releaseRefusal(duty: string, name: string, input: Record<string, unknown>) {
 	if (duty === "releaser") {
 		const text = name === "call_tower" && typeof input.message === "string" && input.message;
-		if (name === "train_car" || (text && (isManifest(text) || !("refusal" in trainFromRequest(text)))))
+		// A blocked report can cite project/code without entering the tower's departure route.
+		if (name === "train_car" || (text && (isManifest(text) || (input.why !== "blocked" && !("refusal" in trainFromRequest(text))))))
 			return "sb: the releaser cannot depart trains or set car fates. Ask the integrator with call_peer.";
 	}
 	if (duty === "integrator" && (name === "bash" || name === "MonitorCreate" || name === "robot_hand") && typeof input.command === "string" && production(input.command))

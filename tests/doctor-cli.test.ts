@@ -61,6 +61,13 @@ test("a fresh load that has the tool, and a session refused it after its pi star
 	}
 });
 
+test("a stale session needs an explicit reload pass", async () => {
+	const w = world("stale", { refusedAt: "2026-11-20T00:00:00.000Z" });
+	const r = await doctorFor(ID, { env: w.env, run: w.run, load: healthyLoad, headOf, startOf: async () => Date.parse("2026-11-25T14:12:09Z") });
+	assert.equal(r.verdict, "stale");
+	assert.match(r.next, /\/boss reload.*standing main for a reload pass/);
+});
+
 test("a refusal before the process started is history, not a fault; a process started after the install is healthy", async () => {
 	const w = world("old", { refusedAt: "2026-11-20T00:00:00.000Z" });
 	const r = await doctorFor(ID, { env: w.env, run: w.run, load: healthyLoad, headOf, startOf: async () => Date.parse("2026-11-26T07:00:00Z") });

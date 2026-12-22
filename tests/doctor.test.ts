@@ -65,7 +65,7 @@ test("stale: the loaded wrapper is not the installed pin, or pi is not the insta
 	const r = diagnose(healthy({ installed: { pin: "944046dea86a06cf25bd81d5aec12ef4b8b8b25b" } }));
 	assert.equal(r.verdict, "stale");
 	assert.equal(r.stale, "pi-herdr-agents 67a0d75 is loaded, 944046d is installed");
-	assert.match(r.next, /server.*standing main for a reload pass/);
+	assert.match(r.next, /\/boss reload.*standing main for a reload pass/);
 	assert.equal(diagnose(healthy({ installed: { head: "67a0d75" } })).verdict, "healthy", "a short head matches");
 	assert.equal(diagnose(healthy({ pi: { running: "1.6.0", installed: "1.6.1" } })).stale, "pi 1.6.0 runs, 1.6.1 is installed");
 });

@@ -77,7 +77,7 @@ test("auto refuses a reload without parking it for the boss", async () => {
 	for (const command of ["/reload", " /boss reload ", "/boss reload --stale", "/boss reload status", "/reload --flag"]) {
 		const out = await call(agent, "robot_hand", { kind: "pi", command });
 		assert.equal(out?.block, true);
-		assert.match(out!.reason!, /server.*idle mains.*standing main/);
+		assert.match(out!.reason!, /standing main.*cli\.mjs reload/);
 		assert.doesNotMatch(out!.reason!, /boss|park|call_tower/);
 	}
 	for (const command of ["/reloadable", "/boss reloader", "echo /reload"]) assert.match((await call(agent, "robot_hand", { command }))!.reason!, /waits for the boss/);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,8 +19,8 @@ function world(seen: Seen[]) {
 		answers: new Map<string, { accepted: boolean; reason?: string } | undefined>(), during: undefined as ((session: string) => void) | undefined, editors: new Map<string, "empty" | "text" | "unknown">(),
 		dir: mkdtempSync(join(tmpdir(), "sb-reload-")),
 	};
-	const make = () => createReloadPasses({
-		dir: w.dir, now: () => w.t, log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`), look: async () => structuredClone(w.seen),
+	const make = (versionChanged = false) => createReloadPasses({
+		versionChanged, dir: w.dir, now: () => w.t, log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`), look: async () => structuredClone(w.seen),
 		request: async (session, ask) => (w.requests.push({ session, ...(ask.note ? { note: ask.note } : {}), ...(ask.noteOnly ? { noteOnly: true as const } : {}) }), await Promise.resolve(), ask.noteOnly ? undefined : w.during?.(session), ask.noteOnly ? { accepted: false, reason: "note" } : w.answers.has(session) ? w.answers.get(session) : { accepted: true }),
 		editor: async (session) => w.editors.get(session) ?? "empty", type: async (pane) => (w.typed.push(pane), await Promise.resolve(), w.during?.(pane)), red: () => w.red, trainsRun: () => w.trains, hold: () => w.hold, version: () => w.disk, every: () => () => {},
 	});
@@ -51,66 +51,59 @@ test("a working pane, a session with live subagents, and one with a running moni
 	assert.deepEqual(w.typed, [], "nothing typed");
 });
 
-test("an install counts already current bridges without requesting or typing, even if the bridge arrived later", async () => {
-	const { passes, w, asked, reloaded } = world([unit("current"), unit("late", { bridge: undefined })]);
-	reloaded("current");
-	w.seen[0]!.bridge!.reload = false;
-	passes.installed("1.0.0", w.disk);
+test("a manual pass keeps its targets, results and deadline across an install, even with old discovery fields", async () => {
+	const { passes, w, asked, make, reloaded } = world([unit("done"), unit("late", { bridge: undefined }), unit("held", { status: "working" }), unit("outside")]);
+	const { pass } = await passes.start({ starter: boss, sessions: ["done", "late", "held"], armed: true, deadlineMs: MIN });
 	await settle(passes);
+	reloaded("done", pass.id);
+	await settle(passes);
+	passes.stop();
+	writeFileSync(join(w.dir, "r1.json"), JSON.stringify({ ...pass, discover: "2.0.0" }));
+	w.disk = "3.0.0";
+	const again = make(true);
+	await settle(again);
+	assert.deepEqual(again.status()!.targets.map(t => t.session), ["done", "late", "held"]);
+	assert.equal(again.status()!.deadline, pass.deadline);
 	reloaded("late");
-	await settle(passes);
-	assert.deepEqual([asked(), w.typed], [[], []]);
-	assert.deepEqual(passes.status()!.targets.map((t) => [t.state, t.to, t.why]), Array(2).fill(["reloaded", w.disk, "already on 2.0.0"]));
-	assert.match(endLine(passes.status()!), /2 reloaded/);
-});
-
-test("a joined install preserves the previous results and counts a current success only once", async () => {
-	const { passes, w, asked, make, reloaded } = world([unit("current"), unit("gone"), unit("busy", { status: "working" })]);
-	const { pass } = await passes.start({ starter: boss });
-	await settle(passes);
-	reloaded("current", pass.id);
-	w.seen.splice(1, 1);
-	await settle(passes);
-	passes.stop();
-	const again = make();
-	const previous = structuredClone(again.status()!.targets.slice(0, 2));
-	again.installed("1.0.0", w.disk);
+	w.seen[1]!.bridge!.version = w.disk;
+	w.t += MIN;
 	await settle(again);
-	assert.deepEqual(again.status()!.targets.slice(0, 2), previous);
-	assert.deepEqual(asked(), ["current", "gone"]);
-	assert.match(endLine(again.cancel(pass.id)!), /1 reloaded.*1 failed \(gone: gone\)/);
+	assert.deepEqual(asked(), ["done"]);
+	assert.deepEqual(again.status()!.targets.map(t => [t.state, t.to]), [["reloaded", "2.0.0"], ["reloaded", w.disk], ["skipped", undefined]]);
 });
 
-test("an install joins a running pass without giving new targets its monitor exemption or losing the new deadline", async () => {
-	const { passes, make, w, asked, reloaded } = world([unit("old"), unit("busy", { status: "working" }), unit("monitor", { monitors: 1 })]);
-	const { pass } = await passes.start({ starter: boss, sessions: ["old", "busy"], armed: true });
-	await settle(passes);
-	reloaded("old", pass.id);
+test("a legacy automatic pass remains readable but cannot reload a session or discover another one", async () => {
+	const { make, w, asked } = world([unit("old"), unit("outside")]);
+	writeFileSync(join(w.dir, "r1.json"), JSON.stringify({ id: "r1", starter: { kind: "server" }, discover: w.disk, started: w.t, deadline: w.t + MIN, armed: false, stale: false,
+		targets: [{ session: "old", name: "old", install: true, state: "waiting" }] }));
+	const again = make();
+	await settle(again);
+	assert.deepEqual(asked(), []);
+	assert.equal(again.status("r1")?.outcome, "cancelled");
+	assert.equal((await again.start({ starter: boss, sessions: ["outside"] })).pass.id, "r2");
+});
+
+for (const how of ["requested", "typed"]) test(`a ${how} reload in flight across an install waits for the bridge and retries only an old return`, async () => {
+	const { passes, make, asked, reloaded, w } = world([unit("old"), unit("current"), unit("outside")]);
+	if (how === "typed") for (const s of w.seen) s.bridge!.reload = false;
+	const { pass } = await passes.start({ starter: boss, sessions: ["old", "current"] });
 	await settle(passes);
 	passes.stop();
-	const again = make();
 	w.disk = "3.0.0";
-	again.installed("2.0.0", w.disk);
+	const again = make(true);
 	await settle(again);
-	assert.equal(again.status()!.id, pass.id);
-	assert.equal(again.status()!.deadline, w.t + 6 * 3_600_000);
-	assert.deepEqual(asked(), ["old", "old"], "the previous success needs the new version, but the monitor is held");
-	assert.equal(again.status()!.targets.find((t) => t.session === "monitor")?.why, "monitor");
-});
-
-test("a reload already in flight at install is not duplicated but a return on the old version needs another reload", async () => {
-	const { passes, make, asked, reloaded, w } = world([unit("old")]);
-	await passes.start({ starter: boss });
-	await settle(passes);
-	passes.stop();
-	const again = make();
-	w.disk = "3.0.0";
-	again.installed("2.0.0", w.disk);
-	await settle(again);
-	assert.deepEqual(asked(), ["old"]);
+	assert.deepEqual(again.status()!.targets.map(t => t.state), [how, how]);
 	reloaded("old");
+	reloaded("current");
+	w.seen[1]!.bridge!.version = w.disk;
 	await settle(again);
-	assert.deepEqual(asked(), ["old", "old"]);
+	assert.deepEqual(asked(), how === "typed" ? ["old"] : ["old", "current", "old"]);
+	assert.deepEqual(w.typed, how === "typed" ? ["p-old", "p-current"] : []);
+	reloaded("old");
+	w.seen[0]!.bridge!.version = w.disk;
+	await settle(again);
+	assert.equal(again.status()!.deadline, pass.deadline);
+	assert.deepEqual(again.status()!.targets.map(t => [t.state, t.to]), Array(2).fill(["reloaded", w.disk]));
 });
 
 test("--include-armed reloads a session whose monitor runs", async () => {

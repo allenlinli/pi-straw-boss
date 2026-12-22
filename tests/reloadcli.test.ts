@@ -24,7 +24,7 @@ import { ServerWorld } from "./server-world.ts";
 const unit = (key: string, over: Partial<Unit> = {}): Unit => ({ id: key, key, control: true, name: key, role: "main", mark: "idle", subs: [], ...over });
 const seen = (session: string, over: Partial<Seen> = {}): Seen => ({ session, name: session, role: "main", pane: `p-${session}`, remote: false, status: "idle", focused: false, subagents: 0, monitors: 0, loops: false, bridge: { id: `b-${session}`, reload: true, version: "1.0.0", start: "startup" }, ...over });
 
-test("a changed server version starts one local pass, even if intercom connects late", async () => {
+test("version changes are logged but never start, extend or enlarge a reload pass", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "sb-install-")), requested: string[] = [], events: string[] = [];
 	let online = false, busy = true;
 	const boot = (version: string) => startReloads({
@@ -46,21 +46,23 @@ test("a changed server version starts one local pass, even if intercom connects 
 	await changed.step();
 	online = true;
 	await changed.step();
-	const pass = changed.status()!;
-	assert.deepEqual(requested, ["api", "chat"]);
-	assert.equal(pass.starter.kind, "server");
-	assert.equal(pass.deadline - pass.started, 6 * 3_600_000);
-	assert.equal(pass.armed, false);
+	assert.deepEqual(requested, []);
+	assert.equal(changed.status(), undefined);
+	assert.equal(events.filter(e => e === "reload-install").length, 1);
+	const { pass } = await changed.start({ starter: { kind: "boss" }, sessions: ["train"], deadlineMs: 90_000 });
+	await changed.step();
 	assert.match(String((await reloadReply(changed, { cmd: "reload-status" }))!.line), /train: busy/);
 	changed.stop();
-	const resumed = boot("2");
+	const resumed = boot("3");
 	busy = false;
 	await resumed.step();
-	assert.deepEqual(requested, ["api", "chat", "train"]);
+	assert.deepEqual(requested, ["train"]);
+	assert.equal(resumed.status()?.deadline, pass.deadline);
+	assert.equal(events.filter(e => e === "reload-install").length, 2);
 	assert.equal(events.filter((e) => e === "reload-start").length, 1);
 	resumed.cancel(pass.id);
 	resumed.stop();
-	const same = boot("2");
+	const same = boot("3");
 	await same.step();
 	assert.equal(same.status()?.outcome, "cancelled");
 	same.stop();

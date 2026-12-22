@@ -15,11 +15,12 @@ test("targetGate: mains, chatters and trains on this computer are targets; subag
 	assert.equal(targetGate({ role: "main", remote: true }).in, false, "a teammate's device");
 });
 
-test("starterGate: until C1 only the boss, the server's own pass, and a standing main of this computer start a pass (boss 2026-12-09, 「只有我和常駐值勤 main（建議）」)", () => {
+test("starterGate: until C1 only the boss and a standing main of this computer start a pass (boss 2026-12-09, 「只有我和常駐值勤 main（建議）」)", () => {
 	const seen = [{ session: "std", role: "main", duty: "standing", remote: false }, { session: "co", role: "main", duty: "coordinator", remote: false }, { session: "plain", role: "main", remote: false }, { session: "chat", role: "member", remote: false }, { session: "tw", role: "tower", duty: "standing", remote: false }, { session: "far", role: "main", duty: "standing", remote: true }];
 	assert.equal(starterGate({ kind: "boss" }, seen), undefined);
 	assert.equal(starterGate({ kind: "boss", session: "chat" }, seen), undefined, "the boss's own /boss reload, typed in any pane");
-	assert.equal(starterGate({ kind: "server" }, seen), undefined);
+	assert.equal(starterGate({ kind: "server" }, seen), STARTER_REFUSED);
+	assert.doesNotMatch(STARTER_REFUSED, /server starts/);
 	assert.equal(starterGate({ kind: "command", session: "std" }, seen), undefined);
 	for (const session of ["co", "plain", "chat", "tw", "far", "nobody"]) assert.equal(starterGate({ kind: "command", session }, seen), STARTER_REFUSED, session);
 	assert.match(STARTER_REFUSED, /ask the standing main on this computer/);

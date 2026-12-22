@@ -3,6 +3,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { CarBook } from "../src/server/carbook.ts";
+import { CarNotices } from "../src/server/carnotices.ts";
+import { createReturnWatch } from "../src/carwait.ts";
 import { successorOf } from "../src/peertargets.ts";
 import { carLineages, savedHolders } from "../src/server/wrapprune.ts";
 import { readYards } from "../src/server/trainyard.ts";
@@ -314,6 +316,42 @@ test("a successor opens a train from the receipt alone and that train can land i
 	w.merged(repo(w).pushed);
 	await w.train.set({ state: "landed", car: { head: SHA_A }, fields: { version: "1", commit: repo(w).pushed } });
 	assert.deepEqual(book.viewOf("acme", "web", SHA_A)?.file.states.map(s => s.by.session), [INTEG, TRAIN]);
+});
+
+for (const state of ["returned", "dropped", "landed"] as const) test(`successor wait after restart: ${state} reaches the tower once`, async () => {
+	const { w, book } = await restarted(0, false);
+	const { look, deps, client } = takeover(w);
+	await look.tick();
+	const calls: string[] = [];
+	const watch = createReturnWatch({ waits: [], session: () => NEXT, now: w.now, read: project => client.read(project),
+		callTower: async text => { calls.push(text); } });
+	const evidence = join(w.root, "failed");
+	w.freeze(evidence);
+	if (state === "landed") {
+		await w.opened();
+		book.trainOf("acme", CODE)!.integrator = NEXT;
+		w.gone(TRAIN);
+		w.merged(repo(w).pushed);
+	}
+	const fields = state === "landed" ? { version: "1", commit: repo(w).pushed } : state === "dropped" ? { reason: "red", round: 1, evidence } : { reason: "red" };
+	await trainCar({ ...deps, returns: watch }, { project: "acme", car: "T-15", state, ...fields }, ctx());
+	assert.equal(watch.size(), 1);
+	book.flush();
+	w.tick(10_000);
+	const next = w.cars.book = new CarBook(w.deps);
+	await next.restored;
+	const sender = new CarNotices({ book: next, now: w.now, tower: () => "tower", intercom: () => ({
+		listSessions: async () => [], send: async (to, message) => { assert.equal(to, "tower"); calls.push(message.text); return { id: "sent", delivered: true, delivery: "socket_delivered" } as never; },
+	}) });
+	await sender.tick(); await watch.tick();
+	assert.equal(calls.length, 0, "the successor must not report a lost car while the server is sending");
+	w.tick(AWAY_MS);
+	await sender.tick(); await watch.tick(); await watch.end();
+	assert.equal(watch.size(), 0);
+	assert.equal(calls.length, 1);
+	assert.ok(calls[0]!.includes(state) && !calls[0]!.includes("cannot confirm"));
+	const views = await client.read("acme");
+	assert.deepEqual(views.map(v => [v.unconfirmed, v.terminalNotice?.state, v.terminalNotice?.settled]), [["restart", state, true]]);
 });
 
 test("after the forward expires the successor can drop or land a car once the train is gone", async () => {

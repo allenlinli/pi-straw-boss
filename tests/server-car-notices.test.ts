@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { carsDir } from "../src/train/board.ts";
+import { runTrain } from "../src/server/traincmds.ts";
 import { afterEach, test } from "node:test";
 import { fieldsOf } from "../src/header.ts";
 import { readBook } from "../src/server/logbook.ts";
@@ -6,7 +10,7 @@ import { CarBook } from "../src/server/carbook.ts";
 import type { SavedBook } from "../src/server/carstore.ts";
 import { AWAY_MS, rehydrator } from "../src/server/carrehydrate.ts";
 import { CarNotices, type Intercom } from "../src/server/carnotices.ts";
-import { currentLife, noticeStatus, noticeSatisfied, receivedTold, type TerminalState, validateNoticeRecord } from "../src/train/cars.ts";
+import { carFileName, currentLife, noticeStatus, noticeSatisfied, receivedTold, type TerminalState, validateNoticeRecord } from "../src/train/cars.ts";
 import { forwardEntry, slipBlock } from "./train-guard-rig.ts";
 import { type CarCtx, trainCar } from "../src/traincar.ts";
 import { carWorld, type CarWorld, COORD, INTEG, repo } from "./train-car-rig.ts";
@@ -153,6 +157,33 @@ for (const state of ["returned", "dropped", "landed"] as const) test(`terminal n
 			assert.equal(currentLife(views, "web", SHA_A), undefined);
 			book.flush();
 		}
+	}
+});
+
+test("resumed notice updates train notices only for the same life on disk", async () => {
+	for (const replaced of [true, false]) {
+		const { w, ic } = await ended("returned");
+		const book = new CarBook(w.deps as never);
+		await book.restored;
+		const path = join(carsDir(w.stateDir, "acme"), carFileName("web", SHA_A));
+		const notice = path.replace(/\.json$/, ".notice.json");
+		if (replaced) {
+			const other = JSON.parse(readFileSync(path, "utf8"));
+			other.states[0].at = new Date(w.now() - 1000).toISOString();
+			writeFileSync(path, JSON.stringify(other));
+		}
+		const before = readFileSync(path, "utf8"), prior = readFileSync(notice, "utf8");
+		const status = async () => {
+			let out = "";
+			assert.equal(await runTrain({ sub: "notices", json: true }, { stateDir: w.stateDir, env: {}, out: t => { out += t; }, err: t => assert.fail(t) }), 0);
+			return JSON.parse(out).cars[0].states.at(-1).status;
+		};
+		assert.equal(await status(), "pending");
+		await new CarNotices({ book, now: w.now, intercom: () => ic, tower: () => "tower" }).tick();
+		assert.deepEqual(ic.sent.map(s => s.to), [COORD]);
+		assert.equal(readFileSync(path, "utf8"), before);
+		if (replaced) assert.equal(readFileSync(notice, "utf8"), prior);
+		assert.equal(await status(), replaced ? "pending" : "delivered");
 	}
 });
 

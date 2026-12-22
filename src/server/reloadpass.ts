@@ -111,7 +111,8 @@ export function createReloadPasses(d: PassDeps) {
 	/** The targets of an ask among the sessions a look found, and the names it gave that match none. */
 	function pick(ask: StartAsk, seen: Seen[], previous: Target[] = []) {
 		const disk = d.version(), unmatched: string[] = [];
-		const taken = new Set(previous.filter(t => !terminal(t.state)).map(t => t.session));
+		const taken = new Set<string>(), finished = new Set<string>();
+		for (const t of previous) (terminal(t.state) ? finished : taken).add(t.session);
 		let pool = seen.filter((s) => targetGate({ role: s.role, remote: s.remote }).in);
 		if (ask.sessions?.length) {
 			const named = new Set<string>();
@@ -124,8 +125,8 @@ export function createReloadPasses(d: PassDeps) {
 			}
 			pool = pool.filter((s) => named.has(s.session));
 		}
-		// A new request can add a second attempt after an install, without changing the earlier result.
-		if (ask.stale || previous.length) pool = pool.filter((s) => !s.bridge?.version || s.bridge.version !== disk);
+		// A first request may be for settings alone. Only repeats and --stale require a version change.
+		pool = pool.filter(s => !(ask.stale || finished.has(s.session)) || s.bridge?.version !== disk);
 		return { targets: pool.filter((s) => !taken.has(s.session)).map((s): Target => ({ session: s.session, name: s.name, ...(s.pane ? { pane: s.pane } : {}), state: "waiting", ...(s.bridge?.version ? { from: s.bridge.version } : {}) })), unmatched };
 	}
 

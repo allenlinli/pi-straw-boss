@@ -152,7 +152,7 @@ export function startCars(o: StartCars): Cars {
 		const found = sessions && liveIntegrator(await panes(o.run), sessions, project);
 		return found && "session" in found ? found.session.id : undefined;
 	};
-	const back = rehydrator({ book, wrapped, now: o.now, log: o.log, successor, integrator, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
+	const back = rehydrator({ book, now: o.now, log: o.log, successor, integrator, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
 	const timer = setInterval(() => void back.tick().then((done) => done && clearInterval(timer), (e: Error) => o.log("cars-rehydrate", { error: e.message.slice(0, 200) })), TICK_MS);
 	timer.unref?.();
 	o.stops.push(() => clearInterval(timer));

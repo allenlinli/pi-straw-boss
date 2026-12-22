@@ -6,14 +6,14 @@ import { iso } from "./phrase.ts";
 import { slipRefusals } from "../train/slipcheck.ts";
 
 // Received cars taken back after an sb server restart (todo #256; the boss, 2026-12-04: speed up delivery; a resend of every slip cost about ten minutes). The book's saved copy brings each car back as history (carkeep.ts); this takes a car
-// the integrator had received and that had not ended back as the book's own again, so its coordinator sends nothing, when two things still hold: its slip passes the check the tower's door runs (`slipRefusals`: the parse, the app's
-// `integration.accept`, `risk:` for a budgeted app, and its coordinator), read against the apps.json of its integrator's workspace now, and its coordinator wrapped normally, is live, or has a live successor. Any other car is returned
+// the integrator had received and that had not ended back as the book's own when its receiver or verified successor can take it and the slip still passes the door's check against that workspace's apps.json.
+// The coordinator's identity still has to match the slip. Whether it is online or wrapped affects only notice routing (carnotices.ts). A car that fails the check is returned
 // with the reason, so the notice sender tells its coordinator (or the tower, when nobody is live) to send the slip again, as before. Trains are not this: a train is the book's again when its integrator reopens it on the same
 // manifest (train/takeback.ts), and `landed` still trusts only what that open's row keeps.
 // A car taken back keeps its saved notice record with its deliveries, so a received notice already told is not sent again; the forward of its slip comes back with it (sent at its receipt), so the integrator can set it, and it ages
 // out as that forward would have. Once taken back or returned the car leaves the held list, so a second look, or a second start, takes nothing twice.
 
-/** How long a coordinator or an integrator may be missing at the start before its car is returned: one look misses a session while the broker reconnects (the notice sender waits as long, carnotices.ts). */
+/** How long an integrator may be missing at the start before its car is returned: one look misses a session while the broker reconnects (the notice sender waits as long, carnotices.ts). */
 export const AWAY_MS = 30_000;
 const REASON_CHARS = 600;
 
@@ -26,7 +26,6 @@ export interface RehydrateDeps {
 	successor(id: string, path?: string[]): string | Promise<string>;
 	/** The project's one live integrator, as at the train door. */
 	integrator(project: string): Promise<string | undefined>;
-	wrapped?(id: string): Promise<boolean>;
 	/** The checkout of the workspace a live session runs in, where its project's apps.json is; undefined when the session is not found. */
 	checkout(session: string): Promise<string | undefined>;
 	/** The door's check of a slip (train/slipcheck.ts `slipRefusals`). */
@@ -48,8 +47,7 @@ function riding(u: Unconfirmed, session: string, path: readonly string[]) {
 
 /** Who takes the car back, or why not. A first look does not decide a missing session. */
 async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<string>, session: string): Promise<{ why: string; missing?: true } | { session: string }> {
-	const coordinator = u.file.coordinator, next = await d.successor(coordinator), integrator = u.file.states[0]!.by.session, moved = next !== coordinator;
-	if (!live.has(coordinator) && !(moved && live.has(next)) && !await d.wrapped?.(coordinator) && !(moved && await d.wrapped?.(next))) return { why: `its coordinator ${coordinator}${moved ? ` and the session its work went on to (${next}) are` : " is"} not live`, missing: true };
+	const coordinator = u.file.coordinator, integrator = u.file.states[0]!.by.session;
 	const facts = u.slip ? slipFacts(u.slip) : undefined;
 	if (!u.slip || !facts) return { why: "its saved slip cannot be parsed" };
 	if (facts.app !== u.file.app || facts.head !== u.file.car.head || facts.branch !== u.file.car.branch || facts.tickets.join(" ") !== u.file.car.tickets.join(" ")) return { why: "its saved slip names another car" };
@@ -62,7 +60,7 @@ async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<strin
 }
 
 /**
- * The held cars of the book's start, looked at until none is left: `tick` resolves true once every one was taken back or returned. A car whose coordinator or integrator a look misses waits `AWAY_MS` for a second look; a broker that cannot be
+ * The held cars of the book's start, looked at until none is left: `tick` resolves true once every one was taken back or returned. A car whose integrator a look misses waits `AWAY_MS` for a second look; a broker that cannot be
  * asked decides nothing.
  */
 export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {

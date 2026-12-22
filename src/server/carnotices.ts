@@ -17,6 +17,7 @@ const KEEP_MS = 24 * 3600_000, TOWER_RETRY_MS = 30_000, TOWER_TRIES = 10, SEND_T
 const AWAY_MS = 30_000, MAX_AWAY_MS = 600_000;
 /** The answer an attempt at a coordinator's successor is written under: one per state. */
 const SUCCESSOR = "successor ";
+const ROUTE_REWORK = "Route rework to the main covering the topic, or open one.";
 
 export type Intercom = Pick<IntercomLike, "listSessions" | "send">;
 
@@ -87,11 +88,11 @@ export class CarNotices {
 		if (state !== "received" && wrap && await wrapped(file.coordinator, wrap.ended)) {
 			const ws = entry.by.workspace;
 			if (!ws) return;
-			const car = `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head}`;
 			if (state === "landed") {
+				const car = `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head}`;
 				addEntry(wrap.logDir, { kind: "milestone", workspace: ws, label: ws, at: now, from: { id: entry.by.session, name: entry.by.name }, msg: idStem(item), text: cutText(`${car} — ${stateLine(file, entry)}`) }, now);
 				this.d.book.updateNotice(project, name, entry, r => { r.recordedAt = iso(now); });
-			} else await this.escalate(item, "", `${car} was ${state}: ${entry.reason}. Its coordinator ${file.coordinator} wrapped. Route rework to the main covering the topic, or open one.`);
+			} else await this.escalate(item, "", "wrapped");
 			return;
 		}
 		const intercom = this.d.intercom();
@@ -109,7 +110,7 @@ export class CarNotices {
 			// Not live at an attempt: told to the tower once, and only from the second look that misses it (B6: one look misses a coordinator during a broker reconnect or under load, and the next delivers); a coordinator that comes back live later still gets the notice.
 			if (!record.escalatedAt) {
 				if (!record.attempts.some((a) => a.outcome === "not-live")) change((r) => r.attempts.push({ at: iso(now), outcome: "not-live", answer: `${file.coordinator} is not live` }));
-				if (gone) await this.escalate(item, `coordinator ${file.coordinator} is not live`);
+				if (gone) await this.escalate(item, `coordinator ${file.coordinator} is not live`, "gone");
 			}
 			return;
 		}
@@ -151,7 +152,7 @@ export class CarNotices {
 	}
 
 	/** One `blocked` call to the tower of the setter's workspace, naming the car, the state, the coordinator and the notice text. It counts once the tower's mailbox has it. */
-	private async escalate(item: ReturnType<CarBook["pending"]>[number], why: string, wrappedRework?: string): Promise<void> {
+	private async escalate(item: ReturnType<CarBook["pending"]>[number], why: string, absent?: "wrapped" | "gone"): Promise<void> {
 		const { project, name, file, entry } = item, state = entry.state, record: StateNotice = this.d.book.noticeOf(project, name, entry) ?? { attempts: [] };
 		if (record.escalatedAt) return;
 		const tries = record.tower ?? [], now = this.d.now();
@@ -161,7 +162,7 @@ export class CarNotices {
 		const workspace = entry.by.workspace, intercom = this.d.intercom();
 		if (!workspace || !intercom) return;
 		// The coordinator's work went on to a live session (a rotation or a handover): the notice goes there by code, once per state, and the tower hears it only when that session does not take it.
-		const next = !wrappedRework && this.d.direct?.() !== false ? await this.d.successor?.(file.coordinator) : undefined;
+		const next = absent !== "wrapped" && this.d.direct?.() !== false ? await this.d.successor?.(file.coordinator) : undefined;
 		if (next !== undefined && next !== file.coordinator && !record.attempts.some((a) => a.answer?.startsWith(SUCCESSOR))) {
 			const live = await intercom.listSessions().then((all) => all.some((x) => x.id === next), () => undefined);
 			if (live === undefined) return; // the broker cannot be asked: the next look tries again
@@ -174,7 +175,10 @@ export class CarNotices {
 			}
 		}
 		const to = this.d.tower(workspace), by = entry.by;
-		const text = wrappedRework ?? `car ${file.car.tickets[0] ?? "?"} is ${state} (${project}/${file.app}) and its coordinator ${file.coordinator} could not be told: ${why}. The notice: ${this.line(item)}`;
+		const rework = absent === "gone" && (state === "returned" || state === "dropped") ? ` Head: ${file.car.head}. ${ROUTE_REWORK}` : "";
+		const text = absent === "wrapped"
+			? `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was ${state}: ${entry.reason}. Its coordinator ${file.coordinator} wrapped. ${ROUTE_REWORK}`
+			: `car ${file.car.tickets[0] ?? "?"} is ${state} (${project}/${file.app}) and its coordinator ${file.coordinator} could not be told: ${why}.${rework} The notice: ${this.line(item)}`;
 		const message = stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text);
 		let attempt: Attempt;
 		let taken = false;
@@ -189,7 +193,7 @@ export class CarNotices {
 			(r.tower ??= []).push(attempt);
 			if (taken) {
 				r.escalatedAt = iso(this.d.now());
-				if (wrappedRework) r.recordedAt = r.escalatedAt;
+				if (absent === "wrapped") r.recordedAt = r.escalatedAt;
 			}
 		});
 		this.d.log?.("cars-escalate", { project, state: state as CarState, taken });

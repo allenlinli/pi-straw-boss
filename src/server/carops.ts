@@ -137,7 +137,7 @@ export function startCars(o: StartCars): Cars {
 		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), openOf: (project, code) => trainOpenOf(o.slot, project, code, o.now()), joinOpen: (project, code, head, deployment) => joinTrainOpen(o.slot, project, code, head, o.now(), deployment), tellTrain: tellVia(o.client, serverId(o.slot), "car_notice"), trainPanes: async (project, code) => (await panes(o.run)).filter((p) => ((t) => t?.project === project && t.code === code)(trainFromToken(p.tokens?.sb_train))).map((p) => p.pane_id), git: runGit, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
 		checkoutOf, acceptance: receiptAcceptance,
 		startOf: o.startOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
-		// The book's saved copy in the server's own folder (todo #189): a restart keeps only a private resend list of it, which the sessions it names read (`cars-read` with no project); nothing is sent.
+		// Restart restores a private resend list, rechecks open receipts and resumes outstanding terminal notices without restoring car authority.
 		store: carStore(o.slot.dir), ...o.over,
 	});
 	o.stops.push(() => book.flush());

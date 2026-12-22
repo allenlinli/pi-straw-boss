@@ -34,7 +34,7 @@ import type { Loaded, SavedForward } from "./carstore.ts";
 //     received once that car's train is gone, or put those words in the notice of a car the tower forwarded to the integrator it registered as.
 //   - A per-session secret that `register` hands the pi process, once. It is defense in depth, not proof: a registration is not replaced while its process lives, the start time of the process is required, and nothing above depends on it.
 // The car files and notice records under the trainboard are a display journal for the yard (they are written here, never read here): a train can write there. The book's own saved copy (todo #189, carstore.ts) is another file, in the server's
-// own folder, and a restart keeps a private resend list of it, never restored trust: a process of the same user can write it and read its key, so a start takes nothing from it as a fact and sends nothing (carkeep.ts), until carrehydrate.ts checks a received car again (todo #256). Its cars come back as
+// own folder. A restart resumes tracked terminal notifications separately from car authority (caroutbox.ts). Only carrehydrate.ts can readmit a checked receipt. Cars come back as
 // history, `unconfirmed (restart)`, on which nothing rests, and its forwards as slips held, never as forwards. A session a held car or slip names (its coordinator, the forward's sender, or its integrator) reads it in the `restart` section of
 // `cars-read` (`restartFor`); nobody else does. The coordinator's resend and the tower's forward set everything again. Train opens do not come back from it: a train is this book's again when its integrator asks the tower to open it again on the same manifest, and the opener takes the live train back (train/takeback.ts). So a forward made before the start
 // is gone, and the integrator's refusal says so (todo #154): for as long as such a forward would have been kept, it names the server's start and the way back, which is the fact again (the coordinator sends the slip, the tower forwards it).
@@ -62,6 +62,7 @@ const noticeName = (name: string) => name.replace(/\.json$/, ".notice.json");
 /** What follows a car file's name in the key of an earlier life (`<name>#<n>`); no file name holds it. */
 const PAST = "#";
 import { changedAt, newestFiles } from './carfiles.ts';
+import { historyView, pendingNotices } from './caroutbox.ts';
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 export class CarBook {
 	private readonly cars = new Map<string, Map<string, Held>>();
@@ -170,7 +171,7 @@ export class CarBook {
 	/** The history a start took back of the cars of a project this session set first, or of a train's own cars: what a reader sees as `unconfirmed (restart)` while the book holds no life of that car (F004). */
 	private unconfirmedFor(project: string, match: (u: Unconfirmed) => boolean): CarView[] {
 		const live = new Set([...(this.cars.get(project)?.values() ?? [])].map((h) => `${h.file.app}\0${h.file.car.head}`));
-		return [...this.unconfirmed.values()].filter((u) => u.project === project && !live.has(`${u.file.app}\0${u.file.car.head}`) && match(u)).map((u) => ({ file: structuredClone(u.file), ...(u.notice ? { notice: structuredClone(u.notice) } : {}), unconfirmed: "restart" as const }));
+		return [...this.unconfirmed.values()].filter((u) => u.project === project && !live.has(`${u.file.app}\0${u.file.car.head}`) && match(u)).map(historyView);
 	}
 	/**
 	 * Lets go of what aged out (F005): cars ended three days ago or changed a week ago, forwards a day old, trains three days after their open that no kept car rode, the history of a start, and old failed checks; and of a slip held once a live
@@ -324,24 +325,14 @@ export class CarBook {
 		return newest(lives.filter(([, h]) => h.file.states.some((s) => s.state === "received" && s.train === code))) ?? newest(lives);
 	}
 	/** Every state whose notice is not yet told, oldest first, for the sender. */
-	pending(): { project: string; name: string; file: CarFile; entry: StateEntry; notice?: StateNotice }[] {
-		const out: { project: string; name: string; file: CarFile; entry: StateEntry; notice?: StateNotice }[] = [];
-		for (const [project, held] of this.cars) {
-			for (const [name, h] of held) {
-				for (const entry of h.file.states) {
-					const notice = h.notice?.states[entry.state];
-					if (notice?.deliveredAt || notice?.recordedAt) continue;
-					out.push({ project, name, file: h.file, entry, ...(notice ? { notice } : {}) });
-				}
-			}
-		}
-		return out.sort((a, b) => a.entry.at.localeCompare(b.entry.at));
-	}
+	pending() { return pendingNotices(this.cars, this.unconfirmed.values()); }
 	/**
 	 * The life a state entry belongs to, wherever the book keeps it now: a new life of the car moves the one before to `<name>#<n>` (#14), maybe while the sender awaits a send of that earlier life (car-forward-F001). A life's later states keep the entries of its
 	 * earlier ones (`addState` copies the list, not the entries), so the entry names its life and no other.
 	 */
-	private lifeOf(project: string, name: string, entry: StateEntry): [string, Held] | undefined {
+	private lifeOf(project: string, name: string, entry: StateEntry): [string | undefined, Held] | undefined {
+		const delivery = this.unconfirmed.get(`${project}\0${name}`)?.delivery;
+		if (delivery && endOf(delivery.file) === entry) return [undefined, delivery];
 		for (const [key, held] of this.cars.get(project) ?? []) if ((key === name || key.startsWith(`${name}${PAST}`)) && held.file.states.includes(entry)) return [key, held];
 		return undefined;
 	}
@@ -357,7 +348,7 @@ export class CarBook {
 		change(record);
 		notice.states[state] = record;
 		held.notice = notice;
-		this.writeCar(project, key, held);
+		if (key !== undefined) this.writeCar(project, key, held);
 		this.dirty();
 	}
 
@@ -560,7 +551,7 @@ export class CarBook {
 		} else forProject.set(name, stored);
 		this.cars.set(project, forProject);
 		// The car is this book's again: the history a start took back of it is replaced (F001).
-		for (const [key, u] of this.unconfirmed) if (u.project === project && u.file.app === next.app && u.file.car.head === next.car.head) this.unconfirmed.delete(key);
+		for (const [key, u] of this.unconfirmed) if (!u.delivery && u.project === project && u.file.app === next.app && u.file.car.head === next.car.head) this.unconfirmed.delete(key);
 		this.writeCar(project, name, stored);
 		this.dirty();
 		this.d.log?.("cars-set", { project, state: next.states.at(-1)!.state, car: label.slice(0, 40) });

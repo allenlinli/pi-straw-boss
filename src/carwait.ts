@@ -85,7 +85,7 @@ export function createReturnWatch(d: ReturnWatchDeps) {
 			}
 			// The car is in the book with another state: its coordinator sent the slip again after a restart, and that slip's state is the answer it gets.
 			if (lives.length) { drop(wait); continue; }
-			// The server shows the car only as history a restart took back (todo #189, F004): no state of it is a fact, missing or told, so this car alone waits on, for a day, until its integrator sets it again.
+			if (all.some(v => v.terminalNotice?.settled && v.terminalNotice.state === state && v.terminalNotice.at === wait.at)) { drop(wait); continue; }
 			if (all.length) { if (now - wait.since > KEEP_MS) await hand(wait, WHY.unconfirmed, now); continue; }
 			// The server holds nothing of the car: it started again and the notice went with its book.
 			await hand(wait, WHY.lost, now);

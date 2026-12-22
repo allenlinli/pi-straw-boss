@@ -4,10 +4,8 @@ import type { ForwardRecord } from "./carbook.ts";
 import type { SavedBook, SavedForward, SavedLife, SavedSlip } from "./carstore.ts";
 import { iso } from "./phrase.ts";
 
-// What the car book keeps across a restart (todo #189), and what a start makes of it: a private resend list, never restored trust and never a push (review round 4), until carrehydrate.ts checks a received car again (todo #256). A process of the same user can write the copy and read its key, so nothing in
-// it is a fact, and nothing is sent at the start.
-//   - A saved car comes back as history, `unconfirmed (restart)`: a reader sees its states, and nothing rests on them (no set, no notice, no step). Its notices come back pending, with their attempts, and never as delivered or told to the tower
-//     (F002); a `dropped` or `landed` and what follows it do not come back at all (F003). A car the integrator sets again from a live forward replaces its history.
+// A restart restores no car authority: only carrehydrate.ts can readmit a checked receipt. An explicitly tracked terminal notice resumes independently of that check.
+//   - The public history stays unconfirmed and cuts dropped and landed. A private delivery copy keeps the original words and attempts for the sender only.
 //   - A saved forward comes back as slips held (one slip to one integrator each, at most `MAX_HELD_ROWS`), never as a forward: the book holds no forward the tower did not make in this server's life.
 //   - The cars held (received and not ended) and the slips held (forwarded to an integrator that set no state of them) are the resend list (`restartEntries`). Only a session a line names reads it, in the `restart` section of `cars-read`: the
 //     coordinator, which for a slip is the forward's sender (the stamp's fwd-from), never the slip's own field, and the integrator. The coordinator's resend and the tower's forward set everything again.
@@ -39,7 +37,7 @@ export interface Life { project: string; key: string; file: CarFile; notice?: No
  * A saved life a start took back: history only, until carrehydrate.ts takes a received car back or returns it (todo #256). `endedAt` is when its saved states ended, kept for its age when the end itself is not taken back. `told` is the saved
  * notice record with its deliveries, kept only for a car that had not ended, so a car taken back is not told its received notice again; `slip` the slip block it was received from.
  */
-export interface Unconfirmed { project: string; key: string; file: CarFile; notice?: NoticeRecord; endedAt?: string; told?: NoticeRecord; slip?: string }
+export interface Unconfirmed { project: string; key: string; file: CarFile; notice?: NoticeRecord; endedAt?: string; told?: NoticeRecord; slip?: string; delivery?: { file: CarFile; notice: NoticeRecord } }
 export interface Dropped { what: string; why: string }
 /** What a start takes back: the cars as history, the slips held (one slip to one integrator each), how many slips held were left out over the cap, and what did not parse. */
 export interface Restored { lives: Unconfirmed[]; held: SavedForward[]; omitted: number; dropped: Dropped[] }
@@ -49,7 +47,7 @@ const ageOf = (at: string | number, now: number) => now - (typeof at === "number
 export function liveLife({ file, endedAt }: { file: CarFile; slip?: string; endedAt?: string }, now: number): boolean {
 	const ended = endedAt ?? endOf(file)?.at, last = file.states.at(-1)?.at;
 	if (!ended && file.states[0]?.state === "received") return true;
-	if (ended && ageOf(ended, now) >= ENDED_KEEP_MS) return false;
+	if (ended) return ageOf(ended, now) < ENDED_KEEP_MS;
 	return last !== undefined && ageOf(last, now) < LIVE_KEEP_MS;
 }
 /** Pruning must retain the chain from the original receipt, even after a successor took it over. */
@@ -65,7 +63,22 @@ const savedForward = (f: AnyForward): SavedForward => ({
 	fwd: f.fwd, from: f.from, to: [...f.to], at: f.at,
 	slips: f.slips.filter((s) => !s.over && !s.problems?.length).map((s) => ({ app: s.app, tickets: [...s.tickets], head: s.head, branch: s.branch })),
 });
-const savedLife = (l: Unconfirmed | Life): SavedLife => ((notice) => ({ project: l.project, key: l.key, file: l.file, ...(notice ? { notice } : {}), ...(l.slip ? { slip: l.slip } : {}) }))(("told" in l ? l.told : undefined) ?? l.notice);
+function savedCars(k: Keep, now: number) {
+	const cars: SavedLife[] = k.lives.filter(l => liveLife(l, now)).map(l => endOf(l.file) ? { ...l, terminalNotice: true } : l);
+	const keys = new Set(cars.map(l => `${l.project}\0${l.key}`));
+	for (const u of k.unconfirmed) {
+		if (!liveLife(u, now)) continue;
+		// Never resave a cut receipt as open, or promote a legacy end to a delivery on the next restart.
+		if (u.endedAt && !u.delivery && !endOf(u.file)) continue;
+		const { project, slip, delivery } = u, file = delivery?.file ?? u.file, notice = delivery?.notice ?? u.told ?? u.notice;
+		let key = u.key;
+		// Another life of this head may have started while its old notice was in flight.
+		for (let i = 1; keys.has(`${project}\0${key}`); i++) key = `${carFileName(file.app, file.car.head)}#${i}`;
+		keys.add(`${project}\0${key}`);
+		cars.push({ project, key, file, ...(notice ? { notice } : {}), ...(slip ? { slip } : {}), ...(delivery ? { terminalNotice: true } : {}) });
+	}
+	return cars.map(life => ({ life, at: life.file.states.at(-1)?.at ?? "" }));
+}
 const forwardKey = (f: SavedForward) => `${f.fwd}\0${f.from}\0${f.to.join(",")}\0${f.at}\0${f.slips.map((s) => s.head).join(",")}`;
 /** What one record adds to the copy: its JSON inside the copy's sealed string, which folds it once more. */
 const sizeOf = (x: unknown) => Buffer.byteLength(JSON.stringify(JSON.stringify(x))) + 2;
@@ -87,8 +100,7 @@ export interface Keep { forwards: readonly AnyForward[]; lives: readonly Life[];
 /** The saved copy of what the book keeps (see the header), under `maxBytes`: the cars newest first, then the forwards newest first, while they fit. The book's own cars and forwards, and what a start took back and still holds, are kept alike. */
 export function savedOf(now: number, k: Keep, maxBytes = Infinity): SavedBook {
 	const newest = <T>(list: readonly T[], at: (x: T) => string | number) => [...list].sort((a, b) => ageOf(at(a), now) - ageOf(at(b), now));
-	// History a start took back whose end it cut (a `landed` or `dropped`) is not saved again: a later start would take it for a car that has not ended (F013).
-	const cars = [...k.lives.filter((l) => liveLife(l, now)), ...k.unconfirmed.filter((l) => liveLife(l, now) && !(l.endedAt && !endOf(l.file)))].map((l) => ({ life: savedLife(l), at: l.file.states.at(-1)?.at ?? "" }));
+	const cars = savedCars(k, now);
 	// Do not save a finished car's slip as an orphan when its larger car file cannot fit. Keep other slips of that forward.
 	const finished = finishedSlips();
 	for (const { file } of k.lives) finished.note(file);
@@ -144,10 +156,12 @@ function lifeFrom(x: unknown, now: number): { life: Unconfirmed; end?: ReturnTyp
 			notice.states[state as keyof NoticeRecord["states"]] = { ...(record.id ? { id: record.id } : {}), attempts: record.attempts, ...(record.tower ? { tower: record.tower } : {}) };
 		}
 	}
+	const delivery = x.terminalNotice === true && end && !noticeWrong && SESSION_RE.test(file.coordinator) && SESSION_RE.test(end.by.session) && (end.by.workspace === undefined || text(end.by.workspace, 128))
+		? { file: { ...file }, notice: x.notice ? structuredClone(x.notice) as unknown as NoticeRecord : { v: 1 as const, states: {} } } : undefined;
 	if (cut >= 0) file.states = file.states.slice(0, cut);
 	if (!file.states.length) return "it holds no state before its dropped or landed, which a start does not take back";
 	const told = !end && x.notice !== undefined && !noticeWrong ? (structuredClone(x.notice) as unknown as NoticeRecord) : undefined, slip = typeof x.slip === "string" && x.slip.trim() !== "" && x.slip.length <= MAX_SLIP_CHARS ? x.slip : undefined;
-	return { end, life: { project, key: x.key, file, ...(notice ? { notice } : {}), ...(end ? { endedAt: end.at } : {}), ...(told ? { told } : {}), ...(slip ? { slip } : {}) }, ...(noticeWrong ? { noticeWrong } : {}) };
+	return { end, life: { project, key: x.key, file, ...(delivery ? { delivery } : {}), ...(notice ? { notice } : {}), ...(end ? { endedAt: end.at } : {}), ...(told ? { told } : {}), ...(slip ? { slip } : {}) }, ...(noticeWrong ? { noticeWrong } : {}) };
 }
 
 /** What a start takes back of the saved copy (see the header); or why the copy is refused whole. */

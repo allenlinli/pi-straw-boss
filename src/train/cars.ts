@@ -228,6 +228,11 @@ export function noticeSatisfied(cars: readonly CarView[], tickets: readonly stri
 	return tickets.flatMap((ticket) => {
 		const found = currentCar(cars, ticket, opts.app);
 		if (typeof found === "string") return [found];
+		if (found.unconfirmed) {
+			const notice = found.terminalNotice;
+			if (!notice || !wanted.includes(notice.state)) return [unconfirmedWord(ticket)];
+			return notice.settled ? [] : [`sb: waits for sb to tell ${found.file.coordinator} that car ${ticket} is ${notice.state} after restart`];
+		}
 		const terminal = found.file.states.find((s) => isTerminal(s.state));
 		if (!terminal) return [`sb: car ${ticket} has no terminal state yet`];
 		if (!(wanted as readonly string[]).includes(terminal.state)) return [`sb: car ${ticket} is ${terminal.state}, not ${wanted.join(" or ")}`];
@@ -238,7 +243,12 @@ export function noticeSatisfied(cars: readonly CarView[], tickets: readonly stri
 /** The car file and notice of the ticket's current life, or the refusal in words (none, or two changed at the same moment). */
 function currentCar(cars: readonly CarView[], ticket: string, app?: string): CarView | string {
 	const all = cars.filter((c) => c.file.car.tickets.includes(ticket) && (app === undefined || c.file.app === app)), files = all.filter((c) => !c.unconfirmed);
-	if (files.length === 0) return all.length ? unconfirmedWord(ticket) : `sb: car ${ticket} has no car file`;
+	if (files.length === 0) {
+		if (!all.length) return `sb: car ${ticket} has no car file`;
+		const time = (v: CarView) => v.terminalNotice?.at ?? latest(v.file);
+		const newest = all.reduce((a, b) => time(a) > time(b) ? a : b);
+		return newest.terminalNotice && !all.some(v => v !== newest && time(v) >= time(newest)) ? newest : unconfirmedWord(ticket);
+	}
 	const newest = files.reduce((top, c) => (latest(c.file) > latest(top.file) ? c : top));
 	const tied = files.filter((c) => latest(c.file) === latest(newest.file));
 	if (tied.length > 1) return `sb: car ${ticket} has ${tied.length} car files with the same latest state (heads ${tied.map((c) => c.file.car.head.slice(0, 12)).join(", ")}); one of them must change first`;
@@ -251,8 +261,16 @@ const toldRefusals = (found: CarView, ticket: string, state: CarState): string[]
 	return [`sb: waits for sb to tell ${found.file.coordinator} that car ${ticket} is ${state} (${tried})`];
 };
 
-/** A car file with its notice record: what the server answers for a car (`cars-read`). `unconfirmed`: history a restart of the sb server took back from its saved copy, on which nothing rests (todo #189). */
-export interface CarView { file: CarFile; notice?: NoticeRecord; unconfirmed?: "restart"; /** A rechecked slip, only for the successor who holds this live receipt. */ inherited?: Forward }
+/** `cars-read` never exposes a restarted car as a live receipt until it passes rehydration. */
+export interface CarView {
+	file: CarFile;
+	notice?: NoticeRecord;
+	unconfirmed?: "restart";
+	/** Only for a notice check, never a state or a right to set one. */
+	terminalNotice?: { state: TerminalState; at: string; settled: boolean };
+	/** A rechecked slip, only for the successor who holds this live receipt. */
+	inherited?: Forward;
+}
 /** The word for a car the server shows only as unconfirmed history: a wait, never a missing or a passing state (todo #189, F004). */
 export const unconfirmedWord = (ticket: string) => `sb: car ${ticket} is unconfirmed (restart): the sb server restarted and holds its states as history only, until its coordinator sends the slip to the tower again (train_car state=restart lists the slips held) and the integrator sets the car from the tower's new forward; wait for that`;
 /** A car slip the sb server held before its restart, from its saved copy (todo #189): a line of a resend list, never a fact. `coordinator` is the forward's sender, `integrator` the session it went to, `at` since when it was held. */

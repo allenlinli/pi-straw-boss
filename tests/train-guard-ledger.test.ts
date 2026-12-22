@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { cleanup, LEDGER_GUARD, rig, run, SESSION_ID } from "./train-guard-rig.ts";
-import { CODE, result, SHA_A } from "./train-fixtures.ts";
+import { CODE, evidence, result, SHA_A, SHA_B } from "./train-fixtures.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 // The train guard on pi-todo-ledger's path (docs/specs/2026-11-24-todo-ledger.md): the whole train-guard suite runs again with the list kept by the ledger's contract, so the rules sb checks as the ledger's `todo:guard` are the ones it
 // checks at `tool_call` beside rpiv-todo; the tests below cover what only this path has.
@@ -69,6 +71,27 @@ test("the ledger import guard checks the proposed list for this role and duty", 
 	assert.match(String(await check(integrator, withCar({ accept: "missing.json" }))), /cannot read the evidence file/);
 	assert.match(String(await check(integrator, plain, task, { ...task, id: 3, status: "completed" })), /completed needs a result/);
 	assert.equal(await check(rig({ ...opts, contract: { ok: false, refusal: "skill contract mismatch" } }), task), "skill contract mismatch");
+});
+
+for (const budgeted of [true, false]) test(`only completed imports tolerate ${budgeted ? "cars predating the risk budget" : "accept.json replaced by a later slip"}`, async () => {
+	const apps = JSON.stringify({ apps: [{ name: "web", dir: ".", integration: { base: "develop", stages: ["merge"], ...(budgeted ? { budget: 10 } : {}) } }] });
+	const r = rig({ train: false, main: true, duty: "integrator", apps });
+	const accept = budgeted ? "none" : join(r.cwd, "accept.json");
+	if (!budgeted) writeFileSync(accept, JSON.stringify(evidence()).replaceAll(SHA_A, SHA_B));
+	const car = { tickets: ["T-15"], branch: "fix/t-15", head: SHA_A, coordinator: "sess-coord-1", departs: "next", accept };
+	const train = { v: 1, kind: "train", project: "acme", app: "web", train: CODE, spec: { cars: [car] } };
+	const open = { id: 1, subject: "train", status: "pending", metadata: { sb: train } };
+	const done = { ...train, result: { outcome: "passed", session: SESSION_ID, at: "2026-11-07T08:40:00Z" } };
+	const completed = { ...open, status: "completed", metadata: { sb: done } };
+	const guard = r.guards.get(LEDGER_GUARD)!;
+	const check = (...after: unknown[]) => guard({ op: "create", params: { action: "import", path: "/handoff.todos.json" }, before: [], after, sessionId: SESSION_ID, cwd: r.cwd });
+	const refusal = budgeted ? /risk/ : /evidence.car.head is not the slip's head/;
+	assert.match(String(await check(open)), refusal);
+	assert.match(String(await check({ ...open, status: "in_progress" })), refusal);
+	assert.match(String(await guard({ op: "update", params: { action: "update", id: 1, status: "pending", metadata: open.metadata }, before: [completed], after: [open], sessionId: SESSION_ID, cwd: r.cwd })), refusal);
+	assert.equal(await check(completed), undefined);
+	assert.match(String(await check({ ...completed, metadata: { sb: { ...done, spec: { cars: [{ ...car, unverified: true }] } } } })), /leave accepted and unverified out/);
+	assert.match(String(await check(completed, { ...completed, id: 2, metadata: { sb: { ...done, project: "other" } } })), /names project other/);
 });
 
 test("a change of a session sb has not seen fails closed in a train: the guard cannot read its branch", async () => {

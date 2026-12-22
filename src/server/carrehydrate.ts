@@ -67,6 +67,7 @@ async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<strin
  */
 export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 	const missed = new Map<Unconfirmed, number>(), waiting = new WeakMap<Unconfirmed, number>();
+	const absent = new WeakMap<Unconfirmed, { successor: string; since: number }>(), logged = new WeakSet<Unconfirmed>();
 	return {
 		async tick() {
 			await d.book.restored;
@@ -75,7 +76,7 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 			const ids = await d.sessions().catch(() => undefined);
 			if (!ids) return false;
 			const live = new Set(ids), now = d.now();
-			const routes = new Map<string, { session: string; path: string[] }>();
+			const routes = new Map<string, { session: string; path: string[] }>(), owners = new Map<string, string | undefined>();
 			for (const u of held) {
 				const receiver = u.file.states[0]!.by.session;
 				let route = routes.get(receiver);
@@ -84,12 +85,24 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 					route = { session: await d.successor(receiver, path), path };
 					routes.set(receiver, route);
 				}
-				// A monitor can keep the old pane live long after handover. Neither pane may take the car yet.
-				if (receiver !== route.session && live.has(receiver)) {
-					missed.delete(u);
-					waiting.delete(u);
-					continue;
-				}
+				let session = route.session;
+				// A monitor can keep the predecessor online, but it may also have resumed its old duty.
+				if (receiver !== session && live.has(receiver)) {
+					if (live.has(session)) absent.delete(u);
+					else if (absent.get(u)?.successor !== session) absent.set(u, { successor: session, since: now });
+					if (!owners.has(u.project)) owners.set(u.project, await d.integrator(u.project));
+					const missing = absent.get(u);
+					if (owners.get(u.project) === receiver || (missing && now - missing.since >= AWAY_MS)) session = receiver;
+					else {
+						missed.delete(u);
+						waiting.delete(u);
+						if (!logged.has(u)) {
+							logged.add(u);
+							d.log?.("cars-rehydrated", { project: u.project, car: (u.file.car.tickets[0] ?? u.key).slice(0, 40), outcome: "held", predecessor: receiver, why: "waiting for integrator handover" });
+						}
+						continue;
+					}
+				} else absent.delete(u);
 				const rule = d.book.restartRule(u);
 				if (rule === "skip") continue;
 				if (rule && "wait" in rule) {
@@ -99,7 +112,7 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 					continue;
 				}
 				waiting.delete(u);
-				const found = rule ?? await verdict(d, u, live, route.session);
+				const found = rule ?? await verdict(d, u, live, session);
 				if ("missing" in found && found.missing && now - (missed.get(u) ?? (missed.set(u, now), now)) < AWAY_MS) continue;
 				const receipt = u.file.states[0]!, label = u.file.car.tickets[0] ?? u.key;
 				if ("session" in found) {

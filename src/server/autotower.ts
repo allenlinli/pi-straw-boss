@@ -47,20 +47,21 @@ const rowOf = (t: Target, e: Entry, returned?: Returned): ParkedRow => ({ worksp
 
 // --- the end of the period: the parked cards are shown to the boss again (A1) -------------------------------------------------------------------------------------------------
 
-/** A parked card that still waits for the boss: open, never pressed. One the boss answered while away (a press, or a reply in its box) is the tower's to resolve. */
-const waitsStill = (e: Entry, now: number) => e.parked && waitsForBoss(e, now) && e.state === "open" && !e.press;
+/** A card that still waits for the boss: open, with no press but a secret's first step, which still waits for the value. One the boss answered (a press, or a reply in its box) is the tower's to resolve. */
+const waitsStill = (e: Entry, now: number) => waitsForBoss(e, now) && e.state === "open" && (!e.press || e.press.act === "secret");
 /**
  * The period is over (boss 2026-12-06, A1): every parked card loses the flag and stays as it is, so a card that still waits is open for the boss again. On the primary slot a boss wait keeps `listed`: the return list (the page's
  * return panel, `/boss auto off`'s text, `/boss wait`) replaces its initial alert, not its pre-lapse reminder. A secondary slot's cards are on no return list (the list is the primary's), so they stay plain open cards that alert as
- * any card does (review R-F003). Nothing is closed and nobody is told to ask again. Returns the rows of the cards that still wait, for the list.
+ * any card does (review R-F003). Nothing is closed and nobody is told to ask again. Returns the rows of the cards that still wait, for the list: the parked ones, and one an earlier list named that was not parked in this period (its
+ * tower did not stand at the switch on). That one is as silent as a parked card, so a list that left it out would leave it to nobody (boss 2026-12-22).
  */
 export function showParked(slot: Slot, now: number, targets: Target[]): ParkedRow[] {
 	const out: ParkedRow[] = [];
 	for (const target of targets) {
 		const probe = readMemory(slot, target.workspace, now);
-		if (probe.problem || !probe.memory.entries.some((e) => e.parked)) continue;
+		if (probe.problem || !probe.memory.entries.some((e) => e.parked || e.listed)) continue;
 		const { value } = updateMemory(slot, target.workspace, now, (m) => m.entries.flatMap((e) => {
-			const still = waitsStill(e, now);
+			const still = (e.parked || e.listed) && waitsStill(e, now);
 			if (e.parked && waitsForBoss(e, now) && slot.primary) e.listed = true;
 			delete e.parked;
 			delete e.parkedTold;
@@ -69,6 +70,17 @@ export function showParked(slot: Slot, now: number, targets: Target[]): ParkedRo
 		out.push(...value);
 	}
 	return out;
+}
+/**
+ * A tower that stands again with auto mode off, and did not stand when it ended (closed then, or its server stopped before the list was built): `showParked` never saw its parked cards, so they are on no list. They lose both silent
+ * marks and are plain open cards that alert, as a secondary slot's are.
+ */
+export function releaseParked(slot: Slot, now: number, workspace: string): void {
+	const probe = readMemory(slot, workspace, now);
+	if (probe.problem || !probe.memory.entries.some((e) => e.parked)) return;
+	updateMemory(slot, workspace, now, (m) => {
+		for (const e of m.entries) if (e.parked) (delete e.parked, delete e.parkedTold, delete e.listed);
+	});
 }
 
 /** `basis` of a reply that decides a blocked call (§6): a standing instruction or decision of the memory, or a boss event of the run that is no press. Anything else is `none`. */

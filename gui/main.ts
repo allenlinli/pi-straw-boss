@@ -219,11 +219,9 @@ onTheme((shown) => {
 });
 showFace();
 onStep(core.openStep); // the step an accepted answer left (terminalthen.ts)
-// The return panel (autoback.ts, a chunk of its own): read once when the first snapshot arrives, and again at once when this page's own switch ends auto mode; a later snapshot only keeps its cards current.
+// The return panel (autoback.ts, a chunk of its own): it follows every snapshot and opens on the first one after an end of auto mode, whoever ended it; this page's own switch opens it at once.
 let back: Promise<ReturnType<typeof import("./autoback.ts").mountBack>> | undefined;
 const withBack = (call: (b: ReturnType<typeof import("./autoback.ts").mountBack>) => unknown) => void (back ??= import("./autoback.ts").then(({ mountBack, BACK_KEY }) => mountBack(el("auto-back"), { net: () => core.latest, store: { get: () => localStorage.getItem(BACK_KEY), set: (v) => localStorage.setItem(BACK_KEY, v) }, now: Date.now }))).then(call);
-let firstNet = true;
-const backCheck = (net: Net) => (firstNet ? ((firstNet = false), withBack((b) => b.check())) : back && withBack((b) => b.net(net)));
 const autoSw = mountAutoSwitch(el("auto-sw"), { after: () => (el("bar-pop").matches(":popover-open") && el("bar-pop").hidePopover(), withBack((b) => b.check(true))) });
 const linkBar = mountLinkBar(allowed.server, core.news);
 const linkHome = mountLinkHome(el("link-home"), el("link-wait"), () => openSection("teams"), allowed.server);
@@ -337,8 +335,8 @@ const stream = createStream({
 	clearTimeout: (id) => window.clearTimeout(id),
 	random: Math.random,
 	hidden: () => document.hidden,
-	onNet: (net) => (linkHome.net(net), core.snapshot(net), backCheck(net)),
-	onStatus: report,
+	onNet: (net) => (linkHome.net(net), core.snapshot(net), withBack((b) => b.net(net))),
+	onStatus: (next) => (next.state !== "live" && back && withBack((b) => b.missed()), report(next)),
 	replaced: () => fetch("./", { cache: "no-store" }).then((r) => r.status === 403),
 });
 const resume = () => stream.resume();

@@ -1,0 +1,229 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { waitAlertSince } from "../gui/attention.ts";
+import type { BackReport } from "../gui/autoback.ts";
+import { readAuto } from "../src/autostate.ts";
+import type { Net } from "../src/net.ts";
+import { callControl } from "../src/server/socket.ts";
+import { addWait, type Entry, loadMemory, memorySummary, updateMemory } from "../src/server/towermemory.ts";
+import { pressRequest } from "../src/server/waitpress.ts";
+import { type El, page, sessionGlobals } from "./fake-dom.ts";
+import type { Running } from "./server-world.ts";
+import { TowerWorld } from "./tower-world.ts";
+
+// The handback at the end of auto mode, across workspaces (boss 2026-12-22: 「這張決策卡沒有隨著 boss auto off 帶回來給我」): auto mode is ended from a pi of Beta, and a card of Alpha that still waits for the boss, one an earlier
+// return list named included, comes back to him once per handback. The marks `parked` and `listed` keep a card silent, so a card that carries one and is on no list reaches him nowhere. Fixtures only: no card, state, or page of a
+// real computer is read.
+
+sessionGlobals();
+Object.defineProperty(globalThis, "navigator", { value: { platform: "Linux" }, configurable: true });
+Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => run(), innerWidth: 1000 });
+const { mountBack } = await import("../gui/autoback.ts");
+
+let world: TowerWorld;
+beforeEach(() => {
+	world = new TowerWorld();
+	world.setFlag(true);
+	world.env.LANG = "en_US.UTF-8";
+});
+afterEach(() => world.close());
+
+type Reply = Record<string, unknown> & { ok: boolean; error?: string };
+const TOWERS = [["wA", "Alpha"], ["wB", "Beta"]] as const;
+/** The pi of Beta the boss types `/boss auto` in. */
+const BETA = { name: "beta-main", session: "main-b", pane: "wB:p1", pid: 42 };
+const ask = (s: Running, cmd: Record<string, unknown>) => callControl(s.handle.endpoint, world.record()!.secret, cmd as { cmd: string }).then((x) => x.reply as Reply);
+const stand = async (s: Running, workspace: string) => assert.equal((await ask(s, { cmd: "ensure-tower", workspace })).ok, true);
+const setup = async () => {
+	const s = await world.start();
+	await s.handle.ready;
+	for (const [ws] of TOWERS) await stand(s, ws);
+	return s;
+};
+const autoOn = async (s: Running) => {
+	const staged = await ask(s, { cmd: "auto-on", ...BETA });
+	assert.equal((await ask(s, { cmd: "auto-confirm", id: (staged.pending as { id: string }).id, ...BETA })).ok, true);
+};
+/** `/boss auto off` typed in Beta: the text it prints. */
+const autoOff = async (s: Running) => {
+	const done = await ask(s, { cmd: "auto-off", ...BETA });
+	assert.deepEqual([done.ok, done.changed], [true, true]);
+	return String(done.report);
+};
+const raise = (ws: string, text: string, extra: Partial<Entry> = {}) => updateMemory(world.slot, ws, Date.now(), (m) => void Object.assign(addWait(m, Date.now(), "r1", { text, for: "boss" }), extra));
+const entry = (ws: string, id = "W1") => loadMemory(world.slot, ws).memory.entries.find((e) => e.id === id)!;
+const waitOf = (ws: string, id = "W1") => memorySummary(loadMemory(world.slot, ws).memory, Date.now()).bossWaits.find((w) => w.id === id);
+const reportFile = (): BackReport | null => {
+	try { return JSON.parse(readFileSync(join(world.slot.stateDir, "auto-report.json"), "utf8")) as BackReport; } catch { return null; }
+};
+/** What the last list names: tower and wait id. */
+const handed = () => reportFile()!.parked.map((p) => `${p.tower} ${p.id}`).sort();
+const press = (ws: string, id: string, act = "done") => pressRequest({ slot: world.slot, now: Date.now, log: { line() {}, hide() {} }, locale: "en", live: async () => true, send: async () => ({ status: "sent" }), boss: () => {} }, ws, { op: "press", id, act });
+
+// --- the list the server builds ---------------------------------------------------------------------------------------------------------------------------------------
+
+test("auto off in Beta hands back Alpha's unanswered card at every handback, once each, though an earlier list named it; an answered card is not handed back, and a second press is refused", async () => {
+	const s = await setup();
+	raise("wA", "Pick the release branch");
+	raise("wB", "Approve the deploy");
+	for (const round of ["first", "second"]) {
+		await autoOn(s);
+		const text = await autoOff(s);
+		assert.deepEqual(handed(), ["Alpha W1", "Beta W1"], `the ${round} handback names each open card once`);
+		assert.equal(text.match(/^- W1 \(Alpha, /gm)?.length, 1);
+		assert.deepEqual([entry("wA").state, entry("wA").parked, entry("wA").listed], ["open", undefined, true]);
+	}
+	assert.equal((await press("wA", "W1")).status, 200);
+	assert.equal((await press("wA", "W1")).status, 409, "one press stands: the second acts on nothing");
+	await autoOn(s);
+	await autoOff(s);
+	assert.deepEqual(handed(), ["Beta W1"], "the answered card is not brought back");
+});
+
+test("a card an earlier list named, whose tower did not stand when auto mode turned on, is handed back by the next off: it is open and silent, so nothing else would tell the boss", async () => {
+	const s = await setup();
+	raise("wA", "Pick the release branch", { listed: true });
+	raise("wA", "Answered on the phone", { listed: true, state: "answered", answered: new Date().toISOString() });
+	raise("wB", "Approve the deploy");
+	await world.expose!.close("wA");
+	await autoOn(s);
+	await stand(s, "wA");
+	assert.deepEqual([entry("wA").state, entry("wA").parked, entry("wA").listed], ["open", undefined, true], "the state the field card was found in");
+	const text = await autoOff(s);
+	assert.deepEqual(handed(), ["Alpha W1", "Beta W1"]);
+	assert.match(text, /^- W1 \(Alpha, legacy\): Pick the release branch$/m);
+	assert.equal(entry("wA", "W2").state, "answered");
+});
+
+test("a card whose tower did not stand when auto mode ended is on no list, so it is an ordinary open card once the tower stands again: not parked for a return that has passed, and it alerts by itself", async () => {
+	const s = await setup();
+	raise("wA", "Pick the release branch", { listed: true });
+	await autoOn(s);
+	assert.equal(entry("wA").parked, true);
+	await world.expose!.close("wA");
+	await autoOff(s);
+	assert.deepEqual(handed(), []);
+	await stand(s, "wA");
+	const wait = waitOf("wA")!;
+	assert.deepEqual([wait.parked, wait.listed], [undefined, undefined]);
+	assert.notEqual(waitAlertSince(wait, Date.now()), undefined, "the page alerts for it");
+	await autoOn(s);
+	await autoOff(s);
+	assert.deepEqual(handed(), ["Alpha W1"], "the next handback carries it once");
+});
+
+test("a secret card the boss began to enter before auto mode still waits for the value, so it is handed back", async () => {
+	const s = await setup();
+	raise("wA", "Enter the token", { card: { type: "secret", lang: "en", happened: "The upload needs a token.", do: "Enter the token", secret: { name: "TOKEN" } } as Entry["card"], press: { act: "secret", at: new Date().toISOString() } as Entry["press"] });
+	assert.equal(entry("wA").press?.act, "secret", "the fixture's card is one the memory keeps");
+	await autoOn(s);
+	await autoOff(s);
+	assert.deepEqual(handed(), ["Alpha W1"]);
+});
+
+// --- the page -------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** The page's snapshot of this world now; `without`: a tower the server has not registered again yet. */
+const netNow = (without?: string): Net => {
+	const auto = readAuto(world.slot.stateDir);
+	return {
+		bases: TOWERS.map(([id, label]) => ({ id, label, mark: "idle", tower: id === without ? null : { name: `tower · ${label}`, mark: "idle", key: `t-${id}`, control: true, subs: [], service: { state: "standing", memory: memorySummary(loadMemory(world.slot, id).memory, Date.now()) } }, tabs: [], outposts: [], outside: [] })),
+		...(auto.kind === "ok" && auto.state.on ? { auto: { on: true, since: auto.state.since } } : {}),
+	} as never;
+};
+/** A page of one device: `snapshot` is what its stream delivers. `store` outlives a reload of the page. */
+function openPage(store = ((v: string | null) => ({ get: () => v, set: (x: string) => void (v = x) }))(null)) {
+	const host = page.createElement("div") as unknown as El;
+	const at = { net: undefined as Net | undefined, reads: 0, fails: 0 };
+	const back = mountBack(host as never, { net: () => at.net, store, now: Date.now, post: (async () => {
+		at.reads++;
+		if (at.fails-- > 0) throw new Error("the server is away");
+		return { ok: true, status: 200, body: { report: reportFile() } };
+	}) as never });
+	return {
+		back, host, at, store,
+		snapshot: async (without?: string) => { at.net = netNow(without); await back.net(at.net); },
+		cards: () => host.querySelectorAll(".auto-back-card"),
+		towers: () => (host.hidden ? [] : host.querySelectorAll(".auto-back-from").map((e) => e.textContent)),
+		close: () => (host.querySelector(".auto-back-close") as El).click(),
+	};
+}
+
+test("a page left open through auto mode opens the return panel when a pi of Beta ends it, with no reload: Alpha's card is there to press, and later snapshots neither read nor draw the list again", async () => {
+	const s = await setup(), tab = openPage();
+	raise("wA", "Pick the release branch");
+	raise("wB", "Approve the deploy");
+	await tab.snapshot();
+	for (const round of ["first", "second"]) {
+		await autoOn(s);
+		await tab.snapshot();
+		assert.deepEqual(tab.towers(), [], "nothing while he is away");
+		await autoOff(s);
+		await tab.snapshot();
+		assert.deepEqual(tab.towers(), ["Alpha", "Beta"], `the ${round} handback, a card listed before included`);
+		const { reads } = tab.at, first = tab.cards()[0];
+		await tab.snapshot();
+		await tab.snapshot();
+		assert.deepEqual([tab.at.reads, tab.cards().length, tab.cards()[0] === first], [reads, 2, true]);
+		tab.close();
+		await tab.snapshot();
+		assert.deepEqual(tab.towers(), [], "closed: this handback was shown");
+	}
+	const reloaded = openPage(tab.store);
+	await reloaded.snapshot();
+	assert.deepEqual(reloaded.towers(), [], "nor does a reload show it twice");
+});
+
+test("a page whose own switch ends auto mode shows the list once: the snapshot that follows does not draw it over a card he is answering", async () => {
+	const s = await setup(), tab = openPage();
+	raise("wA", "Pick the release branch");
+	await autoOn(s);
+	await tab.snapshot();
+	await autoOff(s);
+	await tab.back.check(true);
+	assert.deepEqual(tab.towers(), ["Alpha"]);
+	const first = tab.cards()[0];
+	await tab.snapshot();
+	assert.equal(tab.cards()[0], first);
+	assert.equal(tab.cards().length, 1);
+});
+
+test("a page that was cut off for the whole period, or whose read failed, still shows the list with a later snapshot", async () => {
+	const s = await setup(), asleep = openPage(), failing = openPage();
+	raise("wA", "Pick the release branch");
+	await asleep.snapshot();
+	await autoOn(s);
+	await failing.snapshot();
+	await autoOff(s);
+	asleep.back.missed();
+	await asleep.snapshot();
+	assert.deepEqual(asleep.towers(), ["Alpha"], "its stream came back after the end: it never saw auto mode on");
+	failing.at.fails = 1;
+	await failing.snapshot();
+	assert.deepEqual(failing.towers(), []);
+	await failing.snapshot();
+	assert.deepEqual(failing.towers(), ["Alpha"], "a read that failed is made again");
+});
+
+test("after a reload of the server, a tower that joins the net after the panel opened gets its card there, instead of a count of answers he never gave", async () => {
+	const s = await setup(), tab = openPage();
+	raise("wA", "Pick the release branch");
+	raise("wB", "Approve the deploy");
+	await autoOn(s);
+	await autoOff(s);
+	await tab.snapshot("wA");
+	assert.deepEqual(tab.towers(), ["Beta"]);
+	const beta = tab.cards()[0];
+	await tab.snapshot();
+	assert.deepEqual(tab.towers().sort(), ["Alpha", "Beta"]);
+	assert.ok(tab.cards().includes(beta!), "the card already there is kept, not drawn again");
+	assert.equal(tab.host.querySelector(".auto-back-settled"), null, "neither was answered");
+});
+
+test("the page hands every snapshot to the panel, and tells it when the stream was down", () => {
+	const main = readFileSync(new URL("../gui/main.ts", import.meta.url), "utf8");
+	assert.match(main, /onNet: \(net\) => \([^\n]*core\.snapshot\(net\), withBack\(\(b\) => b\.net\(net\)\)\)/);
+	assert.match(main, /onStatus: \(next\) => \(next\.state !== "live" && back && withBack\(\(b\) => b\.missed\(\)\), report\(next\)\)/);
+});

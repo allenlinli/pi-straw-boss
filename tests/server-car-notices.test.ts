@@ -101,14 +101,14 @@ for (const state of ["returned", "dropped", "landed"] as const) test(`restart wi
 	await notices.tick();
 	w.tick(AWAY_MS);
 	await notices.tick();
-	assert.deepEqual(ic.sent, [], "no replay or escalation of the delivered receipt");
+	assert.equal(ic.sent.length, 0, "no replay or escalation of the delivered receipt");
 	await w.opened();
 	const evidence = `${w.root}/red`;
 	w.freeze(evidence);
 	if (state === "landed") w.merged(repo(w).pushed);
 	await w.train.set({ car: { head: SHA_A }, state, fields: state === "landed" ? { version: "1", commit: repo(w).pushed } : state === "returned" ? { reason: "rework needed" } : { reason: "rework needed", round: 1, evidence } });
 	await notices.tick();
-	assert.deepEqual(ic.sent, [], "one missed look can be a reconnect");
+	assert.equal(ic.sent.length, 0, "one missed look can be a reconnect");
 	w.tick(AWAY_MS);
 	await notices.tick();
 	w.tick(2 * AWAY_MS);

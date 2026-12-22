@@ -16,8 +16,7 @@ import { carWorld, type CarWorld, COORD, INTEG, PUBLIC_URL, repo, TRAIN } from "
 import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
 import { cleanup, forwardEntry, rig, slipBlock } from "./train-guard-rig.ts";
 
-// Received cars taken back after an sb server restart (todo #256): a car the integrator received and that had not ended comes back as the book's own when its slip still passes the door's check and its coordinator (or its
-// successor) is live; any other is returned with the reason, which the notice sender tells. Twice is never more than once: no second car, no second received notice.
+// The integrator and slip checks decide which receipts survive a restart. Coordinator availability only affects notice routing.
 
 const worlds: CarWorld[] = [];
 const world = () => { const w = carWorld({ store: true }); worlds.push(w); return w; };
@@ -112,7 +111,7 @@ for (const days of [1, 8]) test(`a ${days}-day-old queued car survives save and 
 	const other = book.heldCars().find(u => u.file.car.head === SHA_B);
 	assert.ok(other, "the waiting receipt reached the restart check");
 	other.slip = other.slip!.replace("fix/t-16", "fix/other");
-	assert.equal(await back(w, book, [INTEG], async () => true).tick(), true);
+	assert.equal(await back(w, book, [INTEG]).tick(), true);
 	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received,returned"]);
 	await w.integ.set({ car: { head: SHA_A, project: "acme" }, state: "returned", fields: { reason: "rework" } }); // still actionable without a resend
 });
@@ -133,7 +132,7 @@ test("missing slips return the receipt with a notice", async () => {
 	assert.equal(await w.integ.restart(), undefined);
 });
 
-const back = (w: CarWorld, book: CarBook, live: string[], wrapped?: (id: string) => Promise<boolean>) => rehydrator({ book, wrapped, now: w.now, integrator: async () => INTEG, sessions: async () => live, successor: (id) => (id === COORD2 ? "sess-coord-2b" : id), checkout: async () => w.checkout });
+const back = (w: CarWorld, book: CarBook, live: string[]) => rehydrator({ book, now: w.now, integrator: async () => INTEG, sessions: async () => live, successor: (id) => (id === COORD2 ? "sess-coord-2b" : id), checkout: async () => w.checkout });
 
 const NEXT = "sess-integ-3";
 function takeover(w: CarWorld, owner = NEXT, online = true) {
@@ -372,39 +371,39 @@ test("todo #256: a received car whose slip passes and whose coordinator is live 
 	assert.deepEqual(again.pending().map((p) => `${p.file.car.tickets[0]}:${p.entry.state}`), ["T-16:received"], "still one received notice to send, and T-15 ended before the start stays history");
 });
 
-test("todo #256: a coordinator missing at two looks, its successor gone too, gets its car returned with the reason; a live successor keeps it", async () => {
+test("a missing coordinator needs neither a wrap nor a live successor to keep its receipt", async () => {
 	const { w, book } = await restarted();
 	const look = back(w, book, [COORD2, INTEG]);
-	assert.equal(await look.tick(), false, "a first look that misses COORD decides nothing for its car");
-	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received (restart)", "T-16:received"], "T-16's coordinator is live");
+	assert.equal(await look.tick(), true, "no reconnect wait for the coordinator");
 	w.tick(AWAY_MS);
 	assert.equal(await look.tick(), true);
-	const views = await w.integ.read("acme"), t15 = views.find((v) => v.file.car.tickets[0] === "T-15")!;
-	assert.deepEqual(states(views), ["T-15:received,returned", "T-16:received"]);
-	assert.match(String(t15.file.states[1]!.reason), /^the sb server restarted and did not take this car back: its coordinator sess-coord-1 is not live; send the slip to the tower again/);
-	assert.ok(book.pending().some((p) => p.file.car.head === SHA_A && p.entry.state === "returned"), "the returned notice goes out");
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received"]);
+	assert.ok(book.forwardOf(SHA_A, INTEG));
+	assert.ok(!book.pending().some(p => p.file.car.head === SHA_A), "no replay of received or spurious return");
 	const succeeded = await restartedWith(["sess-coord-2b", COORD, INTEG]);
 	assert.deepEqual(states(await succeeded.w.integ.read("acme")), ["T-15:received", "T-16:received"], "COORD2's work went on to a live session");
 });
-test("a wrapped coordinator's passing slip survives; an unmarked disappearance still returns the car", async () => {
+test("both receipts survive when the coordinators and the handover successor are gone", async () => {
 	const { w, book } = await restarted();
-	const look = back(w, book, [INTEG], async id => id === COORD);
+	const look = back(w, book, [INTEG]);
 	await look.tick();
 	w.tick(AWAY_MS);
 	assert.equal(await look.tick(), true);
-	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received,returned"]);
-});
-
-test("a successor's wrap retains its predecessor's car on restart", async () => {
-	const { w, book } = await restarted();
-	assert.equal(await back(w, book, [COORD, INTEG], async id => id === "sess-coord-2b").tick(), true);
 	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received"]);
 });
 
-test("wrap never excuses a slip that no longer passes", async () => {
+test("restart resolves handovers only for receivers, never for coordinators", async () => {
+	const { w, book } = await restarted();
+	const look = rehydrator({ book, now: w.now, sessions: async () => [COORD, INTEG], integrator: async () => INTEG,
+		successor: id => { assert.equal(id, INTEG); return id; }, checkout: async () => w.checkout });
+	assert.equal(await look.tick(), true);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received"]);
+});
+
+test("a missing coordinator never excuses a slip that no longer passes", async () => {
 	const { w, book } = await restarted();
 	apps(w, { budget: 8 });
-	assert.equal(await back(w, book, [INTEG], async () => true).tick(), true);
+	assert.equal(await back(w, book, [INTEG]).tick(), true);
 	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received,returned", "T-16:received,returned"]);
 });
 

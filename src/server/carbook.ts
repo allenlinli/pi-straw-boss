@@ -174,7 +174,7 @@ export class CarBook {
 		for (const lives of this.cars.values()) for (const h of lives.values()) out.add(`${h.file.car.head}\0${holderOf(h)}`);
 		return out;
 	}
-	/** The history a start took back of the cars of a project this session set first, or of a train's own cars: what a reader sees as `unconfirmed (restart)` while the book holds no life of that car (F004). */
+	/** The history of cars this session first set or ended, or of a train's own cars: what a reader sees as `unconfirmed (restart)` while the book holds no life of that car (F004). */
 	private unconfirmedFor(project: string, match: (u: Unconfirmed) => boolean): CarView[] {
 		const live = new Set([...(this.cars.get(project)?.values() ?? [])].map((h) => `${h.file.app}\0${h.file.car.head}`));
 		return [...this.unconfirmed.values()].filter((u) => u.project === project && !live.has(`${u.file.app}\0${u.file.car.head}`) && match(u)).map(historyView);
@@ -319,7 +319,7 @@ export class CarBook {
 			return [...heads.flatMap((head) => { const life = this.lifeFor(project, head, code); return life ? [view(life[1])] : []; }), ...this.unconfirmedFor(project, (u) => heads.includes(u.file.car.head) && u.file.states.some((s) => s.state === "received" && s.train === code))];
 		}
 		const mine = (h: Held) => holderOf(h) === setter.session || h.file.states.some((s) => s.by.session === setter.session) || this.forwardOf(h.file.car.head, setter.session, project) !== undefined;
-		return [...newestFiles([...(this.cars.get(project)?.values() ?? [])].filter(mine)).map(view), ...this.unconfirmedFor(project, (u) => u.file.states[0]?.by.session === setter.session)];
+		return [...newestFiles([...(this.cars.get(project)?.values() ?? [])].filter(mine)).map(view), ...this.unconfirmedFor(project, (u) => u.file.states[0]?.by.session === setter.session || endOf(u.delivery?.file ?? u.file)?.by.session === setter.session)];
 	}
 	/**
 	 * The life of a car (by its head) a train acts on and reads: the newest one the integrator received for this train, else the life the car lives now. A car that was dropped and then sent again rides another train in a new life (#14),

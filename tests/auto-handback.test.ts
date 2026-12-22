@@ -216,8 +216,10 @@ test("after a reload of the server, a tower that joins the net after the panel o
 	await autoOff(s);
 	await tab.snapshot("wA");
 	assert.deepEqual(tab.towers(), ["Beta"]);
-	const beta = tab.cards()[0];
+	const beta = tab.cards()[0], typing = beta!.querySelector(".wc-fold") as El;
+	typing.focus();
 	await tab.snapshot();
+	assert.equal(page.activeElement, typing, "what he is answering keeps the focus");
 	assert.deepEqual(tab.towers().sort(), ["Alpha", "Beta"]);
 	assert.ok(tab.cards().includes(beta!), "the card already there is kept, not drawn again");
 	assert.equal(tab.host.querySelector(".auto-back-settled"), null, "neither was answered");

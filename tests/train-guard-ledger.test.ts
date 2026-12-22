@@ -73,6 +73,22 @@ test("the ledger import guard checks the proposed list for this role and duty", 
 	assert.equal(await check(rig({ ...opts, contract: { ok: false, refusal: "skill contract mismatch" } }), task), "skill contract mismatch");
 });
 
+test("only completed imports retain departure points after the app drops its budget", async () => {
+	const apps = JSON.stringify({ apps: [{ name: "web", dir: ".", integration: { base: "develop", stages: ["merge"] } }] });
+	const r = rig({ train: false, main: true, duty: "integrator", apps });
+	const car = { tickets: ["T-15"], branch: "fix/t-15", head: SHA_A, coordinator: "sess-coord-1", departs: "next", accept: "none" };
+	const check = (status: string, points = 3) => {
+		const departs = { maxCars: 4, maxWaitMin: 60, oldest: "2026-11-07T08:00:00Z", budget: 6, points };
+		const result = { outcome: "passed", session: SESSION_ID, at: "2026-11-07T08:40:00Z" };
+		const sb = { v: 1, kind: "train", project: "acme", app: "web", train: CODE, spec: { cars: [car], departs }, ...(status === "completed" ? { result } : {}) };
+		const after = [{ id: 1, subject: "train", status, metadata: { sb } }];
+		return r.guards.get(LEDGER_GUARD)!({ op: "create", params: { action: "import", path: "/handoff.todos.json" }, before: [], after, sessionId: SESSION_ID, cwd: r.cwd });
+	};
+	for (const status of ["pending", "in_progress"]) assert.match(String(await check(status)), /count-only app/);
+	assert.match(String(await check("completed", -1)), /spec.departs must/);
+	assert.equal(await check("completed"), undefined);
+});
+
 for (const budgeted of [true, false]) test(`only completed imports tolerate ${budgeted ? "cars predating the risk budget" : "accept.json replaced by a later slip"}`, async () => {
 	const apps = JSON.stringify({ apps: [{ name: "web", dir: ".", integration: { base: "develop", stages: ["merge"], ...(budgeted ? { budget: 10 } : {}) } }] });
 	const r = rig({ train: false, main: true, duty: "integrator", apps });

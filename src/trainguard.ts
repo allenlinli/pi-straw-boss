@@ -506,10 +506,10 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const refusals = validateTrainTodo(sb, { status, id, project });
 		if (refusals.length || !isObject(sb) || !isObject(sb.spec)) return refusals;
 		const cars = sb.spec.cars as CarRow[], app = String(sb.app), config = configOf(ctx, app, { project: sb.project, code: sb.train });
-		if (config.ok && sb.spec.departs !== undefined && !validDeparts(sb.spec.departs, config.sizing?.budget !== undefined)) return ["sb: count-only app: omit budget and points from spec.departs"];
 		if (!config.ok) return [config.refusal];
-		// A finished train may predate the budget or point to evidence replaced by a later slip.
+		// A finished train records the budget and evidence at departure, not today's.
 		if (source === "import" && status === "completed") return claimedRefusals(cars);
+		if (sb.spec.departs !== undefined && !validDeparts(sb.spec.departs, config.sizing?.budget !== undefined)) return ["sb: count-only app: omit budget and points from spec.departs"];
 		return [...loadRefusals(cars, config.sizing), ...claimedRefusals(cars), ...evidenceRefusals(cars, ctx, app, config.accept)];
 	}
 

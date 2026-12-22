@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,7 +55,10 @@ const TEAMS = [
 const view = (over: Record<string, unknown> = {}): Record<string, any> => ({ deviceId: "d-self", short: "SELF", label: "Boss Mac", relay: "https://r.example", invites: [], join: undefined, prefill: undefined, allies: [], alerts: [], confirms: [], units: [], joinRequests: [], teams: TEAMS, ...over });
 const FULL = view({ confirms: CONFIRMS.map((c) => ({ ...c, team: TEAMS[0]!.team })), alerts: ALERTS.map((a) => ({ ...a, team: TEAMS[0]!.team })), invites: INVITES.map((i) => ({ ...i, team: TEAMS[0]!.team })) });
 
-const TOKEN = "fake-qzx-relay", INVITE = encodeInvite({ relay: "https://relay.example", team: Buffer.alloc(16, 7), secret: Buffer.alloc(32, 9), inviterId: "a".repeat(26), inviterKeyHash: Buffer.alloc(32, 5), forDevice: "" });
+// Either half of the synthetic token's random core identifies a partial echo without matching a short path fragment.
+const TOKEN_MARKERS = [randomBytes(6).toString("hex"), randomBytes(6).toString("hex")];
+const TOKEN = `fake-${TOKEN_MARKERS.join("")}-relay`;
+const INVITE = encodeInvite({ relay: "https://relay.example", team: Buffer.alloc(16, 7), secret: Buffer.alloc(32, 9), inviterId: "a".repeat(26), inviterKeyHash: Buffer.alloc(32, 5), forDevice: "" });
 
 interface WorldOptions { ui?: boolean; confirm?: boolean | boolean[]; selects?: (string | undefined)[]; inputs?: (string | undefined)[]; lang?: string; custom?: boolean | "noop"; /** The confirm throws (a pi that fails under the dialog). */ boom?: boolean; /** What the server answers a request to mark the pane local-only. */ markError?: string }
 function world({ ui = true, confirm = true, selects = [], inputs = [], lang = "en", custom = true, boom = false, markError }: WorldOptions = {}) {
@@ -406,20 +410,24 @@ test("join cancel posts link/join-cancel; leave asks hereOnly with the team's na
 });
 
 test("create asks hereOnly naming the relay, folder and share, then takes the relay's token on a masked screen and posts it only in link/create", async () => {
+	// The confirmation must show the path, even if it contains the old three-letter marker.
+	const project = join(scratch, "qzx", "proj");
+	mkdirSync(project, { recursive: true });
 	const w = world();
 	w.reply("link/create", { status: 200, body: { team: "t9", name: "proj" } });
 	w.keys(typing(TOKEN));
-	await w.run(`create https://relay.example ${join(scratch, "proj")} --share presence --label Boss`);
+	await w.run(`create https://relay.example ${project} --share presence --label Boss`);
 	assert.equal(w.asked.length, 1);
 	assert.equal(w.asked[0]!.opts?.[HERE_ONLY], true);
 	assert.match(w.asked[0]!.body, /https:\/\/relay\.example/);
-	assert.ok(w.asked[0]!.body.includes(join(scratch, "proj")));
+	assert.ok(w.asked[0]!.body.includes(project));
 	assert.match(w.asked[0]!.body, /presence/);
-	assert.deepEqual(w.at("link/create"), [{ path: "link/create", json: { relay: "https://relay.example", token: TOKEN, project: join(scratch, "proj"), share: "presence", label: "Boss" } }]);
+	assert.deepEqual(w.posted, [{ path: "link/create", json: { relay: "https://relay.example", token: TOKEN, project, share: "presence", label: "Boss" } }]);
 	assert.match(w.last().text, /Created the team proj/);
 	// The token is in the request and nowhere else: not on any screen frame, notice, dialog, select, or session entry.
 	const elsewhere = JSON.stringify([w.told, w.asked, w.selected, w.typed, w.frames, w.piCalls]);
-	assert.ok(!elsewhere.includes(TOKEN) && !elsewhere.includes("qzx"), "the token is nowhere but in the request");
+	assert.ok(!elsewhere.includes(TOKEN), "the token is nowhere but in the request");
+	for (const marker of TOKEN_MARKERS) assert.ok(!elsewhere.includes(marker), "neither half of the token's random core is echoed");
 	assert.ok(w.frames.some((f) => f.join("").includes("•••")), "the screen showed bullets");
 	assert.deepEqual(w.typed, [], "ui.input echoes what is typed, so it is never used");
 });

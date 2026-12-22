@@ -400,5 +400,5 @@ test("A1: a secondary slot's parked cards are shown again without `listed`, sinc
 	assert.deepEqual([memory().entries[0]!.state, memory().entries[0]!.parked, memory().entries[0]!.listed], ["open", undefined, undefined]);
 	park();
 	showParked({ ...world.slot, primary: true }, now, target);
-	assert.deepEqual(memory().entries.map((e) => [e.id, e.parked, e.listed]), [["W1", undefined, undefined], ["W2", undefined, true]]);
+	assert.deepEqual(memory().entries.map((e) => [e.id, e.parked, e.listed]), [["W1", undefined, true], ["W2", undefined, true]], "the primary's list names each card that waits, W1 (not parked by then) included");
 });

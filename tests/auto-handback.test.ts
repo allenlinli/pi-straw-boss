@@ -98,6 +98,22 @@ test("a card an earlier list named, whose tower did not stand when auto mode tur
 	assert.equal(entry("wA", "W2").state, "answered");
 });
 
+test("a card no list ever named, whose tower did not stand when auto mode turned on, is handed back too: it was never parked, and its one alert went off while he was away", async () => {
+	const s = await setup();
+	raise("wA", "Pick the release branch");
+	await world.expose!.close("wA");
+	await autoOn(s);
+	await stand(s, "wA");
+	assert.deepEqual([entry("wA").state, entry("wA").parked, entry("wA").listed], ["open", undefined, undefined]);
+	const text = await autoOff(s);
+	assert.deepEqual(handed(), ["Alpha W1"]);
+	assert.match(text, /^- W1 \(Alpha, action\): Pick the release branch$/m);
+	assert.equal(entry("wA").listed, true, "the list is its notice from here");
+	await autoOn(s);
+	await autoOff(s);
+	assert.deepEqual(handed(), ["Alpha W1"], "once at the next handback");
+});
+
 test("a card whose tower did not stand when auto mode ended is on no list, so it is an ordinary open card once the tower stands again: not parked for a return that has passed, and it alerts by itself", async () => {
 	const s = await setup();
 	raise("wA", "Pick the release branch", { listed: true });
@@ -137,9 +153,10 @@ const netNow = (without?: string): Net => {
 /** A page of one device: `snapshot` is what its stream delivers. `store` outlives a reload of the page. */
 function openPage(store = ((v: string | null) => ({ get: () => v, set: (x: string) => void (v = x) }))(null)) {
 	const host = page.createElement("div") as unknown as El;
-	const at = { net: undefined as Net | undefined, reads: 0, fails: 0 };
+	const at = { net: undefined as Net | undefined, reads: 0, fails: 0, none: false };
 	const back = mountBack(host as never, { net: () => at.net, store, now: Date.now, post: (async () => {
 		at.reads++;
+		if (at.none) return { ok: false, status: 503, body: { error: "unavailable", reason: "This server has no auto mode." } };
 		if (at.fails-- > 0) throw new Error("the server is away");
 		return { ok: true, status: 200, body: { report: reportFile() } };
 	}) as never });
@@ -208,6 +225,15 @@ test("a page that was cut off for the whole period, or whose read failed, still 
 	assert.deepEqual(failing.towers(), ["Alpha"], "a read that failed is made again");
 });
 
+test("a page of a secondary slot, whose server has no auto mode, asks for the list once and not with every snapshot", async () => {
+	await setup();
+	const tab = openPage();
+	tab.at.none = true;
+	for (let n = 0; n < 4; n++) await tab.snapshot();
+	assert.equal(tab.at.reads, 1);
+	assert.equal(tab.host.hidden, true);
+});
+
 test("after a reload of the server, a tower that joins the net after the panel opened gets its card there, instead of a count of answers he never gave", async () => {
 	const s = await setup(), tab = openPage();
 	raise("wA", "Pick the release branch");
@@ -228,5 +254,5 @@ test("after a reload of the server, a tower that joins the net after the panel o
 test("the page hands every snapshot to the panel, and tells it when the stream was down", () => {
 	const main = readFileSync(new URL("../gui/main.ts", import.meta.url), "utf8");
 	assert.ok(/onNet: \(net\) => \([^\n]*core\.snapshot\(net\), withBack\(\(b\) => b\.net\(net\)\)\)/.test(main), "each snapshot, the first one included");
-	assert.ok(/onStatus: \(next\) => \(next\.state !== "live" && back && withBack\(\(b\) => b\.missed\(\)\), report\(next\)\)/.test(main), "a stream that was down");
+	assert.ok(/onStatus: \(next\) => \(\(next\.state !== "live" \|\| next\.problem\) && back && withBack\(\(b\) => b\.missed\(\)\), report\(next\)\)/.test(main), "a stream that was down, or that carried no readable net");
 });

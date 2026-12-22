@@ -15,7 +15,7 @@ export function testsOnly(raw: string): boolean {
 }
 
 /** Only the book holds a checked handover. Never read it from a saved car file. */
-export interface ReceiptLife { file: CarFile; handover?: { session: string; forward: Forward } }
+export interface ReceiptLife { file: CarFile; handover?: { session: string; path: readonly string[]; forward: Forward } }
 export const holderOf = (life: ReceiptLife) => life.handover?.session ?? life.file.states[0]?.by.session;
 
 export type ReceiptWeight = Pick<CarFile, "effectiveTier" | "retained">;

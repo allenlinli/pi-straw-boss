@@ -26,11 +26,11 @@ export function handovers(stateDir: string, records = readRecords(stateDir)): Ma
 	return new Map(records.flatMap(({ record }) => (record.role === "main" && record.handedOver ? [[fileId(record.file), record.handedOver.to] as const] : [])));
 }
 /** `id`, or the main its work went to by one handover after another; never `me` (a successor asking after the main it took over from gets that main). */
-export function successorOf(id: string, handed: ReadonlyMap<string, string>, me: string): string {
+export function successorOf(id: string, handed: ReadonlyMap<string, string>, me: string, path?: string[]): string {
 	for (let at = id, seen = new Set([id]); ;) {
 		const next = handed.get(at);
 		if (next === undefined || next === me || seen.has(next)) return at;
-		seen.add((at = next));
+		path?.push(next); seen.add((at = next));
 	}
 }
 

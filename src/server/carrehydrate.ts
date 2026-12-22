@@ -23,7 +23,7 @@ export interface RehydrateDeps {
 	/** The session ids the broker lists now; undefined when it cannot be asked (not connected yet), and nothing is decided. */
 	sessions(): Promise<readonly string[] | undefined>;
 	/** The last session in the handover chain (peertargets.ts `successorOf`), or the original when none. */
-	successor(id: string): string | Promise<string>;
+	successor(id: string, path?: string[]): string | Promise<string>;
 	/** The project's one live integrator, as at the train door. */
 	integrator(project: string): Promise<string | undefined>;
 	wrapped?(id: string): Promise<boolean>;
@@ -35,25 +35,24 @@ export interface RehydrateDeps {
 }
 
 /** The car as the book takes it back: its file and saved notice, and the forward of its slip to its integrator, at its receipt. */
-function riding(u: Unconfirmed, session: string) {
+function riding(u: Unconfirmed, session: string, path: readonly string[]) {
 	const receipt = u.file.states[0]!, facts = slipFacts(u.slip!)!, at = Date.parse(receipt.at);
 	const forward = { fwd: createHash("sha256").update(`${u.project}/${u.key}/${receipt.at}`).digest("hex").slice(0, 16), from: u.file.coordinator, to: [session], at, slips: [{ ...facts, coordinator: u.file.coordinator }], blocks: { [u.file.car.head]: u.slip! } };
 	const notice: NoticeRecord = u.told ?? { v: 1, states: {} };
 	const life = { file: u.file, notice, slip: u.slip! };
 	if (session === receipt.by.session) return { life, forward };
 	// Only this life inherits the slip. The next restart must verify the chain again.
-	const handover = { session, forward: { fwd: forward.fwd, from: forward.from, text: life.slip } };
+	const handover = { session, path, forward: { fwd: forward.fwd, from: forward.from, text: life.slip } };
 	return { life: { ...life, handover }, forward: { ...forward, inherited: u.project } };
 }
 
 /** Who takes the car back, or why not. A first look does not decide a missing session. */
-async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<string>): Promise<{ why: string; missing?: true } | { session: string }> {
+async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<string>, session: string): Promise<{ why: string; missing?: true } | { session: string }> {
 	const coordinator = u.file.coordinator, next = await d.successor(coordinator), integrator = u.file.states[0]!.by.session, moved = next !== coordinator;
 	if (!live.has(coordinator) && !(moved && live.has(next)) && !await d.wrapped?.(coordinator) && !(moved && await d.wrapped?.(next))) return { why: `its coordinator ${coordinator}${moved ? ` and the session its work went on to (${next}) are` : " is"} not live`, missing: true };
 	const facts = u.slip ? slipFacts(u.slip) : undefined;
 	if (!u.slip || !facts) return { why: "its saved slip cannot be parsed" };
 	if (facts.app !== u.file.app || facts.head !== u.file.car.head || facts.branch !== u.file.car.branch || facts.tickets.join(" ") !== u.file.car.tickets.join(" ")) return { why: "its saved slip names another car" };
-	const session = live.has(integrator) ? integrator : await d.successor(integrator);
 	if (session !== integrator && live.has(session) && await d.integrator(u.project) !== session) return { why: `successor ${session} is not the live integrator of ${u.project}`, missing: true };
 	const dir = live.has(session) ? await d.checkout(session).catch(() => undefined) : undefined;
 	if (!dir) return { why: `its integrator ${integrator}${session === integrator ? "" : ` and successor ${session}`} ${session === integrator ? "is" : "are"} not live, so its project's apps.json cannot be read`, missing: true };
@@ -76,7 +75,21 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 			const ids = await d.sessions().catch(() => undefined);
 			if (!ids) return false;
 			const live = new Set(ids), now = d.now();
+			const routes = new Map<string, { session: string; path: string[] }>();
 			for (const u of held) {
+				const receiver = u.file.states[0]!.by.session;
+				let route = routes.get(receiver);
+				if (!route) {
+					const path = [receiver];
+					route = { session: await d.successor(receiver, path), path };
+					routes.set(receiver, route);
+				}
+				// A monitor can keep the old pane live long after handover. Neither pane may take the car yet.
+				if (receiver !== route.session && live.has(receiver)) {
+					missed.delete(u);
+					waiting.delete(u);
+					continue;
+				}
 				const rule = d.book.restartRule(u);
 				if (rule === "skip") continue;
 				if (rule && "wait" in rule) {
@@ -86,11 +99,11 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 					continue;
 				}
 				waiting.delete(u);
-				const found = rule ?? await verdict(d, u, live);
+				const found = rule ?? await verdict(d, u, live, route.session);
 				if ("missing" in found && found.missing && now - (missed.get(u) ?? (missed.set(u, now), now)) < AWAY_MS) continue;
 				const receipt = u.file.states[0]!, label = u.file.car.tickets[0] ?? u.key;
 				if ("session" in found) {
-					const { life, forward } = riding(u, found.session);
+					const { life, forward } = riding(u, found.session, route.path);
 					if (d.book.adopt(u, life, forward)) d.log?.("cars-rehydrated", { project: u.project, car: label.slice(0, 40), outcome: "kept" });
 					continue;
 				}

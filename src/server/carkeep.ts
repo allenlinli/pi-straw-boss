@@ -52,6 +52,11 @@ export function liveLife({ file, endedAt }: { file: CarFile; slip?: string; ende
 	if (ended && ageOf(ended, now) >= ENDED_KEEP_MS) return false;
 	return last !== undefined && ageOf(last, now) < LIVE_KEEP_MS;
 }
+/** Pruning must retain the chain from the original receipt, even after a successor took it over. */
+export function receiptSessions({ file, endedAt }: { file: CarFile; endedAt?: string }): string[] {
+	const first = file.states[0];
+	return !endedAt && !endOf(file) && first?.state === "received" ? [file.coordinator, first.by.session] : [file.coordinator];
+}
 export const liveForward = (f: { at: number }, now: number) => ageOf(f.at, now) < FORWARD_KEEP_MS;
 /** A forward of the book (its slips as the server read them, `over` or `problems` when a slip could never be received) or one a start holds. */
 type AnyForward = Pick<ForwardRecord, "fwd" | "from" | "to" | "at"> & { slips: readonly (SavedSlip & { over?: string; problems?: string[] })[] };

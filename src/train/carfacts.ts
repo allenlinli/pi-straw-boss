@@ -20,7 +20,7 @@ export interface CarFact {
 	project: string; app: string; head: string; tickets: string[];
 	/** The session every notice of the car goes to. */
 	coordinator: string;
-	/** The session that received the car (the integrator), when known. */
+	/** The integrator holding this car, when known. */
 	integrator?: string;
 	phase: CarPhase;
 	/** The train the car rides, or was received for. */
@@ -41,7 +41,7 @@ export interface CarFact {
 }
 
 /** One life of a car as the book or the journal holds it, and how many lives the car has had. */
-export interface Life { file: CarFile; lives: number }
+export interface Life { file: CarFile; lives: number; holder?: string }
 export interface FactInput {
 	project: string;
 	now: number;
@@ -103,7 +103,7 @@ export function carFacts(input: FactInput): CarFact[] {
 		const life = input.life(app, head), file = life?.file, received = file?.states.find((s) => s.state === "received");
 		const coordinator = file?.coordinator ?? row?.coordinator, tickets = file?.car.tickets ?? row?.tickets;
 		if (!coordinator || !tickets?.length) return;
-		const integrator = received?.by.session ?? input.yard?.writer, code = typeof received?.train === "string" ? received.train : undefined;
+		const integrator = life?.holder ?? received?.by.session ?? input.yard?.writer, code = typeof received?.train === "string" ? received.train : undefined;
 		const clashes=file?.clash?.pairs.filter(p=>{ const peer=input.life(p.app,p.head)?.file; return peer && !endOf(peer); }).map(p=>p.tickets[0]!);
 		const base = { ...(clashes?.length ? {clashes} : {}), id: `${project}/${app}-${head.slice(0, 12)}#${life?.lives ?? 1}`, project, app, head, tickets: [...tickets], coordinator, ...(integrator ? { integrator } : {}) };
 		const end = file ? endOf(file) : undefined;

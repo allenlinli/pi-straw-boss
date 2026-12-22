@@ -17,7 +17,7 @@ import { slipBlocks, slipLines } from "../train/accept.ts";
 import { openHeads } from "../train/takeback.ts";
 import { requiredTargets, withReceipt, type DeploymentReceipt } from "../train/targets.ts";
 import { writePrivate } from "../trainboard.ts";
-import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, MAX_SLIP_CHARS, RESTART_KEEP_MS, restartEntries, restartWord, restoredOf, savedOf, type Kept, type Unconfirmed } from "./carkeep.ts";
+import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, MAX_SLIP_CHARS, RESTART_KEEP_MS, receiptSessions, restartEntries, restartWord, restoredOf, savedOf, type Kept, type Unconfirmed } from "./carkeep.ts";
 import type { Loaded, SavedForward } from "./carstore.ts";
 
 // The server's book of cars (docs/specs/2026-11-07-train-workers.md §5.5, §24; todo #125 task 5a). Every car state is set here, and every check that rests on a state or a notice asks here. The train's shell runs as the same user as pi and this server: it can
@@ -164,7 +164,7 @@ export class CarBook {
 	private reached(): Set<string> {
 		const out = new Set<string>();
 		for (const f of this.forwards) for (const x of f.slips) for (const to of f.to) out.add(`${x.head}\0${to}`);
-		for (const lives of this.cars.values()) for (const h of lives.values()) out.add(`${h.file.car.head}\0${h.file.states[0]?.by.session}`);
+		for (const lives of this.cars.values()) for (const h of lives.values()) out.add(`${h.file.car.head}\0${holderOf(h)}`);
 		return out;
 	}
 	/** The history a start took back of the cars of a project this session set first, or of a train's own cars: what a reader sees as `unconfirmed (restart)` while the book holds no life of that car (F004). */
@@ -268,7 +268,7 @@ export class CarBook {
 	/** The owner lookup's read (docs/specs/2026-12-09-owner-lookup.md §1): the forwards, each life with whether its train holds its head (a car riding it), and the history a start took back. No copy: read only. */
 	ownerRead() { return { forwards: this.forwards, unconfirmed: [...this.unconfirmed.values()], lives: [...this.cars].flatMap(([project, held]) => [...held.values()].map(({ file }) => ({ project, file, riding: ((r) => r !== undefined && Boolean(this.trainOf(project, String(r.train))?.heads.includes(file.car.head)))(file.states.find((s) => s.state === "received")) }))) }; }
 	/** Sessions whose wrap records are needed by a queued car or unconfirmed restart history. */
-	carHolders() { return new Set([...this.unconfirmed.values()].map(u => u.file.coordinator).concat([...this.cars.values()].flatMap(lives => [...lives.values()].filter(h => !endOf(h.file)).map(h => h.file.coordinator)))); }
+	carHolders() { return new Set([...this.unconfirmed.values(), ...[...this.cars.values()].flatMap(lives => [...lives.values()].filter(h => !endOf(h.file)))].flatMap(receiptSessions)); }
 	// ---- the registration: defense in depth
 
 	register(req: Parameters<CarRegistration["register"]>[0]) { return this.registration.register(req); }
@@ -288,8 +288,8 @@ export class CarBook {
 	candidates(project:string):Candidate[] {
 		return [...(this.cars.get(project)?.values() ?? [])].flatMap(({file}) => { const receipt=file.states.find(s=>s.state==='received'); if(!receipt || endOf(file)) return []; const train=String(receipt.train); return [{...file.car,app:file.app,train,phase:this.trainOf(project,train)?.heads.includes(file.car.head)?'riding':'waiting'}]; });
 	}
-	read(project: string): CarView[] {
-		return newestFiles([...(this.cars.get(project)?.values() ?? [])]).map((h) => ({ file: structuredClone(h.file), ...(h.notice ? { notice: structuredClone(h.notice) } : {}) }));
+	read(project: string): (CarView & { holder?: string })[] {
+		return newestFiles([...(this.cars.get(project)?.values() ?? [])]).map((h) => ({ file: structuredClone(h.file), ...(h.handover ? { holder: h.handover.session } : {}), ...(h.notice ? { notice: structuredClone(h.notice) } : {}) }));
 	}
 	/** The book's own record of one car (no copy; read only): the yard's notice line comes from here, and from the journal on disk only for a car this server's life has not seen (TB-F005). */
 	viewOf(project: string, app: string, head: string): CarView | undefined {
@@ -440,7 +440,7 @@ export class CarBook {
 			}
 			if (!receipt && (state === "dropped" || state === "landed")) throw refusal(`sb: car ${label} was never received, so it is on no train`);
 			if (!slip.coordinator) throw refusal("sb: the slip names no coordinator");
-			if (receipt) await this.landing.endsReceived(project, file!, receipt, holderOf(held!), setter, state, fields, head, label);
+			if (receipt) await this.landing.endsReceived(project, held!, receipt, setter, state, fields, head, label);
 			else if (slip.coordinator !== sent.from) {
 				const word = coordinatorWord(label, slip.coordinator, sent.from);
 				if (state === "received") throw refusal(word);

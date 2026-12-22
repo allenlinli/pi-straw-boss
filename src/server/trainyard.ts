@@ -23,6 +23,7 @@ const MAX_EVIDENCE_COPIES = 32, MAX_EVIDENCE_BYTES = 32 * 1024;
 /** What one reading of the net may read from the files of the trains (car files, notice records, evidence copies, gate files): the 2-second poll must not read without end whatever a train wrote (TY-F003). */
 export const READ_BUDGET_BYTES = 4 * 1024 * 1024;
 
+type BookView = CarView & { holder?: string };
 export interface YardDeps {
 	stateDir: string;
 	now?: () => number;
@@ -31,7 +32,7 @@ export interface YardDeps {
 	/** The load now: waits on the load of a step are made only with a reading. */
 	load?: NetLoad;
 	/** The server's own book of cars (§5.5): a car it holds is told from its record, which a train cannot write. A car it has not seen (the server restarted) is told from the journal on disk and marked so. Left out, the journal alone is read. */
-	book?: { viewOf(project: string, app: string, head: string): CarView | undefined; /** Every life of every car of a project the book holds (the car rows' source of cars no board lists). */ read?(project: string): CarView[] };
+	book?: { viewOf(project: string, app: string, head: string): CarView | undefined; /** Every life of every car of a project the book holds (the car rows' source of cars no board lists). */ read?(project: string): BookView[] };
 	/** When a step in progress was first seen, by key (a step whose gate recorded no start); the process's own memory when left out. */
 	seen?: (key: string, now: number) => number;
 	/** Bytes one reading may read from car, notice, evidence and gate files (`READ_BUDGET_BYTES`; tests give less). */
@@ -162,14 +163,17 @@ export function seenAt(key: string, now: number): number {
 const latestAt = (v: CarView) => v.file.states.at(-1)?.at ?? "";
 /** The current life of a car for its row: the book's (with how many lives it has had), else the journal's own file, read once and within the budget; nothing for a file that fails. */
 function lifeLookup(stateDir: string, project: string, budget: ReadBudget, book?: YardDeps["book"]) {
-	const held = new Map<string, CarView[]>();
+	const held = new Map<string, BookView[]>();
 	for (const v of book?.read?.(project) ?? []) held.set(`${v.file.app}\n${v.file.car.head}`, [...(held.get(`${v.file.app}\n${v.file.car.head}`) ?? []), v]);
-	const current = (lives: CarView[]) => lives.reduce((top, v) => (latestAt(v) > latestAt(top) ? v : top));
-	const others: Life[] = [...held.values()].map((lives) => ({ file: current(lives).file, lives: lives.length }));
+	const current = (lives: BookView[]): Life => {
+		const { file, holder } = lives.reduce((top, v) => (latestAt(v) > latestAt(top) ? v : top));
+		return { file, lives: lives.length, ...(holder ? { holder } : {}) };
+	};
+	const others = [...held.values()].map(current);
 	const real = carsFolderOk(stateDir, project);
 	const life = (app: string, head: string): Life | undefined => {
 		const lives = held.get(`${app}\n${head}`);
-		if (lives?.length) return { file: current(lives).file, lives: lives.length };
+		if (lives?.length) return current(lives);
 		const one = book?.viewOf(project, app, head);
 		if (one) return { file: one.file, lives: 1 };
 		if (!real) return undefined;
@@ -206,7 +210,8 @@ export function readYards(deps: YardDeps, join_: YardJoin): Yards | undefined {
 	for (const project of names) {
 		const mine = reads.flatMap((read, i) => (read.project === project ? [{ read, fact: facts[i]! }] : []));
 		const yard = readYard(yardPath(stateDir, project)), missing = !yard.ok && yard.reason === "cannot read: ENOENT";
-		if (!mine.length && missing) continue;
+		const lives = lifeLookup(stateDir, project, budget, deps.book), seen = deps.seen ?? seenAt;
+		if (!mine.length && missing && !lives.others.some(l => l.holder)) continue;
 		const noticeOf = noticeLookup(stateDir, project, budget, clean, deps.book);
 		const carView = (row: CarRow, app: string, nods?: Map<string, Map<string, string>>): YardCar => {
 			const accepted = (row.accepted ?? []).slice(0, 8).map((kind): YardAccepted => ((nod) => (nod ? { kind: clean(kind, 32), nod } : { kind: clean(kind, 32) }))(nods?.get(row.head)?.get(kind)));
@@ -250,7 +255,6 @@ export function readYards(deps: YardDeps, join_: YardJoin): Yards | undefined {
 		const forming = yard.ok ? yard.yard.trains.filter((t) => t.status !== "opened").map((t): YardFormingRow => ({
 			code: t.code, app: t.app, status: t.status as YardFormingRow["status"], cars: t.cars.slice(0, MAX_VIEW_CARS).map((c) => carView(c, t.app)), ...(t.departs ? { departs: { ...t.departs } } : {}),
 		})) : [];
-		const lives = lifeLookup(stateDir, project, budget, deps.book), seen = deps.seen ?? seenAt;
 		// The car rows are extra: a throw while they are joined leaves the yard as it was, with no rows (TY-F001's rule).
 		const cars = ((): CarFact[] => { try { return carFacts({
 			project, now, ...(yard.ok ? { yard: { writer: yard.yard.writer.session, trains: yard.yard.trains } } : {}), life: lives.life, others: lives.others, seen: (key) => seen(key, now),

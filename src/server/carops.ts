@@ -142,7 +142,7 @@ export function startCars(o: StartCars): Cars {
 	});
 	o.stops.push(() => book.flush());
 	// A coordinator that cannot be told, whose work a live session took over (a rotation or a handover), has the notice sent there by code (docs/specs/2026-12-02-tower-direct.md §3).
-	const wrapped = (id: string) => endedByWrap(o.slot.stateDir, id), successor = async (id: string) => successorOf(id, handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), "");
+	const wrapped = (id: string) => endedByWrap(o.slot.stateDir, id), successor = async (id: string, path?: string[]) => successorOf(id, handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), "", path);
 	notices = new CarNotices({ book, wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
 	notices.start();
 	o.stops.push(() => notices?.stop());

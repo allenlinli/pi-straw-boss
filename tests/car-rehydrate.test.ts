@@ -291,7 +291,7 @@ test("an integrator's successor inherits the checked forward, not the receipt or
 	await w.book.restored;
 	assert.equal(await takeover(w).look.tick(), true);
 	assert.equal(await client.restart(), undefined);
-	assert.deepEqual(w.book.pending().map(p => p.file.car.head), [SHA_B]);
+	assert.deepEqual(w.book.pending().map(p => `${p.file.car.head}:${p.entry.state}`).sort(), [`${SHA_A}:returned`, `${SHA_B}:received`]);
 });
 
 test("a successor opens a train from the receipt alone and that train can land it", async () => {

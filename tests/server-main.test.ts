@@ -97,8 +97,7 @@ test("a restart keeps the record's gui port and, with no stored secrets, gives i
 	await s.handle.ready;
 	const record = world.record()!;
 	const { reply } = await ask(s, { cmd: "reload-status" });
-	assert.ok(reply?.ok);
-	assert.equal((reply.pass as { starter: { kind: string } }).starter.kind, "server", "the first upgrade uses the previous server record before a version marker exists");
+	assert.deepEqual(reply, { ok: false, error: "no reload pass has run" }, "a version change waits for a person to start the reload");
 	assert.equal(record.gui?.port, port);
 	assert.equal(record.gui?.stopped, false);
 	assert.match(String(record.gui?.token), /^[0-9a-f]{32}$/);

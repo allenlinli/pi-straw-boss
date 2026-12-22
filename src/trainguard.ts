@@ -502,12 +502,15 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const config = configOf(ctx, app, train);
 		return config.ok ? config.sizing?.budget !== undefined : config.refusal;
 	}
-	function trainRefusals(sb: unknown, ctx: Ctx, status: string, id: number, project?: string): string[] {
+	function trainRefusals(sb: unknown, ctx: Ctx, status: string, id: number, project: string | undefined, source: "import" | "edit"): string[] {
 		const refusals = validateTrainTodo(sb, { status, id, project });
 		if (refusals.length || !isObject(sb) || !isObject(sb.spec)) return refusals;
 		const cars = sb.spec.cars as CarRow[], app = String(sb.app), config = configOf(ctx, app, { project: sb.project, code: sb.train });
 		if (config.ok && sb.spec.departs !== undefined && !validDeparts(sb.spec.departs, config.sizing?.budget !== undefined)) return ["sb: count-only app: omit budget and points from spec.departs"];
-		return config.ok ? [...loadRefusals(cars,config.sizing), ...claimedRefusals(cars), ...evidenceRefusals(cars, ctx, app, config.accept)] : [config.refusal];
+		if (!config.ok) return [config.refusal];
+		// A finished train may predate the budget or point to evidence replaced by a later slip.
+		if (source === "import" && status === "completed") return claimedRefusals(cars);
+		return [...loadRefusals(cars, config.sizing), ...claimedRefusals(cars), ...evidenceRefusals(cars, ctx, app, config.accept)];
 	}
 
 	async function integratorTodo(input: Json, ctx: Ctx, state: TodoState): Promise<string[]> {
@@ -519,7 +522,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		for (const effect of todoEffects(input, rows, nextId)) {
 			const sb = effect.metadata?.sb;
 			if (sb === undefined || effect.status === "deleted") continue;
-			const refusals = trainRefusals(sb, ctx, effect.status, effect.id, typeof project === "string" ? project : undefined);
+			const refusals = trainRefusals(sb, ctx, effect.status, effect.id, typeof project === "string" ? project : undefined, "edit");
 			// The manifest goes to the tower only when every car is received, its slip came from the coordinator the tower's forward names, and sb has told that coordinator (§5.5, §7.4).
 			if (!refusals.length && effect.status === "in_progress" && rows.find((r) => r.id === effect.id)?.status !== "in_progress" && isObject(sb) && isObject(sb.spec)) {
 				const got = views ?? (typeof sb.project === "string" ? await fetchViews(sb.project) : "sb: the train todo names no project");
@@ -661,7 +664,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				for (const t of input.append === true ? after.filter((t) => isObject(t) && (t.id as number) >= state().nextId) : after) {
 					if (!isObject(t) || !isObject(t.metadata) || t.metadata.sb === undefined) continue;
 					if (env.duty() !== "integrator") return [NOT_INTEGRATOR];
-					const sb = t.metadata.sb, refusals = trainRefusals(sb, ctx, t.status as string, t.id as number, project);
+					const sb = t.metadata.sb, refusals = trainRefusals(sb, ctx, t.status as string, t.id as number, project, "import");
 					if (refusals.length) return refusals;
 					if (isObject(sb) && typeof sb.project === "string") (project = sb.project, carried = true);
 				}

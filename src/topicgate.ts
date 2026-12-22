@@ -112,7 +112,7 @@ function updated(old: Json | undefined, params: Json): Json {
 }
 /**
  * The todos a change points somewhere new, each on its own (F008): a task's targets that it did not have before, with its own override. With the ledger's change, every task of `after` against its `before` (a create,
- * a batch, an update, an import's or a flow's tasks); without it, the call's own tasks, an update against the task as the branch has it (`known`). A todo whose targets did not move is not judged again.
+ * a batch, an update, an import's or a flow's tasks); without it, the call's own tasks, an update against the task as the branch has it (`known`). A todo whose targets did not move is not judged again; nor is an import's completed or deleted one, which the ledger never reopens.
  */
 export function todoTargets(params: Json, cwd: string, change?: Pick<LedgerChange, "before" | "after">, known: readonly unknown[] = []): { paths: string[]; override?: string }[] {
 	const item = (now: Json, before: Json | undefined) => {
@@ -121,7 +121,7 @@ export function todoTargets(params: Json, cwd: string, change?: Pick<LedgerChang
 	};
 	if (change && change.after.length) {
 		const was = new Map(change.before.filter(isObject).map((t) => [t.id, t] as const));
-		return change.after.filter(isObject).map((t) => item(t, was.get(t.id))).filter((i) => i.paths.length);
+		return change.after.filter(isObject).filter((t) => params.action !== "import" || (t.status !== "completed" && t.status !== "deleted")).map((t) => item(t, was.get(t.id))).filter((i) => i.paths.length);
 	}
 	if (params.action === "create") return (Array.isArray(params.tasks) ? params.tasks.filter(isObject) : [params]).map((t) => item(t, undefined)).filter((i) => i.paths.length);
 	if (params.action === "update" && (typeof params.anchor === "string" || isObject(params.metadata))) {

@@ -529,7 +529,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				if (typeof got === "string") refusals.push(got);
 				else {
 					views = got;
-					refusals.push(...receiptRefusals((sb.spec.cars as CarRow[]) ?? [], String(sb.app), got, forwardsOf(ctx.sessionManager.getBranch(), fieldsOf), budgetOf(ctx, String(sb.app), { project: sb.project, code: sb.train })));
+					refusals.push(...receiptRefusals((sb.spec.cars as CarRow[]) ?? [], String(sb.app), got, forwardsOf(ctx.sessionManager.getBranch(), fieldsOf, got), budgetOf(ctx, String(sb.app), { project: sb.project, code: sb.train })));
 				}
 			}
 			if (refusals.length) return batch ? refusals.map((r) => r.replace(/^sb: /, `sb: tasks[${effect.item}]: `)) : refusals;

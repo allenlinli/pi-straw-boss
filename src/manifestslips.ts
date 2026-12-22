@@ -45,7 +45,7 @@ export function manifestWithSlips(message: string, rows: readonly Row[], entries
 	const spec = sbOf(todo)!.spec, cars = (isObject(spec) && Array.isArray(spec.cars) ? spec.cars : []).filter((c): c is CarRow => isObject(c) && typeof c.head === "string");
 	const budgeted = budgetOf(String(sbOf(todo)!.app));
 	if (typeof budgeted === "string") return {refusal: budgeted};
-	const forwards = forwardsOf(entries, fieldsOf), slips = new Map<string, string>();
+	const forwards = forwardsOf(entries, fieldsOf, views), slips = new Map<string, string>();
 	for (const car of cars) {
 		const block = slips.get(car.head) ?? forwardedSlip(forwards, car.head);
 		if (!block) return { refusal: `sb: car ${car.tickets?.[0] ?? "?"} (${short(car.head)}) of the train todo has no forward by the tower on this branch: sb appends each car's slip from the tower's forward, so its coordinator sends the slip to the tower again (call_tower why=shared), the tower forwards it, and then call again` };

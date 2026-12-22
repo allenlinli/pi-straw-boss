@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join, parse, resolve } from "node:path";
 import type { IntercomLike } from "./kit.ts";
 import { panes, workspaces } from "../herdr.ts";
+import { liveIntegrator } from "../integrator.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { trainFromToken } from "../trainrole.ts";
 import { receiptAcceptance } from "../train/acceptfile.ts";
@@ -146,7 +147,12 @@ export function startCars(o: StartCars): Cars {
 	notices.start();
 	o.stops.push(() => notices?.stop());
 	// The received cars the saved copy brought back are taken back, or returned, once the broker can say who is live (todo #256); the look stops when none is left.
-	const back = rehydrator({ book, wrapped, now: o.now, log: o.log, successor, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
+	const integrator = async (project: string) => {
+		const sessions = await o.client()?.listSessions();
+		const found = sessions && liveIntegrator(await panes(o.run), sessions, project);
+		return found && "session" in found ? found.session.id : undefined;
+	};
+	const back = rehydrator({ book, wrapped, now: o.now, log: o.log, successor, integrator, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
 	const timer = setInterval(() => void back.tick().then((done) => done && clearInterval(timer), (e: Error) => o.log("cars-rehydrate", { error: e.message.slice(0, 200) })), TICK_MS);
 	timer.unref?.();
 	o.stops.push(() => clearInterval(timer));

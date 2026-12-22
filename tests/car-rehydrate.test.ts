@@ -28,7 +28,7 @@ const states = (views: readonly CarView[]) => views.map((v) => `${v.file.car.tic
 const apps = (w: CarWorld, integration: Record<string, unknown>) => writeFileSync(join(w.checkout, ".straw-boss", "apps.json"), JSON.stringify({ apps: [{ name: "web", dir: ".", integration: { base: "develop", ...integration } }] }));
 
 /** T-15 (head A, coordinator COORD) and T-16 (head B, coordinator COORD2) received for train CODE, T-15's received notice told; then the server starts again on the same folder. */
-async function restarted(queueAge = 0) {
+async function restarted(queueAge = 0, legacy = true) {
 	const w = world();
 	repo(w);
 	w.forwarded();
@@ -42,7 +42,7 @@ async function restarted(queueAge = 0) {
 	w.book.flush();
 	// Use the format saved before risk, lane and deploy were required at intake.
 	const store = w.deps.store!, saved = store.load().book as SavedBook;
-	for (const car of saved.cars) car.slip = car.slip!.replace(/^risk:.*\n/m, "").replace(" | lane: normal", "").replace("deploy: none | ", "");
+	if (legacy) for (const car of saved.cars) car.slip = car.slip!.replace(/^risk:.*\n/m, "").replace(" | lane: normal", "").replace("deploy: none | ", "");
 	store.save(saved);
 	const book = new CarBook({ ...w.deps, secret: () => `secret-restart-${Math.random()}` } as never);
 	await book.restored;
@@ -130,7 +130,7 @@ test("missing slips return the receipt with a notice", async () => {
 	assert.equal(await w.integ.restart(), undefined);
 });
 
-const back = (w: CarWorld, book: CarBook, live: string[], wrapped?: (id: string) => Promise<boolean>) => rehydrator({ book, wrapped, now: w.now, sessions: async () => live, successor: (id) => (id === COORD2 ? "sess-coord-2b" : id), checkout: async () => w.checkout });
+const back = (w: CarWorld, book: CarBook, live: string[], wrapped?: (id: string) => Promise<boolean>) => rehydrator({ book, wrapped, now: w.now, integrator: async () => INTEG, sessions: async () => live, successor: (id) => (id === COORD2 ? "sess-coord-2b" : id), checkout: async () => w.checkout });
 
 const NEXT = "sess-integ-3";
 function takeover(w: CarWorld, owner = NEXT, online = true) {
@@ -164,7 +164,7 @@ test("an integrator's successor inherits the checked forward, not the receipt or
 });
 
 test("a successor opens a train from the receipt alone and that train can land it", async () => {
-	const { w, book } = await restarted(2 * 24 * 3600_000);
+	const { w, book } = await restarted(2 * 24 * 3600_000, false);
 	const { look, client } = takeover(w);
 	await look.tick();
 	assert.deepEqual(book.deploymentReceipts("acme", CODE, NEXT, []).map(c => c.head).sort(), [SHA_A, SHA_B]);
@@ -173,7 +173,7 @@ test("a successor opens a train from the receipt alone and that train can land i
 	const car = { head: SHA_A, tickets: ["T-15"], branch: "fix/t-15", coordinator: COORD, departs: "next", accept: "none" };
 	assert.equal((await r.create({ v: 1, project: "acme", app: "web", train: CODE, kind: "train", spec: { cars: [car] } })).ok, true);
 	const update = await r.update(1, "in_progress");
-	assert.equal(update.ok, true, update.reason);
+	assert.equal(update.ok, true, String(update.reason));
 	const input = { why: "shared", message: `train:\n  project: acme\n  app: web\n  code: ${CODE}\n  base: develop\n  integrator: ${NEXT}\n` };
 	const out = await r.fire("tool_call", { toolName: "call_tower", toolCallId: "ct1", input });
 	assert.ok(!out?.block, String(out?.reason));

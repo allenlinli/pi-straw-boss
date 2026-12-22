@@ -22,8 +22,10 @@ export interface RehydrateDeps {
 	now(): number;
 	/** The session ids the broker lists now; undefined when it cannot be asked (not connected yet), and nothing is decided. */
 	sessions(): Promise<readonly string[] | undefined>;
-	/** The session a coordinator's work went on to (peertargets.ts `successorOf`); the coordinator itself when none. */
+	/** The last session in the handover chain (peertargets.ts `successorOf`), or the original when none. */
 	successor(id: string): string | Promise<string>;
+	/** The project's one live integrator, as at the train door. */
+	integrator(project: string): Promise<string | undefined>;
 	wrapped?(id: string): Promise<boolean>;
 	/** The checkout of the workspace a live session runs in, where its project's apps.json is; undefined when the session is not found. */
 	checkout(session: string): Promise<string | undefined>;
@@ -33,24 +35,31 @@ export interface RehydrateDeps {
 }
 
 /** The car as the book takes it back: its file and saved notice, and the forward of its slip to its integrator, at its receipt. */
-function riding(u: Unconfirmed) {
+function riding(u: Unconfirmed, session: string) {
 	const receipt = u.file.states[0]!, facts = slipFacts(u.slip!)!, at = Date.parse(receipt.at);
-	const forward = { fwd: createHash("sha256").update(`${u.project}/${u.key}/${receipt.at}`).digest("hex").slice(0, 16), from: u.file.coordinator, to: [receipt.by.session], at, slips: [{ ...facts, coordinator: u.file.coordinator }], blocks: { [u.file.car.head]: u.slip! } };
-	return { life: { file: u.file, notice: u.told ?? { v: 1, states: {} }, slip: u.slip! } as { file: CarFile; notice: NoticeRecord; slip: string }, forward };
+	const forward = { fwd: createHash("sha256").update(`${u.project}/${u.key}/${receipt.at}`).digest("hex").slice(0, 16), from: u.file.coordinator, to: [session], at, slips: [{ ...facts, coordinator: u.file.coordinator }], blocks: { [u.file.car.head]: u.slip! } };
+	const notice: NoticeRecord = u.told ?? { v: 1, states: {} };
+	const life = { file: u.file, notice, slip: u.slip! };
+	if (session === receipt.by.session) return { life, forward };
+	// Only this life inherits the slip. The next restart must verify the chain again.
+	const handover = { session, forward: { fwd: forward.fwd, from: forward.from, text: life.slip } };
+	return { life: { ...life, handover }, forward: { ...forward, inherited: u.project } };
 }
 
-/** Why a held car is not taken back (`missing` when a session was not found, which a first look does not decide), or undefined when it may be. */
-async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<string>): Promise<{ why: string; missing?: true } | undefined> {
+/** Who takes the car back, or why not. A first look does not decide a missing session. */
+async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<string>): Promise<{ why: string; missing?: true } | { session: string }> {
 	const coordinator = u.file.coordinator, next = await d.successor(coordinator), integrator = u.file.states[0]!.by.session, moved = next !== coordinator;
 	if (!live.has(coordinator) && !(moved && live.has(next)) && !await d.wrapped?.(coordinator) && !(moved && await d.wrapped?.(next))) return { why: `its coordinator ${coordinator}${moved ? ` and the session its work went on to (${next}) are` : " is"} not live`, missing: true };
 	const facts = u.slip ? slipFacts(u.slip) : undefined;
 	if (!u.slip || !facts) return { why: "its saved slip cannot be parsed" };
 	if (facts.app !== u.file.app || facts.head !== u.file.car.head || facts.branch !== u.file.car.branch || facts.tickets.join(" ") !== u.file.car.tickets.join(" ")) return { why: "its saved slip names another car" };
-	const dir = live.has(integrator) ? await d.checkout(integrator).catch(() => undefined) : undefined;
-	if (!dir) return { why: `its integrator ${integrator} is not live, so its project's apps.json cannot be read`, missing: true };
+	const session = live.has(integrator) ? integrator : await d.successor(integrator);
+	if (session !== integrator && live.has(session) && await d.integrator(u.project) !== session) return { why: `successor ${session} is not the live integrator of ${u.project}`, missing: true };
+	const dir = live.has(session) ? await d.checkout(session).catch(() => undefined) : undefined;
+	if (!dir) return { why: `its integrator ${integrator}${session === integrator ? "" : ` and successor ${session}`} ${session === integrator ? "is" : "are"} not live, so its project's apps.json cannot be read`, missing: true };
 	const checked = (d.check ?? slipRefusals)(u.slip, coordinator, dir);
 	if (!Array.isArray(checked)) return { why: `its slip cannot be checked (${checked.unread})` };
-	return checked.length ? { why: `its slip no longer passes train check: ${checked[0]!.replace(/^sb: /, "")}` } : undefined;
+	return checked.length ? { why: `its slip no longer passes train check: ${checked[0]!.replace(/^sb: /, "")}` } : { session };
 }
 
 /**
@@ -77,14 +86,15 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 					continue;
 				}
 				waiting.delete(u);
-				const found = rule ?? await verdict(d, u, live), why = found?.why;
-				if (found && "missing" in found && found.missing && now - (missed.get(u) ?? (missed.set(u, now), now)) < AWAY_MS) continue;
+				const found = rule ?? await verdict(d, u, live);
+				if ("missing" in found && found.missing && now - (missed.get(u) ?? (missed.set(u, now), now)) < AWAY_MS) continue;
 				const receipt = u.file.states[0]!, label = u.file.car.tickets[0] ?? u.key;
-				if (why === undefined) {
-					const { life, forward } = riding(u);
+				if ("session" in found) {
+					const { life, forward } = riding(u, found.session);
 					if (d.book.adopt(u, life, forward)) d.log?.("cars-rehydrated", { project: u.project, car: label.slice(0, 40), outcome: "kept" });
 					continue;
 				}
+				const { why } = found;
 				const reason = `the sb server restarted and did not take this car back: ${why}; send the slip to the tower again once it is right`.slice(0, REASON_CHARS);
 				let file: CarFile;
 				try { file = addState(u.file, { state: "returned", fields: { reason }, by: receipt.by, at: iso(now) }); } catch { continue; }

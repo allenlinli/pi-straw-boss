@@ -202,15 +202,14 @@ export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx
 
 	let car: Json, coordinator: string;
 	if (role === "main") {
-		// The slip is one a tower forwarded to this session, and the session that sent it to the tower is the coordinator (§5.5).
-		// One ticket can name two cars (two apps, or a car sent again with a new head): app and head tell them apart, and more than one left is refused, never guessed.
-		const found = forwardsOf(entries, fieldsOf).flatMap((forward) => slipsOf(bodyOf(forward.text)).filter((s) => s.tickets.includes(ticket) && fits(s.fields.car, s.fields.head)).map((slip) => ({ forward, slip })));
+		const project = params.project ?? rows.map((r) => (isObject(r.metadata?.sb) && (r.metadata!.sb as Json).kind === "train" ? (r.metadata!.sb as Json).project : undefined)).find((p) => typeof p === "string");
+		// A successor's branch lacks its predecessor's messages. Only the server can supply a checked handover.
+		const found = forwardsOf(entries, fieldsOf, isName(project) ? await deps.client.read(project) : []).flatMap((forward) => slipsOf(bodyOf(forward.text)).filter((s) => s.tickets.includes(ticket) && fits(s.fields.car, s.fields.head)).map((slip) => ({ forward, slip })));
 		const hit = oneCar(found, (h) => ({ app: h.slip.fields.car ?? "?", head: h.slip.fields.head ?? "?" }), ticket, "forwarded slips");
 		if (!hit) throw new Error(`sb: car ${ticket}${params.app || params.head ? " with that app and head" : ""} is on no forwarded slip of this session: a car slip reaches the integrator as the tower's forward, whose header names its sender (fwd-from)`);
 		const f = hit.slip.fields, head = f.head, claimed = f.coordinator;
 		if (!head || !/^[0-9a-f]{40}$/.test(head) || !f.car || !f.branch || !claimed) throw new Error(`sb: the slip of car ${ticket} needs car:, branch:, head: (40 hex) and coordinator:`);
 		if (state === "received" && claimed !== hit.forward.from) throw new Error(coordinatorWord(ticket, claimed, hit.forward.from));
-		const project = params.project ?? rows.map((r) => (isObject(r.metadata?.sb) && (r.metadata!.sb as Json).kind === "train" ? (r.metadata!.sb as Json).project : undefined)).find((p) => typeof p === "string");
 		if (!isName(project)) throw new Error("sb: give project (the integrator's project, a path-safe name), or create the train todo first");
 		coordinator = claimed;
 		car = { project, app: f.car, head, tickets: hit.slip.tickets, branch: f.branch, coordinator: claimed };

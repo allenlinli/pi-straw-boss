@@ -252,7 +252,7 @@ const toldRefusals = (found: CarView, ticket: string, state: CarState): string[]
 };
 
 /** A car file with its notice record: what the server answers for a car (`cars-read`). `unconfirmed`: history a restart of the sb server took back from its saved copy, on which nothing rests (todo #189). */
-export interface CarView { file: CarFile; notice?: NoticeRecord; unconfirmed?: "restart" }
+export interface CarView { file: CarFile; notice?: NoticeRecord; unconfirmed?: "restart"; /** A rechecked slip, only for the successor who holds this live receipt. */ inherited?: Forward }
 /** The word for a car the server shows only as unconfirmed history: a wait, never a missing or a passing state (todo #189, F004). */
 export const unconfirmedWord = (ticket: string) => `sb: car ${ticket} is unconfirmed (restart): the sb server restarted and holds its states as history only, until its coordinator sends the slip to the tower again (train_car state=restart lists the slips held) and the integrator sets the car from the tower's new forward; wait for that`;
 /** A car slip the sb server held before its restart, from its saved copy (todo #189): a line of a resend list, never a fact. `coordinator` is the forward's sender, `integrator` the session it went to, `at` since when it was held. */
@@ -288,7 +288,7 @@ const textOfMessage = (details: Record<string, unknown>): string | undefined => 
 };
 
 /** The forwarded messages on a branch: intercom messages whose first header carries `fwd` and `fwd-from`. The header must name the same session the broker said sent it (`id=` equals the message's sender) and a tower; anything else is no forward. */
-export function forwardsOf(entries: readonly unknown[], fields: (text: string) => Record<string, string> | undefined): Forward[] {
+export function forwardsOf(entries: readonly unknown[], fields: (text: string) => Record<string, string> | undefined, views: readonly CarView[] = []): Forward[] {
 	const out: Forward[] = [];
 	for (const entry of entries) {
 		const e = entry as { type?: unknown; customType?: unknown; details?: unknown };
@@ -300,7 +300,7 @@ export function forwardsOf(entries: readonly unknown[], fields: (text: string) =
 		if (sender === undefined || f.id !== sender) continue;
 		out.push({ fwd: f.fwd, from: f["fwd-from"], sender, role: f.role, text });
 	}
-	return out;
+	return out.concat(views.flatMap(v => v.inherited && !v.unconfirmed && !endOf(v.file) ? [v.inherited] : []));
 }
 
 /** The forwards whose slip carries this head as a `head:` field. */

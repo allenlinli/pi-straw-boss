@@ -1,6 +1,6 @@
 import { carRepos, readAppIntegration } from "../train/appsconfig.ts";
 import { readYard, yardPath } from "../train/board.ts";
-import { type CarFile, endOf, type SlipFacts } from "../train/cars.ts";
+import { type CarFile, endOf, type Forward, type SlipFacts } from "../train/cars.ts";
 import { bumpedTier, heavierTier, type Tier, declarationRefusal } from "../train/risk.ts";
 import type { BookDeps } from "./carcontext.ts";
 
@@ -14,14 +14,18 @@ export function testsOnly(raw: string): boolean {
 	return parts.every((s, i) => i % 2 ? testPath(s) : /^:(?:100(?:644|755)|000000) (?:100(?:644|755)|000000) [0-9a-f]+ [0-9a-f]+ [AMD]$/.test(s));
 }
 
+/** Only the book holds a checked handover. Never read it from a saved car file. */
+export interface ReceiptLife { file: CarFile; handover?: { session: string; forward: Forward } }
+export const holderOf = (life: ReceiptLife) => life.handover?.session ?? life.file.states[0]?.by.session;
+
 export type ReceiptWeight = Pick<CarFile, "effectiveTier" | "retained">;
-export async function receiptWeight(d: BookDeps, lives: Iterable<{ file: CarFile }>, project: string, integrator: string, slip: SlipFacts, cwd: string, dir: string): Promise<ReceiptWeight> {
+export async function receiptWeight(d: BookDeps, lives: Iterable<ReceiptLife>, project: string, integrator: string, slip: SlipFacts, cwd: string, dir: string): Promise<ReceiptWeight> {
 	if (!slip.risk || declarationRefusal(slip.risk, slip.head)) return {};
 	const config = readAppIntegration(dir, slip.app);
 	if (!config.ok || config.sizing?.budget === undefined) return {};
 	const declared = slip.risk.split(" ")[0] as Tier;
 	const tickets = JSON.stringify([...slip.tickets].sort());
-	const previous = [...lives].filter(({ file }) => file.states[0]?.by.session === integrator && file.coordinator === slip.coordinator && file.app === slip.app && JSON.stringify([...file.car.tickets].sort()) === tickets).sort((a,b) => b.file.states.at(-1)!.at.localeCompare(a.file.states.at(-1)!.at))[0];
+	const previous = [...lives].filter(life => holderOf(life) === integrator && life.file.coordinator === slip.coordinator && life.file.app === slip.app && JSON.stringify([...life.file.car.tickets].sort()) === tickets).sort((a,b) => b.file.states.at(-1)!.at.localeCompare(a.file.states.at(-1)!.at))[0];
 	if (!previous) return { effectiveTier: declared };
 	const { file } = previous, end = endOf(file), head = file.car.head;
 	if (!end || (end.state !== "returned" && end.state !== "dropped")) return { effectiveTier: declared };

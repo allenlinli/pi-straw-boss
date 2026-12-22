@@ -12,7 +12,7 @@ import type { CarBook } from "./carbook.ts";
 // server runs. The sender is driven by `tick()` (a 5 s timer and `kick()` after a state is set); a name is never a target, only the session id the slip named and the tower's forward confirmed.
 
 export const TICK_MS = 5000;
-const KEEP_MS = 24 * 3600_000, TOWER_RETRY_MS = 30_000, TOWER_TRIES = 10, SEND_TRIES = 1 + RETRY_MS.length;
+const KEEP_MS = 24 * 3600_000, TOWER_RETRY_MS = 30_000, TOWER_WINDOW = 10, SEND_TRIES = 1 + RETRY_MS.length;
 /** A coordinator found not live is looked for again after 30 s, then at twice the wait each time, up to every 10 min (CR-F005). */
 const AWAY_MS = 30_000, MAX_AWAY_MS = 600_000;
 /** The answer an attempt at a coordinator's successor is written under: one per state. */
@@ -99,7 +99,9 @@ export class CarNotices {
 		if (!intercom) return;
 		// Keyed by the state's own life (its id stem names the moment it was set), not by the car's file name, which a new life takes over (car-forward-F001).
 		const key = idStem(item), gone = this.away.get(key);
-		if (gone && now < gone.next) return;
+		// A restart resets reconnect polling, not the deadline of a long-running tower retry.
+		const towerDue = !record.escalatedAt && record.tower && record.tower.length >= TOWER_WINDOW && now - Date.parse(record.tower.at(-1)!.at) >= MAX_AWAY_MS;
+		if (gone && now < gone.next && !towerDue) return;
 		let live: boolean;
 		try { live = (await intercom.listSessions()).some((s) => s.id === file.coordinator); } catch { return; } // the broker cannot be asked: not the coordinator's absence
 		if (live) this.away.delete(key);
@@ -156,9 +158,8 @@ export class CarNotices {
 		const { project, name, file, entry } = item, state = entry.state, record: StateNotice = this.d.book.noticeOf(project, name, entry) ?? { attempts: [] };
 		if (record.escalatedAt) return;
 		const tries = record.tower ?? [], now = this.d.now();
-		if (tries.length >= TOWER_TRIES) return;
-		const last = tries.at(-1);
-		if (last && now - Date.parse(last.at) < TOWER_RETRY_MS) return;
+		const last = tries.at(-1), slow = tries.length >= TOWER_WINDOW;
+		if (last && now - Date.parse(last.at) < (slow ? MAX_AWAY_MS : TOWER_RETRY_MS)) return;
 		const workspace = entry.by.workspace, intercom = this.d.intercom();
 		if (!workspace || !intercom) return;
 		// The coordinator's work went on to a live session (a rotation or a handover): the notice goes there by code, once per state, and the tower hears it only when that session does not take it.
@@ -183,14 +184,14 @@ export class CarNotices {
 		let attempt: Attempt;
 		let taken = false;
 		try {
-			const result = await intercom.send(to, { text: message, messageId: `${idStem(item)}-tower-${tries.length + 1}` });
+			const result = await intercom.send(to, { text: message, messageId: `${idStem(item)}-tower-${slow ? `after-${Date.parse(last!.at)}` : tries.length + 1}` });
 			taken = result.delivered === true;
 			attempt = { at: iso(now), outcome: taken ? "delivered" : "failed", ...(taken ? {} : { answer: short(result.reason ?? "not delivered") }) };
 		} catch (error) {
 			attempt = { at: iso(now), outcome: "failed", answer: short((error as Error).message) };
 		}
 		this.d.book.updateNotice(project, name, entry, (r) => {
-			(r.tower ??= []).push(attempt);
+			r.tower = [...(r.tower ?? []), attempt].slice(-TOWER_WINDOW);
 			if (taken) {
 				r.escalatedAt = iso(this.d.now());
 				if (absent === "wrapped") r.recordedAt = r.escalatedAt;

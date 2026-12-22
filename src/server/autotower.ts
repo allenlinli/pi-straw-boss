@@ -72,14 +72,29 @@ export function showParked(slot: Slot, now: number, targets: Target[]): ParkedRo
 	return out;
 }
 /**
- * A tower that stands again with auto mode off, and did not stand when it ended (closed then, or its server stopped before the list was built): `showParked` never saw its parked cards, so they are on no list. They lose both silent
- * marks and are plain open cards that alert, as a secondary slot's are.
+ * The entries of a tower that a list names; undefined for a list with a row that cannot be read. A row names its card by id. A card worded anew since has a new id and the time it was first raised, so a row whose id is gone names
+ * the newest later card of that time no other row names: cards raised in the same millisecond are told apart.
  */
-export function releaseParked(slot: Slot, now: number, workspace: string): void {
-	const probe = readMemory(slot, workspace, now);
-	if (probe.problem || !probe.memory.entries.some((e) => e.parked)) return;
+function namedBy(list: Report, workspace: string, head: boolean, entries: Entry[]): Set<Entry> | undefined {
+	if (!list.parked.every((r: Partial<ParkedRow> | null) => typeof r?.workspace === "string" && typeof r.id === "string" && typeof r.at === "string")) return undefined;
+	const rows = list.parked.filter((r) => (head ? r.head === true : !r.head && r.workspace === workspace)), n = (id: string) => Number(id.slice(1));
+	const named = new Set(entries.filter((e) => rows.some((r) => r.id === e.id && r.at === e.at)));
+	for (const r of rows) {
+		const anew = entries.some((e) => e.id === r.id) ? undefined : entries.filter((e) => e.at === r.at && n(e.id) > n(r.id) && !named.has(e)).at(-1);
+		if (anew) named.add(anew);
+	}
+	return named;
+}
+/**
+ * A tower that stands with auto mode off: a card `showParked` never saw, since the tower did not stand when auto mode ended (closed then, or its server stopped before the list was built), is silent and on no list. It loses the
+ * silent marks and is a plain open card that alerts, as a secondary slot's is. That is every card still parked, and a waiting card an earlier list named that the last one (`list`) does not. A restart or a reseat changes nothing: the
+ * last list names every card that waited then. With no list, or one that cannot be read, only the parked cards are released. A card that had its reminder stays as it is.
+ */
+export function releaseParked(slot: Slot, now: number, workspace: string, list?: Report, head = false): void {
+	if (readMemory(slot, workspace, now).problem) return;
 	updateMemory(slot, workspace, now, (m) => {
-		for (const e of m.entries) if (e.parked) (delete e.parked, delete e.parkedTold, delete e.listed);
+		const named = list && namedBy(list, workspace, head, m.entries);
+		for (const e of m.entries) if (e.parked || (named && e.listed && !e.reminded && waitsStill(e, now) && !named.has(e))) (delete e.parked, delete e.parkedTold, delete e.listed);
 	});
 }
 

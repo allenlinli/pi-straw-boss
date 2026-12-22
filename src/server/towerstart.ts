@@ -39,8 +39,8 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 		services.set(record.workspace, l);
 		// The head's files are in `head/`, whatever the id of its workspace is. Its runs are the hub's too (runs.ts): they resume one conversation and have the head's tools.
 		if (isHeadL(l)) bindDir(slot, record.workspace, headDir(slot));
-		// Cards left parked by an end of auto mode this tower did not stand for (autotower.ts `releaseParked`).
-		if (core.o.auto?.view().on === false) try { releaseParked(slot, now(), record.workspace); } catch (cause) { error("wait-parked", (cause as Error).message); }
+		// Cards left silent by an end of auto mode this tower did not stand for (autotower.ts `releaseParked`).
+		if (core.o.auto?.view().on === false) try { releaseParked(slot, now(), record.workspace, core.o.auto?.report?.(), isHeadL(l)); } catch (cause) { error("wait-parked", (cause as Error).message); }
 		core.hub.runs.attach(core.hub.refOf(l));
 		core.hub.standing.attach({ workspace: record.workspace, label: () => l.record.label, ...(isHeadL(l) ? { agent: STANDIN_HEAD } : {}), pane: () => l.record.pane, live: () => l.state === "live" && !l.stopped && Boolean(l.client?.isConnected()), seated: (pane) => core.hub.holds(l, pane), status: () => core.hub.runs.status(record.workspace), cards: () => core.hub.cardsFor(l), working: () => core.hub.runs.working(record.workspace), ...(isHeadL(l) ? { elsewhere: () => core.hub.cardsElsewhere() } : {}), runWithin: (ms) => core.hub.runs.startsWithin(record.workspace, ms), paneBusy: () => core.hub.runs.paneBusy(record.workspace), busyPids: () => core.hub.runs.busyPids(record.workspace), paneFree: () => core.hub.runs.retry(record.workspace) }, fresh);
 		l.starting = (async () => {

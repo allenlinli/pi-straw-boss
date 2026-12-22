@@ -368,7 +368,7 @@ test("todo #256: a received car whose slip passes and whose coordinator is live 
 	const again = new CarBook({ ...w.deps, secret: () => "secret-third" } as never);
 	await again.restored;
 	assert.equal(await back(w, again, [COORD, COORD2, INTEG]).tick(), true);
-	assert.deepEqual(again.pending().map((p) => `${p.file.car.tickets[0]}:${p.entry.state}`), ["T-16:received"], "still one received notice to send, and T-15 ended before the start stays history");
+	assert.deepEqual(again.pending().map((p) => `${p.file.car.tickets[0]}:${p.entry.state}`).sort(), ["T-15:returned", "T-16:received"], "T-15's return still needs delivery, not another receipt");
 });
 
 test("a missing coordinator needs neither a wrap nor a live successor to keep its receipt", async () => {

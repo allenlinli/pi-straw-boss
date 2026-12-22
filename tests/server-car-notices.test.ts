@@ -3,9 +3,10 @@ import { afterEach, test } from "node:test";
 import { fieldsOf } from "../src/header.ts";
 import { readBook } from "../src/server/logbook.ts";
 import { CarBook } from "../src/server/carbook.ts";
+import type { SavedBook } from "../src/server/carstore.ts";
 import { AWAY_MS, rehydrator } from "../src/server/carrehydrate.ts";
 import { CarNotices, type Intercom } from "../src/server/carnotices.ts";
-import { noticeStatus, noticeSatisfied } from "../src/train/cars.ts";
+import { currentLife, noticeStatus, noticeSatisfied, receivedTold, type TerminalState, validateNoticeRecord } from "../src/train/cars.ts";
 import { forwardEntry, slipBlock } from "./train-guard-rig.ts";
 import { type CarCtx, trainCar } from "../src/traincar.ts";
 import { carWorld, type CarWorld, COORD, INTEG, repo } from "./train-car-rig.ts";
@@ -118,6 +119,113 @@ for (const state of ["returned", "dropped", "landed"] as const) test(`restart wi
 	assert.ok(text.includes(state) && text.includes("T-15"), text);
 	if (state !== "landed") for (const word of [SHA_A, "rework needed", "Route rework to the main covering the topic, or open one."]) assert.ok(text.includes(word), text);
 	assert.deepEqual(noticeSatisfied(book.read("acme"), ["T-15"], state), []);
+});
+
+async function ended(state: TerminalState) {
+	const { w, ic, sender } = await setup({ store: true });
+	await sender.tick();
+	ic.sent = [];
+	const evidence = `${w.root}/red`;
+	w.freeze(evidence);
+	if (state === "landed") w.merged(repo(w).pushed);
+	await w.train.set({ car: { head: SHA_A }, state, fields: state === "landed" ? { version: "1", commit: repo(w).pushed } : state === "returned" ? { reason: "red" } : { reason: "red", round: 1, evidence } });
+	w.book.flush();
+	return { w, ic, sender };
+}
+
+for (const state of ["returned", "dropped", "landed"] as const) test(`terminal notice format: ${state} already delivered passes only the notice gate; legacy lives never replay`, async () => {
+	const { w, ic, sender } = await ended(state);
+	const store = w.deps.store!, legacy = store.load().book as SavedBook;
+	await sender.tick();
+	w.book.flush();
+	assert.equal(ic.sent.length, 1);
+	const saved = store.load().book as SavedBook;
+	for (const old of [false, true]) {
+		if (old) store.save({ ...legacy, cars: legacy.cars.map(({ project, key, file, notice }) => ({ project, key, file, notice })) });
+		else store.save(saved);
+		for (let i = 0; i < 2; i++) {
+			const book = w.cars.book = new CarBook(w.deps as never);
+			await book.restored;
+			assert.deepEqual(book.pending(), []);
+			await w.opened();
+			const views = await w.train.read("acme");
+			assert.equal(noticeSatisfied(views, ["T-15"], state).length === 0, !old);
+			assert.equal(currentLife(views, "web", SHA_A), undefined);
+			book.flush();
+		}
+	}
+});
+
+const routes = ["tower", "tower returns", "coordinator", "wrapped", "successor"] as const;
+for (const state of ["returned", "dropped", "landed"] as const) for (const route of routes) {
+	test(`pending terminal notice: ${state} via ${route} survives repeated restarts without restoring car authority`, async () => {
+		const { w, ic } = await ended(state);
+		ic.sessions = route === "coordinator" ? [{ id: COORD }] : route === "successor" ? [{ id: SUCC }] : [];
+		const restart = async () => {
+			w.cars.book.flush();
+			const book = w.cars.book = new CarBook(w.deps as never);
+			await book.restored;
+			assert.deepEqual(book.read("acme"), []);
+			assert.deepEqual(book.heldCars(), []);
+			assert.equal(book.forwardOf(SHA_A, INTEG), undefined);
+			assert.equal(book.trainOf("acme", "2026-11-06-m"), undefined);
+			await w.opened(); // the tower independently took the train back
+			return new CarNotices({ book, now: w.now, intercom: () => ic, tower: () => "sb-tower-wa",
+				wrap: { ended: async () => route === "wrapped", logDir: w.dir }, successor: id => route === "successor" ? SUCC : id });
+		};
+		await restart();
+		const notices = await restart();
+		const gate = async () => noticeSatisfied(await w.train.read("acme"), ["T-15"], state);
+		assert.ok((await gate()).length);
+		if (route === "tower returns") ic.answers.push({ delivered: false, reason: "offline" });
+		await notices.tick();
+		w.tick(AWAY_MS);
+		await notices.tick();
+		if (route === "tower returns") {
+			assert.ok((await gate()).length);
+			w.tick(2 * AWAY_MS);
+			await notices.tick();
+		}
+		const milestone = route === "wrapped" && state === "landed";
+		const target = route === "coordinator" ? COORD : route === "successor" ? SUCC : "sb-tower-wa";
+		const expected = milestone ? [] : route === "tower returns" ? [target, target] : [target];
+		assert.deepEqual(ic.sent.map(s => s.to), expected);
+		assert.ok(ic.sent.every(s => s.text.includes(state)));
+		for (let i = 0; i < 3; i++) {
+			assert.deepEqual(await gate(), []);
+			const views = await w.train.read("acme");
+			assert.ok(noticeSatisfied(views, ["T-15"], state === "landed" ? "returned" : "landed").length);
+			assert.equal(currentLife(views, "web", SHA_A), undefined);
+			assert.ok(receivedTold(views, { app: "web", head: SHA_A, ticket: "T-15" }).length);
+			assert.ok(!views.some(v => v.file.states.some(s => s.state === "landed" || s.state === "dropped")));
+			const again = await restart();
+			ic.sessions = [{ id: COORD }];
+			await again.tick(); w.tick(AWAY_MS); await again.tick();
+		}
+		assert.deepEqual(ic.sent.map(s => s.to), expected);
+		assert.equal(readBook(w.dir, w.now()).entries.length, milestone ? 1 : 0);
+	});
+}
+
+test("tower retry: ten refusals slow retries to ten minutes without exhausting them or reusing ids", async () => {
+	const { w, ic } = await ended("returned");
+	const notices = new CarNotices({ book: w.book, now: w.now, intercom: () => ic, tower: () => "sb-tower-wa", wrap: { ended: async () => true, logDir: w.dir } });
+	ic.fallback = { delivered: false, reason: "offline" };
+	for (let i = 0; i < 10; i++) { await notices.tick(); if (i < 9) w.tick(AWAY_MS); }
+	assert.equal(ic.sent.length, 10);
+	for (let i = 10; i < 70; i++) {
+		w.tick(600_000 - 1); await notices.tick();
+		assert.equal(ic.sent.length, i);
+		w.tick(1); await notices.tick();
+		assert.equal(ic.sent.length, i + 1);
+	}
+	ic.fallback = { delivered: true, delivery: "socket_delivered" };
+	w.tick(600_000); await notices.tick(); w.tick(600_000); await notices.tick();
+	assert.equal(new Set(ic.sent.map(s => s.messageId)).size, 71);
+	const view = w.book.read("acme")[0]!;
+	assert.deepEqual(validateNoticeRecord(view.notice), []);
+	assert.ok(view.notice!.states.returned!.tower!.length <= 10);
+	assert.deepEqual(noticeSatisfied([view], ["T-15"], "returned"), []);
 });
 
 test("a wrapped successor sends a predecessor's return straight to the tower", async () => {

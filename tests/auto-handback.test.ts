@@ -6,8 +6,10 @@ import { waitAlertSince } from "../gui/attention.ts";
 import type { BackReport } from "../gui/autoback.ts";
 import { readAuto } from "../src/autostate.ts";
 import type { Net } from "../src/net.ts";
+import { releaseParked } from "../src/server/autotower.ts";
 import { callControl } from "../src/server/socket.ts";
-import { addWait, type Entry, loadMemory, memorySummary, updateMemory } from "../src/server/towermemory.ts";
+import { addCardWait, addWait, type Entry, loadMemory, memorySummary, updateMemory } from "../src/server/towermemory.ts";
+import { checkCard } from "../src/server/waitcard.ts";
 import { pressRequest } from "../src/server/waitpress.ts";
 import { type El, page, sessionGlobals } from "./fake-dom.ts";
 import type { Running } from "./server-world.ts";
@@ -55,6 +57,18 @@ const autoOff = async (s: Running) => {
 /** A card for the boss in a tower's memory, as a run records it. */
 const raise = (ws: string, text: string, extra: Partial<Entry> = {}) => updateMemory(world.slot, ws, Date.now(), (m) => void Object.assign(addWait(m, Date.now(), "r1", { text, for: "boss" }), { card: { type: "action", lang: "en", happened: "The work stops here.", do: text, after: "The main goes on." } }, extra));
 const entry = (ws: string, id = "W1") => loadMemory(world.slot, ws).memory.entries.find((e) => e.id === id)!;
+const revOf = (ws: string) => loadMemory(world.slot, ws).memory.rev;
+/** The server ends and another starts on the same files, with both towers standing again. */
+const restart = async (s: Running) => {
+	await s.handle.shutdown(0);
+	return setup();
+};
+/** A run words a waiting card anew: the card gets a new id and keeps the time it was first raised. */
+const reword = (ws: string, id: string, text: string) => {
+	const checked = checkCard({ type: "action", happened: "The work stops here.", do: text, after: "The main goes on.", command: "echo go", restates: id, from: "self" }, { senders: new Set(), lang: "en", restates: () => ({}) });
+	assert.ok(checked.ok);
+	return updateMemory(world.slot, ws, Date.now(), (m) => addCardWait(m, Date.now(), "r2", checked, undefined)).value;
+};
 const waitOf = (ws: string, id = "W1") => memorySummary(loadMemory(world.slot, ws).memory, Date.now()).bossWaits.find((w) => w.id === id);
 const reportFile = (): BackReport | null => {
 	try { return JSON.parse(readFileSync(join(world.slot.stateDir, "auto-report.json"), "utf8")) as BackReport; } catch { return null; }
@@ -129,6 +143,66 @@ test("a card whose tower did not stand when auto mode ended is on no list, so it
 	await autoOn(s);
 	await autoOff(s);
 	assert.deepEqual(handed(), ["Alpha W1"], "the next handback carries it once");
+});
+
+test("a card an earlier list named, whose tower stood at neither end of the next period, alerts by itself once the tower stands again; a restart then changes nothing, and the next list names it once", async () => {
+	let s = await setup();
+	raise("wA", "Pick the release branch");
+	raise("wB", "Approve the deploy");
+	await autoOn(s);
+	await autoOff(s);
+	assert.deepEqual(handed(), ["Alpha W1", "Beta W1"]);
+	await world.expose!.close("wA");
+	await autoOn(s);
+	await autoOff(s);
+	assert.deepEqual([handed(), entry("wA").parked, entry("wA").listed], [["Beta W1"], undefined, true], "silent, and on no list");
+	await stand(s, "wA");
+	const wait = waitOf("wA")!;
+	assert.deepEqual([wait.state, wait.parked, wait.listed], [undefined, undefined, undefined]);
+	assert.notEqual(waitAlertSince(wait, Date.now()), undefined, "the page alerts for it");
+	const revs = [revOf("wA"), revOf("wB")];
+	s = await restart(s);
+	assert.deepEqual([revOf("wA"), revOf("wB")], revs, "a second start writes nothing");
+	await autoOn(s);
+	await autoOff(s);
+	assert.deepEqual(handed(), ["Alpha W1", "Beta W1"]);
+});
+
+test("a plain restart brings no listed card back: the last list names it, one worded anew since included", async () => {
+	const s = await setup();
+	raise("wA", "Pick the release branch");
+	raise("wB", "Approve the deploy");
+	await autoOn(s);
+	await autoOff(s);
+	const anew = reword("wA", "W1", "Pick the release branch, 1.4 or 1.5");
+	assert.deepEqual([anew.id, anew.listed], ["W2", true]);
+	const revs = [revOf("wA"), revOf("wB")];
+	await restart(s);
+	assert.deepEqual([entry("wA", "W2").listed, entry("wB").listed], [true, true]);
+	assert.deepEqual([revOf("wA"), revOf("wB")], revs);
+});
+
+test("which cards a list missed is read card by card, also for cards raised in the same millisecond and for a list that names only a part of a tower; a list that cannot be trusted releases nothing", () => {
+	const at = Date.now(), first = new Date(at).toISOString();
+	const row = (workspace: string, id: string, extra: object = {}) => ({ workspace, tower: workspace, id, text: "t", type: "action", at: first, ...extra });
+	const list = (...parked: unknown[]) => ({ v: 1, since: first, until: first, on: "", off: "", parked, lines: [], decided: [], stillWaiting: [], boxes: [], foreign: [] }) as never;
+	const listed = (ws: string) => Object.fromEntries(loadMemory(world.slot, ws).memory.entries.map((e) => [e.id, e.listed === true]));
+	updateMemory(world.slot, "wA", at, (m) => {
+		for (const extra of [{}, {}, {}, { reminded: true }, { state: "answered", answered: first }]) Object.assign(addWait(m, at, "r1", { text: "a question", for: "boss" }), { listed: true }, extra);
+	});
+	assert.equal(reword("wA", "W3", "The third, worded anew").at, first, "W3 is W6 now, of the same millisecond as all the others");
+	const partial = list(row("wA", "W2"), row("wA", "W3"));
+	releaseParked(world.slot, at, "wA", partial);
+	assert.deepEqual(listed("wA"), { W1: false, W2: true, W4: true, W5: true, W6: true }, "only W1 missed it: W2 is named, W6 was W3, W4 had its reminder, W5 is answered");
+	const { rev } = loadMemory(world.slot, "wA").memory;
+	releaseParked(world.slot, at, "wA", partial);
+	assert.equal(revOf("wA"), rev, "once");
+
+	updateMemory(world.slot, "wB", at, (m) => void Object.assign(addWait(m, at, "r1", { text: "a question", for: "boss" }), { listed: true }));
+	for (const last of [undefined, list(null), list({ workspace: "wB", id: "W1" }), list(row("wA", "W1"), "W1")]) releaseParked(world.slot, at, "wB", last);
+	assert.deepEqual(listed("wB"), { W1: true }, "no list, or one with a row that cannot be read");
+	releaseParked(world.slot, at, "wB", list(row("wB", "W1", { head: true }), row("wA", "W1")));
+	assert.deepEqual(listed("wB"), { W1: false }, "the head's W1 and another tower's W1 are other cards");
 });
 
 test("a secret card the boss began to enter before auto mode still waits for the value, so it is handed back", async () => {

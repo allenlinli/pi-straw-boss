@@ -142,7 +142,7 @@ By the main, in its turns:
 - **Load**: read the red notice; check the admission queue and the heavy slots (`cli.mjs heavy list`, `capacity waits`); name what to stop and ask the boss through the head. It stops nothing by itself ([Q4](#open-questions-for-the-boss)).
 - **Agent system**: find stale or dead mains and have their towers wake or revive them (`boss_revive_main` stays a tower's); find leftover panes and orphan processes (`cli.mjs procs`), and reap only what the registry's own rules allow.
 - **Disk and worktrees**: `cli.mjs worktrees prune --apply` under its existing rules (clean, merged, 48 hours, no pane in it); remove the worktrees of ended trains with a plain `git worktree remove`; report anything larger to the head.
-- **Installs and upgrades**: §3's gap, then a reload pass (§5); a `reload-stale` notice starts a pass too. It installs versions of sb and the boss's packages that the boss approved; publishing a release and upgrading pi itself need his words ([Q4](#open-questions-for-the-boss)).
+- **Installs and upgrades**: §3's gap, then an explicit reload request (§5). A `reload-stale` notice does not start a pass. It installs versions of sb and the boss's packages that the boss approved; publishing a release and upgrading pi itself need his words ([Q4](#open-questions-for-the-boss)).
 - **Standing watches**: what the boss asks it to mind, armed with `boss_watch` or `MonitorCreate`, and re-armed after a restart.
 
 ## 4a. Finding and reaching anyone fast
@@ -160,8 +160,9 @@ After an install, the running pi sessions keep the old code until each one reloa
 ### Who starts a pass
 
 - The head's main, after an install in a maintenance hold (§3), and on the head's forward.
-- The server's own notice `reload-stale` to the head's main: a session whose loaded sb version differs from the one on disk says so in its look (no spawn), and once 10 minutes have passed with no pass running, the main gets one notice listing them (a chore, [Q3](#open-questions-for-the-boss)).
 - The boss: `/boss reload [<session or name>…]` in any pi, or `cli.mjs reload`.
+
+The proposed `reload-stale` notice only informs the head's main. Once 10 minutes have passed with no pass running, the main gets one notice listing sessions whose loaded sb version differs from the one on disk (a chore, [Q3](#open-questions-for-the-boss)).
 
 Project mains, towers, and teammate devices cannot start one ([Q7](#open-questions-for-the-boss)). A pi core upgrade is not a reload (a reload loads the extensions again, not pi itself): the pass lists such sessions as `needs restart` and does nothing to them.
 
@@ -274,7 +275,7 @@ Each slice: red tests first, `npm run check` and `npm test`, the docs it changes
 - **Acceptance:** `npm run test:one -- tests/reloadgate.test.ts` and `npm run test:one -- tests/reloadpass.test.ts`.
 - **Depends on:** Q7. **Workspace:** isolated worktree `feat/reload-pass`.
 - **Built (feat/reload-pass, 2026-12-09):** the gate, the pass, the in-process path (`src/reloadself.ts` through the bridge's `reload` verb), the typed fallback, `cli.mjs reload [status|cancel] [--watch]`, and `/boss reload`. Who may start a pass until C1 (boss 2026-12-09, 「只有我和常駐值勤 main（建議）」): the boss (typed `/boss reload`, or a shell with no intercom id) and this computer's `standing` main (`starterGate`); every other main, a chatter, a tower, and a subagent's shell are refused and pointed at the boss or the head tower. C1 replaces the standing main with the command main; C4 replaces the pass's `hold()` seam, which says no hold today, so any live train step holds trains and integrators.
-- **Deferred from C6:** the `reload-stale` notice (to C3, which routes chores to the command main); the board's device line while a pass runs; the `needs restart` state for a pi core upgrade; the `reload.type: false` switch that turns the typing fallback off; and a pass the server starts by itself after an install (the `server` starter exists, nothing calls it yet).
+- **Deferred from C6:** the `reload-stale` notice (to C3, which routes chores to the command main); the board's device line while a pass runs; the `needs restart` state for a pi core upgrade; and the `reload.type: false` switch that turns the typing fallback off.
 
 ## Risks
 
@@ -293,7 +294,7 @@ Each slice: red tests first, `npm run check` and `npm test`, the docs it changes
 - **Q4. What may it do without asking?** Recommended: it may install versions you already approved in a maintenance hold, restart the sb server, and reload idle mains, with no question each time (as 「可以，空檔就裝」 of 12-09). Publishing a release, upgrading pi or Herdr, and stopping any running process still need your words; at red it only lists and proposes. If you want an emergency power for a full disk (stop a non-pi process whose output grew over 5 GB in 10 minutes while free space is under 3 %), say so. It is left out by default.
 - **Q5. Who may make a main the head's main?** Recommended: only you, with `/boss head main open`, or by naming a main that then hands over into the Duty tab (as this coordinator main would). An agent cannot appoint itself.
 - **Q6. Names.** Recommended: the group is 指揮中心 / Command center (also the head workspace's label), the head tower stays 主塔台, and its main's tab is 值勤 / Duty. Raven Keep and Storybook names get chosen in the UI slice, with mockups first.
-- **Q7. Reload passes: who starts them, and may sb type?** Recommended: you, the head's main, and the server's own pass after an install may start one; project mains and towers ask through the head. In-process reloads need no further word. Typing `/reload` with the Herdr CLI is allowed only for sessions older than this feature, only into a pane that is not focused and has been idle for 2 minutes, and stops once every session has the in-process path. If you would rather never type, sb lists those sessions for you to reload by hand.
+- **Q7. Reload passes: who starts them, and may sb type?** Recommended: you and the head's main may start one; project mains and towers ask through the head. In-process reloads need no further word. Typing `/reload` with the Herdr CLI is allowed only for sessions older than this feature, only into a pane that is not focused and has been idle for 2 minutes, and stops once every session has the in-process path. If you would rather never type, sb lists those sessions for you to reload by hand.
 
 ## Decisions (2026-12-09)
 
@@ -301,5 +302,6 @@ Each slice: red tests first, `npm run check` and `npm test`, the docs it changes
 - Q1, Q3, Q6 (coordinator, ordering and naming as the boss worded it): one command main per computer; routine chores go straight to it, incidents to the head tower first; the group is 指揮中心, the head tower keeps its name, the command main's tab is 值勤.
 - Q2 (boss, 「只有主塔台、server 通知和我」): only the head tower, sb server notices and the boss assign work to the command main; other sessions ask their own tower, and a direct message from them gets one receipt.
 - Q5 (boss, 「主塔台也能開新的」): the boss appoints the command main (`/boss head main open` or a handover into 值勤); the head tower may also open a new one when the command main is absent and the server gave up reviving it, and then tells the boss. No agent appoints itself.
-- Q7 (boss, 「打字也可以，不限舊版」): a reload pass may type `/reload` through the Herdr CLI into any idle pane, not only into sessions older than the in-session reload; the other guards stay (never a busy pane, one with live subagents or monitors unless `--include-armed`, or a train outside a maintenance hold). The boss, the command main and the server's post-install pass start reload passes.
+- Q7 (boss, 「打字也可以，不限舊版」): a reload pass may type `/reload` through the Herdr CLI into any idle pane, not only into sessions older than the in-session reload; the other guards stay (never a busy pane, one with live subagents or monitors unless `--include-armed`, or a train outside a maintenance hold). The boss or the command main starts a pass (the standing main until C1).
+- Q7 update (2026-12-22): after an install, start a pass explicitly with `/boss reload` or `cli.mjs reload`. A version change alone never starts a pass or adds sessions to one. A running manual pass keeps its targets and deadline.
 - Opening and order (boss 12/09, 「我也要有指令 /boss 什麼的某個方法可以開指揮中心的第一個 main agent 來接我的指令。並且指揮中心在 herdr sb net 要排第一順位，gui 也要反應這個變化」): `/boss command` (alias of `/boss head main open`) opens the first command main in the 值勤 tab, or focuses the live one; the boss gives it instructions directly in its pane (Q2 already admits the boss). The 指揮中心 workspace is first everywhere sb orders units: Herdr's workspace order (boss: 「herdr workspace 能排序的話也拉到第一個」; Herdr 0.9.5 has no move command and numbers workspaces by creation, and the head workspace is number 1 today; C5 keeps it first where Herdr allows: when the head workspace must be reopened, sb reports that it is no longer first, and a move is used once Herdr offers one), the sb net / `board_read` towers list, `/boss` listings, and the GUI map and lists. Slice C1 carries `/boss command`; C5 carries the ordering and the GUI.

@@ -169,7 +169,7 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 	function attach() {
 		pi.on("session_start", (event, context) => {
 			ctx = context;
-			// A /reload (every sb install) or an in-session /resume builds this again while the session may sit idle with no agent_start to come: its turns are read from its branch (RV2-F001). Never at a
+			// A /reload or an in-session /resume builds this again while the session may sit idle with no agent_start to come: its turns are read from its branch (RV2-F001). Never at a
 			// startup, `pi -c` included: a startup dialog may still hold its launch prompt, whose place a started turn would take (0.154.1).
 			if (event.reason === "reload" || event.reason === "resume") hadTurn ||= hadAssistant(context);
 			refresh();

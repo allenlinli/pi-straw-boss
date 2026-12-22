@@ -3923,7 +3923,7 @@ Exit codes: 0 done; 1 a step failed (one JSON line on stderr); 2 usage; 3 the se
 
 After an install every running pi session keeps the sb it loaded until it reloads. A reload pass, the command center's way to reload mains ([spec](specs/2026-12-09-command-center.md)), reloads the idle mains, chatters and trains of this computer onto the sb on disk. The boss starts one with `/boss reload` in any pi or with `cli.mjs reload` from a plain shell. Until the command center has a main of its own, this computer's standing main may start one too, with `cli.mjs reload` from its shell; any other main, a chatter, a tower, or a subagent can ask the standing main instead. The primary sb server runs the pass and keeps it in `<state>/reload/<pass>.json`, so the command may exit and the pass goes on, and a server restarted mid-pass takes it up again.
 
-When the primary server starts on a different sb version, it starts a pass for all local mains, chatters and trains, or adds them to the running pass. It gives busy sessions six hours to finish. In auto mode, let the server reload your session when it is idle. Check `/boss reload status` for progress.
+After an install, run `/boss reload` or `cli.mjs reload` when you want to reload sessions. The primary server logs the version change as `reload-install` but starts no pass, even in auto mode. If a pass was already running, the server resumes its unfinished targets on the version now on disk, without adding sessions or extending the deadline. It waits for each reload already in flight and retries once if the old version comes back. Check `/boss reload status` for progress.
 
 <details>
 <summary>Details</summary>

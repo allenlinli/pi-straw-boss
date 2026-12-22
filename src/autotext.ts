@@ -13,7 +13,7 @@ const KIND: Record<AgentKind, string> = {
 export const tailOf = (kind: AgentKind, tool: string): string => ["Do not ask again or wait.", KIND[kind], tool === "secret_drop" ? "Name the secret, never its value." : "", "Only the boss or the head tower ends auto mode."].filter(Boolean).join(" ");
 export function refusedText(since: string | undefined, tool: string, kind: AgentKind, input?: unknown): string {
 	if (tool === "robot_hand" && input && typeof input === "object" && "command" in input && typeof input.command === "string" && /^\/(?:boss[ \t]+)?reload(?:[ \t]|$)/.test(input.command.trim())) {
-		return "sb: auto mode is on. robot_hand is refused. The server reloads idle mains after an sb install. Finish your turn normally, or ask the standing main for a reload pass.";
+		return "sb: auto mode is on. robot_hand is refused. After an install, ask the standing main to start a reload pass with cli.mjs reload.";
 	}
 	return `sb: auto mode is on (since ${clock(since)}; the boss is away): ${tool} waits for the boss and is refused. ${tailOf(kind, tool)}`;
 }

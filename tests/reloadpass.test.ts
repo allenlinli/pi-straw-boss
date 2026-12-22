@@ -106,6 +106,22 @@ for (const how of ["requested", "typed"]) test(`a ${how} reload in flight across
 	assert.deepEqual(again.status()!.targets.map(t => [t.state, t.to]), Array(2).fill(["reloaded", w.disk]));
 });
 
+test("a retry that still loads the old version fails instead of reporting success or retrying forever", async () => {
+	const { w, passes, make, asked, reloaded } = world([unit("old")]);
+	await passes.start({ starter: boss });
+	await settle(passes);
+	passes.stop();
+	w.disk = "3.0.0";
+	const again = make(true);
+	for (let attempt = 0; attempt < 2; attempt++) {
+		reloaded("old");
+		await settle(again);
+	}
+	assert.deepEqual(asked(), ["old", "old"]);
+	assert.equal(again.status()?.targets[0]?.state, "failed");
+	assert.match(again.status()?.targets[0]?.why ?? "", /2\.0\.0.*3\.0\.0/);
+});
+
 test("--include-armed reloads a session whose monitor runs", async () => {
 	const { passes, asked } = world([unit("armed", { monitors: 1 })]);
 	await passes.start({ starter: boss, armed: true });

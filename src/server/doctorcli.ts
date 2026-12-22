@@ -153,7 +153,7 @@ export async function doctorFor(query: string, d: DoctorCliDeps): Promise<OutRep
 		const names = refused.map((r) => `${r.tool}${r.at ? ` (last ${r.at})` : ""}`).join(", ");
 		return { ...report, verdict: "H1-or-H3", finding: `A fresh load registers every expected tool, but this session was refused ${names}${pane ? "" : " (no pane holds it now)"}${staleLive ? `; ${staleLive}` : ""}. The fault is in that process: H1 (its load of pi-herdr-agents failed) or H3 (the provider does not show it).`, next: "Hand its work over to a fresh session. To tell H1 from H3 first, run sb_doctor (or /boss doctor) inside it, once this sb is loaded there." };
 	}
-	if (staleLive) return { ...report, verdict: "stale", finding: `Stale load: ${staleLive}.`, next: "Let it finish the turn so the server can reload it after an sb install. Otherwise ask the standing main for a reload pass, or hand over to a fresh session if a reload already failed." };
+	if (staleLive) return { ...report, verdict: "stale", finding: `Stale load: ${staleLive}.`, next: "Run /boss reload or ask the standing main for a reload pass, or hand over to a fresh session if a reload already failed." };
 	return report;
 }
 

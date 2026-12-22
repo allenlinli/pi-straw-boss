@@ -106,6 +106,19 @@ test("beside pi-todo-ledger the gate is its change guard sb-topic (imports accep
 	assert.equal(await todo(a, { action: "create", subject: "fix ttt", anchor: `cd ${r.ttt} && npm test` }), undefined, "the ledger judges it, not tool_call");
 });
 
+// A handover successor imports the whole list: finished work elsewhere is history (the ledger never reopens a completed todo), not work this main takes on.
+test("an import does not judge completed or deleted todos outside the topic, and still refuses an open one", async () => {
+	const { a, r } = await sbMain();
+	const reg = a.emitted.filter(([c]) => c === GUARD_EVENT).map(([, d]) => d as { check(c: LedgerChange): string | undefined; id: string }).find((g) => g.id === LEDGER_TOPIC_GUARD)!;
+	const task = (id: number, status: string) => ({ id, subject: `ttt ${status}`, status, anchor: `cd ${r.ttt} && npm test`, metadata: { cwd: r.ttt } });
+	const load = (params: Record<string, unknown>, after: unknown[]) => reg.check({ op: "create", params: { action: "import", ...params }, before: [], after, sessionId: "main-1", cwd: r.wt });
+	const inside = { id: 9, subject: "sb", status: "pending", anchor: "npm test", metadata: { cwd: r.wt } };
+	for (const params of [{ path: "plan.json" }, { session: "s-old" }]) {
+		assert.equal(load(params, [task(1, "completed"), task(2, "deleted"), inside]), undefined, JSON.stringify(params));
+		for (const status of ["pending", "in_progress"]) assert.match(load(params, [task(1, "completed"), task(2, status)]) ?? "passed", /this todo works in ttt/, status);
+	}
+});
+
 test("an override passes only with words the boss wrote in this session, and is logged and told; words of its own are refused", async () => {
 	const { a, r, boss } = await sbMain();
 	await boss("這輪 ttt 的 claim race 修正\n就在這裡做，不用轉。");

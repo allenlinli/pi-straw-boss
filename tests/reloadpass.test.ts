@@ -72,6 +72,27 @@ test("a manual pass keeps its targets, results and deadline across an install, e
 	assert.deepEqual(again.status()!.targets.map(t => [t.state, t.to]), [["reloaded", "2.0.0"], ["reloaded", w.disk], ["skipped", undefined]]);
 });
 
+test("only an explicit join reloads completed sessions still on the old version, once each", async () => {
+	const { passes, make, asked, reloaded, w } = world([unit("api"), unit("web"), unit("current"), unit("busy", { status: "working" })]);
+	const { pass } = await passes.start({ starter: boss });
+	await settle(passes);
+	for (const name of ["api", "web", "current"]) reloaded(name);
+	await settle(passes);
+	passes.stop();
+	w.disk = "3.0.0";
+	w.seen[2]!.bridge!.version = w.disk;
+	w.requests.length = 0;
+	const again = make(true);
+	await settle(again);
+	assert.deepEqual(asked(), []);
+	assert.equal((await again.start({ starter: boss, sessions: ["web"] })).added, 1);
+	assert.equal((await again.start({ starter: boss })).added, 1);
+	await settle(again);
+	assert.equal((await again.start({ starter: boss, stale: true })).added, 0);
+	assert.deepEqual(asked().sort(), ["api", "web"]);
+	assert.equal(again.status()?.deadline, pass.deadline);
+});
+
 test("a legacy automatic pass remains readable but cannot reload a session or discover another one", async () => {
 	const { make, w, asked } = world([unit("old"), unit("outside")]);
 	writeFileSync(join(w.dir, "r1.json"), JSON.stringify({ id: "r1", starter: { kind: "server" }, discover: w.disk, started: w.t, deadline: w.t + MIN, armed: false, stale: false,

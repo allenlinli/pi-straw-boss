@@ -140,7 +140,7 @@ const NEXT = "sess-integ-3";
 function takeover(w: CarWorld, owner = NEXT, online = true) {
 	const chain = new Map([[INTEG, "middle"], ["middle", NEXT]]);
 	w.gone(INTEG);
-	w.looks.set(NEXT, { id: NEXT, name: "integ acme", role: "main", pane: "wB:p1", foreground: [333], cwd: w.checkout });
+	w.looks.set(NEXT, { id: NEXT, name: "integ acme", role: "main", pane: "wB:p1", workspace: "wB", foreground: [333], cwd: w.checkout });
 	const client = w.client(NEXT, 333, "wB:p1");
 	const look = rehydrator({ book: w.book, now: w.now, sessions: async () => [COORD, COORD2, ...(online ? [NEXT] : [])],
 		successor: (id, path?: string[]) => successorOf(id, chain, "", path), integrator: async (project: string) => project === "acme" ? owner : undefined,
@@ -349,7 +349,7 @@ for (const state of ["returned", "dropped", "landed"] as const) test(`successor 
 	await sender.tick(); await watch.tick(); await watch.end();
 	assert.equal(watch.size(), 0);
 	assert.equal(calls.length, 1);
-	assert.ok(calls[0]!.includes(state) && !calls[0]!.includes("cannot confirm"));
+	assert.ok(calls[0]!.includes(state) && !calls[0]!.includes("cannot confirm"), calls[0]);
 	const views = await client.read("acme");
 	assert.deepEqual(views.map(v => [v.unconfirmed, v.terminalNotice?.state, v.terminalNotice?.settled]), [["restart", state, true]]);
 });

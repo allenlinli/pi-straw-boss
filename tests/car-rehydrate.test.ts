@@ -4,12 +4,15 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { CarBook } from "../src/server/carbook.ts";
 import { successorOf } from "../src/peertargets.ts";
+import { carLineages, savedHolders } from "../src/server/wrapprune.ts";
+import { readYards } from "../src/server/trainyard.ts";
+import { carRows } from "../src/carline.ts";
 import type { SavedBook } from "../src/server/carstore.ts";
 import { AWAY_MS, rehydrator } from "../src/server/carrehydrate.ts";
 import { boardPath, writeBoard, writeEnd } from "../src/train/board.ts";
 import type { CarView } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
-import { carWorld, type CarWorld, COORD, INTEG, repo, TRAIN } from "./train-car-rig.ts";
+import { carWorld, type CarWorld, COORD, INTEG, PUBLIC_URL, repo, TRAIN } from "./train-car-rig.ts";
 import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
 import { cleanup, forwardEntry, rig, slipBlock } from "./train-guard-rig.ts";
 
@@ -139,10 +142,92 @@ function takeover(w: CarWorld, owner = NEXT, online = true) {
 	w.looks.set(NEXT, { id: NEXT, name: "integ acme", role: "main", pane: "wB:p1", foreground: [333], cwd: w.checkout });
 	const client = w.client(NEXT, 333, "wB:p1");
 	const look = rehydrator({ book: w.book, now: w.now, sessions: async () => [COORD, COORD2, ...(online ? [NEXT] : [])],
-		successor: id => successorOf(id, chain, ""), integrator: async (project: string) => project === "acme" ? owner : undefined,
+		successor: (id, path?: string[]) => successorOf(id, chain, "", path), integrator: async (project: string) => project === "acme" ? owner : undefined,
 		checkout: async id => id === NEXT ? w.checkout : undefined });
 	return { look, client, deps: { ...integratorDeps(w), client } };
 }
+
+test("a live receiver that handed over delays the decision past the reconnect window", async () => {
+	const { w, book } = await restarted();
+	const live = [COORD, COORD2, NEXT, INTEG];
+	const look = rehydrator({ book, now: w.now, sessions: async () => live, successor: id => id === INTEG ? NEXT : id,
+		integrator: async () => live.includes(INTEG) ? undefined : NEXT, checkout: async () => w.checkout });
+	assert.equal(await look.tick(), false);
+	w.tick(2 * AWAY_MS);
+	assert.equal(await look.tick(), false);
+	assert.equal(book.heldCars().length, 2);
+	assert.deepEqual(book.pending(), []);
+	live.pop();
+	w.gone(INTEG);
+	assert.equal(await look.tick(), true);
+	assert.equal(book.deploymentReceipts("acme", CODE, NEXT, []).length, 2);
+});
+
+test("a resend to the new holder leaves the restart list even after the receipt's forward expired", async () => {
+	const { w, book } = await restarted(2 * 24 * 3600_000);
+	book.noteForward({ fwd: "c".repeat(16), from: COORD, to: [NEXT], text: slipBlock({}) });
+	book.flush();
+	w.book = w.cars.book = new CarBook(w.deps);
+	await w.book.restored;
+	const { look, client } = takeover(w);
+	assert.equal((await client.restart())?.entries[0]?.head, SHA_A);
+	assert.equal(await look.tick(), true);
+	w.book.flush();
+	assert.equal(await client.restart(), undefined);
+	assert.deepEqual(w.book.restartHint(), []);
+});
+
+test("live, unconfirmed and offline books all protect the receiving integrator's whole chain until the cars end", async () => {
+	const { w, book } = await restarted();
+	const chain = new Map([[INTEG, "middle"], ["middle", NEXT]]);
+	const protectedChain = (holders: Iterable<string>) => [...carLineages(holders, chain)].filter(id => !id.startsWith("sess-coord")).sort();
+	const ids = [INTEG, "middle", NEXT].sort();
+	const before = protectedChain(book.carHolders()), offline = protectedChain(savedHolders(w.dir, w.now()));
+	const { look, client } = takeover(w);
+	await look.tick();
+	assert.deepEqual([before, offline, protectedChain(book.carHolders())], [ids, ids, ids]);
+	for (const head of [SHA_A, SHA_B]) await client.set({ car: { project: "acme", head }, state: "returned", fields: { reason: "done" } });
+	book.flush();
+	assert.deepEqual(protectedChain(book.carHolders()), []);
+	assert.deepEqual(protectedChain(savedHolders(w.dir, w.now())), []);
+});
+
+test("a successor lands from an intermediate integrator's open, never a different lineage's open", async () => {
+	const { w, book } = await restarted(), at = new Date(w.now()).toISOString();
+	const open = { main: TRAIN, sender: "outsider", kept: { base: "develop", heads: [SHA_A], url: PUBLIC_URL } };
+	w.opens.set(`acme/${CODE}`, open);
+	writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: TRAIN, pid: 1, started: at }, updated: at, round: 1, cars: [], steps: [] });
+	writeEnd(w.stateDir, "acme", CODE, { v: 1, outcome: "none", reason: "stopped", evidence: "/r/end.log", by: "middle", at });
+	w.merged(repo(w).pushed);
+	w.gone(TRAIN);
+	const { look, client } = takeover(w);
+	assert.equal(await look.tick(), true);
+	const land = () => client.set({ car: { head: SHA_A, project: "acme" }, state: "landed", fields: { version: "1", commit: repo(w).pushed } });
+	await assert.rejects(land(), /was for integrator outsider/);
+	open.sender = "middle";
+	await land();
+	assert.deepEqual(book.viewOf("acme", "web", SHA_A)?.file.states.map(s => s.by.session), [INTEG, NEXT]);
+});
+
+test("an empty successor branch needs a project to look up inherited slips", async () => {
+	const { w } = await restarted();
+	const { look, deps } = takeover(w);
+	await look.tick();
+	await assert.rejects(trainCar(deps, { car: "T-15", state: "returned", reason: "retry" }, ctx()), /give project/);
+});
+
+test("/boss cars groups inherited cars under their holder, with or without a trainboard", async () => {
+	const { w, book } = await restarted(), at = new Date(w.now()).toISOString();
+	await takeover(w).look.tick();
+	const rows = () => {
+		const facts = readYards({ stateDir: w.stateDir, now: w.now, book }, { trains: [], mains: new Set(), integrators: new Set() })?.projects[0]?.cars ?? [];
+		return carRows({ facts, sent: [], todos: [], me: NEXT, lang: "en", now: w.now() }).flatMap(r => r.tickets).sort();
+	};
+	const queued = rows();
+	writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: TRAIN, pid: 1, started: at }, updated: at, round: 1, cars: [], steps: [] });
+	assert.deepEqual([queued, rows()], [["T-15", "T-16"], ["T-15", "T-16"]]);
+	assert.equal(book.viewOf("acme", "web", SHA_A)?.file.states[0]?.by.session, INTEG);
+});
 
 test("an integrator's successor inherits the checked forward, not the receipt or a second notice, even after another restart", async () => {
 	const { w, book } = await restarted();

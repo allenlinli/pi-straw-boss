@@ -52,7 +52,8 @@ const autoOff = async (s: Running) => {
 	assert.deepEqual([done.ok, done.changed], [true, true]);
 	return String(done.report);
 };
-const raise = (ws: string, text: string, extra: Partial<Entry> = {}) => updateMemory(world.slot, ws, Date.now(), (m) => void Object.assign(addWait(m, Date.now(), "r1", { text, for: "boss" }), extra));
+/** A card for the boss in a tower's memory, as a run records it. */
+const raise = (ws: string, text: string, extra: Partial<Entry> = {}) => updateMemory(world.slot, ws, Date.now(), (m) => void Object.assign(addWait(m, Date.now(), "r1", { text, for: "boss" }), { card: { type: "action", lang: "en", happened: "The work stops here.", do: text, after: "The main goes on." } }, extra));
 const entry = (ws: string, id = "W1") => loadMemory(world.slot, ws).memory.entries.find((e) => e.id === id)!;
 const waitOf = (ws: string, id = "W1") => memorySummary(loadMemory(world.slot, ws).memory, Date.now()).bossWaits.find((w) => w.id === id);
 const reportFile = (): BackReport | null => {
@@ -93,7 +94,7 @@ test("a card an earlier list named, whose tower did not stand when auto mode tur
 	assert.deepEqual([entry("wA").state, entry("wA").parked, entry("wA").listed], ["open", undefined, true], "the state the field card was found in");
 	const text = await autoOff(s);
 	assert.deepEqual(handed(), ["Alpha W1", "Beta W1"]);
-	assert.match(text, /^- W1 \(Alpha, legacy\): Pick the release branch$/m);
+	assert.match(text, /^- W1 \(Alpha, action\): Pick the release branch$/m);
 	assert.equal(entry("wA", "W2").state, "answered");
 });
 
@@ -224,6 +225,6 @@ test("after a reload of the server, a tower that joins the net after the panel o
 
 test("the page hands every snapshot to the panel, and tells it when the stream was down", () => {
 	const main = readFileSync(new URL("../gui/main.ts", import.meta.url), "utf8");
-	assert.match(main, /onNet: \(net\) => \([^\n]*core\.snapshot\(net\), withBack\(\(b\) => b\.net\(net\)\)\)/);
-	assert.match(main, /onStatus: \(next\) => \(next\.state !== "live" && back && withBack\(\(b\) => b\.missed\(\)\), report\(next\)\)/);
+	assert.ok(/onNet: \(net\) => \([^\n]*core\.snapshot\(net\), withBack\(\(b\) => b\.net\(net\)\)\)/.test(main), "each snapshot, the first one included");
+	assert.ok(/onStatus: \(next\) => \(next\.state !== "live" && back && withBack\(\(b\) => b\.missed\(\)\), report\(next\)\)/.test(main), "a stream that was down");
 });

@@ -3,14 +3,15 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { CarBook } from "../src/server/carbook.ts";
+import { successorOf } from "../src/peertargets.ts";
 import type { SavedBook } from "../src/server/carstore.ts";
 import { AWAY_MS, rehydrator } from "../src/server/carrehydrate.ts";
 import { boardPath, writeBoard, writeEnd } from "../src/train/board.ts";
 import type { CarView } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
-import { carWorld, type CarWorld, COORD, INTEG, repo } from "./train-car-rig.ts";
+import { carWorld, type CarWorld, COORD, INTEG, repo, TRAIN } from "./train-car-rig.ts";
 import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
-import { cleanup, forwardEntry, slipBlock } from "./train-guard-rig.ts";
+import { cleanup, forwardEntry, rig, slipBlock } from "./train-guard-rig.ts";
 
 // Received cars taken back after an sb server restart (todo #256): a car the integrator received and that had not ended comes back as the book's own when its slip still passes the door's check and its coordinator (or its
 // successor) is live; any other is returned with the reason, which the notice sender tells. Twice is never more than once: no second car, no second received notice.
@@ -130,6 +131,94 @@ test("missing slips return the receipt with a notice", async () => {
 });
 
 const back = (w: CarWorld, book: CarBook, live: string[], wrapped?: (id: string) => Promise<boolean>) => rehydrator({ book, wrapped, now: w.now, sessions: async () => live, successor: (id) => (id === COORD2 ? "sess-coord-2b" : id), checkout: async () => w.checkout });
+
+const NEXT = "sess-integ-3";
+function takeover(w: CarWorld, owner = NEXT, online = true) {
+	const chain = new Map([[INTEG, "middle"], ["middle", NEXT]]);
+	w.gone(INTEG);
+	w.looks.set(NEXT, { id: NEXT, name: "integ acme", role: "main", pane: "wB:p1", foreground: [333], cwd: w.checkout });
+	const client = w.client(NEXT, 333, "wB:p1");
+	const look = rehydrator({ book: w.book, now: w.now, sessions: async () => [COORD, COORD2, ...(online ? [NEXT] : [])],
+		successor: id => successorOf(id, chain, ""), integrator: async (project: string) => project === "acme" ? owner : undefined,
+		checkout: async id => id === NEXT ? w.checkout : undefined });
+	return { look, client, deps: { ...integratorDeps(w), client } };
+}
+
+test("an integrator's successor inherits the checked forward, not the receipt or a second notice, even after another restart", async () => {
+	const { w, book } = await restarted();
+	const { look, client, deps } = takeover(w);
+	assert.equal(await look.tick(), true);
+	assert.deepEqual(book.forwardOf(SHA_A, NEXT)?.to, [NEXT]);
+	assert.equal(book.forwardOf(SHA_A, INTEG), undefined);
+	assert.deepEqual(book.pending().map(p => p.file.car.head), [SHA_B]);
+	assert.deepEqual(states(await client.read("acme")), ["T-15:received", "T-16:received"]);
+	await assert.rejects(client.set({ car: { head: SHA_A, project: "other" }, state: "returned", fields: { reason: "wrong project" } }), /no forward/);
+	await trainCar(deps, { car: "T-15", state: "returned", project: "acme", reason: "rework" }, ctx());
+	assert.deepEqual(book.viewOf("acme", "web", SHA_A)?.file.states.map(s => s.by.session), [INTEG, NEXT]);
+	book.flush();
+	w.book = w.cars.book = new CarBook(w.deps);
+	await w.book.restored;
+	assert.equal(await takeover(w).look.tick(), true);
+	assert.equal(await client.restart(), undefined);
+	assert.deepEqual(w.book.pending().map(p => p.file.car.head), [SHA_B]);
+});
+
+test("a successor opens a train from the receipt alone and that train can land it", async () => {
+	const { w, book } = await restarted(2 * 24 * 3600_000);
+	const { look, client } = takeover(w);
+	await look.tick();
+	assert.deepEqual(book.deploymentReceipts("acme", CODE, NEXT, []).map(c => c.head).sort(), [SHA_A, SHA_B]);
+	assert.deepEqual(book.deploymentReceipts("acme", CODE, INTEG, []), []);
+	const r = rig({ main: true, train: false, cars: { views: await client.read("acme") } });
+	const car = { head: SHA_A, tickets: ["T-15"], branch: "fix/t-15", coordinator: COORD, departs: "next", accept: "none" };
+	assert.equal((await r.create({ v: 1, project: "acme", app: "web", train: CODE, kind: "train", spec: { cars: [car] } })).ok, true);
+	const update = await r.update(1, "in_progress");
+	assert.equal(update.ok, true, update.reason);
+	const input = { why: "shared", message: `train:\n  project: acme\n  app: web\n  code: ${CODE}\n  base: develop\n  integrator: ${NEXT}\n` };
+	const out = await r.fire("tool_call", { toolName: "call_tower", toolCallId: "ct1", input });
+	assert.ok(!out?.block, String(out?.reason));
+	assert.ok(input.message.includes(SHA_A));
+	await w.opened();
+	book.trainOf("acme", CODE)!.integrator = NEXT;
+	w.merged(repo(w).pushed);
+	await w.train.set({ state: "landed", car: { head: SHA_A }, fields: { version: "1", commit: repo(w).pushed } });
+	assert.deepEqual(book.viewOf("acme", "web", SHA_A)?.file.states.map(s => s.by.session), [INTEG, TRAIN]);
+});
+
+test("after the forward expires the successor can drop or land a car once the train is gone", async () => {
+	const { w, book } = await restarted();
+	const { look, deps } = takeover(w);
+	await look.tick();
+	w.tick(2 * 24 * 3600_000);
+	const evidence = join(w.root, "failed");
+	w.freeze(evidence);
+	await trainCar(deps, { project: "acme", car: "T-16", state: "dropped", reason: "failed", round: 1, evidence }, ctx());
+	await w.opened();
+	book.trainOf("acme", CODE)!.integrator = NEXT;
+	w.gone(TRAIN);
+	w.merged(repo(w).pushed);
+	await trainCar(deps, { project: "acme", car: "T-15", state: "landed", version: "1", commit: repo(w).pushed }, ctx());
+	assert.deepEqual(states(await deps.client.read("acme")), ["T-15:received,landed", "T-16:received,dropped"]);
+});
+
+test("a successor's checkout can refuse a previously valid slip", async () => {
+	const { w, book } = await restarted();
+	apps(w, { budget: 8 });
+	assert.equal(await takeover(w).look.tick(), true);
+	assert.match(String(book.viewOf("acme", "web", SHA_A)?.file.states[1]?.reason), /train check: .*risk/);
+});
+
+for (const online of [true, false]) test(`a ${online ? "wrong-project" : "missing"} successor cannot take a receipt and the return waits for reconnect`, async () => {
+	const { w, book } = await restarted();
+	const { look } = takeover(w, "someone-else", online);
+	assert.equal(await look.tick(), false);
+	w.tick(AWAY_MS - 1);
+	assert.equal(await look.tick(), false);
+	w.tick(1);
+	assert.equal(await look.tick(), true);
+	assert.equal(book.forwardOf(SHA_A, NEXT), undefined);
+	assert.match(String(book.viewOf("acme", "web", SHA_A)?.file.states[1]?.reason), online ? /sess-integ-3.*not.*integrator.*acme/ : /sess-integ-3.*not live/);
+});
 
 test("todo #256: a received car whose slip passes and whose coordinator is live comes back as the book's own, with no second received notice; a second look and a second start take nothing twice", async () => {
 	const { w, book } = await restarted();

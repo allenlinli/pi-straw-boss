@@ -16,7 +16,9 @@ import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { slipBlocks, slipLines } from "../train/accept.ts";
 import { openHeads } from "../train/takeback.ts";
 import { requiredTargets, withReceipt, type DeploymentReceipt } from "../train/targets.ts";
-import { writePrivate } from "../trainboard.ts";
+import { readCar, writePrivate } from "../trainboard.ts";
+import { lstatSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, MAX_SLIP_CHARS, RESTART_KEEP_MS, receiptSessions, restartEntries, restartWord, restoredOf, savedOf, type Kept, type Unconfirmed } from "./carkeep.ts";
 import type { Loaded, SavedForward } from "./carstore.ts";
 
@@ -33,7 +35,7 @@ import type { Loaded, SavedForward } from "./carstore.ts";
 //     process that claims a role it is not can, at worst, end the rides of the cars of the train it registered as (it must be that train's session by Herdr's pane record and the server's own open), end a car the integrator it registered as
 //     received once that car's train is gone, or put those words in the notice of a car the tower forwarded to the integrator it registered as.
 //   - A per-session secret that `register` hands the pi process, once. It is defense in depth, not proof: a registration is not replaced while its process lives, the start time of the process is required, and nothing above depends on it.
-// The car files and notice records under the trainboard are a display journal for the yard (they are written here, never read here): a train can write there. The book's own saved copy (todo #189, carstore.ts) is another file, in the server's
+// The car files and notice records under the trainboard are a display journal for the yard (never evidence of a state or delivery): a train can write there. The book's own saved copy (todo #189, carstore.ts) is another file, in the server's
 // own folder. A restart resumes tracked terminal notifications separately from car authority (caroutbox.ts). Only carrehydrate.ts can readmit a checked receipt. Cars come back as
 // history, `unconfirmed (restart)`, on which nothing rests, and its forwards as slips held, never as forwards. A session a held car or slip names (its coordinator, the forward's sender, or its integrator) reads it in the `restart` section of
 // `cars-read` (`restartFor`); nobody else does. The coordinator's resend and the tower's forward set everything again. Train opens do not come back from it: a train is this book's again when its integrator asks the tower to open it again on the same manifest, and the opener takes the live train back (train/takeback.ts). So a forward made before the start
@@ -97,13 +99,17 @@ export class CarBook {
 		this.restored = this.restore();
 	}
 
-	// ---- the display journal: written here, read by the yard, never read back (CR-F003)
+	// ---- the display journal: only compare identity before refreshing a resumed notice (CR-F003)
 
-	private writeCar(project: string, name: string, held: Held) {
+	private writeCar(project: string, name: string, held: Held, noticeOnly = false) {
 		if (name.includes(PAST)) return; // an earlier life of a car: the file of that name shows the life it lives now
 		const dir = carsDir(this.d.stateDir, project), root = trainboardDir(this.d.stateDir);
 		try {
-			writePrivate(join(dir, name), `${JSON.stringify(held.file)}\n`, root);
+			if (noticeOnly) {
+				if (![root, join(root, project), dir].every(path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory())) return;
+				const current = readCar(this.d.stateDir, project, name);
+				if (!current.ok || !isDeepStrictEqual(current.file, held.file)) return;
+			} else writePrivate(join(dir, name), `${JSON.stringify(held.file)}\n`, root);
 			if (held.notice) writePrivate(join(dir, noticeName(name)), `${JSON.stringify(held.notice)}\n`, root);
 		} catch (error) { this.d.log?.("cars-journal", { error: (error as Error).message.slice(0, 200) }); }
 	}
@@ -348,7 +354,7 @@ export class CarBook {
 		change(record);
 		notice.states[state] = record;
 		held.notice = notice;
-		if (key !== undefined) this.writeCar(project, key, held);
+		this.writeCar(project, key ?? carFileName(held.file.app, held.file.car.head), held, key === undefined);
 		this.dirty();
 	}
 

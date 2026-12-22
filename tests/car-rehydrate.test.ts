@@ -163,6 +163,53 @@ test("a live receiver that handed over delays the decision past the reconnect wi
 	assert.equal(book.deploymentReceipts("acme", CODE, NEXT, []).length, 2);
 });
 
+test("a resumed receiver that is the project's live integrator takes back its cars immediately", async () => {
+	const { w, book } = await restarted();
+	const look = rehydrator({ book, now: w.now, sessions: async () => [COORD, COORD2, INTEG, NEXT], successor: id => id === INTEG ? NEXT : id,
+		integrator: async project => project === "acme" ? INTEG : undefined, checkout: async id => id === INTEG ? w.checkout : undefined, log: w.deps.log });
+	assert.equal(await look.tick(), true);
+	assert.equal(book.deploymentReceipts("acme", CODE, INTEG, []).length, 2);
+	assert.deepEqual(book.pending().map(p => p.file.car.head), [SHA_B]);
+	assert.ok(!w.logs.some(l => l.includes('"outcome":"held"')));
+});
+
+test("a live receiver takes back its cars after a full reconnect window without its successor", async () => {
+	const { w, book } = await restarted();
+	const live = [COORD, COORD2, INTEG];
+	const look = rehydrator({ book, now: w.now, sessions: async () => live, successor: id => id === INTEG ? NEXT : id,
+		integrator: async () => undefined, checkout: async id => id === INTEG ? w.checkout : undefined });
+	assert.equal(await look.tick(), false);
+	w.tick(AWAY_MS - 1);
+	live.push(NEXT);
+	assert.equal(await look.tick(), false);
+	live.pop();
+	w.tick(1);
+	assert.equal(await look.tick(), false, "seeing the successor reset the timeout");
+	w.tick(AWAY_MS - 1);
+	assert.equal(await look.tick(), false);
+	w.tick(1);
+	assert.equal(await look.tick(), true);
+	assert.equal(book.deploymentReceipts("acme", CODE, INTEG, []).length, 2);
+	assert.deepEqual(book.deploymentReceipts("acme", CODE, NEXT, []), []);
+});
+
+test("a handover wait logs the predecessor once per car, even when the successor reconnects", async () => {
+	const { w, book } = await restarted();
+	const live = [COORD, COORD2, INTEG, NEXT];
+	const look = rehydrator({ book, now: w.now, sessions: async () => live, successor: id => id === INTEG ? NEXT : id,
+		integrator: async () => undefined, checkout: async () => w.checkout, log: w.deps.log });
+	await look.tick();
+	w.tick(2 * AWAY_MS);
+	await look.tick();
+	live.pop();
+	await look.tick();
+	live.push(NEXT);
+	await look.tick();
+	const held = w.logs.filter(l => l.startsWith("cars-rehydrated ") && l.includes('"outcome":"held"'));
+	assert.equal(held.length, 2);
+	for (const ticket of ["T-15", "T-16"]) assert.equal(held.filter(l => l.includes(ticket) && l.includes(INTEG)).length, 1);
+});
+
 test("a resend to the new holder leaves the restart list even after the receipt's forward expired", async () => {
 	const { w, book } = await restarted(2 * 24 * 3600_000);
 	book.noteForward({ fwd: "c".repeat(16), from: COORD, to: [NEXT], text: slipBlock({}) });

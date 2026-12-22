@@ -16,8 +16,8 @@ const worlds: CarWorld[] = [];
 afterEach(() => worlds.splice(0).forEach((w) => w.done()));
 const SECOND = 1000, TOWER = "sb-tower-wa";
 
-function setup(waits: ReturnWait[] = []) {
-	const w = carWorld();
+function setup(waits: ReturnWait[] = [], store = false) {
+	const w = carWorld({ store });
 	worlds.push(w);
 	const sessions = [{ id: COORD, name: "docs-main" }, { id: TOWER, name: "tower" }], sent: { to: string; text: string }[] = [];
 	const server = { answers: true, deliver: true, takes: true };
@@ -45,6 +45,22 @@ function setup(waits: ReturnWait[] = []) {
 }
 const handed = (why: string) => `car T-15 is returned (acme/web) and sb cannot confirm that its coordinator sess-coord-1 was told: ${why}. Tell that coordinator the notice, by its session id, or find its owner. The notice: returned: your car T-15 (aaaaaaaaaaaa): no accept`;
 const LOST = handed("the sb server restarted and holds neither the car nor its notice");
+
+test("a restarted server's terminal delivery settles the integrator wait without a second tower call", async () => {
+	const { w, watch, returned, restart, sent, sessions, calls } = setup([], true);
+	await returned();
+	w.book.flush();
+	const sender = restart();
+	sessions.splice(0, 1);
+	await sender.tick(); await watch.tick();
+	assert.equal(watch.size(), 1);
+	w.tick(30 * SECOND);
+	await sender.tick(); await watch.tick();
+	assert.equal(watch.size(), 0);
+	await watch.end();
+	assert.deepEqual(sent.map(s => s.to), [TOWER]);
+	assert.deepEqual(calls, []);
+});
 
 test("the integrator's session waits for the notice of a car it returned: the tool says so, and a delivered notice ends the wait with no call to the tower", async () => {
 	const { sender, watch, calls, returned } = setup();

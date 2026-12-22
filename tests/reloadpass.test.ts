@@ -72,6 +72,21 @@ test("a manual pass keeps its targets, results and deadline across an install, e
 	assert.deepEqual(again.status()!.targets.map(t => [t.state, t.to]), [["reloaded", "2.0.0"], ["reloaded", w.disk], ["skipped", undefined]]);
 });
 
+test("an explicit join adds same-version sessions for new settings unless already targeted or --stale", async () => {
+	const { passes, asked, w, reloaded } = world([unit("busy", { status: "working" }), unit("api"), unit("web")]);
+	for (const s of w.seen) s.bridge!.version = w.disk;
+	await passes.start({ starter: boss, sessions: ["busy"] });
+	await settle(passes);
+	assert.equal((await passes.start({ starter: boss, stale: true })).added, 0);
+	assert.equal((await passes.start({ starter: boss, sessions: ["api"] })).added, 1);
+	await settle(passes);
+	reloaded("api");
+	await settle(passes);
+	assert.equal((await passes.start({ starter: boss })).added, 1, "only web is new");
+	await settle(passes);
+	assert.deepEqual(asked(), ["api", "web"]);
+});
+
 test("only an explicit join reloads completed sessions still on the old version, once each", async () => {
 	const { passes, make, asked, reloaded, w } = world([unit("api"), unit("web"), unit("current"), unit("busy", { status: "working" })]);
 	const { pass } = await passes.start({ starter: boss });

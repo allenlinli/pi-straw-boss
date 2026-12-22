@@ -52,17 +52,17 @@ const waitsStill = (e: Entry, now: number) => waitsForBoss(e, now) && e.state ==
 /**
  * The period is over (boss 2026-12-06, A1): every parked card loses the flag and stays as it is, so a card that still waits is open for the boss again. On the primary slot a boss wait keeps `listed`: the return list (the page's
  * return panel, `/boss auto off`'s text, `/boss wait`) replaces its initial alert, not its pre-lapse reminder. A secondary slot's cards are on no return list (the list is the primary's), so they stay plain open cards that alert as
- * any card does (review R-F003). Nothing is closed and nobody is told to ask again. Returns the rows of the cards that still wait, for the list: the parked ones, and one an earlier list named that was not parked in this period (its
- * tower did not stand at the switch on). That one is as silent as a parked card, so a list that left it out would leave it to nobody (boss 2026-12-22).
+ * any card does (review R-F003). Nothing is closed and nobody is told to ask again. Returns the rows of every card that still waits, for the list, parked or not (boss 2026-12-22): one whose tower did not stand at the switch on was
+ * never parked, and it is either silent (an earlier list named it) or alerted while he was away.
  */
 export function showParked(slot: Slot, now: number, targets: Target[]): ParkedRow[] {
 	const out: ParkedRow[] = [];
 	for (const target of targets) {
 		const probe = readMemory(slot, target.workspace, now);
-		if (probe.problem || !probe.memory.entries.some((e) => e.parked || e.listed)) continue;
+		if (probe.problem || !probe.memory.entries.some((e) => e.parked || waitsStill(e, now))) continue;
 		const { value } = updateMemory(slot, target.workspace, now, (m) => m.entries.flatMap((e) => {
-			const still = (e.parked || e.listed) && waitsStill(e, now);
-			if (e.parked && waitsForBoss(e, now) && slot.primary) e.listed = true;
+			const still = waitsStill(e, now);
+			if (slot.primary && (still || (e.parked && waitsForBoss(e, now)))) e.listed = true;
 			delete e.parked;
 			delete e.parkedTold;
 			return still ? [rowOf(target, e)] : [];

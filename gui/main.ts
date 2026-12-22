@@ -336,7 +336,7 @@ const stream = createStream({
 	random: Math.random,
 	hidden: () => document.hidden,
 	onNet: (net) => (linkHome.net(net), core.snapshot(net), withBack((b) => b.net(net))),
-	onStatus: (next) => (next.state !== "live" && back && withBack((b) => b.missed()), report(next)),
+	onStatus: (next) => ((next.state !== "live" || next.problem) && back && withBack((b) => b.missed()), report(next)),
 	replaced: () => fetch("./", { cache: "no-store" }).then((r) => r.status === 403),
 });
 const resume = () => stream.resume();

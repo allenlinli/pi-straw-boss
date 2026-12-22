@@ -139,7 +139,7 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 	async function check(force = false): Promise<void> {
 		if (!force && d.net()?.auto?.on) return;
 		const r = await send("auto/report", {}).catch(() => undefined);
-		if (!r || r.status === 0 || r.status >= 500) return void (due = true); // not read: the next snapshot asks again; a refusal stands
+		if (!r || r.status === 0 || (r.status >= 500 && r.body.error !== "unavailable")) return void (due = true); // not read: the next snapshot asks again; a refusal stands, as does a server without auto mode (a secondary slot's)
 		const report = r?.ok ? (r.body.report as BackReport | null | undefined) : undefined;
 		if (!report || report.v !== 1 || typeof report.until !== "string" || !Array.isArray(report.parked)) return;
 		if (shown?.until === report.until) return; // this page opened it already: a second draw would drop what he is answering

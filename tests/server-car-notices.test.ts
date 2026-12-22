@@ -207,6 +207,26 @@ for (const state of ["returned", "dropped", "landed"] as const) for (const route
 	});
 }
 
+test("tower retry: reconnect polling cannot postpone the ten-minute retry after a restart", async () => {
+	const { w, ic, sender } = await ended("dropped");
+	ic.sessions = [];
+	ic.fallback = { delivered: false, reason: "offline" };
+	await sender.tick();
+	for (let i = 0; i < 10; i++) { w.tick(600_000); await sender.tick(); }
+	assert.equal(ic.sent.length, 10);
+	w.book.flush();
+	const book = new CarBook(w.deps as never);
+	await book.restored;
+	const again = new CarNotices({ book, now: w.now, intercom: () => ic, tower: () => "sb-tower-wa" });
+	ic.fallback = { delivered: true, delivery: "socket_delivered" };
+	await again.tick();
+	for (let i = 1; i < 120; i++) { w.tick(5000); await again.tick(); }
+	assert.equal(ic.sent.length, 10);
+	w.tick(5000); await again.tick();
+	assert.equal(ic.sent.length, 11);
+	assert.deepEqual(book.pending(), []);
+});
+
 test("tower retry: ten refusals slow retries to ten minutes without exhausting them or reusing ids", async () => {
 	const { w, ic } = await ended("returned");
 	const notices = new CarNotices({ book: w.book, now: w.now, intercom: () => ic, tower: () => "sb-tower-wa", wrap: { ended: async () => true, logDir: w.dir } });

@@ -55,9 +55,11 @@ const TEAMS = [
 const view = (over: Record<string, unknown> = {}): Record<string, any> => ({ deviceId: "d-self", short: "SELF", label: "Boss Mac", relay: "https://r.example", invites: [], join: undefined, prefill: undefined, allies: [], alerts: [], confirms: [], units: [], joinRequests: [], teams: TEAMS, ...over });
 const FULL = view({ confirms: CONFIRMS.map((c) => ({ ...c, team: TEAMS[0]!.team })), alerts: ALERTS.map((a) => ({ ...a, team: TEAMS[0]!.team })), invites: INVITES.map((i) => ({ ...i, team: TEAMS[0]!.team })) });
 
-// Either half of the synthetic token's random core identifies a partial echo without matching a short path fragment.
-const TOKEN_MARKERS = [randomBytes(6).toString("hex"), randomBytes(6).toString("hex")];
-const TOKEN = `fake-${TOKEN_MARKERS.join("")}-relay`;
+// Every three characters of the random core include a separator absent from the fixture path.
+const separator = ["|", "~", "^", "!"].find((s) => !scratch.includes(s));
+assert.ok(separator);
+const TOKEN_CORE = randomBytes(12).toString("hex").replace(/../g, `$&${separator}`);
+const TOKEN = `fake-${TOKEN_CORE}-relay`;
 const INVITE = encodeInvite({ relay: "https://relay.example", team: Buffer.alloc(16, 7), secret: Buffer.alloc(32, 9), inviterId: "a".repeat(26), inviterKeyHash: Buffer.alloc(32, 5), forDevice: "" });
 
 interface WorldOptions { ui?: boolean; confirm?: boolean | boolean[]; selects?: (string | undefined)[]; inputs?: (string | undefined)[]; lang?: string; custom?: boolean | "noop"; /** The confirm throws (a pi that fails under the dialog). */ boom?: boolean; /** What the server answers a request to mark the pane local-only. */ markError?: string }
@@ -427,7 +429,9 @@ test("create asks hereOnly naming the relay, folder and share, then takes the re
 	// The token is in the request and nowhere else: not on any screen frame, notice, dialog, select, or session entry.
 	const elsewhere = JSON.stringify([w.told, w.asked, w.selected, w.typed, w.frames, w.piCalls]);
 	assert.ok(!elsewhere.includes(TOKEN), "the token is nowhere but in the request");
-	for (const marker of TOKEN_MARKERS) assert.ok(!elsewhere.includes(marker), "neither half of the token's random core is echoed");
+	for (let i = 0; i + 3 <= TOKEN_CORE.length; i++) {
+		assert.ok(!elsewhere.includes(TOKEN_CORE.slice(i, i + 3)), "no three consecutive characters of the token's random core are echoed");
+	}
 	assert.ok(w.frames.some((f) => f.join("").includes("•••")), "the screen showed bullets");
 	assert.deepEqual(w.typed, [], "ui.input echoes what is typed, so it is never used");
 });

@@ -103,7 +103,7 @@
 - **負載：**讀紅燈通知，看排隊和重工作名額（`cli.mjs heavy list`、`capacity waits`），列出該停什麼，透過主塔台問你。它自己什麼都不停（Q4）。
 - **agent 系統：**找出停滯或掛掉的 main，請它們的塔台叫醒或救回（救回 main 仍是塔台的工具）；找出殘留的 pane 和孤兒程序（`cli.mjs procs`），只清登記表規則允許清的。
 - **磁碟與 worktree：**照現有規則跑 `cli.mjs worktrees prune --apply`（乾淨、已合併、48 小時、裡面沒有 pane）；結束的列車 worktree 用一般的 `git worktree remove` 移除；更大的東西回報主塔台。
-- **安裝與升級：**照第三節的空檔流程，之後跑一輪 reload（第五節）；收到 `reload-stale` 通知也會跑一輪。只裝你核准的 sb 和你自己套件的版本；發新版、升級 pi 本身要你的話（Q4）。
+- **安裝與升級：**照第三節的空檔流程安裝，再下指令啟動一輪 reload（第五節）。收到 `reload-stale` 通知不會啟動批次。只裝你核准的 sb 和你自己套件的版本；發新版、升級 pi 本身要你的話（Q4）。
 - **常駐監看：**你交代它盯的東西，用 `boss_watch` 或 `MonitorCreate` 掛著，重啟後重新掛上。
 
 ## 四之一、快速找到人、直接講話
@@ -120,8 +120,10 @@
 
 **誰能啟動：**
 - 直屬 main：在維護保留裡裝完之後，或主塔台交辦時。
-- server 的 `reload-stale` 通知：session 每次例行查看時，會比對自己載入的 sb 版本和磁碟上的版本（不啟動程序）。發現過時的 session、而且 10 分鐘內都沒有批次在跑，就通知直屬 main 一次，列出這些 session（屬於雜務，Q3）。
 - 你：在任何 pi 裡 `/boss reload [<session 或名字>…]`，或 `cli.mjs reload`。
+
+規劃中的 `reload-stale` 只提醒直屬 main，不會啟動批次。
+連續 10 分鐘沒有批次在跑，server 就通知直屬 main 一次，列出載入的 sb 版本與磁碟版本不同的 session（屬於雜務，Q3）。
 
 專案 main、塔台、隊友裝置都不能啟動（Q7）。升級 pi 本體不能靠 reload（reload 只重新載入擴充套件，不換 pi 本身），這種 session 在批次裡標成「需要重啟」，不動它。
 
@@ -211,7 +213,7 @@
 - **Q4. 哪些事它可以不問就做？**建議：在維護保留裡安裝你已核准的版本、重啟 sb server、reload 閒置的 main，不必每次問（比照你 12/09 說的「可以，空檔就裝」）。發新版、升級 pi 或 Herdr、停掉任何正在跑的程序，仍然要你的話；紅燈時它只列出來並提出建議。如果你想給它磁碟快滿時的緊急權限（剩不到 3% 時，可以停掉 10 分鐘內輸出長超過 5 GB 的非 pi 程序），請說；預設不給。
 - **Q5. 誰可以讓一個 main 成為直屬 main？**建議只有你：用 `/boss head main open`，或指定一個 main 讓它交接進值勤分頁（現在這個協調 main 就會這樣轉過去）。agent 不能自己任命自己。
 - **Q6. 名稱。**建議這一組叫「指揮中心」（英文 Command center，也當主塔台工作區的標籤），主塔台維持「主塔台」，直屬 main 的分頁叫「值勤」。鴉閣、繪本主題的名稱在 UI 切片先出示意圖再定。
-- **Q7. reload 批次誰能啟動？sb 可以打字嗎？**建議你、直屬 main、以及安裝後 server 自己的批次可以啟動；專案 main 和塔台透過主塔台提出。在 session 內部做的 reload 不必再問。用 Herdr CLI 打 `/reload` 只限比這個功能舊的 session，而且只打在非焦點、閒置 2 分鐘以上的 pane；所有 session 都有內部 reload 之後就停用。如果你希望完全不打字，sb 就把這些 session 列給你，由你手動 reload。
+- **Q7. reload 批次誰能啟動？sb 可以打字嗎？**建議由你或直屬 main 啟動；專案 main 和塔台透過主塔台提出。在 session 內部做的 reload 不必再問。用 Herdr CLI 打 `/reload` 只限比這個功能舊的 session，而且只打在非焦點、閒置 2 分鐘以上的 pane；所有 session 都有內部 reload 之後就停用。如果你希望完全不打字，sb 就把這些 session 列給你，由你手動 reload。
 
 ## 決定（2026-12-09）
 
@@ -219,5 +221,6 @@
 - Q1、Q3、Q6（協調者依先後與你的用詞決定）：一台電腦一個直屬 main；定時雜務直接給它，狀況先到主塔台；這一組叫「指揮中心」，主塔台不改名，直屬 main 的分頁叫「值勤」。
 - Q2（老闆，「只有主塔台、server 通知和我」）：只有主塔台、sb server 的通知和你本人能交辦工作給直屬 main；其他 session 問自己的塔台，直接寄來的只收到一則回條。
 - Q5（老闆，「主塔台也能開新的」）：直屬 main 由你任命（`/boss head main open` 或交接進「值勤」分頁）；直屬 main 不在、server 也救不回來時，主塔台可以自己開一個新的，再告訴你。agent 不能任命自己。
-- Q7（老闆，「打字也可以，不限舊版」）：reload 批次可以用 Herdr CLI 往任何閒置的 pane 打 `/reload`，不限比這個功能舊的 session；其他防護不變（不碰在忙的、有子 agent 或 monitor 在跑的（除非加 `--include-armed`）、列車在跑且不在維護保留期間）。你、直屬 main、安裝後 server 自己的批次可以啟動。
+- Q7（老闆，「打字也可以，不限舊版」）：reload 批次可以用 Herdr CLI 往任何閒置的 pane 打 `/reload`，不限比這個功能舊的 session；其他防護不變（不碰在忙的、有子 agent 或 monitor 在跑的（除非加 `--include-armed`）、列車在跑且不在維護保留期間）。由你或直屬 main 啟動批次（C1 完成前由常駐 main 代行）。
+- Q7 更新（2026-12-22）：安裝後，要重載時再執行 `/boss reload` 或 `cli.mjs reload`。換版不會自行啟動批次，也不會把其他 session 加進正在跑的批次。先前手動啟動的批次保留原本的名單和期限。
 - 開啟與排序（老闆 12/09，「我也要有指令 /boss 什麼的某個方法可以開指揮中心的第一個 main agent 來接我的指令。並且指揮中心在 herdr sb net 要排第一順位，gui 也要反應這個變化」）：`/boss command`（等同 `/boss head main open`）在「值勤」分頁開出第一個直屬 main；已經有就切過去。你直接在它的 pane 下指令（Q2 已允許你本人交辦）。sb 排列的地方，指揮中心工作區一律排第一：Herdr 的工作區順序（老闆：「herdr workspace 能排序的話也拉到第一個」；Herdr 0.9.5 沒有移動指令，工作區依建立先後編號，主塔台工作區目前就是第 1 個；C5 在 Herdr 允許的範圍內保持第一：主塔台工作區若必須重開，sb 會回報它不再是第一個，等 Herdr 提供移動功能就改用移動）、sb net／`board_read` 的塔台清單、`/boss` 的清單，以及 GUI 的地圖與清單。`/boss command` 放在 C1；排序與 GUI 放在 C5。

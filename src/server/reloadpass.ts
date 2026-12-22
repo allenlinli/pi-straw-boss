@@ -109,8 +109,9 @@ export function createReloadPasses(d: PassDeps) {
 	}
 
 	/** The targets of an ask among the sessions a look found, and the names it gave that match none. */
-	function pick(ask: StartAsk, seen: Seen[], taken: Set<string>) {
+	function pick(ask: StartAsk, seen: Seen[], previous: Target[] = []) {
 		const disk = d.version(), unmatched: string[] = [];
+		const taken = new Set(previous.filter(t => !terminal(t.state)).map(t => t.session));
 		let pool = seen.filter((s) => targetGate({ role: s.role, remote: s.remote }).in);
 		if (ask.sessions?.length) {
 			const named = new Set<string>();
@@ -123,7 +124,8 @@ export function createReloadPasses(d: PassDeps) {
 			}
 			pool = pool.filter((s) => named.has(s.session));
 		}
-		if (ask.stale) pool = pool.filter((s) => !s.bridge?.version || s.bridge.version !== disk);
+		// A new request can add a second attempt after an install, without changing the earlier result.
+		if (ask.stale || previous.length) pool = pool.filter((s) => !s.bridge?.version || s.bridge.version !== disk);
 		return { targets: pool.filter((s) => !taken.has(s.session)).map((s): Target => ({ session: s.session, name: s.name, ...(s.pane ? { pane: s.pane } : {}), state: "waiting", ...(s.bridge?.version ? { from: s.bridge.version } : {}) })), unmatched };
 	}
 
@@ -131,14 +133,14 @@ export function createReloadPasses(d: PassDeps) {
 		const seen = await d.look(), now = d.now(), no = (d.may ?? starterGate)(ask.starter, seen);
 		if (no) throw new Error(no);
 		if (active) {
-			const { targets, unmatched } = pick(ask, seen, new Set(active.targets.map((t) => t.session)));
+			const { targets, unmatched } = pick(ask, seen, active.targets);
 			active.targets.push(...targets);
 			if (unmatched.length) active.unmatched = [...(active.unmatched ?? []), ...unmatched];
 			targets.forEach((t) => d.log("reload-target", { pass: active!.id, session: t.session.slice(0, 8), name: t.name }));
 			save(active);
 			return { pass: active, added: targets.length, joined: true };
 		}
-		const { targets, unmatched } = pick(ask, seen, new Set());
+		const { targets, unmatched } = pick(ask, seen);
 		const last = files().at(-1), id = `r${last ? Number(last.slice(1, -5)) + 1 : 1}`;
 		const pass: Pass = { id, starter: ask.starter, ...(ask.why ? { why: ask.why } : {}), started: now, deadline: now + (ask.deadlineMs ?? DEADLINE_MS), armed: ask.armed === true, stale: ask.stale === true, targets, ...(unmatched.length ? { unmatched } : {}) };
 		d.log("reload-start", { pass: id, by: ask.starter.kind, targets: targets.length, armed: pass.armed, stale: pass.stale });

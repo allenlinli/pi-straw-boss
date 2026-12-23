@@ -218,7 +218,7 @@ test("only continuous absence of the lineage head counts, across restarts; the t
 	assert.match(w.towers[0]!.text, /MP-1.*In Progress.*team_work pickup/);
 });
 
-test("a ticket whose holder wrapped once its car rode stays claimed until the car's end; the tower is not told to pick it up meanwhile, and hears of a landing that left it open", async t => {
+test("a ticket whose holder wrapped once its car rode stays claimed until the car's end; the tower is not told to pick it up meanwhile, and hears of a landing that left it open; a return frees it at once for whoever reworks the car", async t => {
 	const by = { session: "train", name: "train", role: "train" as const, workspace: "ws" };
 	for (const end of ["landed", "returned"] as const) {
 		const w = rig(t), uid = w.record(); w.start(w.first); w.claim(uid);
@@ -229,13 +229,20 @@ test("a ticket whose holder wrapped once its car rode stays claimed until the ca
 		await w.tick(); w.clock.advance(3 * DEAD_HOLD_MS); await w.tick();
 		assert.deepEqual([existsSync(w.file), w.towers], [true, []], "the work rides in the car: nobody picks it up again");
 		cars[0]!.states.push({ state: end, at: at(), by, ...(end === "landed" ? { version: "1.68.0", commit: "9".repeat(40) } : { reason: "gate red" }) });
-		await w.tick(); w.clock.advance(DEAD_HOLD_MS + 1); await w.tick(); await w.tick();
-		assert.deepEqual([existsSync(w.file), w.towers.length], [false, 1]);
-		assert.match(w.towers[0]!.text, end === "landed" ? /MP-1 .* still In Progress .* its car landed 1\.68\.0 @ 999999999: close it at the source if nothing is left of it\.$/ : /team_work pickup MP-1/);
+		await w.tick();
+		assert.equal(existsSync(w.file), end === "landed");
+		w.clock.advance(DEAD_HOLD_MS + 1); await w.tick(); await w.tick();
+		assert.deepEqual([existsSync(w.file), w.towers.length], [false, end === "landed" ? 1 : 0], "the tower has the return itself");
+		if (end === "landed") assert.match(w.towers[0]!.text, /MP-1 .* still In Progress .* its car landed 1\.68\.0 @ 999999999: close it at the source if nothing is left of it\.$/);
+		else assert.equal(w.start(w.second), undefined);
 	}
-	// Somebody else's car for the same ticket is not this holder's work.
-	const w = rig(t); w.claim((w.start(w.first), w.record()));
-	w.deps.waitCars = () => [emptyCar({ project: "mp", app: "web", tickets: ["MP-1"], branch: "b", head: "a".repeat(40), coordinator: w.second.id })];
-	w.live.delete(w.first.id); await w.tick(); w.clock.advance(DEAD_HOLD_MS + 1); await w.tick();
-	assert.equal(w.towers.length, 1);
+	// Somebody else's car for the same ticket is not this holder's work, and neither is a car of its own that came back before it took the ticket.
+	for (const old of [false, true]) {
+		const w = rig(t); w.claim((w.start(w.first), w.record()));
+		const car = emptyCar({ project: "mp", app: "web", tickets: ["MP-1"], branch: "b", head: "a".repeat(40), coordinator: old ? w.first.id : w.second.id });
+		if (old) car.states.push({ state: "returned", at: new Date(w.clock.now() - MIN).toISOString(), by, reason: "gate red" });
+		w.deps.waitCars = () => [car];
+		w.live.delete(w.first.id); await w.tick(); w.clock.advance(DEAD_HOLD_MS + 1); await w.tick();
+		assert.match(w.towers[0]!.text, /team_work pickup MP-1/);
+	}
 });

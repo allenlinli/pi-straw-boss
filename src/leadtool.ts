@@ -1,8 +1,7 @@
 import { Type } from "typebox";
 import { mainFacts, openTarget } from "./host/main-facts.ts";
 import { prepareMain } from "./host/main-model.ts";
-import { MAIN_WAIT_MS } from "./openlimits.ts";
-import { TRUST_MAX_MS } from "./trust/wait.ts";
+import { OPEN_CALL_MS } from "./trust/wait.ts";
 import type { Reach } from "./reach.ts";
 import type { Kit } from "./state.ts";
 import { checkRepos } from "./topic.ts";
@@ -34,7 +33,7 @@ export function leadTool({ pi, cfg, s, guiDir, me, role }: Kit, d: { owned: Retu
 						return mainFacts({ ...input, stateDir: guiDir, checkout, net, workspace: s.at.workspaceId, ...(cwd && { dispatch: { cwd, sender: { id: sender } } }) });
 					}, signal);
 					if (!holds() || sender !== me() || signal?.aborted) throw new Error("The lead seat or turn changed");
-					const reply = await d.owned({ cmd: "lead-open", args: { ...args, ...launch } }, TRUST_MAX_MS + MAIN_WAIT_MS + 60_000);
+					const reply = await d.owned({ cmd: "lead-open", args: { ...args, ...launch } }, OPEN_CALL_MS);
 					return { content: [{ type: "text", text: String(reply.text) + warning }], details: reply.details };
 				},
 			});

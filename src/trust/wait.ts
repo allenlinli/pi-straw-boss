@@ -1,4 +1,5 @@
 import type { Sleep } from "../herdr.ts";
+import { MAIN_WAIT_MS } from "../openlimits.ts";
 import { clean } from "./found.ts";
 import { listRequests } from "./files.ts";
 import type { TrustRequest } from "./types.ts";
@@ -8,6 +9,8 @@ import type { TrustRequest } from "./types.ts";
 // same directory, which is why the channel is files.
 
 export const TRUST_MAX_MS = 600_000;
+/** A boss_open_main control call covers trust, the full join window, and time to start the tab and reply. */
+export const OPEN_CALL_MS = TRUST_MAX_MS + MAIN_WAIT_MS + 60_000;
 /** `dir`: <state>/trust. `pane`: the pane the new pi runs in. `on`: told when a request for the pane appears (with it) and when it is gone (without). */
 export interface TrustWatch { dir: string; pane: string; on?(request: TrustRequest | undefined): void }
 

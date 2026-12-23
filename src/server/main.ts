@@ -897,7 +897,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		stops.push(prune.stop);
 		// The first look for finished trains comes after the first sweep: what is past its keep time goes and is not moved first.
 		void prune.first.catch((error: Error) => recordError("state-prune", error.message)).then(() => {
-			if (slot.primary && !maintenanceLeaving()) stops.push(startArchiver(cars!.archiver!, (event, facts) => log.line(event, facts), o.archiveMs));
+			if (slot.primary && !maintenanceLeaving()) stops.push(startArchiver({ look: () => meter.run("train-archive", () => cars!.archiver!.look()) }, (event, facts) => log.line(event, facts), o.archiveMs));
 		});
 		if (ledgerSweep) stops.push(ledgerSweep.start());
 	}

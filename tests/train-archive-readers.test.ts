@@ -51,6 +51,16 @@ test("the page's trains are the same before and after they leave, with more ende
 	assert.deepEqual(look(), before, "from memory");
 });
 
+test("the page says there are more trains when finished ones are cut to make room for the open ones, and not before", async () => {
+	const dir = newState(), look = () => readYards({ stateDir: dir, now: () => NOW, alive: () => false }, { trains: [], mains: new Set(), integrators: new Set() })!;
+	for (let i = 0; i < 60; i++) plantTrain(dir, code(i), []);
+	assert.equal(await archiver(dir).look(), 60);
+	for (let i = 0; i < 4; i++) plantTrain(dir, `2026-11-20-${"wxyz"[i]}`, [], { steps: [step(1, "merge", "in_progress")] });
+	assert.deepEqual([look().projects[0]!.trains.length, look().truncated], [64, undefined]);
+	plantTrain(dir, "2026-11-20-v", [], { steps: [step(1, "merge", "in_progress")] });
+	assert.deepEqual([look().projects[0]!.trains.length, look().truncated], [64, true]);
+});
+
 test("a listing of the trainboards reads the live trains only, and an archived code cannot be used again", async () => {
 	const dir = await left();
 	assert.deepEqual(readTrainboards(dir).trains, []);

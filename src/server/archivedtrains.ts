@@ -39,18 +39,18 @@ export function keptTrain(stateDir: string, train: ArchivedTrain): KeptTrain {
 
 /** The newest `max` archived trains of these projects that are not live, by code, and whether there are more; `left` says of any code whether it is in the archive and not live. */
 export function recentTrains(stateDir: string, projects: readonly string[], live: ReadonlySet<string>, max: number): { trains: KeptTrain[]; more: boolean; left(project: string, code: string): boolean } {
-	let total = 0;
 	const lines = projects.flatMap((project) => {
 		const id = `${stateDir}\0${project}`, index = archiveIndex(stateDir, project);
 		if (!index.lines.size) { held.delete(id); return []; }
 		let mine = held.get(id);
 		if (mine?.lines !== index.lines) held.set(id, mine = { lines: index.lines, newest: [...index.lines.values()].sort((a, b) => compareCodes(b.code, a.code)), trains: mine?.trains ?? new Map() });
-		total += mine.newest.length;
-		return mine.newest.slice(0, max + live.size).filter((line) => !live.has(`${project}/${line.code}`)).map((line) => ({ project, line }));
+		// One more than can be shown, so a cut is seen.
+		return mine.newest.slice(0, max + live.size + 1).filter((line) => !live.has(`${project}/${line.code}`)).map((line) => ({ project, line }));
 	}).sort((a, b) => compareCodes(b.line.code, a.line.code) || (a.project < b.project ? 1 : -1));
 	const trains: KeptTrain[] = [], used = new Set<string>();
+	let more = false;
 	for (const { project, line } of lines) {
-		if (trains.length >= max) break;
+		if (trains.length >= max) { more = true; break; }
 		const memory = held.get(`${stateDir}\0${project}`)!.trains, key = JSON.stringify(line);
 		let one = memory.get(line.code);
 		if (one?.line !== key) {
@@ -63,5 +63,5 @@ export function recentTrains(stateDir: string, projects: readonly string[], live
 		trains.push(one.train);
 	}
 	for (const project of projects) for (const code of held.get(`${stateDir}\0${project}`)?.trains.keys() ?? []) if (!used.has(`${project}/${code}`)) held.get(`${stateDir}\0${project}`)!.trains.delete(code);
-	return { trains, more: total > trains.length + live.size, left: (project, code) => !live.has(`${project}/${code}`) && held.get(`${stateDir}\0${project}`)?.lines.has(code) === true };
+	return { trains, more, left: (project, code) => !live.has(`${project}/${code}`) && held.get(`${stateDir}\0${project}`)?.lines.has(code) === true };
 }

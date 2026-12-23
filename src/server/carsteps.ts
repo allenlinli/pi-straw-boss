@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { poolEnabled, postItemOnce, preparePost, readItems, readPools } from "../pool/store.ts";
 import { sameLink } from "../todo/handed.ts";
 import type { CarFile, StateEntry } from "../train/cars.ts";
+import type { Slip } from "./carplace.ts";
 import { carLinkOf, type Steps } from "./cartodos.ts";
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
@@ -10,10 +11,11 @@ export const stepsItemId = (file: CarFile, entry: StateEntry): string => {
 	const digest = createHash("sha256").update(`${file.project}/${file.app}/${file.car.head}/${entry.at}`).digest();
 	return `p_${[...digest.subarray(0, 10)].map((b) => BASE32[b % 32]).join("")}`;
 };
-/** The pool item whose claim rides in this car: the pool opens it again when the car comes back and its holder is gone (poolwatch.ts), so nobody else hands that work out. */
-export function ridingItem(stateDir: string, file: CarFile): string | undefined {
+/** The pool item whose claim rides in this car, or whose todo the car carries when its sender went away before its list said so: the pool opens it again when the car comes back and its holder is gone (poolwatch.ts), so nobody else hands that work out. */
+export function ridingItem(stateDir: string, file: CarFile, slips: readonly Slip[]): string | undefined {
 	if (!poolEnabled(stateDir)) return undefined;
-	for (const { key } of readPools(stateDir)) for (const it of readItems(stateDir, key)) if (it.state === "claimed" && it.claim?.cars?.some((l) => sameLink(l, carLinkOf(file)))) return it.id;
+	const uid = slips.find((s) => s.life?.file === file)?.todo ?? file.todo;
+	for (const { key } of readPools(stateDir)) for (const it of readItems(stateDir, key)) if (it.state === "claimed" && (it.claim?.cars?.some((l) => sameLink(l, carLinkOf(file))) || (uid !== undefined && it.claim?.uid === uid))) return it.id;
 	return undefined;
 }
 /** What a sender whose list is closed still had to do after its car landed (docs/specs/2026-12-23-car-settle.md) becomes one pool item of the project its integrator works in; false when the pool is off or cannot take it. */

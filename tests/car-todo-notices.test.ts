@@ -37,7 +37,7 @@ async function world(o: { then?: string[]; todo?: string; successor?: Record<str
 	const start = (book: CarBook) => {
 		w.cars.book = book;
 		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor }));
-		return new CarNotices({ book, todos, successor, now: w.now, intercom: () => intercom, tower: () => "sb-tower-wa", wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file), post: async (file, entry, steps) => postSteps(w.stateDir, o.pool === false ? undefined : checkout, file, entry, steps, `session:${file.coordinator}`, w.now()) });
+		return new CarNotices({ book, todos, successor, now: w.now, intercom: () => intercom, tower: () => "sb-tower-wa", wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file, book.slips()), post: async (file, entry, steps) => postSteps(w.stateDir, o.pool === false ? undefined : checkout, file, entry, steps, `session:${file.coordinator}`, w.now()) });
 	};
 	let notices = start(w.book);
 	w.tick(60 * SECOND); // the sessions have had their time to ask since the start

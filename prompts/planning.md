@@ -19,7 +19,7 @@ Plan record: one todo per task. A quick scout needs no todo.
 ```json
 {"subject":"Parser branch ready","check":{"commands":["npm test"]},"points":1,"metadata":{"checkpoint":"own"}}
 ```
-- Defer: `metadata.until` (ISO) or `metadata.waitsOn` (person). Your monitor, loop, or `boss_watch` (until its first change) prevents stale notices.
+- Defer: `metadata.until` (ISO) or `metadata.waitsOn` (person). Your monitor, loop, or `boss_watch` (until its first wake) prevents stale notices.
 
 ## 3. Checkpoints
 
@@ -39,5 +39,5 @@ For `integration.accept`, record the boss's nod per the project skill's `## Acce
 
 ## 5. When the boss adds work mid-plan
 
-- Outside your topic: once the tower records your topic, sb refuses its worker, worktree, or todo; while it is provisional, sb lets them through and tells you to ask the tower to confirm. Send outside work with `call_tower` `why: route`. Whoever takes it gets it as a todo with your words and its `check:` line. A tower's dispatch offer is work for this plan only if your topic's scope fits: claim it, else return it with why.
+- Outside your topic: workers, worktrees and todos proceed with a notice. Only the tower can confirm or widen your topic. Hand off work with `call_tower` `why: route`. Whoever takes it gets it as a todo with your words and its `check:` line. A tower's dispatch offer is work for this plan only if your topic's scope fits: claim it, else return it with why.
 - Use `boss_rename` if the tab's focus changes.

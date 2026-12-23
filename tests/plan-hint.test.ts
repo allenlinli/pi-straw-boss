@@ -87,7 +87,7 @@ test("a create during existing work carries §5 once per boss input, independent
 		const block = w.todo(create, [running, plain(2)])?.[0];
 		assert.ok(block?.includes("`coordinating` mid-plan insert step"));
 		assert.ok(block?.includes("boss_rename"));
-		assert.ok(block?.includes("once the tower records your topic, sb refuses its worker, worktree, or todo; while it is provisional, sb lets them through and tells you to ask the tower to confirm"), "§5 names the topic gate as it is"); // docs/specs/2026-11-30-topic-mains.md
+		assert.ok(block?.includes("workers, worktrees and todos proceed with a notice. Only the tower can confirm or widen your topic."), "§5 names the topic gate as it is"); // docs/specs/2026-11-30-topic-mains.md
 		assert.ok(block?.includes("`call_tower` `why: route`"), "and how to send the work");
 		assert.ok(Buffer.byteLength(block!) <= 1200);
 		w.input("extension");

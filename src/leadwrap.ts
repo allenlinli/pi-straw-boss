@@ -45,13 +45,18 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 	pi.on("session_start", (_e, c) => { ctx = c; holding = grant = undefined; refused = false; });
 	pi.on("session_shutdown", invalidate);
 	pi.on("session_tree", invalidate);
+	// A look can end the previous refusal without cancelling the current request.
 	const worked = () => {
-		grant = holding = undefined;
+		holding = undefined;
 		refused = false;
 		try { holdWrap(guiDir, me(), false); } catch { /* a refusal that cannot be cleared still stands */ }
 	};
-	pi.on("input", e => e.source === "interactive" || e.source === "rpc" ? worked() : invalidate());
-	pi.events?.on(CHANGED_EVENT, e => { if ((e as { sessionId?: string })?.sessionId === me()) worked(); else invalidate(); });
+	pi.on("input", e => {
+		invalidate();
+		if (e.source === "interactive" || e.source === "rpc") worked();
+	});
+	// A ledger restore or a compaction also announces the list. Neither is the main working again.
+	pi.events?.on(CHANGED_EVENT, invalidate);
 	pi.on("tool_execution_start", e => {
 		if (!["call_peer", "call_tower", "intercom", "boss_wrap", "tower_send", "tower_reply", "boss_close_wrapped"].includes(e.toolName)) worked();
 	});

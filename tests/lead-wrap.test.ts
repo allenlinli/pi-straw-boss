@@ -89,7 +89,31 @@ test("a pre-factory peer never gets a close request in place of a wrap request",
 	assert.ok(!w.broker.published.some(m => m.ns === "straw-boss/control"));
 	assert.ok(w.broker.sessions.has(main.id));
 });
-for (const how of ["time", "turn", "todo", "input", "seat", "message", "work"]) test(`a grant dies on ${how}`, async () => {
+test("checking the list, a file and git status before wrapping keeps the grant", async () => {
+	const { lead, main } = await w.pair();
+	await request(lead); await main.fire("agent_start");
+	for (const [toolName, args] of [["todo", { action: "list" }], ["read", { path: "README.md" }], ["bash", { command: "git status" }]]) await main.fire("tool_execution_start", { toolName, args });
+	let settled = false;
+	const result = wrap(main).finally(() => { settled = true; });
+	await until(() => settled || !!confirm(main).length, "wrap or confirm");
+	confirm(main).at(-1)?.settle(false);
+	assert.match(text(await result), /Wrapped up/);
+	assert.equal(confirm(main).length, 0);
+});
+for (const event of ["reload", "compact"]) test(`the ledger announcing an unchanged list at ${event} respects not now`, async () => {
+	const { main, lead } = await w.pair();
+	await ask(main);
+	let target = main;
+	if (event === "reload") {
+		await main.stop("reload");
+		target = w.agent({ id: main.id, name: main.id, pane: main.pane, ui: true, entries: main.entries, deps: { now: () => w.now, cwd: () => main.cwd!, idleLook: () => () => {} } });
+		target.cwd = main.cwd; target.file = main.file;
+		await target.start(); await target.promote();
+	} else await main.fire("session_compact");
+	target.emit("todo:changed", { v: 1, sessionId: main.id, tasks: [] });
+	await assert.rejects(request(lead), /not now/);
+});
+for (const how of ["time", "turn", "todo", "input", "seat", "message"]) test(`a grant dies on ${how}`, async () => {
 	const { main, lead } = await w.pair();
 	await request(lead);
 	await main.fire("agent_start");
@@ -99,7 +123,6 @@ for (const how of ["time", "turn", "todo", "input", "seat", "message", "work"]) 
 	if (how === "input") await main.fire("input", { source: "interactive", text: "more" });
 	if (how === "seat") await duty(lead);
 	if (how === "message") await main.fire("message_start", { message: { role: "custom", customType: "intercom_message" } });
-	if (how === "work") await main.fire("tool_execution_start", { toolName: "bash" });
 	assert.match(await ask(main), /not now/);
 });
 test("not now vetoes another grant until work resumes; another project and other standing mains have no authority", async () => {

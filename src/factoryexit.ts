@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { interruptedExit, packetFile, readPacket, type Packet } from "./factoryrecord.ts";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { FactoryChannel } from "./factorychannel.ts";
@@ -9,13 +11,21 @@ import type { Reach } from "./reach.ts";
 import { writeJson } from "./server/record.ts";
 import type { Kit } from "./state.ts";
 
-interface Packet extends HeldWork { project: string; to?: string; note: string; move?: string; accepted?: true }
-const packetFile = (dir: string, key: string) => join(dir, "factory-exits", `${key}.json`);
 const label = (m: ProjectMain) => `${JSON.stringify(m.name)} (${m.id}, ${m.status})`;
 const detail = (work: HeldWork) => work.held.join("; ") || "nothing held";
 const state = (ms: ProjectMain[]) => `Candidates: ${ms.filter(coordinator).map(label).join(", ") || "none"}. Other mains: ${ms.filter(m => !coordinator(m)).map(m => `${label(m)} ${m.left ? "finished" : m.duty}`).join(", ") || "none"}.`;
 const notice = (project: string, receiver: string | undefined, held: boolean) => `Project ${project} has no lead. ${receiver ? `${receiver} took the remaining work.` : held ? "Contact the tower for the handoff." : "No work held."}`;
 const reason = (e: unknown) => e instanceof Error ? e.message : String(e);
+
+function checkRetry(p: Packet, current: HeldWork) {
+	const tasks = new Map(current.tasks.map(t => [t.id, t]));
+	for (const original of p.tasks) {
+		const now = tasks.get(original.id), moved = now?.moved as { from?: string; to?: string; moveId?: string } | undefined;
+		if (now?.status === "deleted" && moved?.from === p.from && moved.to === p.to && (!p.moveId || p.moveId === moved.moveId)) continue;
+		if (!p.move && isDeepStrictEqual(now, original)) continue;
+		throw new Error(`Todo #${original.id} no longer matches the factory handoff`);
+	}
+}
 
 /** The only two writers are the lead (before delivery) and its one receiver (the receipt). A timeout never redirects a move to a second main. */
 export function factoryExit(kit: Kit, reach: Reach, channel: FactoryChannel, remote: () => boolean) {
@@ -26,10 +36,11 @@ export function factoryExit(kit: Kit, reach: Reach, channel: FactoryChannel, rem
 	};
 	const receive = async (from: string, key: string, take: boolean) => {
 		if (!/^[0-9a-f-]{36}$/.test(key)) throw new Error("Invalid factory exit");
-		const file = packetFile(guiDir, key), p = JSON.parse(readFileSync(file, "utf8")) as Packet;
+		const file = packetFile(guiDir, key), p = readPacket(file);
 		if (!p.to || p.from !== from || p.to !== me() || p.accepted || currentLead(guiDir, p.project, await reach.read()) !== from) throw new Error("Not this lead or destination");
 		checkHere(p.to, p.project);
 		if (!take) return;
+		if (p.ids.length && !p.move) throw new Error("No ledger move receipt");
 		if (p.move) {
 			const req = { v: 1, sessionId: p.to, path: p.move, append: true, out: undefined as Promise<{ ok: boolean; ids?: number[]; refusal?: string }> | undefined };
 			pi.events.emit("todo:import", req);
@@ -54,64 +65,84 @@ export function factoryExit(kit: Kit, reach: Reach, channel: FactoryChannel, rem
 		receiving = true;
 		try { await receive(from, key, true); } finally { receiving = false; }
 	});
-	const exit = async (project: string, why: string, target?: string) => {
-		const from = me(), key = randomUUID(), file = packetFile(guiDir, key);
-		const work = heldWork(kit), open = new Set(work.ids);
-		const p: Packet = { ...work, tasks: work.tasks.filter(t => open.has(t.id)), project, note: why };
+	const exit = async (project: string, why: string, target?: string, restoring = false): Promise<string> => {
+		const from = me(), seatAt = s.saved.lead?.at, prior = interruptedExit(guiDir, from, project, seatAt);
+		if (restoring && !prior) return "";
+		const key = prior?.key ?? randomUUID(), file = packetFile(guiDir, key);
+		const current = heldWork(kit), selected = new Set(current.ids);
+		const p: Packet = prior?.p ?? { ...current, tasks: current.tasks.filter(t => selected.has(t.id)), project, seatAt, note: why };
 		const save = () => {
 			mkdirSync(join(guiDir, "factory-exits"), { recursive: true, mode: 0o700 });
 			writeJson(file, p);
 		};
 		// A forced close has a bounded lifetime. Keep a recoverable record even if the network never returns.
-		if (s.closing && work.held.length) try { save(); } catch { /* try again below; the tower still gets the inventory */ }
+		if (!prior && s.closing && p.held.length) try { save(); } catch { /* try again below; the tower still gets the inventory */ }
 		const net = await reach.read().catch(() => undefined);
 		const mains = net ? projectMains(guiDir, net).filter(m => m.id !== from && m.project === project) : [];
 		const options = state(mains), candidates = mains.filter(m => coordinator(m) && (m.id === target || m.name === target));
-		if (target && net && candidates.length !== 1) throw new Error(`Choose one coordinator of your project. ${options}`);
-		const to = candidates[0]?.id;
+		if (prior && target && target !== p.to && (candidates.length !== 1 || candidates[0]?.id !== p.to)) throw new Error(`Recover this handoff only to ${p.to}: ${file}`);
+		if (!prior && target && net && candidates.length !== 1) throw new Error(`Choose one coordinator of your project. ${options}`);
+		const to = p.to ?? candidates[0]?.id;
 		const verify = () => {
 			if (s.lead !== project || me() !== from || role() !== "main" || s.stopped || s.saved.successor || (!s.closing && remote())) throw new Error("Lead or session changed");
 		};
 		verify();
-		const note = `Project ${project} factory closed by ${from}: ${why}. ${options} Held: ${detail(work)}.`;
+		const note = prior?.p.note ?? `Project ${project} factory closed by ${from}: ${why}. ${options} Held: ${detail(p)}.`;
 		Object.assign(p, { note, to });
 		let outcome = "Nothing held.", receiver: string | undefined;
-		if (work.held.length || to) {
+		if (p.held.length || to) {
 			try {
-				save();
+				if (!prior) save();
 				if (!to) throw new Error("No destination named");
-				await channel.ask(to, "factory-ready", key);
-				verify();
-				if (work.ids.length) {
-					const req = { v: 1, sessionId: from, ids: work.ids, to, expected: work.tasks, out: undefined as Promise<{ ok: boolean; movePath?: string; refusal?: string }> | undefined };
-					pi.events.emit("todo:move", req);
-					const result = await req.out;
-					if (!result?.ok || !result.movePath) throw new Error(result?.refusal || "No ledger move receipt; check tombstones before retrying");
-					p.move = result.movePath;
-					writeJson(file, p);
+				if (!p.accepted) {
+					await channel.ask(to, "factory-ready", key);
+					verify();
+					if (p.ids.length) {
+						// The ledger republishes the same move for the original ids and to, with today's full snapshot (including tombstones).
+						if (prior) checkRetry(p, current);
+						const req = { v: 1, sessionId: from, ids: p.ids, to, expected: current.tasks, out: undefined as Promise<{ ok: boolean; movePath?: string; refusal?: string }> | undefined };
+						pi.events.emit("todo:move", req);
+						const result = await req.out;
+						if (!result?.ok || !result.movePath) throw new Error(result?.refusal || "No ledger move receipt; check tombstones before retrying");
+						p.move = result.movePath;
+						p.moveId = JSON.parse(readFileSync(p.move, "utf8"))?.moveId;
+						save();
+						verify();
+					}
+					passReservations(guiDir, p, to, cfg.now());
+					await channel.ask(to, "factory-take", key);
 					verify();
 				}
-				passReservations(guiDir, work, to, cfg.now());
-				await channel.ask(to, "factory-take", key);
-				verify();
-				if (work.replies.length) pi.appendEntry(FORK_OWED_ENTRY, { factory: key, owed: work.replies.map(r => r.id) });
+				if (p.replies.length && !s.branch().some(e => (e as { data?: { factory?: string } })?.data?.factory === key)) pi.appendEntry(FORK_OWED_ENTRY, { factory: key, owed: p.replies.map(r => r.id) });
 				receiver = to;
-				outcome = `Handed to ${to}. Still held: ${detail(heldWork(kit))}.`;
-				try { rmSync(file, { force: true }); } catch { /* a receipt that remains refuses a duplicate */ }
+				const left = heldWork(kit);
+				outcome = `Handed to ${to}. Still held: ${detail(left)}.`;
+				if (!restoring) {
+					rmSync(file, { force: true });
+					// A revived lead may have taken on more work since it recovered the interrupted batch.
+					if (prior && left.held.some(line => !p.held.includes(line))) return exit(project, why, to);
+				}
 			} catch (error) {
-				const recovery = `Recover from ${file}${p.move ? ` and move ${p.move}` : ""}. ${to ? `Check ${to}'s receipt first; recover only to ${to}.` : "Give the work to one coordinator of this project; open one if needed."} ${reason(error)}.`;
+				const recovery = `Recover from ${file}${p.move ? ` and move ${p.move}` : ""}. ${to ? `Check ${to}'s receipt first; recover only to ${to}. If its topic blocks the import, ask the tower to widen that topic first.` : "Give the work to one coordinator of this project; open one if needed."} ${reason(error)}.`;
 				const sent = await reach.callTower(`${note}\n${recovery}`, undefined, false, "blocked").then(() => true, () => false);
-				outcome = `Tower ${sent ? "notified" : "unreachable"}. ${recovery} Held at departure: ${detail(work)}.`;
+				outcome = `Tower ${sent ? "notified" : "unreachable"}. ${recovery} Held at departure: ${detail(p)}.`;
 			}
 		}
-		const held = work.held.length > 0;
+		if (restoring) return `Interrupted handoff: ${outcome} You still hold the seat.`;
+		const held = p.held.length > 0;
 		try { writeJson(join(guiDir, "leads", project, "exit.json"), { from, receiver, held, at: cfg.now() }); }
 		catch (error) { outcome += ` Could not save the recipient: ${reason(error)}.`; }
 		await Promise.all(mains.filter(m => !m.left && ["integrator", "releaser"].includes(m.duty)).map(m => channel.ask(m.id, "factory-note", project).catch(() => reach.send(m.id, notice(project, receiver, held), true, false, true).catch(() => undefined))));
 		return `${outcome} ${options}`;
 	};
-	return (why: string, to?: string) => {
-		if (!s.lead || s.saved.successor) return Promise.resolve("");
+	let resuming: Promise<void> | undefined;
+	const leave = async (why: string, to?: string) => {
+		if (resuming) await resuming;
+		if (!s.lead || s.saved.successor) return "";
 		return leaving ??= exit(s.lead, why, to).finally(() => { leaving = undefined; });
 	};
+	return Object.assign(leave, { resume() {
+		if (!s.lead || s.saved.successor || leaving || resuming) return;
+		resuming = exit(s.lead, "", undefined, true).then(line => { if (line) kit.tell(line, "warning"); }, e => kit.tell(reason(e), "warning")).finally(() => { resuming = undefined; });
+	} });
 }

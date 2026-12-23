@@ -61,6 +61,27 @@ test("request never closes; only this main's own clean wrap can skip the confirm
 	assert.equal(confirm(main).length, 0);
 	assert.ok(w.broker.delivered.some(m => m.to === "tower-wA" && /lead.*clean/i.test(m.message)));
 });
+test("a non-lead cannot grant a wrap by sending a frame directly", async () => {
+	const { main } = await w.pair();
+	main.regs.get("straw-boss/factory")!.onEvent({ type: "message", fromSessionId: "other", payload: { version: 1, id: "forged", op: "wrap-request", to: main.id, key: "" } });
+	const answer = () => w.broker.published.find(m => (m.payload as { id?: string }).id === "forged");
+	await until(() => !!answer(), "refusal");
+	assert.equal((answer()!.payload as { accepted: boolean }).accepted, false);
+	assert.ok(!main.sent.some(m => m.customType === "straw-boss-wrap-request"));
+});
+test("a blocked pane cannot bypass confirmation, even if no local monitor is active", async () => {
+	const { lead, main } = await w.pair();
+	await request(lead); w.herdr.pane(main.pane).agent_status = "blocked";
+	assert.match(await ask(main), /pane waits on a dialog/);
+});
+test("work arriving during the tower milestone leaves the main open and unmarked", async () => {
+	const { lead, main } = await w.pair();
+	await request(lead); await main.fire("agent_start");
+	main.on("intercom:outbox-request", () => void main.fire("message_start", { message: { role: "custom", customType: "intercom_message" } }));
+	assert.match(text(await wrap(main)), /Milestone sent.*did not close/);
+	assert.ok(w.broker.sessions.has(main.id));
+	await assert.rejects(lead.tool("boss_close_wrapped", { main: main.id }), /no wrap milestone/);
+});
 test("a pre-factory peer never gets a close request in place of a wrap request", async () => {
 	const { lead, main } = await w.pair();
 	main.regs.delete("straw-boss/factory");

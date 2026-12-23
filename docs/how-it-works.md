@@ -122,7 +122,8 @@ The numbered rules below are the whole behavior.
    A coordinator with ready work keeps its usual nudge. For done and waiting mains, sb waits two more hours and nudges once if the lead has not written, or sooner if the lead leaves.
    The lead can give a main more work, leave it open or request a wrap. It brings the boss one list of what remains.
    A request lasts 30 minutes or until new work arrives, whichever comes first. It never overrides the boss's “not now”: that main stays off the list until it works again.
-   The main checks its own branch of the session: no open todos, running or queued work, replies owed, or pool obligations, and a fresh `todo:branches` answer with every bound branch merged or gone.
+   A message from the lead alone does not count as work. A plain chat stays out of this process until it enters sb's workflow.
+   The main checks its own branch of the session: no open todos, running work, queued messages or launches, pending questions to the boss, replies owed or pool obligations, and a fresh `todo:branches` answer with every bound branch merged or gone.
    No answer or an unreadable branch means no shortcut. The usual refusals and approval rules still apply.
 
    **When the lead steps down**, `boss_duty` takes `to`, one local coordinator's session ID, and `reason`, the handoff note.
@@ -131,7 +132,8 @@ The numbered rules below are the whole behavior.
    A local one-time post the lead has not placed goes to the same coordinator for the usual 15 minutes. Work already directed to another main stays there.
    The receiver remains a coordinator. Other mains keep their work. The integrator and releaser get a notice, and `call_peer` to `lead` names the receiver while the project has no lead.
    If nobody was named, the boss closes the lead, or delivery fails, sb asks the tower to place what remains with one coordinator. After a move, only the named destination can import it; the tower gets the recovery path under `<state dir>/factory-exits/` and the move path if available.
-   A forced close never waits beyond the usual close-out timeout. A restart and `boss_handover` keep their usual recovery and succession rules.
+   Completed todos move too if leaving them behind would break a dependency. If the lead restarts during delivery, it recovers the same move for the original receiver. A receipt prevents a second delivery.
+   A forced close never waits beyond the usual close-out timeout. A restart alone does not end the seat; `boss_handover` passes it on.
 
    On a local turn, `boss_duty` with `standing` and `boss_rename` by a standing main warn if another live standing main in the same workspace has the same session name (folded as the link-wait router folds it: case, and runs of whitespace), because a link wait that names that session as its owner matches both and so goes to every standing main instead of to one.
 

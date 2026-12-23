@@ -34,6 +34,17 @@ export function pendingDecisions(pi: Kit["pi"], session: string) {
 	pi.events.emit(ASK_ROWS_EVENT, asks);
 	return asks.rows?.session === session ? asks.rows.rows.filter(r => r.mine).map(r => `${r.id} ${r.subject}`) : [];
 }
+/** Ledger moves preserve dependency edges. Include the settled neighbours in either direction, transitively, but never count them as work still held. */
+function connected(tasks: { id: number; status: string; blockedBy?: unknown }[], open: { id: number }[]) {
+	const edges = new Map(tasks.filter(t => t.status !== "deleted").map(t => [t.id, [] as number[]]));
+	for (const t of tasks) if (edges.has(t.id) && Array.isArray(t.blockedBy)) for (const dep of t.blockedBy) {
+		if (!edges.has(dep)) continue;
+		edges.get(t.id)!.push(dep); edges.get(dep)!.push(t.id);
+	}
+	const selected = new Set(open.map(t => t.id));
+	for (const id of selected) for (const n of edges.get(id)!) selected.add(n);
+	return [...selected].sort((a, b) => a - b);
+}
 export function heldWork({ pi, s, me, cfg, guiDir }: Kit) {
 	const from = me(), branch = s.branch(), snapshot = snapshotOfBranch(branch);
 	const tasks = isSnapshotV1(snapshot) ? snapshot.tasks : [];
@@ -47,7 +58,7 @@ export function heldWork({ pi, s, me, cfg, guiDir }: Kit) {
 		...items.map(i => `${i.kind} ${i.id}`),
 		...(tickets ? ["ticket claims"] : []),
 	];
-	return { from, tasks, ids: open.map(t => t.id), replies, items, tickets, held };
+	return { from, tasks, ids: connected(tasks, open), replies, items, tickets, held };
 }
 export type HeldWork = ReturnType<typeof heldWork>;
 

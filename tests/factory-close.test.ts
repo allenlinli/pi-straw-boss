@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { ASK_ROWS_EVENT } from "../src/asktypes.ts";
@@ -8,8 +8,9 @@ import { owedOf } from "../src/owed.ts";
 import { newDispatch, pendingOffer, withOffer } from "../src/pool/dispatch.ts";
 import { claimFile, claimItem, poolKey, postItem, postItemOnce, readItem } from "../src/pool/store.ts";
 import { snapshotOfBranch } from "../src/todo.ts";
-import { Factory, duty, entry, ready, text } from "./factory-world.ts";
-import { type Agent, until } from "./fakes.ts";
+import { Factory, duty, ready, text } from "./factory-world.ts";
+import { type Agent, settle, until } from "./fakes.ts";
+import { attachLedger, type Task } from "./ledger-fake.ts";
 
 let w: Factory;
 beforeEach(() => { w = new Factory(); });
@@ -22,25 +23,82 @@ const packets = () => {
 	const dir = join(w.stateDir, "factory-exits");
 	return existsSync(dir) ? readdirSync(dir).filter(s => /^[a-f0-9-]+\.json$/.test(s)).map(f => JSON.parse(readFileSync(join(dir, f), "utf8")) as { move?: string; to?: string; note: string }) : [];
 };
-function ledger(lead: Agent, main: Agent, afterMove?: () => void) {
+// Exercise the same guards, crossing-edge checks, tombstones and duplicate receipts as a tool move.
+function connect(a: Agent, tasks: Task[]) {
+	const ledger = attachLedger(a, join(w.stateDir, "moves"));
+	Object.assign(ledger.state, { tasks, nextId: tasks.length + 1 });
+	return ledger;
+}
+function source(lead: Agent, main: Agent, tasks: Task[], afterMove?: () => unknown) {
 	const moved: string[] = [];
+	connect(lead, tasks);
 	lead.on("todo:move", data => {
 		const r = data as { sessionId: string; to: string; ids: number[]; expected: unknown; out?: unknown };
 		assert.equal(r.to, main.id); assert.equal(r.sessionId, lead.id); assert.deepEqual(r.expected, todos(lead));
-		const movePath = join(w.stateDir, "lead-move.json"), tasks = todos(lead);
-		writeFileSync(movePath, JSON.stringify(tasks.filter(t => r.ids.includes(t.id))));
-		lead.entries.push(entry(tasks.map(t => r.ids.includes(t.id) ? { ...t, status: "deleted", moved: { to: r.to } } : t)));
-		moved.push(movePath); afterMove?.(); r.out = Promise.resolve({ ok: true, movePath });
-	});
-	main.on("todo:import", data => {
-		const r = data as { sessionId: string; path: string; append: boolean; out?: unknown };
-		assert.equal(r.sessionId, main.id); assert.equal(r.append, true);
-		const tasks = JSON.parse(readFileSync(r.path, "utf8")) as typeof ready[];
-		const start = todos(main).length + 1, add = tasks.map((t, i) => ({ ...t, id: start + i }));
-		main.entries.push(entry([...todos(main), ...add])); r.out = Promise.resolve({ ok: true, ids: add.map(t => t.id) });
+		r.out = lead.tool("todo", { action: "move", ids: r.ids, to: r.to }).then(async reply => {
+			const { error, movePath } = reply.details as { error?: string; movePath: string };
+			if (error) return { ok: false, refusal: error };
+			moved.push(movePath); await afterMove?.(); return { ok: true, movePath };
+		});
 	});
 	return moved;
 }
+function ledger(lead: Agent, main: Agent, afterMove?: () => unknown) {
+	const target = connect(main, todos(main) as Task[]);
+	main.on("todo:import", data => {
+		const r = data as { sessionId: string; path: string; append: boolean; out?: unknown };
+		assert.equal(r.sessionId, main.id); assert.equal(r.append, true);
+		r.out = main.tool("todo", { action: "import", path: r.path, append: true }).then(reply => {
+			const { error } = reply.details as { error?: string };
+			return error ? { ok: false, refusal: error } : { ok: true, ids: target.state.tasks.map(t => t.id) };
+		});
+	});
+	return source(lead, main, todos(lead) as Task[], afterMove);
+}
+test("the move carries both ends of dependency edges but not unrelated completed tasks", async () => {
+	const tasks = [{ ...ready, status: "completed" }, { ...ready, id: 2, blockedBy: [1] }, { ...ready, id: 3, status: "completed", blockedBy: [2] }, { ...ready, id: 4, status: "completed" }];
+	const { lead, main } = await w.pair([], tasks);
+	ledger(lead, main);
+	assert.match(text(await duty(lead, { to: main.id })), /Handed to main/);
+	assert.deepEqual(todos(main).map(t => t.status), ["completed", "pending", "completed"]);
+	assert.deepEqual(todos(lead).map(t => t.status), ["deleted", "deleted", "deleted", "completed"]);
+});
+for (const tamper of [false, true]) test(`urgent work needs the exact factory move, tampered: ${tamper}`, async () => {
+	const { lead, main } = await w.pair([], [{ ...ready, uid: "t_aaaaaaaaaa", metadata: { priority: "urgent" } }]);
+	const moved = ledger(lead, main, () => {
+		if (!tamper) return;
+		const file = moved[0]!;
+		writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), from: "not-the-lead" }));
+	});
+	const result = text(await duty(lead, { to: main.id }));
+	assert.match(result, tamper ? /priority|invalid move/i : /Handed to main/);
+	assert.equal(todos(main).length, tamper ? 0 : 1);
+});
+test("a restarted lead recovers its committed move only to the original receiver", async () => {
+	const { lead, main } = await w.pair([], [ready]);
+	const moved = ledger(lead, main, () => new Promise(() => {}));
+	void duty(lead, { to: main.id }).catch(() => {});
+	await until(() => moved.length > 0, "ledger committed");
+	const tasks = todos(lead) as Task[];
+	await lead.stop("reload");
+	const again = w.agent({ id: lead.id, name: lead.id, pane: lead.pane, ui: true, entries: lead.entries, deps: { now: () => w.now, cwd: () => lead.cwd!, idleLook: () => () => {} } });
+	again.cwd = lead.cwd; again.file = lead.file;
+	const retried = source(again, main, tasks);
+	await again.start(); await again.promote(); await settle();
+	assert.deepEqual(seat(), [again.id]);
+	await w.tab("other", 3);
+	await assert.rejects(duty(again, { to: "other" }), /only.*main/i);
+	assert.match(text(await duty(again, { to: main.id })), /Handed to main/);
+	assert.deepEqual(retried, moved); assert.deepEqual(todos(main).map(t => t.subject), ["one"]);
+	assert.equal(main.sent.filter(m => m.customType === "straw-boss-factory").length, 1);
+	assert.deepEqual(packets(), []);
+});
+test("/boss releaser also reports the seat's remaining work to the tower", async () => {
+	const { lead } = await w.pair([], [ready]);
+	await lead.command("releaser");
+	assert.deepEqual(seat(), []); assert.equal(packets().length, 1);
+	assert.ok(w.broker.delivered.some(m => m.to === "tower-wA" && m.message.includes("#1 one")));
+});
 test("one ordinary coordinator takes the open todos, claims, offers, replies, pending boss decisions and note; peers can find it but it has no seat", async () => {
 	const { lead, main } = await w.pair([{ ...ready, subject: "mine" }], [ready, { ...ready, id: 2, status: "completed" }]);
 	const other = await w.tab("other", 3, "coordinator", [{ ...ready, subject: "theirs" }]);
@@ -70,6 +128,24 @@ test("one ordinary coordinator takes the open todos, claims, offers, replies, pe
 	assert.doesNotMatch(notice, /unrelated/); assert.deepEqual(seat(), []);
 	assert.equal(w.herdr.pane(main.pane).tokens.sb_duty, "coordinator");
 	await assert.rejects(peer(other), /no lead.*main.*call_tower/);
+});
+test("a later seat supersedes the old receiver", async () => {
+	const { lead, main } = await w.pair();
+	await duty(lead, { to: main.id });
+	await assert.rejects(peer(main), /no lead.*main.*call_tower/);
+	writeFileSync(join(w.stateDir, "leads", "acme", "seat.json"), JSON.stringify({ at: w.now + 1 }));
+	await assert.rejects(peer(main), e => /no lead/.test(String(e)) && !/no lead.*main/.test(String(e)));
+});
+for (const accepted of [false, true]) test(`take refuses ${accepted ? "a duplicate receipt" : "a non-lead"}`, async () => {
+	const { lead, main } = await w.pair();
+	const key = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", from = accepted ? lead.id : "other";
+	const dir = join(w.stateDir, "factory-exits"); mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, `${key}.json`), JSON.stringify({ project: "acme", from, to: main.id, ids: [], replies: [], note: "test", accepted }));
+	main.regs.get("straw-boss/factory")!.onEvent({ type: "message", fromSessionId: from, payload: { version: 1, id: "take", op: "factory-take", to: main.id, key } });
+	const answer = () => w.broker.published.find(m => (m.payload as { id?: string }).id === "take");
+	await until(() => !!answer(), "refusal");
+	assert.equal((answer()!.payload as { accepted: boolean }).accepted, false);
+	assert.ok(!main.sent.some(m => m.customType === "straw-boss-factory"));
 });
 test("nothing held: no move or new work required, no tower escalation", async () => {
 	const { lead, main } = await w.pair();

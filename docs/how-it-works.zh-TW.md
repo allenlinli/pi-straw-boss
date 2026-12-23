@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 4f75b10e -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ a7d1690c -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -3414,7 +3414,7 @@ sb 把工作項目的等待與審查串上發生的事，附加到一本它從�
   塔台的子智慧體（`WWW.0.NNN`）排最前面，因為 `.` 排在數字之前，接著是 `WWW.05`、`WWW.06`、發布者的分頁（`WWW.07.TTT.R.PPP`），最後是其他分頁（`WWW.1`）。火車的鍵只取決於它自己的代碼與專案，所以一列火車結束時不會移動其他任何一列，只有排在它後面的 `focus_agent` 編號會位移；一個字母的代碼排在兩個字母的代碼之前。火車的 reviewer 與任何子智慧體一樣，比它的火車低一段。每個子智慧體增加一段 `.NNN`，即它在啟動者的執行中與已完成子智慧體之間的位置，任何深度都適用（儀表板每個 session 列出八個，這些鍵涵蓋每一個執行中的子智慧體）。
 
   每個數字都補零，所以單純的字串順序就是數字順序，子智慧體的鍵排在其啟動者的鍵之後、啟動者的下一個同層之前。
-- `sb_mark` 用幾個字元說明網上的 session 是什麼：主智慧體只有它種類的字符（自 0.74.0 起：協調者是舵輪，nf-md-ship_wheel U+F0833；整合員是下面的 code-fork；發布者是火箭（fa-rocket U+F135）；值守是燈塔，nf-md-lighthouse U+F09FF；主智慧體的種類不明時只有一顆星，Font Awesome 的，U+F005），聊天者只有一個人形（Font Awesome 的，U+F007），子智慧體則只有它啟動腳本（`PI_SUBAGENT_AGENT`）所指名種類的字符：`worker` 是扳手（nf-md-wrench U+F05B7），`scout` 是望遠鏡（nf-md-binoculars U+F00A5），`planner` 是鉛筆加尺（nf-md-pencil_ruler U+F1353），`reviewer` 是放大鏡（nf-md-magnify U+F0349）。
+- `sb_mark` 用幾個字元說明網上的 session 是什麼：主智慧體只有它種類的字符（自 0.74.0 起：協調者是舵輪，nf-md-ship_wheel U+F0833；整合員是下面的 code-fork；發布者是火箭（fa-rocket U+F135）；值守是燈塔，nf-md-lighthouse U+F09FF，身兼專案統籌時後面再加一顆星；主智慧體的種類不明時只有一顆星，Font Awesome 的，U+F005），聊天者只有一個人形（Font Awesome 的，U+F007），子智慧體則只有它啟動腳本（`PI_SUBAGENT_AGENT`）所指名種類的字符：`worker` 是扳手（nf-md-wrench U+F05B7），`scout` 是望遠鏡（nf-md-binoculars U+F00A5），`planner` 是鉛筆加尺（nf-md-pencil_ruler U+F1353），`reviewer` 是放大鏡（nf-md-magnify U+F0349）。
 
   角色不在其中、或啟動腳本已不在的子智慧體是 `[sub] <launcher>`，其中啟動者的名稱截為 24 個字元。這些字符就是頁面當作圖示畫的那些（[瀏覽器檢視](#瀏覽器檢視)），並已對照 Nerd Fonts 3.5.1 的字符名稱檢查過。隊友 run 的 pane（由 sb server 處理的一則 Straw Link 訊息）是 `[ally] <device label>`；它的鍵、分支與名稱由 sb server 為它寫入，就像子智慧體的由其啟動者寫入（見隊友 run）。塔台沒有這個 token：它的分頁已經帶有無線電塔圖示。
 - `sb_mark` 也用單獨一個 Font Awesome 的 code-fork（U+F126）標記整合員，用火車圖示（U+F238）加上短代碼標記火車（`\uF238 1106m`）。兩者都依 session 自己的紀錄，來自 trainboard 檔案，而不是來自 pane 上的任何 token：整合員是存活的 `yard.json` 所指名的 session（寫入者行程已消失的 yard 不指名任何人），火車則是塔台為該代碼開了 pane 的那一列。

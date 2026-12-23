@@ -140,6 +140,13 @@ An older sb beside the new one sees an archived train as one it has already dele
 
 The overdue slip gains nothing. It reads one file either way.
 
-The first move of 800 trains held the main thread for 22 ms at most in six runs, and for 5 ms or less in 99 of 100 gaps. An earlier run, before the last yield was added, had one gap of 212 ms. Its cause is not known, and it did not come back.
+The first move of 800 trains takes 6 to 13 seconds there, and 99 of 100 gaps in which the main thread could do nothing else are about 5 ms or shorter. A few are longer, because a synchronous file call sometimes waits for the disk:
+
+- One early run had a gap of 212 ms. Nothing recorded what the thread did in it, so that one stays unexplained. A yield added afterwards did not cure it: a later run of the same code had gaps of 223 and 152 ms.
+- The first suspect was the flush of the opener's ledger (`opens.prune()`). It runs once a look, so it cannot explain two gaps in one run. It has left the main thread all the same.
+- Ten runs that recorded every slow file call had gaps of up to 361 ms. Nearly all of that time was the rename of an archive file that had just been flushed. That rename is awaited now.
+- With another process flushing files on the same disk, eight runs each, the longest gap was 135 ms before that change and 72 ms after it, and gaps over 100 ms went from three to none. On a quiet disk the longest was 18 ms in ten runs.
+
+What still waits for a slow disk is the rename of the live folder and the removal of the live copies. They stay synchronous on purpose: a late word that came in the middle of a removal could take back half a folder.
 
 These figures do not ask for `node:sqlite`. What was slow was reading trains nobody asked about, and the one lookup over many trains, by car or ticket, reads one file of about 500 bytes a train.

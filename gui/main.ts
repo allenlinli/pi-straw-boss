@@ -197,7 +197,7 @@ const modal = () => document.querySelector(MODAL) !== null;
 const core = createPage({
 	view, mode, zenEl: el("zen"), zen: () => zen, withZen, hidden: () => document.hidden, faced: () => (modes.sync(), showFace()), leaveSettings, restart: () => started && stream.restart(),
 	icon, link: (link) => linkBar.net(link), signal: (fresh) => notify.signal(fresh), draw, map: page.show, navigate, layout: () => requestAnimationFrame(page.layout),
-	panels: () => panels, withPanels, withFocus, go: (route) => router.go(route), modal, chime: () => notify.chime(),
+	panels: () => panels, withPanels, withFocus, go: (route) => router.go(route), scrolled: () => window.scrollY, scroll: (y) => window.scrollTo({ top: y, behavior: "instant" }), modal, chime: () => notify.chime(),
 });
 own = core.own;
 // A face's theme (stylesheet, sprite, nouns) loads the first time the page shows it; its parts take effect, and the tab takes its icon with the badge in its colours (themes/registry.ts).

@@ -4,7 +4,7 @@ import { type Alert, alertsOf, arrivals, unitOf } from "./alerts.ts";
 import { rulesOf } from "./faces.ts";
 import type { Hotkey } from "./hotkeys.ts";
 import { linkChime } from "./linkbar.ts";
-import { type Route, upOf, watchOf } from "./router.ts";
+import { formatRoute, type Route, upOf, watchOf } from "./router.ts";
 import { CONNECTING, type Status } from "./stream.ts";
 import type { StepOpen } from "./terminalthen.ts";
 import { unitsOf, waitingOf } from "./units.ts";
@@ -62,6 +62,9 @@ export interface PageIo {
 	withFocus(call: (f: FocusFace) => void): void;
 	/** The router moves the page to a route. */
 	go(route: Route): void;
+	/** How far down the page is scrolled, and to scroll it there at once. */
+	scrolled(): number;
+	scroll(y: number): void;
 	/** A modal (a confirmation, the lightbox, an open popover) holds the keyboard. */
 	modal(): boolean;
 	/** The question clip for new link notices that need the boss, when Sound effects is on. */
@@ -71,6 +74,8 @@ export interface PageIo {
 export function createPage(io: PageIo) {
 	let current: Route = { view: "map" }, latest: Net | undefined, pending: Net | undefined, shown: Net | undefined, status: Status = CONNECTING;
 	let known: Map<string, Alert> | undefined, heard: Map<string, Alert> | undefined, zenKey: string | null = null, watching: string | null = null, pairList: PairRequest[] = [];
+	/** Where Dashboard was when the switch took the page off it: its route and how far down it was. Zen hides the page, which then has no height to be scrolled in. */
+	let place: { at: string; y: number } | undefined;
 	// `own()`: the mode's own look while the page shows it, which is never over the settings page (it sets the mode aside, ZNR-F004). `zenOn()`: that look is Zen. `rules()`: the face's row (faces.ts).
 	const own = () => ownFace({ mode: io.mode.now(), settings: current.view === "settings" }), zenOn = () => own() === "zen", rules = () => rulesOf(own() ?? io.view.view());
 	/** What the stream is asked to watch: the companion's session while Zen shows one, else the route's. */
@@ -128,11 +133,19 @@ export function createPage(io: PageIo) {
 		if (zenOn()) return io.withZen((z) => (zenOn() ? z.step(s) : openStep(s)));
 		io.withPanels((p) => p.step(s, latest));
 	}
-	/** From Zen to Dashboard: the theme's page first, then the session or page opened from Zen, and the newest snapshot. */
+	/** From Zen to Dashboard: the theme's page first, then the session or page opened from Zen, and the newest snapshot; with none opened and the route the same, the page is scrolled to where it was. */
 	function leaveZen({ route }: Exit) {
+		const was = place;
+		place = undefined;
 		face.to("dashboard");
 		route && io.go(route);
 		wake();
+		if (was && !route && was.at === formatRoute(current)) io.scroll(was.y);
+	}
+	/** From Dashboard to Zen. The settings page keeps no place of its own: the switch leaves it. */
+	function enterMode(name: ModeName) {
+		if (!own() && current.view !== "settings") place = { at: formatRoute(current), y: io.scrolled() }; // read before the face moves
+		face.to(name);
 	}
 	return {
 		/** The route and the newest snapshot. */
@@ -175,7 +188,7 @@ export function createPage(io: PageIo) {
 			if (zenOn()) io.withZen((z) => z.pairs(list)); // a Zen that is not on is given the list when it comes on (`sync`)
 		},
 		/** The mode switch (modeswitch.ts): the page goes to that mode (from the settings page, it leaves the page first), and Dashboard shows the page as it was. */
-		pickMode: (name: ModeName) => (name === "dashboard" ? leaveZen({}) : face.to(name)),
+		pickMode: (name: ModeName) => (name === "dashboard" ? leaveZen({}) : enterMode(name)),
 		/** A click on a system notification: Zen tells its one item itself; a trust question or a wait for the boss opens its dialog, any other alert its session. */
 		notified: (a: Alert) => rules().announce === "current" || Boolean(a.card) || (a.trust || a.wait ? openAlert(a) : openSession(a.ws, unitOf(a))), // a card (Zen's) has no dialog or session in Standard: the click only brings the page forward
 		/** The chime for new link notices: Zen makes no sound of its own accord. */

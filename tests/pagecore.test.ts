@@ -31,7 +31,7 @@ function world(o: { stored?: Choice | "zen"; away?: boolean; route?: Route; hidd
 	const w = {
 		view, root, hidden: o.hidden ?? false, zenEl: { hidden: true }, held: undefined as (() => void) | undefined, zenLoaded: o.zenLoaded ?? true, waiting: [] as ((z: ZenFace) => void)[],
 		nets: [] as [Map<string, Alert>, Net][], pairLists: [] as string[], shows: 0, hides: 0, refreshes: 0, icons: [] as number[], signals: [] as string[][], draws: [] as { net: Net; fresh: string[]; now: number }[], maps: [] as Net[],
-		navigations: [] as [Route, Route][], layouts: 0, restarts: 0, faces: 0, links: 0, leftSettings: 0, modal: o.modal ?? false, dialogOpen: o.dialogOpen ?? false, chimes: 0, escapes: 0,
+		navigations: [] as [Route, Route][], layouts: 0, restarts: 0, faces: 0, links: 0, y: 0, leftSettings: 0, modal: o.modal ?? false, dialogOpen: o.dialogOpen ?? false, chimes: 0, escapes: 0,
 		/** The calls the overlay layer, the focus views, and the router received, in order. */
 		calls: [] as string[],
 		load() {
@@ -51,7 +51,7 @@ function world(o: { stored?: Choice | "zen"; away?: boolean; route?: Route; hidd
 		signal: (fresh) => void w.signals.push(fresh.map((a) => a.key)), draw: (n, fresh, now) => void w.draws.push({ net: n, fresh: fresh.map((a) => a.key), now: now.size }),
 		map: (n) => void w.maps.push(n), navigate: (next, before) => void w.navigations.push([next, before]), layout: () => void w.layouts++,
 		panels: () => panels, withPanels: (call) => call(panels), withFocus: (call) => call({ terminal: (key) => void w.calls.push(`terminal:${key}`) }),
-		go: (route) => (w.calls.push(`go:${JSON.stringify(route)}`), core.route(route)), modal: () => w.modal, chime: () => void w.chimes++,
+		go: (route) => (w.calls.push(`go:${JSON.stringify(route)}`), core.route(route)), scrolled: () => (root.dataset.view === "zen" ? 0 : w.y), scroll: (y) => ((w.y = y), void w.calls.push(`scroll:${y}`)), modal: () => w.modal, chime: () => void w.chimes++,
 	};
 	const core = createPage(io);
 	own = core.own;
@@ -280,6 +280,40 @@ test("the switch to Zen: the mode goes on and Zen shows; from the settings page 
 	const stay = world({ stored: "zen", route: { view: "settings" } });
 	stay.core.pickMode("dashboard");
 	assert.deepEqual([stay.leftSettings, stay.mode.now()], [0, "dashboard"]);
+});
+
+test("Dashboard comes back where it was scrolled (zen-review-F002): only on the same route, after the page is drawn, and never for a session opened from Zen", () => {
+	const map = world(), scrolls = (w: ReturnType<typeof world>) => w.calls.filter((c) => c.startsWith("scroll:"));
+	map.y = 900;
+	map.core.pickMode("zen");
+	map.y = 0; // Zen hides the page: it has no height left to be scrolled in
+	map.core.pickMode("zen"); // the lit button again is not a move
+	map.core.pickMode("dashboard");
+	assert.deepEqual([map.root.dataset.view, scrolls(map)], ["standard", ["scroll:900"]]);
+	map.core.pickMode("dashboard");
+	assert.equal(scrolls(map).length, 1, "a place is used once");
+	const opened = world();
+	opened.y = 900;
+	opened.core.pickMode("zen");
+	opened.core.leaveZen({ route: { view: "session", ws: "w", key: "s" } });
+	opened.core.route({ view: "map" });
+	opened.core.pickMode("dashboard");
+	assert.deepEqual(scrolls(opened), [], "a session opened from Zen starts as it does from the page, and the old place is gone");
+	const moved = world();
+	moved.y = 900;
+	moved.core.pickMode("zen");
+	moved.core.route({ view: "workspace", ws: "w" }); // the browser's Back or Forward under Zen
+	moved.core.pickMode("dashboard");
+	assert.deepEqual(scrolls(moved), [], "another page than the one he left");
+	const settings = world();
+	settings.y = 900;
+	settings.core.pickMode("zen");
+	settings.core.route({ view: "settings" });
+	settings.y = 300;
+	settings.core.pickMode("zen"); // leaves the settings page
+	settings.core.route({ view: "map" });
+	settings.core.pickMode("dashboard");
+	assert.deepEqual(scrolls(settings), ["scroll:900"], "the settings page Zen opened over it does not take its place");
 });
 
 test("a click on a system notification: Zen changes nothing (it tells its item itself), a trust question opens its dialog, any other alert opens its session", () => {

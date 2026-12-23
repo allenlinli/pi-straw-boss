@@ -114,8 +114,9 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 	async function judgeAll(h: History, now: number, spans: readonly Span[], running: boolean, children: Kid[] | undefined) {
 		const dark = new Map([...unseen, ...h.dark]), caps = readCaps(dir, now, true), wakes = readSent(join(guiDir, "pool")), facts = new Map<string, LinkFact>(), silent = new Set<string>(), asks = d.asks(), cars = d.cars(), on = armed(h, now), sessions = [me(), ...h.from].slice(0, 16);
 		const claims = (await Promise.all(readPools(guiDir).map(({ key }) => ticketClaims(guiDir, key, () => {})))).flat().filter((c) => c.session === me()).map(({ ticket, at }) => ({ ticket, at }));
-		let complete = Boolean(asks && cars && children && on);
+		let complete = Boolean(asks && cars && children && on), tried = false;
 		const server = async (links: string[]) => {
+			tried = true;
 			const r = await d.ask?.({ cmd: "claim-facts", sessions, links }, { start: "never" }).catch(() => undefined);
 			if (r?.ok) { taken = { at: now, list: Array.isArray(r.taken) ? r.taken as Taken[] : [], ...(Array.isArray(r.ended) && { ended: r.ended as World["ended"] }) }; for (const [l, f] of Object.entries((r.links ?? {}) as Record<string, LinkFact>)) facts.set(l, f); }
 			else complete = false;
@@ -145,11 +146,10 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 					return undefined;
 				},
 			};
-			const out = judge(h, world), old = !taken || now - taken.at >= HOUR;
+			const out = judge(h, world), old = !tried && (!taken || now - taken.at >= HOUR); // a server that does not answer is asked again at the next judging, not in this one
 			if (pass === 4 || (!links.size && !branches.size && !old)) return { ...out, complete };
 			await Promise.all([...(links.size || old ? [server([...links].slice(0, 200))] : []), ...[...branches].map(async ([key, b]) => { const at = await tip(b.repo, b.ref); if (at === undefined) (silent.add(key), complete = false); else tips.set(key, { at: now, tip: at }); })]);
 			for (const l of links) if (!facts.has(l)) facts.set(l, { state: "unknown" });
-			taken ??= { at: now, list: [] }; // a server that does not answer is asked again at the next judging, not in this one
 		}
 	}
 

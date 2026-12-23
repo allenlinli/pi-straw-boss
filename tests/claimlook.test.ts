@@ -299,3 +299,16 @@ test("F107: a clock ten days ahead at the question, then put right, keeps nobody
 	m.advance(HOUR);
 	assert.match((await r.look())[0]!, /: #2 MP-2 \(1 d\)\./);
 });
+
+test("F106: a server that does not answer is asked once at each judging, however long ago it last did, and again at the next", async () => {
+	const m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] });
+	await r.look(); assert.equal(m.asked.length, 1);
+	m.server.reply = undefined;
+	for (let i = 0; i < 3; i++) { m.advance(i ? 2 * MIN : 2 * HOUR); m.asked.length = 0; await r.look(); assert.equal(m.asked.length, 1, `${i}`); }
+	m.server.reply = { ok: true, links: {}, taken: [], ended: [{ tickets: ["MP-1"], at: m.now() }] };
+	m.advance(2 * MIN); await r.look();
+	assert.equal(r.cap().claims![0]!.state, "worked", "what it says is taken at once");
+	const n = machine(), q = await n.load({ entries: [n.list(n.now() - 5 * DAY, [row(1)])] });
+	n.server.reply = undefined; await q.look();
+	assert.deepEqual([n.asked.length, q.cap().claims![0]!.state], [1, "unknown"], "one that never answered");
+});

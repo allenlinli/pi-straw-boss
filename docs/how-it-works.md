@@ -785,18 +785,21 @@ What counts is a change on the todo: its status or owner, evidence or a recorded
 After a day without a change the todo counts as not worked, unless one of these stands behind it:
 
 - a running or queued child, or a heavy command that runs
+- a place in a [resource line](specs/2026-12-23-baton.md), waiting or running: the main's own counts for all its todos, one a subagent took for the todo it names; another main's turn counts for none
 - a car on its way, or a question to the boss that is still open
-- a todo in `blockedBy` that is worked on or waits in one of these ways; for a pending todo, another todo of the same ticket that does
+- a todo in `blockedBy` that is worked on or waits in one of these ways, also beside a wait that ended or ran out; for a pending todo, another todo of the same ticket that does
 - a link in `waitsOn` that is still open; a `todo:` link counts as what that todo stands on, across mains too
 - an `until` at most 7 days ahead, alone or beside a name or a link
 - the monitor it waits on while that runs, or the loop it waits on until its first firing
 
 The day does not run while the computer sleeps or the main waits for its quota, a device hold, a heavy slot or an open dialog.
 The end of a link, a car, a monitor or a blocker, and taking such a wait off, give the todo a new day.
-If sb cannot read one of these, the todo is "not known" and nobody is asked: for 7 days when only a link stays unknown, for one day when children, cars, questions, loops or git do. After that it counts as not standing behind the todo.
+If sb cannot read one of these, the todo is "not known" and nobody is asked: for 7 days when only a link stays unknown, for one day when children, cars, questions, loops or git do. After that it counts as not standing behind the todo. A question to the boss that names no todo, and a time that lies ahead because the computer's clock was turned back, are "not known" too.
 
-The main gets one message with everything on its list: the todos not worked, links open for over a week, tickets it holds whose todos here are all closed, and link waits taken for a day with no answer or note. It comes only between turns, and never while the session hands over. A `/reload`, a restart, a fork or a rotation neither repeats nor loses it.
-Changing the todo is the answer; no reply is needed. A later change, or a wait that counts being set or taken off, starts a new stretch, which is asked about anew. The stale reminder leaves out a todo only for the day after its main was asked about it; a main that cannot be asked still gets that reminder. Children are never asked.
+The main gets one message with everything on its list: the todos not worked, links open and cars unmoved for over a week, tickets it holds whose todos here are all closed, and link waits taken for a day with no answer or note. It comes only between turns, and never while the session hands over. A `/reload`, a restart, a fork or a rotation neither repeats nor loses it.
+Each part gives its step as a whole call with the main's own ids, which needs nobody to confirm it. Changing the todo is the answer; no reply is needed. A later change, or a wait that counts being set or taken off, starts a new stretch, which is asked about anew. The stale reminder leaves out a todo only for the day after its main was asked about it; a main that cannot be asked still gets that reminder. Children are never asked.
+
+Work that goes into the pool takes its ticket along: a move, a post for a ticket, a return and a lapsed lease free the local claim of the main that gave it away once the item is in the pool, so another main, or the same one, can claim it (`src/pool/giveback.ts`). A post that fails and another session's claim change nothing, and the tracker is not touched.
 
 The main's row in `board_read`, `/boss board` and the page says `claimed, not worked, 6 d`, adds `1 more claimed, not known` for a todo sb cannot tell about, and says `claimed work: not known` for a session of an older sb. Teammates' devices do not get it.
 The project's lead gets these mains as a fourth group in its list, `claimed, not worked`, when a todo joins it. A todo whose second named wait ran out with no change in between is marked there and no longer asked about; without a lead, the workspace's tower hears of it once. A todo that is not known for a while is no news when it is known again.

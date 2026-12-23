@@ -115,7 +115,7 @@ stateDiagram-v2
 5. 主智慧體有一種**類型**：`coordinator`（預設：規劃並派工）、`integrator`（專案的合併火車）、`releaser`（客戶部署）、`standing`（負責一個系統或一台機器，沒有結束的時候）。類型就是這個主智慧體執行的 prompt：`main.md`，integrator 再加上 `integrator.md`；發布者只執行 `releaser.md`，值守主智慧體只執行 `standing.md`，裡面是每一輪值守都需要的規則，沒有 `main.md` 的派工與收工規則（2026-11-26，[值守規格](specs/2026-11-26-standing-prompt.md)）；擔任專案統籌期間，後面會再加上 `lead.md`。coordinator 與 integrator 從 `planning.md` 讀取派工設定：按負責的 app 拆分工作、每個工作者出發前先開 todo、相依的任務用 `blockedBy`、平行寫入的工作者各用一個 worktree、工作者平行出發（在無人值守的裝置上受它的產能預算限制）。計畫在待辦的 `graph` 欄位裡的協調圖（pi-todo-ledger 0.4.0；舊的 `metadata.graph` 仍算數）（`single-loop`、`fan-out/fan-in`、`orchestrator-worker`；由 `planGraph` 讀取，取最新的未完成者）是頁面上的標示，沒有 prompt 會隨它改變（0.83.0，[lite-main 規格](specs/2026-11-23-lite-main.md)）。coordinator 或值守主智慧體用 `todo` 建立待辦後，若未完成的待辦都沒有協調圖，那次結果會附上濃縮的 planning.md 第 2 節（0.101.0，[協調圖規格](specs/2026-11-26-plan-graph-jit.md)）。
 
    派工不需要計畫，也沒有數量上限。紅燈時 `worker` 可能要排隊；`writer` 只在記憶體吃緊時排隊。在設了 `capacity.budget` 的無人值守裝置上，由裝置的點數決定兩者能否出發（[裝置產能](#裝置產能)的「放行」）；scout、planner、reviewer、其他角色和 `subagent_resume` 一律不擋。主智慧體用 `boss_duty` 改變類型（附一行理由；新類型的 prompt 以 steer 送達，段落保持不變；它會寫下一筆 `straw-boss` 條目 `{ duty, dutyFrom, dutyWhy, dutyAt }`，記進塔台的摘要，並顯示在頁面上）。
-   值守主智慧體用 `boss_duty` 的 `lead: true` 擔任所屬專案的**統籌**，用 `lead: false` 或改成其他類型卸任（`src/lead.ts`、`src/seat.ts`，[統籌規格](specs/2026-12-23-lead.md)）。一個專案最多一位統籌；沒有統籌的專案，運作方式和以前完全相同。sb 會請老闆確認一次，自動模式絕不代答；老闆拒絕，或 10 分鐘內沒有回答，就什麼都不變。擔任統籌不需要合併火車：沒有 `apps.json` 時，專案名稱就是儲存庫的資料夾名稱。這個席位是 `<state dir>/leads/<project>` 下的一把鎖，主智慧體結束、當掉、改變類型或失去分頁時就會釋出。重新載入、Herdr 還原、重新喚起或 `boss_rotate` 之後，它會直接坐回席位，不再詢問，除非這段期間已有別的主智慧體接任；`boss_handover` 會把席位交給接班者。擔任統籌不會多出任何權限：合併、部署、驗收和資料存取，仍然要有老闆的明確同意。`board_read` 會在統籌那一列標上 `lead: true`，頁面則標在種類的詞後面。
+   值守主智慧體用 `boss_duty` 的 `lead: true` 擔任所屬專案的**統籌**，用 `lead: false` 或改成其他類型卸任（`src/lead.ts`、`src/seat.ts`，[統籌規格](specs/2026-12-23-lead.md)）。一個專案最多一位統籌；沒有統籌的專案，運作方式和以前完全相同。sb 會請老闆確認一次，自動模式絕不代答；老闆拒絕，或 10 分鐘內沒有回答，就什麼都不變。擔任統籌不需要合併火車：沒有 `apps.json` 時，專案名稱就是儲存庫的資料夾名稱；子模組的資料夾則屬於它外層的專案。這個席位是 `<state dir>/leads/<project>` 下的一把鎖，主智慧體結束、當掉、改變類型或失去分頁時就會釋出。重新載入、Herdr 還原、重新喚起或 `boss_rotate` 之後，它會直接坐回席位，不再詢問，除非這段期間已有別的主智慧體接任；`boss_handover` 會把席位交給接班者。擔任統籌不會多出任何權限：合併、部署、驗收和資料存取，仍然要有老闆的明確同意。`board_read` 會在統籌那一列標上 `lead: true`，頁面則標在種類的詞後面。
    在本機輪次裡，呼叫 `boss_duty` 宣告 `standing`，或由值守主智慧體呼叫 `boss_rename` 時，如果同一個工作區已有同名且仍在運作的值守主智慧體（比對方式與等待事項路由相同：不計大小寫，連續空白視為一個），工具會警告：指名這個 session 為負責人的 Straw Link 等待事項會同時符合兩位，因此不會只送給其中一位，而會送給每一位值守主智慧體。
 
    尚未宣告類型、且名稱是 `integ <project>`（在啟動時，或任何一次改名時：`boss_rename`、`/name`、其他擴充），或持有 `train` todo 的主智慧體，會遷移為 `integrator` 一次，條目為 `migrated: name` 或 `migrated: train todos`。已宣告的類型絕不遷移。每次 `/reload`、`/new`、`/resume`、`/fork` 都會重讀整合開關；整合關閉時，原本記為整合員或發布者的主智慧體會以協調者身分執行並發布 `coordinator`。頁面在每種主題下都以同一個詞顯示類型（協調者、整合員、發布者、值守 / coordinator, integrator, releaser, on watch），後面接計畫的圖（單一迴圈、分支匯流、多工編排 / single loop, fan-out, orchestrated），切換則是時間軸上的一個事件。
@@ -1622,7 +1622,7 @@ sb 在狀態資料夾的 `releasers/` 裡為各專案設一把程序鎖；即使
 發布者的提示詞要求它取得整合員最新的答覆，核對實際版本和部署 ID 相符才繼續；收到落地通知時要重新核對。
 提示詞也要求每個客戶測試環境目標須有明確的專案授權，每個正式環境目標則要由老闆明確核准當前的計畫頁。
 
-Straw Boss 拒絕發布者建立火車待辦、要求發車或呼叫 `train_car`；發布者的提示詞也把合併到基底分支的工作留給整合方。
+Straw Boss 拒絕發布者建立火車待辦、要求發車或呼叫 `train_car`；發布者的提示詞也把合併車廂與功能到基底分支的工作留給整合方；切出發布版本和合併回基底分支，則依專案的發布流程與核准規定進行。
 整合員的提示詞把客戶部署留給發布者；sb 會攔下整合員透過 `bash`、`MonitorCreate` 或 `robot_hand` 直接呼叫的正式環境部署指令，但只檢查它能辨識的指令。
 這項檢查不會隔離 shell，也不會查驗部署授權。
 

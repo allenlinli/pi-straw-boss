@@ -1,0 +1,177 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { AskRowV1 } from "./asktypes.ts";
+import { capDir, type MainCap, readCaps, readSent } from "./capacity.ts";
+import { queueDir, readTickets } from "./capqueue.ts";
+import type { CarRowV1 } from "./carline.ts";
+import { readCarry } from "./carry.ts";
+import { type AskItem, claimHistory, type ClaimRow, CLAIMS, DAY, type History, HOUR, inLine, judge, type Kid, type LinkFact, question, ranFor, type Span, STILL_MIN, type Taken, type Track, type World } from "./claims.ts";
+import { execFileExe } from "./exe.mjs";
+import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
+import { readHold } from "./hold.ts";
+import type { Ask } from "./host.ts";
+import { hostRows } from "./host/launch-proof.ts";
+import { readPools } from "./pool/store.ts";
+import { ticketClaims } from "./pool/tickets.ts";
+import { readSlept } from "./server/awake.ts";
+import { lockDirOf } from "./server/trainlock.ts";
+import type { Kit } from "./state.ts";
+import { CHANGED_EVENT } from "./todoledger.ts";
+
+// The look behind claims.ts in a main's own session (docs/specs/2026-12-24-claims.md): it rides the minute look the session has, gathers what stands behind each claimed todo, writes the answer into the main's capacity file, and
+// asks the main once a day at most. It reads this session's branch in memory and small local files; it starts no server and reads no other session's file.
+
+const RETRY = 2 * 60_000, GIT_MS = 10_000, LIVE_JOB = 60_000, ON_ITS_WAY = new Set(["sent", "waiting", "riding"]);
+export interface ClaimDeps {
+	/** The rows this session already gets from the server for its cars and for the questions open to the boss; undefined while the server has not answered lately. */
+	cars(): readonly CarRowV1[] | undefined;
+	asks(): readonly AskRowV1[] | undefined;
+	/** Writes the rows into the main's capacity file; undefined when this session judges none. */
+	write(rows: ClaimRow[] | undefined): void;
+	/** This wake's turn is no new work to the idle clocks (wrapup.ts). */
+	ownWake(): void;
+	ask?: Ask;
+	/** pi-loop-monitor's folder (`~/.pi/loops`). */
+	loopsDir?: string;
+	tip?: typeof branchTip;
+}
+
+/** The newest commit of a branch, here or as last fetched (epoch ms); null when the branch or its repository is gone, undefined when git did not say. */
+export const branchTip = (repo: string, ref: string) => new Promise<number | null | undefined>((done) => {
+	if (!existsSync(repo)) return done(null);
+	execFileExe("git", ["-C", repo, "for-each-ref", "--format=%(committerdate:unix)", `refs/heads/${ref}`, `refs/remotes/*/${ref}`], { encoding: "utf8", deadline: GIT_MS, windowsHide: true }, (error, out) =>
+		done(error ? undefined : ((at) => (Number.isFinite(at) ? at * 1000 : null))(Math.max(...String(out).split("\n").flatMap((l) => (/^\d+$/.test(l.trim()) ? [Number(l)] : []))))));
+});
+
+type Named = { id: number; uid?: string };
+/** What another main's own file says of a todo it holds; undefined when no file here names it. Two mains that wait on each other wait on nothing. */
+export function elsewhere(caps: readonly MainCap[], me: string, start: Pick<Track, "key" | "id">, link: string, seen: ReadonlySet<string> = new Set()): LinkFact | undefined {
+	const ref = link.slice("todo:".length), [prefix, id] = ref.startsWith("t_") ? [] : ref.split("#"), is = (t: Named) => (prefix === undefined ? t.uid === ref : t.id === Number(id));
+	const c = caps.find((x) => (prefix === undefined || x.session.slice(0, 8) === prefix) && (x.claims?.some(is) || x.closed?.some(is) || x.waitTodos?.some(is)));
+	if (!c) return undefined;
+	const row = c.claims?.find(is);
+	if (!row) return { state: c.closed?.some(is) ? "ended" : c.claims ? "idle" : "unknown" };
+	if (row.state !== "waiting") return { state: row.state === "worked" ? "open" : row.state === "unknown" ? "unknown" : "idle" };
+	const key = `${c.session}#${row.id}`, on = c.waits?.find(is)?.links ?? [];
+	if (seen.has(key)) return { state: "idle" };
+	const self = (l: string) => l === `todo:${start.key}` || l === `todo:${me.slice(0, 8)}#${start.id}`;
+	return { state: on.length && on.every((l) => l.startsWith("todo:") && (self(l) || ["idle", "ended"].includes(elsewhere(caps, me, start, l, new Set([...seen, key]))?.state ?? ""))) ? "idle" : "open" };
+}
+
+/** A main's look; it answers whether it sent the question. */
+export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) => Promise<boolean> {
+	const { pi, cfg, s, me, role, guiDir } = kit, dir = capDir(join(guiDir, "board")), loops = d.loopsDir ?? join(homedir(), ".pi", "loops"), tip = d.tip ?? branchTip;
+	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[] } | undefined, judges = false;
+	const tips = new Map<string, { at: number; tip: number | null }>(), firstEnd = new Map<string, number>(), stale = new Map<string, { mtime: number; at: number }>();
+	const reset = () => { [history, stamp, due, items, dialogs, dialogAt, still, sent, taken] = [claimHistory(), undefined, 0, [], 0, undefined, undefined, undefined, undefined]; };
+	const mark = (to: number) => { if (still !== undefined && to - still >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [still, to] }); still = undefined; };
+	/** A predecessor's record comes with its list, before the first turn that could import it. */
+	const inherit = () => { const c = me() ? readCarry(guiDir, me()) : undefined; if (c?.claims && !history(s.branch(), cfg.now()).from.has(c.from)) pi.appendEntry(CLAIMS, { carried: { from: c.from, ...c.claims } }); };
+	pi.on("session_start", reset);
+	pi.on("before_agent_start", () => { try { inherit(); } catch { /* a record that does not read: the ages start anew */ } });
+	pi.on("agent_start", () => { busy = true; });
+	pi.on("agent_settled", () => { busy = false; });
+	pi.on("ui_prompt_start", () => { dialogs++; dialogAt ??= cfg.now(); });
+	pi.on("ui_prompt_end", () => { if (--dialogs <= 0) dialogAt = undefined; }); // an end can precede its start (blocked.ts)
+	pi.on("session_shutdown", () => { try { mark(cfg.now()); } catch { /* the session is gone */ } });
+	pi.events?.on(CHANGED_EVENT, () => { due = 0; });
+
+	/** The session hands its work over, took one over that is not settled, or ends: nothing is asked. */
+	const handing = () => Boolean(s.closing || s.stopped || s.rotating || s.handing || s.fence || s.saved.wrapped || s.saved.successor || s.saved.handoverFrom || s.saved.pendingTransfer || s.saved.pendingRotation || s.saved.rotation || readCarry(guiDir, me()));
+	/** The running monitors and armed loops among what the todos wait on; undefined when a file did not read, or a runner may only have slept with the computer. */
+	const armed = (h: History, now: number): Set<string> | undefined => {
+		const out = new Set<string>(), named = new Set([...h.tracks.values()].flatMap((t) => (t.closed === undefined ? (t.wait?.match(/(?<!\S)(?:loop|monitor):[\da-f-]{36}(?!\S)/g) ?? []) : [])));
+		if (!named.size) return out;
+		try {
+			const file = join(loops, `loops-${me()}.json`), list = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { loops?: { waitId?: string; status?: string; expiresAt?: number }[] }).loops ?? [] : [];
+			for (const l of list) if (l.waitId && l.status === "active" && (l.expiresAt ?? Infinity) > now) out.add(l.waitId);
+			for (const id of named) if (id.startsWith("monitor:")) {
+				const state = join(loops, "monitor-v1", id.slice("monitor:".length), "state"), st = statSync(state, { throwIfNoEntry: false });
+				if (!st || (JSON.parse(readFileSync(state, "utf8")) as { entry?: { status?: string } }).entry?.status !== "running") continue;
+				// Its runner writes every ten seconds. After a sleep the first look may come before the first write.
+				const seen = stale.get(id), old = now - st.mtimeMs >= LIVE_JOB;
+				if (!old) { stale.delete(id); out.add(id); } else if (seen?.mtime !== st.mtimeMs) { stale.set(id, { mtime: st.mtimeMs, at: now }); return undefined; } else if (now - seen.at < LIVE_JOB) return undefined;
+			}
+			return out;
+		} catch { return undefined; }
+	};
+	/** The children that run, and the launches that wait for their turn. A child whose session has not moved for a day runs no more. */
+	const kids = (now: number, spans: readonly Span[]): Kid[] | undefined => {
+		const rows = hostRows();
+		if (!rows) return undefined;
+		const moved = (file: string | undefined) => { try { return file ? statSync(file).mtimeMs : 0; } catch { return 0; } };
+		return [...[...rows.values()].filter((r) => ranFor(spans, Math.max(r.startTime ?? now, moved(r.sessionFile)), now) < DAY).map((r) => ({ id: r.id, name: r.name, since: r.startTime ?? now })),
+			...readTickets(queueDir(dir), now).filter((t) => t.session === me()).map((t) => ({ name: t.name, since: t.queuedAt, ...(t.todo !== undefined && { todo: t.todo }), ...(t.uid !== undefined && { uid: t.uid }) }))];
+	};
+
+	/** Judges every todo anew, reading only what the rules ask for: first the links, then the branches of the todos about to be shown. */
+	async function judgeAll(h: History, now: number, spans: readonly Span[], running: boolean, children: Kid[] | undefined) {
+		const caps = readCaps(dir, now, true), wakes = readSent(join(guiDir, "pool")), facts = new Map<string, LinkFact>(), silent = new Set<string>(), asks = d.asks(), cars = d.cars(), on = armed(h, now), sessions = [me(), ...h.from].slice(0, 16);
+		const claims = (await Promise.all(readPools(guiDir).map(({ key }) => ticketClaims(guiDir, key, () => {})))).flat().filter((c) => c.session === me()).map(({ ticket, at }) => ({ ticket, at }));
+		let complete = Boolean(asks && cars && children && on);
+		const server = async (links: string[]) => {
+			const r = await d.ask?.({ cmd: "claim-facts", sessions, links }, { start: "never" }).catch(() => undefined);
+			if (r?.ok) { taken = { at: now, list: Array.isArray(r.taken) ? r.taken as Taken[] : [] }; for (const [l, f] of Object.entries((r.links ?? {}) as Record<string, LinkFact>)) facts.set(l, f); }
+			else complete = false;
+			for (const l of links) if (!facts.has(l)) facts.set(l, { state: "unknown" });
+		};
+		/** An end without a time counts from the word this main got of it; before that word it is not known yet. */
+		const dated = (t: Track, link: string, f: LinkFact): LinkFact => {
+			if (f.state !== "ended" || f.at !== undefined) return f;
+			const told = sessions.flatMap((x) => [t.key, `#${t.id}`].flatMap((k) => ["landed", "dropped", "returned"].flatMap((state) => wakes[`wake:${x}:${k}:${link}:${state}`] ?? [])));
+			if (told.length) return { state: "ended", at: Math.max(...told) };
+			const first = firstEnd.get(`${t.key} ${link}`) ?? (firstEnd.set(`${t.key} ${link}`, now), now);
+			return now - first < HOUR ? { state: "unknown" } : f;
+		};
+		for (let pass = 0; ; pass++) {
+			const links = new Set<string>(), branches = new Map<string, { repo: string; ref: string }>();
+			const world: World = {
+				now, session: me(), spans, busy: running, claims, ...(children && { kids: children }), ...(on && { armed: on }), ...(taken && { taken: taken.list }),
+				...(asks && { asks: asks.filter((a) => a.mine).map((a) => (a.item?.session === me() ? { id: a.item.id, ...(a.item.uid && { uid: a.item.uid }) } : {})) }),
+				...(cars && { cars: cars.filter((c) => ON_ITS_WAY.has(c.phase)).map((c) => ({ tickets: c.tickets, ...(c.item && { item: c.item }) })) }),
+				link: (t, link) => { const f = (link.startsWith("todo:") ? elsewhere(caps, me(), t, link) : undefined) ?? facts.get(link); if (!f) links.add(link); return f ? dated(t, link, f) : { state: "unknown" }; },
+				commit: (t) => {
+					if (!t.bound) return null;
+					const key = `${t.bound.repo}\n${t.bound.ref}`, had = tips.get(key);
+					if (had && now - had.at < HOUR) return had.tip;
+					if (!silent.has(key)) branches.set(key, t.bound);
+					return undefined;
+				},
+			};
+			const out = judge(h, world), old = !taken || now - taken.at >= HOUR;
+			if (pass === 4 || (!links.size && !branches.size && !old)) return { ...out, complete };
+			await Promise.all([...(links.size || old ? [server([...links].slice(0, 200))] : []), ...[...branches].map(async ([key, b]) => { const at = await tip(b.repo, b.ref); if (at === undefined) (silent.add(key), complete = false); else tips.set(key, { at: now, tip: at }); })]);
+			for (const l of links) if (!facts.has(l)) facts.set(l, { state: "unknown" });
+			taken ??= { at: now, list: [] }; // a server that does not answer is asked again at the next judging, not in this one
+		}
+	}
+
+	return async (ctx) => {
+		if (role() !== "main" || s.isTrain || s.isTower || s.stopped || !me()) { if (judges) { judges = false; d.write(undefined); } return false; }
+		inherit();
+		const now = cfg.now(), h = history(s.branch(), now), own = readCaps(dir, now, true).find((c) => c.session === me()), table = openTable({ dir: heavyDirOf(lockDirOf(guiDir)), now: () => now, slots: () => slotCountOf(guiDir, now) }).look();
+		// The clock stands still from the first of these to the end of the last.
+		const since = [own?.pause?.at, readHold(dir, now)?.since, ...table.waiters.filter((w) => w.session === me()).map((w) => w.queuedAt), dialogAt, ctx.isIdle() ? undefined : h.dialog].filter((x) => x !== undefined);
+		if (since.length) still = Math.min(still ?? now, ...since); else mark(now);
+		const spans: Span[] = [...readSlept(dir), ...(still !== undefined ? [[still, now] as const] : [])], running = table.holders.some((x) => x.session === me()) || inLine(me()), children = kids(now, spans);
+		const seen = JSON.stringify([h.tracks.size, [...h.tracks.values()].reduce((n, t) => n + t.since, 0), running, children?.map((k) => k.id ?? k.name) ?? null, h.last ?? 0]);
+		const judgeNow = async () => {
+			const r = await judgeAll(h, now, spans, running, children);
+			[items, stamp, due, judges] = [r.items, seen, now + (r.complete ? HOUR : RETRY), true];
+			d.write(r.rows);
+		};
+		const judged = seen !== stamp || now >= due;
+		if (judged) await judgeNow();
+		const free = () => !busy && dialogs <= 0 && still === undefined && ctx.isIdle() && !ctx.hasPendingMessages() && !handing() && role() === "main" && (sent === undefined || now - sent >= DAY);
+		if (!free() || !question(items, h, now)) return false;
+		if (!judged) await judgeNow(); // what was judged up to an hour ago is judged again before it is asked
+		const q = question(items, h, now);
+		if (!q || !free()) return false;
+		sent = now;
+		d.ownWake();
+		pi.sendMessage({ customType: CLAIMS, content: q.text, display: true, details: { keys: q.keys } }, { triggerTurn: true });
+		return true;
+	};
+}

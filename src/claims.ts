@@ -10,7 +10,10 @@ import { slipsInText } from "./train/cars.ts";
 export const HOUR = 3600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
 /** The question as a message of the session, whose `details.keys` are the record of what was asked and when; and the entry that carries what the ledger cannot say (`Mark`). */
 export const CLAIMS = "straw-boss-claims";
-const ROWS = 300, STILL_MIN = 5 * 60_000, ASKS = new Set(["ask_user_question", "ask_user", "boss_wait_ask"]);
+export const STILL_MIN = 5 * 60_000;
+const ROWS = 300, ASKS = new Set(["ask_user_question", "ask_user", "boss_wait_ask"]);
+/** The stale reminder as it arrives in the main's session (server/worked.ts reads the same line); it names its first three todos. */
+const STALE = /\bkind=capacity_notice\b[^\n]*?\] capacity stale · /;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -35,17 +38,17 @@ const TICKET = /(?<![\w/-])[A-Z]{2,10}-\d+(?![\w-])/g, STANDARD = /^(?:UTF|SHA|I
 /** The ticket a todo names: `metadata.ticket`, else the first ticket id in its subject. */
 export const ticketOf = (t: { subject: string; metadata?: unknown }) => ticketField(obj(t.metadata).ticket).ticket ?? t.subject.match(TICKET)?.find((id) => !STANDARD.test(id));
 
-/** One todo as its history knows it. `since`: its last change. `waitAt`: when its wait was set. `rounds`: how many times it got a new `until` since the last change (R6). `fired`: its loop fired, or its monitor ended, after the wait was set. */
+/** One todo as its history knows it. `since`: its last change. `waitAt`: when its wait was set. `rounds`: how many times it got a new `until` since the last change (R6). `fired`: its loop fired, or its monitor ended, after the wait was set. `told`: when the stale reminder last named it. */
 export interface Track {
 	key: string; id: number; status: string; ticket?: string; pool?: string; names: string[]; runs: string[]; blockedBy: number[]; commands: string[];
-	wait?: string; until?: number; bound?: { repo: string; ref: string }; /** The session its import names. */ origin?: string;
-	since: number; touched: boolean; waitAt?: number; rounds: number; fired?: number; closed?: number;
+	wait?: string; until?: number; bound?: { repo: string; ref: string };
+	since: number; touched: boolean; waitAt?: number; rounds: number; fired?: number; told?: number; closed?: number;
 }
 /** What a session keeps of a todo for the one that takes over from it: the import that restores a list dates nothing. */
 export interface Kept { since?: number; waitAt?: number; rounds?: number; asked?: number }
 /** The entry of this feature: a span the clock stood still, or what a predecessor kept. */
 export interface Mark { still?: Span; carried?: { from: string; last?: number; still?: Span[]; rows: Record<string, Kept> } }
-export interface History { tracks: ReadonlyMap<string, Track>; asked: ReadonlyMap<string, number>; /** When the last question went out. */ last?: number; still: readonly Span[]; /** Since when a question to the boss is open in this session. */ dialog?: number; /** The todos that moved away, as they were. */ moved: ReadonlyMap<string, Kept>; /** The sessions whose record this one took over. */ from: ReadonlySet<string> }
+export interface History { tracks: ReadonlyMap<string, Track>; asked: ReadonlyMap<string, number>; /** When the last question went out. */ last?: number; still: readonly Span[]; /** Since when a question to the boss is open in this session. */ dialog?: number; /** The sessions whose record this one took over. */ from: ReadonlySet<string> }
 
 const uidOf = (t: Json) => (typeof t.uid === "string" && /^t_[a-z2-7]{10}$/.test(t.uid) ? t.uid : undefined);
 /** What counts as a change: the status, the owner, evidence, a recorded verdict, a child that started or ended. A subject, a note and a wait are none. */
@@ -53,12 +56,12 @@ const signature = (t: Json) => {
 	const child = obj(obj(t.metadata).herdr), evidence = arr(t.evidence);
 	return JSON.stringify([t.status, t.owner ?? "", evidence.length, obj(evidence.at(-1)).at, arr(obj(t.check).recorded).length, child.id, child.older, arr(child.runs).length, obj(child.spend).runs]);
 };
-function facts(t: Json): Pick<Track, "id" | "status" | "ticket" | "pool" | "names" | "runs" | "blockedBy" | "commands" | "wait" | "until" | "bound" | "origin"> {
-	const md = obj(t.metadata), child = obj(md.herdr), bound = obj(md.boundBranch), pool = obj(md.pool), runs = [child, ...arr(child.runs).map(obj)], until = untilOf(md.until), wait = str(md.waitsOn), ticket = ticketOf(t as { subject: string }), origin = str(obj(t.origin).session);
+function facts(t: Json): Pick<Track, "id" | "status" | "ticket" | "pool" | "names" | "runs" | "blockedBy" | "commands" | "wait" | "until" | "bound"> {
+	const md = obj(t.metadata), child = obj(md.herdr), bound = obj(md.boundBranch), pool = obj(md.pool), runs = [child, ...arr(child.runs).map(obj)], until = untilOf(md.until), wait = str(md.waitsOn), ticket = ticketOf(t as { subject: string });
 	return {
 		id: t.id as number, status: t.status as string, names: [...new Set([t.owner, ...runs.map((r) => r.name)].flatMap((n) => (str(n) ? [fold(n as string)] : [])))], runs: runs.flatMap((r) => (str(r.id) ? [r.id as string] : [])),
 		blockedBy: arr(t.blockedBy).filter((n): n is number => typeof n === "number"), commands: arr(obj(t.check).commands).flatMap((c) => str(c) ?? []), ...(ticket && { ticket }), ...(str(pool.item) && { pool: pool.item as string }), ...(wait && { wait }), ...(until !== undefined && { until }),
-		...(str(bound.repo) && str(bound.ref) && { bound: { repo: bound.repo as string, ref: bound.ref as string } }), ...(origin && { origin }),
+		...(str(bound.repo) && str(bound.ref) && { bound: { repo: bound.repo as string, ref: bound.ref as string } }),
 	};
 }
 
@@ -73,7 +76,7 @@ export function claimHistory() {
 	};
 }
 function empty() {
-	const step = ledgerSteps(), tracks = new Map<string, Track>(), raw = new Map<string, { row: unknown; sig: string }>(), asked = new Map<string, number>(), still: Span[] = [], calls = new Map<string, { at: number; slip?: string }>(), moved = new Map<string, Kept>(), from = new Set<string>();
+	const step = ledgerSteps(), tracks = new Map<string, Track>(), raw = new Map<string, { row: unknown; sig: string }>(), asked = new Map<string, number>(), still: Span[] = [], calls = new Map<string, { at: number; slip?: string }>(), from = new Set<string>();
 	let kept: Record<string, Kept> = {}, last: number | undefined;
 	const change = (t: Track, at: number) => { if (at >= t.since) Object.assign(t, { since: at, touched: true, rounds: t.until !== undefined ? 1 : 0 }); };
 	/** A todo first seen by an import is as old as the predecessor knew it. A claim from the pool is a new owner's: its clock is its own. */
@@ -81,8 +84,7 @@ function empty() {
 	function row(t: Json, at: number) {
 		const uid = uidOf(t), gone = t.status === "deleted" && isObject(t.moved), key = gone ? `moved:${uid ?? ""}#${String(t.id)}` : uid ?? `#${String(t.id)}`, seen = raw.get(key);
 		if (seen?.row === t) return;
-		const left = gone && uid ? tracks.get(uid) : undefined;
-		if (left && left.id === t.id) { moved.set(left.key, keepOf(left, asked)); tracks.delete(left.key); raw.delete(left.key); } // the same todo may come back under a new number
+		if (gone && uid && tracks.get(uid)?.id === t.id) { tracks.delete(uid); raw.delete(uid); } // moved away: the same todo may come back under a new number
 		const sig = signature(t), had = tracks.get(key), f = facts(t), closed = f.status === "completed" || f.status === "deleted";
 		raw.set(key, { row: t, sig });
 		if (!had) {
@@ -90,8 +92,8 @@ function empty() {
 			tracks.set(key, first);
 			return inherit(first);
 		}
-		const { since, touched, waitAt, fired, closed: was } = had, rewaited = f.wait !== had.wait || f.until !== had.until, anew = f.until !== undefined && f.until !== had.until;
-		const next: Track = { ...f, key, since, touched, rounds: had.rounds, ...(closed && { closed: was ?? at }), ...(!rewaited && { ...(waitAt !== undefined && { waitAt }), ...(fired !== undefined && { fired }) }) };
+		const { since, touched, waitAt, fired, told, closed: was } = had, rewaited = f.wait !== had.wait || f.until !== had.until, anew = f.until !== undefined && f.until !== had.until;
+		const next: Track = { ...f, key, since, touched, rounds: had.rounds, ...(told !== undefined && { told }), ...(closed && { closed: was ?? at }), ...(!rewaited && { ...(waitAt !== undefined && { waitAt }), ...(fired !== undefined && { fired }) }) };
 		if (sig !== seen!.sig) Object.assign(next, { since: at, touched: true, rounds: !anew && f.until !== undefined ? 1 : 0 });
 		if (rewaited && (f.wait || f.until !== undefined)) {
 			// A time put right within the hour is the same wait.
@@ -102,6 +104,8 @@ function empty() {
 		tracks.set(key, next);
 	}
 	function message(m: Json, at: number) {
+		// Every call is answered before the next message of the model or the boss: one that still waits ended with its process.
+		if (m.role === "assistant" || m.role === "user") for (const [id, c] of calls) { if (c.slip === undefined && at - c.at >= STILL_MIN) still.push([c.at, at]); calls.delete(id); }
 		if (m.role === "assistant") for (const c of arr(m.content).map(obj)) {
 			const input = obj(c.arguments);
 			if (c.type !== "toolCall" || typeof c.id !== "string") continue;
@@ -125,6 +129,10 @@ function empty() {
 			if (entry.customType === CLAIMS) for (const k of (last = at, arr(d.keys))) if (typeof k === "string" && !((asked.get(k) ?? -1) >= (tracks.get(k)?.since ?? 0))) asked.set(k, at);
 			// A child's end or question; a list that never named the run gives nothing.
 			if (entry.customType === "subagent_result" || entry.customType === "subagent_ping") for (const t of tracks.values()) if (t.closed === undefined && (t.key === d.item || t.runs.includes(String(d.id)))) change(t, at);
+			if (entry.customType === "intercom_message") {
+				const body = str(obj(obj(d.message).content).text) ?? str(d.bodyText) ?? "";
+				if (STALE.test(body)) { const named = new Set([...body.matchAll(/#(\d+) "/g)].map((x) => Number(x[1]))), more = /, \+\d+ more/.test(body); for (const t of tracks.values()) if (t.closed === undefined && (named.has(t.id) || (more && at - t.since < DAY && (t.until === undefined ? !t.wait : t.until <= at)))) t.told = at; }
+			}
 			if (entry.customType === "pi-loop-monitor") for (const w of arr(d.todoWaits).map(obj)) { const t = tracks.get(String(w.uid)); if (t?.waitAt !== undefined && at >= t.waitAt) t.fired ??= at; }
 			return;
 		}
@@ -150,14 +158,17 @@ function empty() {
 			for (const t of tracks.values()) inherit(t);
 		}
 	}
-	const view = (): History => ((dialog) => ({ tracks, asked, still, moved, from, ...(last !== undefined && { last }), ...(dialog.length && { dialog: Math.min(...dialog) }) }))([...calls.values()].flatMap((c) => (c.slip === undefined ? [c.at] : [])));
+	const view = (): History => ((dialog) => ({ tracks, asked, still, from, ...(last !== undefined && { last }), ...(dialog.length && { dialog: Math.min(...dialog) }) }))([...calls.values()].flatMap((c) => (c.slip === undefined ? [c.at] : [])));
 	return { take, view };
 }
-const keepOf = (t: Track, asked: ReadonlyMap<string, number>): Kept => ({ since: t.since, ...(t.waitAt !== undefined && { waitAt: t.waitAt }), ...(t.rounds && { rounds: t.rounds }), ...(asked.has(t.key) && { asked: asked.get(t.key)! }) });
-/** What the session leaves for one that takes over its todos: each open one as it stands, each that moved away, and what else was asked about and when. */
-export const keptOf = (h: Pick<History, "tracks" | "asked" | "moved">): Record<string, Kept> => ({
-	...Object.fromEntries([...h.asked].map(([k, asked]) => [k, { asked }])), ...Object.fromEntries(h.moved), ...Object.fromEntries([...h.tracks.values()].filter((t) => t.closed === undefined).map((t) => [t.key, keepOf(t, h.asked)])),
+/** What the session leaves for the one that takes over its list: each open todo as it stands, and what else was asked about and when. */
+export const keptOf = (h: Pick<History, "tracks" | "asked">): Record<string, Kept> => ({
+	...Object.fromEntries([...h.asked].map(([k, asked]) => [k, { asked }])),
+	...Object.fromEntries([...h.tracks.values()].filter((t) => t.closed === undefined).map((t) => [t.key, { since: t.since, ...(t.waitAt !== undefined && { waitAt: t.waitAt }), ...(t.rounds && { rounds: t.rounds }), ...(h.asked.has(t.key) && { asked: h.asked.get(t.key)! }) }])),
 });
+
+/** The record as the successor's session takes it, in its `carried` mark. */
+export const recordOf = (h: History): Omit<NonNullable<Mark["carried"]>, "from"> => ({ ...(h.last !== undefined && { last: h.last }), ...(h.still.length && { still: h.still.slice(-100) as Span[] }), rows: keptOf(h) });
 
 /** What stands behind a link: `idle`, a todo of another main that nobody works on; `unknown`, sb cannot tell. */
 export interface LinkFact { state: "open" | "ended" | "idle" | "unknown"; at?: number }
@@ -273,11 +284,11 @@ const HEAD: Record<ItemKind, string> = {
 	raiser: `Ask there, or withdraw it: call_tower why: milestone, waitsOn: {device, cancel: true, wait: "L<n>"}.`,
 };
 /**
- * The one message of a day: the whole list, when something on it has not been asked since it last changed. `told`: when the stale reminder last named a key to this main; the same todo gets one of the two in a day.
+ * The one message of a day: the whole list, when something on it has not been asked since it last changed. A todo the stale reminder named within the day is left out: a main gets one of the two for it in a day.
  */
-export function question(items: readonly AskItem[], h: Pick<History, "asked" | "last">, now: number, told: (key: string) => number | undefined = () => undefined): { text: string; keys: string[] } | undefined {
+export function question(items: readonly AskItem[], h: Pick<History, "asked" | "last" | "tracks">, now: number): { text: string; keys: string[] } | undefined {
 	if (h.last !== undefined && now - h.last < DAY) return undefined;
-	const list = items.filter((i) => now - (told(i.key) ?? -Infinity) >= DAY);
+	const list = items.filter((i) => now - (h.tracks.get(i.key)?.told ?? -Infinity) >= DAY);
 	if (!list.some((i) => (h.asked.get(i.key) ?? -1) < i.since)) return undefined;
 	const parts = (Object.keys(HEAD) as ItemKind[]).flatMap((kind) => ((of) => (of.length ? [`${HEAD[kind]}${of.map((i) => i.text).join(", ")}. ${DO[kind]}`] : []))(list.filter((i) => i.kind === kind)));
 	return { text: [`sb: ${parts[0]}`, ...parts.slice(1), "The change is the answer; no reply is needed. sb asks once."].join("\n"), keys: list.map((i) => i.key) };

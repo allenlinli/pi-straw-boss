@@ -212,7 +212,6 @@ test("the question: one a day with the whole list, only when something on it is 
 	assert.equal(question(items, was(3, []), NOW), undefined, "one a day");
 	assert.equal(question(items, was(30, items.map((i) => i.key)), NOW), undefined, "all of it was asked and nothing changed since");
 	assert.equal(question(items, was(30, [uid(12)]), NOW)?.keys.length, 5, "one new thing: the whole list");
-	assert.equal(question([items[0]!], h, NOW, () => NOW - HOUR), undefined, "the stale reminder named it today");
 	assert.equal(question([], h, NOW), undefined);
 });
 
@@ -239,12 +238,31 @@ test("a rotation: the successor's imported list keeps its ages, its waits, and w
 	assert.equal(fresh.tracks.get(uid(1))!.since, NOW - 2, "a claim from the pool is a new owner's: its clock is its own");
 });
 
-test("a todo moved to another main takes its age and its question with it", () => {
-	const b = new Branch().list(NOW - 9 * DAY, [row(1), row(2)]).add(NOW - 5 * DAY, { type: "custom_message", customType: CLAIMS, details: { keys: [uid(1), "ticket:mp-9"] } }), gone = { ...row(1), status: "deleted", moved: { moveId: "0f8fad5b-d9cb-469f-a165-70867728950e", from: "s", to: "x", at: new Date(NOW - DAY).toISOString(), status: "in_progress" } };
-	const rows = keptOf(b.delta(NOW - DAY, gone).history());
-	assert.deepEqual(rows, { [uid(1)]: { since: NOW - 9 * DAY, asked: NOW - 5 * DAY }, "ticket:mp-9": { asked: NOW - 5 * DAY }, [uid(2)]: { since: NOW - 9 * DAY } });
-	const there = new Branch().list(NOW - HOUR, [row(7, { uid: uid(1), origin: { session: "s", id: 1 } })]).add(NOW - HOUR + 1, { type: "custom", customType: CLAIMS, data: { carried: { from: "s", rows } } }).history();
-	assert.deepEqual([there.tracks.get(uid(1))!.since, there.tracks.get(uid(1))!.origin, there.asked.get(uid(1))], [NOW - 9 * DAY, "s", NOW - 5 * DAY]);
+test("a todo that moves to another main starts there with its own clock and is not asked about here again", () => {
+	const gone = { ...row(1), status: "deleted", moved: { moveId: "0f8fad5b-d9cb-469f-a165-70867728950e", from: "s", to: "x", at: new Date(NOW - DAY).toISOString(), status: "in_progress" } };
+	const b = new Branch().list(NOW - 9 * DAY, [row(1), row(2)]).delta(NOW - DAY, gone);
+	assert.deepEqual(judge(b.history(), world()).items.map((i) => i.key), [uid(2)]);
+	assert.deepEqual(Object.keys(keptOf(b.history())), [uid(2)]);
+	assert.deepEqual(judge(new Branch().list(NOW - HOUR, [row(7, { uid: uid(1), origin: { session: "s", id: 1 } })]).history(), world()).items, []);
+});
+
+test("a todo the stale reminder named within the day is not asked about yet; one it did not name is", () => {
+	const list = () => new Branch().list(NOW - 26 * HOUR, [1, 2, 3, 4, 5, 6].map((n) => row(n, n === 5 ? { metadata: { waitsOn: "the boss" } } : {})));
+	const told = (b: Branch, at: number, text: string) => b.add(at, { type: "custom_message", customType: "intercom_message", content: "x", details: { from: { id: "srv" }, message: { content: { text } } } });
+	const asked = (b: Branch) => { const h = b.history(); return question(judge(h, world()).items, h, NOW)?.keys; };
+	const head = "[straw net from=sb kind=capacity_notice] capacity stale · main \"x\" · ";
+	assert.deepEqual(asked(told(list(), NOW - 3 * HOUR, `${head}1 open todo unanswered: #1 "MP-1 work" · idle`)), [2, 3, 4, 5, 6].map(uid));
+	assert.deepEqual(asked(told(list(), NOW - 3 * HOUR, `${head}5 open todos unanswered: #1 "a", #2 "b", #3 "c", +2 more · idle`)), [uid(5)], "the rest it counted too, but not the one that waited");
+	assert.equal(asked(told(list(), NOW - 25 * HOUR, `${head}1 open todo unanswered: #1 "a"`))?.length, 6, "a day later it is");
+	assert.equal(asked(told(list(), NOW - 3 * HOUR, `quoted: capacity stale · main "x" · #1 "a"`))?.length, 6, "a text that only quotes it");
+});
+
+test("a question to the boss that ended with its process stands open no longer", () => {
+	const b = old().call(NOW - 5 * DAY, "c1", "ask_user_question");
+	assert.equal(b.history().dialog, NOW - 5 * DAY);
+	b.add(NOW - 4 * DAY, { type: "message", message: { role: "user", content: "go on" } });
+	const h = b.history();
+	assert.deepEqual([h.dialog, h.still], [undefined, [[NOW - 5 * DAY, NOW - 4 * DAY]]]);
 });
 
 test("a long chain of blockers is judged once per todo", () => {

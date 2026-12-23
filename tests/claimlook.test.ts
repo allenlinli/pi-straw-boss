@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { capDir, type MainCap, PAUSE_EVENT, readCaps, writeCap } from "../src/capacity.ts";
+import { writeCarry } from "../src/carry.ts";
+import { branchTip, type ClaimDeps, elsewhere } from "../src/claimlook.ts";
+import { CLAIMS, claimHistory, DAY, HOUR, recordOf } from "../src/claims.ts";
+import { writeHold } from "../src/hold.ts";
+import { ENTRY } from "../src/state.ts";
+import { type Agent, World } from "./fakes.ts";
+
+// The look at claimed work in a main's own session (src/claimlook.ts, docs/specs/2026-12-24-claims.md): what it writes into the capacity file, and the one question of a day.
+
+const MIN = 60_000, HOST = Symbol.for("pi-subagents/runtime"), host = globalThis as Record<symbol, unknown>, before = host[HOST];
+const worlds: World[] = [];
+afterEach(async () => { host[HOST] = before; for (const w of worlds.splice(0)) await w.stopAll(); });
+const uid = (n: number) => `t_${[...n.toString(25)].map((c) => String.fromCharCode(98 + parseInt(c, 25))).join("").padStart(10, "a")}`;
+const row = (id: number, more: object = {}) => ({ id, uid: uid(id), subject: `MP-${id} work`, status: "in_progress", ...more });
+const children = (...rows: { id: string; name: string; startTime: number; sessionFile?: string }[]) => { host[HOST] = { runningSubagents: new Map(rows.map((r) => [r.id, r])) }; };
+
+/** A main whose minute look the test drives, with the facts it would get from the server and from its host. */
+function machine(facts: Partial<ClaimDeps> = {}) {
+	const w = new World(), loopsDir = mkdtempSync(join(tmpdir(), "loops-")), asked: Record<string, unknown>[] = [], server: { reply?: object | undefined; during?: () => Promise<void> } = { reply: { ok: true, links: {}, taken: [] } };
+	worlds.push(w);
+	children();
+	let now = Date.parse("2026-12-24T00:00:00Z");
+	const caps = () => capDir(join(w.stateDir, "board"));
+	async function load(o: { id?: string; entries?: Agent["entries"]; transcript?: Agent["transcript"]; duty?: string } = {}) {
+		let look: (() => Promise<void>) | undefined;
+		const a = w.agent({ id: o.id ?? "main-1", tab: "wA:t1", pane: "wA:p1", ui: true, entries: o.entries ?? [], deps: {
+			now: () => now, idleLook: (fn) => (look = fn, () => {}), claims: { cars: () => [], asks: () => [], loopsDir, ...facts },
+			ask: async (r) => { if (r.cmd !== "claim-facts") return r.cmd === "watch-list" ? { ok: true, watches: [], snoozes: true } : { ok: false, error: "unavailable" }; asked.push(r); await server.during?.(); return (server.reply ?? { ok: false, error: "no server" }) as { ok: boolean }; },
+		} });
+		if (o.transcript) a.transcript.push(...o.transcript);
+		await a.start();
+		await a.promote();
+		/** What the look sent since the last call, put into the session as pi does. */
+		const questions = () => a.sent.splice(0).flatMap((m) => {
+			if (m.customType !== CLAIMS) return [];
+			a.transcript.push({ type: "custom_message", customType: CLAIMS, details: (m as { details?: unknown }).details, ...stamped() } as never);
+			assert.equal(m.triggerTurn, true);
+			return [m.content];
+		});
+		return { a, bare: async () => look?.(), look: async () => { await look?.(); return questions(); }, cap: () => readCaps(caps(), now, true).find((c) => c.session === a.id)! };
+	}
+	const stamped = (at = now) => ({ timestamp: new Date(at).toISOString() });
+	return { w, load, asked, server, loopsDir, caps, now: () => now, advance: (ms: number) => (now += ms), stamped,
+		list: (at: number, tasks: object[], sessionId = "main-1") => ({ customType: "todo/v1", data: { v: 1, sessionId, tasks, nextId: 1000 }, ...stamped(at) }),
+		loop: (at: number) => ({ type: "custom_message", customType: "pi-loop-monitor", details: { loopId: "1", todoWaits: [] }, ...stamped(at) }) };
+}
+const many = Array.from({ length: 60 }, (_, i) => row(i + 1));
+
+test("a main with 60 claimed todos, an hourly loop and turns that change nothing is asked once after a day, with all 60; a standing main as well", async () => {
+	for (const duty of [undefined, "standing"]) {
+		const m = machine(), t = m.now();
+		writeFileSync(join(m.loopsDir, "loops-main-1.json"), JSON.stringify({ nextId: 2, loops: [{ id: "1", waitId: `loop:${"a".repeat(8)}-aaaa-4aaa-8aaa-${"a".repeat(12)}`, status: "active", expiresAt: t + 30 * DAY }] }));
+		const r = await m.load({ entries: [...(duty ? [{ customType: ENTRY, data: { duty, dutyFrom: null, dutyWhy: "x", dutyAt: t } }] : []), m.list(t, many)] });
+		for (let h = 0; h < 23; h++) { m.advance(HOUR); r.a.transcript.push(m.loop(m.now()) as never, { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Nothing changed." }] }, ...m.stamped() } as never); assert.deepEqual(await r.look(), [], `${h + 1} h`); }
+		assert.ok(r.cap().claims!.every((c) => c.state === "worked"));
+		m.advance(HOUR);
+		const [text, ...more] = await r.look();
+		assert.equal(more.length, 0);
+		assert.equal(text!.match(/#\d+ MP-\d+ \(1 d\)/g)!.length, 60);
+		assert.deepEqual([r.cap().claims!.length, new Set(r.cap().claims!.map((c) => c.state))], [60, new Set(["unworked"])]);
+		await r.look();
+		assert.equal(r.cap().claims![0]!.asked, m.now(), "the file says that it was asked, and when");
+		for (let h = 0; h < 72; h++) { m.advance(HOUR); assert.deepEqual(await r.look(), [], "once"); }
+	}
+});
+
+test("no question while the pane works, a dialog is open, the quota is out, the box is held or the session hands over; then it comes, and none is lost", async () => {
+	const m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] }), { a } = r;
+	await a.fire("agent_start"); assert.deepEqual(await r.look(), []); await a.fire("agent_settled");
+	a.idle = false; assert.deepEqual(await r.look(), []); a.idle = true;
+	a.pending = true; assert.deepEqual(await r.look(), []); a.pending = false;
+	await a.fire("ui_prompt_start"); assert.deepEqual(await r.look(), []); await a.fire("ui_prompt_end");
+	a.emit(PAUSE_EVENT, { v: 1, state: "paused", reason: "quota" }); assert.deepEqual(await r.look(), []); a.emit(PAUSE_EVENT, { v: 1, state: "resumed", reason: "quota" });
+	writeHold(m.caps(), { v: 1, at: m.now(), held: { team: "t", device: "d", label: "mac", short: "s", by: "x", byName: "y", since: m.now() } }); assert.deepEqual(await r.look(), []); writeHold(m.caps(), { v: 1, at: m.now() });
+	writeCarry(m.w.stateDir, "main-1", { from: "old", at: m.now() }); assert.deepEqual(await r.look(), [], "its predecessor's list is not in yet"); (await import("../src/carry.ts")).endCarry(m.w.stateDir, "main-1");
+	m.server.during = () => a.fire("ui_prompt_start"); m.advance(HOUR); assert.deepEqual(await r.look(), [], "one that opened while the server was asked"); delete m.server.during; await a.fire("ui_prompt_end");
+	await r.bare(); await r.bare(); // the second look comes before pi has written the message
+	assert.equal((await r.look()).length, 1);
+	assert.equal((await r.look()).length, 0);
+});
+
+test("the clock stands still in a pause, a hold and an open dialog, and the span is kept for the next start", async () => {
+	const pause = (state: string) => ({ v: 1, state, reason: "quota" });
+	for (const [name, start, end] of [
+		["pause", (m: ReturnType<typeof machine>, a: Agent) => a.emit(PAUSE_EVENT, pause("paused")), (m: ReturnType<typeof machine>, a: Agent) => a.emit(PAUSE_EVENT, pause("resumed"))],
+		["hold", (m: ReturnType<typeof machine>) => writeHold(m.caps(), { v: 1, at: m.now() + 20 * HOUR, held: { team: "t", device: "d", label: "mac", short: "s", by: "x", byName: "y", since: m.now() } }), (m: ReturnType<typeof machine>) => writeHold(m.caps(), { v: 1, at: m.now() })],
+		["dialog", (_m: unknown, a: Agent) => a.fire("ui_prompt_start"), (_m: unknown, a: Agent) => a.fire("ui_prompt_end")],
+	] as [string, (m: ReturnType<typeof machine>, a: Agent) => unknown, (m: ReturnType<typeof machine>, a: Agent) => unknown][]) {
+		const m = machine(), r = await m.load({ entries: [m.list(m.now(), [row(1)])] });
+		m.advance(10 * HOUR); await r.look();
+		await start(m, r.a); await r.look();
+		m.advance(20 * HOUR); await r.look();
+		assert.equal(r.cap().claims![0]!.state, "worked", `${name}: 30 hours by the wall, 10 by its clock`);
+		await end(m, r.a); assert.deepEqual(await r.look(), []);
+		assert.equal(r.a.entries.filter((e) => e.customType === CLAIMS).length, 1, `${name}: one mark`);
+		const again = await m.load({ entries: [...r.a.entries] });
+		m.advance(13 * HOUR); assert.deepEqual(await again.look(), [], name);
+		m.advance(HOUR); assert.equal((await again.look()).length, 1, `${name}: 24 hours by its clock`);
+	}
+});
+
+test("a restart, a reload and a successor repeat no question and lose none", async () => {
+	const m = machine(), first = await m.load({ entries: [m.list(m.now() - 3 * DAY, [row(1), row(2)])] });
+	assert.equal((await first.look()).length, 1);
+	const entries = [...first.a.entries], transcript = [...first.a.transcript];
+	const again = await m.load({ entries, transcript });
+	m.advance(2 * DAY); assert.deepEqual(await again.look(), [], "a restart");
+	// A successor: the record comes beside the list, before the list is in.
+	const record = recordOf(claimHistory()([...entries.map((e) => ({ type: "custom", ...e })), ...transcript], m.now()));
+	writeCarry(m.w.stateDir, "main-2", { from: "main-1", at: m.now(), claims: record });
+	const next = await m.load({ id: "main-2" });
+	await next.a.fire("before_agent_start", { systemPromptOptions: { sections: {} } });
+	(await import("../src/carry.ts")).endCarry(m.w.stateDir, "main-2");
+	next.a.entries.push(m.list(m.now(), [row(1), row(2), row(3)], "main-2"));
+	assert.deepEqual(await next.look(), []);
+	assert.deepEqual(next.cap().claims!.map((c) => [c.id, c.state, c.asked !== undefined]), [[1, "unworked", true], [2, "unworked", true], [3, "worked", false]], "their age and their question came along");
+	m.advance(25 * HOUR);
+	assert.match((await next.look())[0]!, /#1 MP-1 \(6 d\), #2 MP-2 \(6 d\), #3 MP-3 \(1 d\)/, "a new one: the whole list");
+	assert.equal(next.a.entries.filter((e) => e.customType === CLAIMS).length, 1, "taken over once");
+});
+
+test("a running child, a launch that waits, a car on its way and an open question to the boss are work; a list that did not answer is not known", async () => {
+	const t = Date.parse("2026-12-24T00:00:00Z"), of = async (facts: Partial<ClaimDeps>, md: object = {}, set: () => void = () => {}, owner?: string) => {
+		const m = machine(facts); set();
+		const r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1, { metadata: md, ...(owner && { owner }) })])] }), said = await r.look();
+		return [r.cap().claims![0]!.state, said.length];
+	};
+	const car = (phase: string) => ({ id: "c", tickets: ["MP-1"], phase, tone: "wait", line: "", since: 0 }) as never;
+	const wait = { waitsOn: "the boss" }, ask = (item?: object) => ({ id: "A1", subject: "s", asker: "a", where: "w", kind: "boss", since: 0, mine: true, ...(item && { item }) }) as never;
+	assert.deepEqual(await of({}), ["unworked", 1]);
+	assert.deepEqual(await of({}, {}, () => children({ id: "r1", name: "w-mp1", startTime: t - 3 * DAY })), ["unworked", 1], "a child that has not moved for a day");
+	assert.deepEqual(await of({}, {}, () => children({ id: "r1", name: "w-mp1", startTime: t - 3 * HOUR })), ["worked", 0]);
+	assert.deepEqual(await of({}, {}, () => { host[HOST] = undefined; }, "w-mp1"), ["unknown", 0], "no host to ask of the child it names");
+	assert.deepEqual(await of({ cars: () => [car("riding")] }), ["waiting", 0]);
+	assert.deepEqual(await of({ cars: () => [car("returned")] }), ["unworked", 1]);
+	assert.deepEqual(await of({ cars: () => undefined }), ["unknown", 0]);
+	assert.deepEqual(await of({ asks: () => [ask({ session: "main-1", id: 1 })] }, wait), ["waiting", 0]);
+	assert.deepEqual(await of({ asks: () => [ask({ session: "main-1", id: 7 })] }, wait), ["unworked", 1], "a question for another todo");
+	assert.deepEqual(await of({ asks: () => [ask({ session: "a-child", id: 7 })] }, wait), ["waiting", 0], "a child's question may be this wait's");
+	assert.deepEqual(await of({ asks: () => undefined }, wait), ["unknown", 0]);
+});
+
+test("links are read once from the server; without it they are not known and the main is not asked", async () => {
+	const link = "ticket:MP-9", m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1, { metadata: { waitsOn: link } }), row(2, { metadata: { waitsOn: link } })])] });
+	m.server.reply = undefined;
+	assert.deepEqual([await r.look(), r.cap().claims!.map((c) => c.state)], [[], ["unknown", "unknown"]]);
+	m.server.reply = { ok: true, links: { [link]: { state: "open" } }, taken: [] };
+	assert.deepEqual(await r.look(), [], "asked again two minutes later, not each minute");
+	assert.equal(r.cap().claims![0]!.state, "unknown");
+	m.advance(2 * MIN); m.asked.length = 0; await r.look();
+	assert.deepEqual([m.asked, r.cap().claims!.map((c) => c.state)], [[{ cmd: "claim-facts", sessions: ["main-1"], links: [link] }], ["waiting", "waiting"]]);
+	m.advance(MIN); await r.look(); assert.equal(m.asked.length, 1, "nothing changed: not judged again");
+	m.server.reply = { ok: true, links: { [link]: { state: "ended" } }, taken: [] };
+	m.advance(HOUR); assert.deepEqual(await r.look(), []);
+	assert.equal(r.cap().claims![0]!.state, "unknown", "it ended, and this main has had no word of it yet");
+	m.advance(HOUR); assert.equal((await r.look()).length, 1);
+});
+
+test("an ended link counts from the word the main got of it", async () => {
+	const m = machine(), link = "ticket:MP-9", r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1, { metadata: { waitsOn: link } })])] });
+	m.server.reply = { ok: true, links: { [link]: { state: "ended" } }, taken: [] };
+	mkdirSync(join(m.w.stateDir, "pool"), { recursive: true });
+	writeFileSync(join(m.w.stateDir, "pool", "_sent.json"), JSON.stringify({ [`wake:main-1:${uid(1)}:${link}:landed`]: m.now() - 3 * HOUR }));
+	assert.deepEqual([await r.look(), r.cap().claims![0]!.state], [[], "worked"], "a day to take it up");
+	m.advance(21 * HOUR); assert.equal((await r.look()).length, 1);
+});
+
+test("a running monitor and an armed loop hold their todo; one that ended does not, and a runner that did not write after a sleep is not known", async () => {
+	const id = (c: string) => `${c.repeat(8)}-${c.repeat(4)}-4${c.repeat(3)}-8${c.repeat(3)}-${c.repeat(12)}`, m = machine(), t = m.now();
+	const job = (c: string, status: string, at: number) => { const dir = join(m.loopsDir, "monitor-v1", id(c)); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "state"), JSON.stringify({ entry: { status } })); utimesSync(join(dir, "state"), at / 1000, at / 1000); };
+	writeFileSync(join(m.loopsDir, "loops-main-1.json"), JSON.stringify({ loops: [{ id: "1", waitId: `loop:${id("a")}`, status: "active", expiresAt: t + DAY }, { id: "2", waitId: `loop:${id("b")}`, status: "paused", expiresAt: t + DAY }] }));
+	job("c", "running", t); job("d", "completed", t);
+	const waits = [`loop:${id("a")}`, `loop:${id("b")}`, `monitor:${id("c")}`, `monitor:${id("d")}`, `monitor:${id("e")}`], r = await m.load({ entries: [m.list(t - 5 * DAY, waits.map((waitsOn, i) => row(i + 1, { metadata: { waitsOn } })))] });
+	await r.look();
+	assert.deepEqual(r.cap().claims!.map((c) => c.state), ["waiting", "unworked", "waiting", "unworked", "unworked"]);
+	m.advance(8 * HOUR); await r.look();
+	assert.equal(r.cap().claims![2]!.state, "unknown", "eight hours without a word: asleep, or gone");
+	m.advance(2 * MIN); await r.look();
+	assert.equal(r.cap().claims![2]!.state, "unworked", "still none after two minutes awake");
+});
+
+test("the branch is asked only for a todo about to be shown, at most hourly; a commit within the day is work", async () => {
+	const asked: string[] = [], bound = (ref: string) => ({ boundBranch: { repo: "/r", ref } });
+	const m = machine({ tip: async (_repo, ref) => (asked.push(ref), ref === "new" ? m.now() - HOUR : ref === "dumb" ? undefined : null) });
+	const r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1, { metadata: bound("new") }), row(2, { metadata: bound("gone") }), row(3, { metadata: bound("dumb") }), row(4, { metadata: { ...bound("held"), until: new Date(m.now() + DAY).toISOString() } })])] });
+	assert.match((await r.look())[0]!, /: #2 MP-2 \(5 d\)\./);
+	assert.deepEqual([asked, r.cap().claims!.map((c) => c.state)], [["new", "gone", "dumb"], ["worked", "unworked", "unknown", "waiting"]]);
+	m.advance(3 * MIN); r.a.emit("todo:changed", {}); await r.look();
+	assert.deepEqual(asked, ["new", "gone", "dumb", "dumb"], "only the one that did not say");
+	const dir = mkdtempSync(join(tmpdir(), "tip-")), git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { env: { ...process.env, GIT_COMMITTER_DATE: "2026-12-20T00:00:00Z" } });
+	git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "x"); git("branch", "feat/x"); git("update-ref", "refs/remotes/origin/feat/y", "HEAD");
+	assert.deepEqual([await branchTip(join(dir, ".git"), "feat/x"), await branchTip(dir, "feat/y"), await branchTip(dir, "feat/z"), await branchTip(join(dir, "none"), "x")], [Date.parse("2026-12-20T00:00:00Z"), Date.parse("2026-12-20T00:00:00Z"), null, null]);
+});
+
+test("a todo of another main counts as that main's own file says, and two mains that wait on each other wait on nothing", () => {
+	const claims = (...states: string[]) => states.map((state, i) => ({ id: i + 1, uid: uid(i + 21), since: 0, state })) as MainCap["claims"];
+	const cap = (session: string, more: Partial<MainCap>): MainCap => ({ v: 1, session, updated: 0, doing: [], ready: [], open: 1, ...more });
+	const of = (caps: MainCap[], link = `todo:${uid(21)}`) => elsewhere(caps, "main-1xx", { key: uid(1), id: 1 }, link)?.state, b = "bbbbbbbb-1";
+	assert.deepEqual(["worked", "waiting", "unworked", "lead", "unknown"].map((s) => of([cap(b, { claims: claims(s) })])), ["open", "open", "idle", "idle", "unknown"]);
+	assert.equal(of([cap(b, { claims: claims("unworked", "worked") })], "todo:bbbbbbbb#2"), "open", "by its number");
+	assert.deepEqual([of([]), of([cap(b, { waitTodos: [{ id: 1, uid: uid(21) }] })]), of([cap(b, { waitTodos: [{ id: 1, uid: uid(21) }], claims: [] })]), of([cap(b, { closed: [{ id: 1, uid: uid(21) }] })])], [undefined, "unknown", "idle", "ended"], "no file, an older sb, not started, closed");
+	const back = (link: string) => cap(b, { claims: claims("waiting"), waits: [{ id: 1, uid: uid(21), links: [link] }] });
+	assert.deepEqual([of([back(`todo:${uid(1)}`)]), of([back("todo:main-1xx#1")]), of([back(`todo:${uid(5)}`)]), of([back("ticket:MP-1")])], ["idle", "idle", "open", "open"]);
+	const c = cap("cccccccc-1", { claims: [{ id: 1, uid: uid(31), since: 0, state: "waiting" }], waits: [{ id: 1, uid: uid(31), links: [`todo:${uid(1)}`] }] });
+	assert.equal(of([back(`todo:${uid(31)}`), c]), "idle", "a circle of three");
+	assert.equal(of([back(`todo:${uid(31)}`), { ...c, waits: [{ id: 1, uid: uid(31), links: [`todo:${uid(21)}`] }] }]), "idle", "a circle it only leads to");
+});
+
+test("a session that is no main writes no claims, and one that takes over from an older sb reads without them", async () => {
+	const m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] });
+	await r.look(); assert.equal(r.cap().claims!.length, 1);
+	const { claims: _gone, ...older } = r.cap();
+	writeCap(m.caps(), { ...older, session: "older" });
+	assert.equal(readCaps(m.caps(), m.now()).find((c) => c.session === "older")!.claims, undefined);
+});

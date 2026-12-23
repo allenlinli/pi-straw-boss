@@ -26,8 +26,8 @@ async function world(o: { then?: string[]; todo?: string; successor?: Record<str
 	worlds.push(w);
 	repo(w);
 	await w.opened();
-	const live = new Set([COORD, INTEG, "sb-tower-wa"]);
-	const intercom = { listSessions: async () => [...live].map((id) => ({ id })), send: async (to: string, m: { text: string; noWake?: boolean }) => (sent.push({ to, text: m.text.replace(/^\[[^\n]*?\] /, ""), ...(m.noWake ? { noWake: true } : {}) }), { id: "m", delivered: true, delivery: "socket_delivered" }) } as unknown as Intercom;
+	const live = new Set([COORD, INTEG, "sb-tower-wa"]), deaf = new Set<string>();
+	const intercom = { listSessions: async () => [...live].map((id) => ({ id })), send: async (to: string, m: { text: string; noWake?: boolean }) => deaf.has(to) ? { id: "m", delivered: false, reason: "no socket" } : (sent.push({ to, text: m.text.replace(/^\[[^\n]*?\] /, ""), ...(m.noWake ? { noWake: true } : {}) }), { id: "m", delivered: true, delivery: "socket_delivered" }) } as unknown as Intercom;
 	const checkout = join(w.root, "project");
 	mkdirSync(checkout, { recursive: true });
 	const successor = (id: string) => o.successor?.[id] ?? id;
@@ -50,7 +50,7 @@ async function world(o: { then?: string[]; todo?: string; successor?: Record<str
 		: (state === "landed" && w.merged(repo(w).pushed), w.train.set({ car: { head: SHA_A }, state, fields: state === "landed" ? { version: "1.68.0", commit: repo(w).pushed } : state === "returned" ? { reason: "gate red" } : { reason: "gate red", round: 1, evidence } }));
 	const tick = async (ms = 0) => { w.tick(ms); await notices.tick(); };
 	const file = () => w.cars.book.read("acme")[0]!.file;
-	return { w, sent, wrapped, live, checkout, ask, work, set, tick, file, start: async () => { w.cars.book.flush(); const book = new CarBook(w.deps as never); await book.restored; notices = start(book); w.tick(60 * SECOND); return book; } };
+	return { w, sent, wrapped, live, deaf, checkout, ask, work, set, tick, file, start: async () => { w.cars.book.flush(); const book = new CarBook(w.deps as never); await book.restored; notices = start(book); w.tick(60 * SECOND); return book; } };
 }
 
 test("received: the sender is told at once in a note that wakes nobody, and its todo is handed over", async () => {
@@ -162,6 +162,13 @@ for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a la
 	assert.match(full.sent[0]!.text, /check ws01/);
 
 	for (const pooled of [false, true]) {
+	const deaf = await gone({ then: ["check ws01"], pool: false });
+	deaf.deaf.add("sb-tower-wa");
+	await deaf.set("landed"); await settle(deaf);
+	deaf.deaf.clear(); await settle(deaf);
+	assert.deepEqual(deaf.sent.map((s) => s.to), ["sb-tower-wa"], "a tower that could not take them hears of them later");
+	assert.match(deaf.sent[0]!.text, /check ws01/);
+
 		const back = await gone({}), { stateDir } = back.w, it = postItem(stateDir, { project: back.checkout, task: { subject: "the fix" }, by: "boss", now: back.w.now() });
 		claimItem(stateDir, poolKey(back.checkout).key, it.id, { by: COORD, now: back.w.now() });
 		if (pooled) updateItem(stateDir, poolKey(back.checkout).key, it.id, 1, (x) => ({ ...x, claim: { ...x.claim!, cars: [`car:${SHA_A}`] } }));

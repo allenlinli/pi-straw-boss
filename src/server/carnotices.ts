@@ -103,6 +103,9 @@ export class CarNotices {
 			if (this.needsNobody(item) || (state === "landed" && await this.toPool(item))) this.record(item, true);
 			else if (entry.by.workspace) await this.escalate(item, "", "wrapped");
 			else return;
+			// What the tower has not taken stays due: closed now, the next look would find nothing left to tell.
+			const told = this.d.book.noticeOf(project, name, entry);
+			if (!told?.recordedAt && !told?.escalatedAt) return;
 			this.d.todos?.close(entry, "wrapped");
 			return;
 		}

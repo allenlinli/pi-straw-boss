@@ -575,6 +575,12 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			case "tower-memory": return workspace && typeof request.json === "object" && request.json !== null ? answer(async (t) => ({ ...(await t.memory(workspace, request.json as Record<string, unknown>, doorOf(request.via))) })) : Promise.resolve({ ok: false, error: "tower-memory needs a workspace and a request" });
 			// The boss's open wait cards, every tower's and the head's or one's (waitlist.ts): `/boss wait` and the tower prompt's picker. A run's token never gets here (rungate.ts).
 			case "boss-waits": return answer(async (t) => ({ ...t.waitList(workspace, text(request.own)) }));
+			case "lead-open": return answer(async t => {
+				const owner = await cars?.book.sessionOf(request.secret);
+				if (typeof owner === "string") throw new Error(owner);
+				if (owner?.role !== "main" || !owner.workspace) throw new Error("Only a registered main can hold a lead seat");
+				return t.leadOpen(owner.workspace, owner.session, request.args);
+			});
 			case "main-tower-retry": return answer(async t => {
 				const owner = await cars?.book.sessionOf(request.secret);
 				if (typeof owner === "string") throw new Error(owner);

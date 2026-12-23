@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { join } from "node:path";
-import { writeHeir } from "../src/carry.ts";
+import { clearHeir, writeHeir } from "../src/carry.ts";
 import { leadOf } from "../src/lead.ts";
 import { current } from "../src/pool/fence.ts";
 import { newDispatch, OFFER_MS, pendingOffer, withOffer } from "../src/pool/dispatch.ts";
@@ -80,12 +80,35 @@ test("the offering main can die before delivery; the server still offers once an
 	assert.match(w.notices[0]!, /dispatch_returned: .*did not answer/);
 });
 
+test("a successor passing on the holder's claim remains a former holder after the handover mark is gone", async () => {
+	const w = await rig();
+	writeHeir(w.state, w.main.id, w.lead.id, Date.now());
+	await w.offer(w.lead, w.other);
+	clearHeir(w.state, w.main.id);
+	await w.look(); await w.take(w.other);
+	await assert.rejects(w.offer(w.other, w.lead), /lineage/);
+	assert.equal(w.item().claim?.by, w.other.id);
+});
+
+test("when the target rotates before delivery, its live successor receives the offer and can take it", async () => {
+	const w = await rig();
+	await w.offer(w.main, w.other);
+	writeHeir(w.state, w.other.id, w.last.id, Date.now());
+	w.live.delete(w.other.id);
+	await w.look();
+	assert.deepEqual(w.sent, [w.last.id]);
+	await w.take(w.last);
+	await w.look();
+	assert.equal(w.item().dispatch!.offers.at(-1)?.outcome, "accepted");
+});
+
 test("failed delivery goes to the tower, never back to the old holder or the generic pool", async () => {
 	const w = await rig();
 	await w.offer(w.main, w.other);
 	await w.look(async () => false); await w.look();
 	assert.deepEqual(w.sent, [w.other.id]);
 	assert.match(w.notices[0]!, /dispatch_returned: .*delivery/);
+	assert.doesNotMatch(w.notices[0]!, /declined/, "a delivery error is not the receiver's decision");
 	assert.equal(pendingOffer(w.item().dispatch!), undefined);
 	assert.equal(w.item().state, "open");
 });

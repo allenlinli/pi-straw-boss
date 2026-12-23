@@ -246,7 +246,7 @@ export function handItem(stateDir: string, key: string, id: string, n: number, t
 	return out;
 }
 /** A claim given back (`pool return`, the lease, a delete of the holder's copy): open again with the latest copy; a standing item due as `nextDue` says. `drop` drops it instead. */
-export function returnItem(stateDir: string, key: string, id: string, o: { /** Place this give-back under the same claim lock, or throw to leave the claim intact. */ place?: (next: Dispatched, holder: string) => Dispatched; n: number; now: number; why: string; copy?: Record<string, unknown>; closeout?: true; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
+export function returnItem(stateDir: string, key: string, id: string, o: { /** Place this give-back under the same claim lock, or throw to leave the claim intact. */ place?: (next: Dispatched, holder: string) => Dispatched; returner?: string; n: number; now: number; why: string; copy?: Record<string, unknown>; closeout?: true; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		if (o.place && (!it.dispatch || o.drop || o.release || !it.claim)) return undefined;
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
@@ -255,7 +255,7 @@ export function returnItem(stateDir: string, key: string, id: string, o: { /** P
 		if (o.copy && !o.drop) it = returnedCopy(it, o.copy);
 		if (!o.drop && it.kind === "once" && (o.closeout || it.claim?.imported !== undefined)) it = { ...it, promotion: { ...it.promotion, returned: true } };
 		if (it.dispatch && !o.drop) { // a give-back of a dispatched item (M8): round + 1, or held for the boss after round 3; the holder's copy kept apart (RV-F004)
-			const { claim: _c, priorityProof: _p, ...r } = o.release ? withRelease(it as Dispatched, o.now, o.why.slice(0, 200)) : withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined);
+			const { claim: _c, priorityProof: _p, ...r } = o.release ? withRelease(it as Dispatched, o.now, o.why.slice(0, 200)) : withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined, o.returner);
 			const next: Dispatched = { ...r, state: "open", last: { at: o.now, outcome: "returned", by: it.claim?.by }, history: withHistory(it, { at: o.now, what: "returned", n: o.n, by: it.claim?.by, why: o.why.slice(0, 200) }) };
 			return o.place ? o.place(next, it.claim!.by) : next;
 		}

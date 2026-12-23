@@ -130,18 +130,19 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 		if (p?.queued && it.state === "open" && now - p.at < OFFER_MS && !closedLineage(h, p.to)) { // a pi tower's directed post (§4, the resident tower): the offer goes now, as kind=dispatch under the server's name, unless 15 min passed since the post or its main closed (TD-F004)
 			if (waiting(it, now)) return;
 			const send = (to: string, text: string) => (h.offer ? h.offer(to, text, it.id) : (h.tell ?? h.note)(to, text));
-			const sent = await send(p.to, offerNotice(it, readTopic(topicsDir(h.stateDir), p.to), now + OFFER_MS, typeof it.task.metadata?.cwd === "string" ? targetName(it.task.metadata.cwd) : it.project)).catch(() => false);
+			const receiver = lineageHead(h.stateDir, p.to);
+			const sent = await send(receiver, offerNotice(it, readTopic(topicsDir(h.stateDir), receiver), now + OFFER_MS, typeof it.task.metadata?.cwd === "string" ? targetName(it.task.metadata.cwd) : it.project)).catch(() => false);
 			// Another holder may already have passed it on while the send was in flight.
 			const next = updateItem(h.stateDir, key, it.id, undefined, x => {
 				if (!isDispatched(x) || x.state !== "open" || x.dispatch.round !== p.round || pendingOffer(x.dispatch)?.dlv !== p.dlv) return;
-				if (!sent) return p.from ? withOutcome(x, "declined", now, "offer delivery failed") : undefined;
+				if (!sent) return p.from ? withOutcome(x, "failed", now, "offer delivery failed") : undefined;
 				const { queued: _queued, ...delivered } = p;
 				return { ...x, for: { session: p.to, until: now + OFFER_MS }, dispatch: { ...x.dispatch, offers: x.dispatch.offers.map(o => o.dlv === p.dlv && o.round === p.round ? { ...delivered, at: now } : o) } };
 			});
 			if (next && isDispatched(next) && p.from) {
-				book(next, sent ? "offered on" : "delivery failed", p.to);
-				if (sent && d.requester.tower) h.expect?.(d.requester.id, p.to);
-				if (!sent) await returned(next, key, "declined");
+				book(next, sent ? "offered on" : "delivery failed", receiver);
+				if (sent && d.requester.tower) h.expect?.(d.requester.id, receiver);
+				if (!sent) await returned(next, key, "failed");
 			}
 			return;
 		}
@@ -218,6 +219,7 @@ export interface RunSide {
 	note?(session: string, text: string): Promise<unknown>;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 }
+export const openEvent = (sender: string, request: string) => `open:${createHash("sha256").update(`${sender}\n${request}`).digest("hex").slice(0, 16)}`;
 const towerRequester = (h: RunSide): Requester => ({ id: h.identity, name: `tower of ${h.label}`, tower: true, workspace: h.label });
 /** The requester of a work event (§3): its sender when that is a session, else the forwarding tower. */
 export function requesterOf(h: RunSide, ev: WorkEvent): Requester {
@@ -321,7 +323,7 @@ export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: st
 	if (o.ev) return post(itemOfEvent(h, o.ev, cwd));
 	const sender = net.sessions.find((s) => s.id === o.sender || s.name === o.sender);
 	const requester: Requester = sender && !towerSender(sender.id) ? { id: sender.id, ...(sender.name ? { name: sender.name } : {}) } : towerRequester(h);
-	const event = `open:${createHash("sha256").update(`${requester.id}\n${o.request ?? ""}`).digest("hex").slice(0, 16)}`;
+	const event = openEvent(requester.id, o.request!);
 	return post(newDispatch({ event, requester, tower: h.identity, body: o.request!, cwd, project: poolKey(cwd).project, now: h.now(), uid: newUid() }));
 
 	function validateTarget(item: Item) {
@@ -337,17 +339,20 @@ export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: st
 	}
 	function post(fresh: Dispatched): Dispatched {
 		validateTarget(fresh);
-		// The event id survives retries, even across pools. Never post a second copy under another project.
-		const previous = findItem(h.stateDir, fresh.id)?.item;
-		if (previous && (previous.project !== fresh.project || dispatchFolder(previous.project, previous.task.metadata?.cwd, false, previous.project) !== dispatchFolder(fresh.project, fresh.task.metadata?.cwd, false, fresh.project)))
-			throw new Error(`Pool item ${fresh.id} already targets ${previous.task.metadata?.cwd ?? previous.project}; a retry cannot change its project`);
-		const stand = postItemOnce(h.stateDir, fresh).item;
-		if (!isDispatched(stand)) throw new Error(`Pool item ${fresh.id} is not dispatched`);
-		return checked(stand);
+		return checked(postForOpen(h.stateDir, fresh));
 	}
 }
+/** The event id survives retries across pools and openers. Never post a second copy under another project. */
+export function postForOpen(stateDir: string, fresh: Dispatched): Dispatched {
+	const previous = findItem(stateDir, fresh.id)?.item;
+	if (previous && (previous.project !== fresh.project || dispatchFolder(previous.project, previous.task.metadata?.cwd, false, previous.project) !== dispatchFolder(fresh.project, fresh.task.metadata?.cwd, false, fresh.project)))
+		throw new Error(`Pool item ${fresh.id} already targets ${previous.task.metadata?.cwd ?? previous.project}; a retry cannot change its project`);
+	const stand = postItemOnce(stateDir, fresh).item;
+	if (!isDispatched(stand)) throw new Error(`Pool item ${fresh.id} is not dispatched`);
+	return stand;
+}
 /** The hand-over to the workspace that holds the item's repository (M11): `dispatch.tower` and `handed` set; the minute look sends that tower `dispatch_handed`. */
-export function handOver(h: RunSide, it: Dispatched, workspace: string, launch?: MainLaunch): Dispatched {
+export function handOver(h: Pick<RunSide, "stateDir" | "towerIdOf" | "now" | "log">, it: Dispatched, workspace: string, launch?: MainLaunch): Dispatched {
 	const to = h.towerIdOf?.(workspace) ?? workspace, key = poolKey(it.project).key;
 	const next = updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...withHanded(x, to, h.now(), launch), history: withHistory(x, { at: h.now(), what: "handed", by: to }) } : undefined)) as Dispatched | undefined;
 	if (!next) throw new Error(`pool item ${it.id} is busy; try again`);

@@ -57,6 +57,26 @@ const mark = (n: number) => world.herdr.pane(`wA:p${n}`).tokens;
 const toLead = (a: Agent, message = "ready?") => a.tool("call_peer", { to: "lead", message });
 const got = (id: string) => world.broker.delivered.filter((m) => m.to === id && m.message.includes("kind=call_peer")).map((m) => m.message.split("] ")[1]);
 
+test("only a lead carries the coordinator opener to a turn; a stale call after leaving never reaches the server", async () => {
+	const sent: Record<string, unknown>[] = [];
+	let timeoutMs: number | undefined;
+	const a = await tab("open-lead", 1, { deps: { ask: async (q: Record<string, unknown>, options: { timeoutMs?: number }) => {
+		if (q.cmd === "cars-register") return { ok: true, secret: "registration" };
+		if (q.cmd === "lead-open") { sent.push(q); timeoutMs = options.timeoutMs; }
+		return { ok: true, text: "Opened coordinator", details: { main: "new" } };
+	} } });
+	await a.run(); assert.ok(!a.active?.includes("boss_open_main"));
+	assert.ok((await take(a)).value); await a.run();
+	assert.ok(a.active?.includes("boss_open_main"));
+	assert.match(textOf(await a.tool("boss_open_main", { request: "parser" })), /Opened coordinator/);
+	assert.deepEqual(sent, [{ cmd: "lead-open", args: { request: "parser" }, secret: "registration" }]);
+	assert.ok(timeoutMs && timeoutMs > 11 * 60_000, "a full trust wait and join fit the control call");
+	await duty(a, { lead: false });
+	await assert.rejects(a.tool("boss_open_main", { request: "again" }), /lead seat/);
+	await a.run(); assert.ok(!a.active?.includes("boss_open_main"));
+	assert.equal(sent.length, 1);
+});
+
 test("two standing mains: neither leads until one takes the seat, and the second is refused by the holder's name without asking the boss", async () => {
 	const a = await tab("a", 1), b = await tab("b", 2);
 	await duty(a);
@@ -413,7 +433,9 @@ test("the lead's section reaches the holder alone, when it takes the seat and at
 	const back = await tab("a", 1, { entries });
 	const text = (await back.run())["straw-boss"]!;
 	assert.match(text, /## Lead/);
-	for (const never of ["boss_open_main", "wrap list", "boss_close_wrapped"]) assert.ok(!text.includes(never), `slice 1 has no ${never}`);
+	assert.match(text, /boss_open_main/);
+	assert.ok(back.active?.includes("boss_open_main"));
+	for (const never of ["wrap list", "boss_close_wrapped"]) assert.ok(!text.includes(never), `no ${never} from the opening grant`);
 });
 
 test("the releaser is long-lived too: the nothing-armed wake and the re-arm text reach it; train and car actions stay refused", async () => {

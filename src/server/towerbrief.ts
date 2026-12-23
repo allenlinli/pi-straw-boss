@@ -16,6 +16,9 @@ import type { TopicWrite } from "../topichistory.ts";
 import { owedDir, readOwed } from "../owed.ts";
 import { capDir } from "../capacity.ts";
 import { holderName, readHold } from "../hold.ts";
+import { leadOf as projectLead, leadProject } from "../lead.ts";
+import { readRecords } from "../roles.ts";
+import { idOfFile } from "../stragglerscan.ts";
 import { heldLine } from "../moments.ts";
 
 // The brief of a local run (docs/specs/2026-10-26-sb-backend.md, The brief): short plain text in the run's role section, built by the server and never by a model, with a hard cap of 8,000
@@ -26,7 +29,7 @@ const CAPS = { talk: 1400, who: 300, mains: 24, mainRow: 200, obligations: 10, d
 export const RUN_CAP_MINUTES = 20;
 
 /** The session a tab is led by, as the brief shows it. */
-export interface LeadRow { name: string; id: string; state: string; openedBy?: string; now?: string; open?: number; stale?: true; /** The main's kind (`sb_duty`), when it publishes one. */ kind?: string; /** Its topic in one line (topic.ts `topicScoped`), a local brief only. */ topic?: string; /** How many replies it owes (owed.ts), a local brief only. */ owes?: number }
+export interface LeadRow { project?: ProjectFacts; name: string; id: string; state: string; openedBy?: string; now?: string; open?: number; stale?: true; /** The main's kind (`sb_duty`), when it publishes one. */ kind?: string; /** Its topic in one line (topic.ts `topicScoped`), a local brief only. */ topic?: string; /** How many replies it owes (owed.ts), a local brief only. */ owes?: number }
 /** `train`: the tab's train, which is no main (a tab has one or the other, never both; docs/specs/2026-11-07-train-workers.md §3.3). */
 export interface MainRow { tab: string; main?: LeadRow; train?: LeadRow; members: number }
 /** The word and the row a tab is shown by: its main, or its train. */
@@ -119,7 +122,7 @@ export function briefOf(i: BriefInput): { text: string; bookShown: number } {
 	const flags = [...i.flags, `A run ends after ${RUN_CAP_MINUTES} minutes.`].join("\n");
 	const mainLines = i.mains.map((m) => {
 		const lead = leadOf(m);
-		return lead ? `${m.tab}: ${lead.word} ${lead.row.name} (${lead.row.id.slice(0, 8)}) ${lead.row.state}${lead.row.openedBy ? `, opened by ${lead.row.openedBy}` : ""}${lead.row.topic ? `; topic ${lead.row.topic}` : ""}${lead.row.owes ? `; owes ${lead.row.owes} repl${lead.row.owes === 1 ? "y" : "ies"}` : ""}${lead.row.stale ? " [stale: idle, not updated for over 2 hours]" : ""}${lead.row.now ? `; now: ${lead.row.now}` : ""}${lead.row.open ? ` (${lead.row.open} open)` : ""}${m.members ? `; ${m.members} chatters` : ""}` : `${m.tab}: no main${m.members ? `; ${m.members} chatters` : ""}`;
+		return lead ? `${m.tab}: ${lead.word} ${lead.row.name} (${lead.row.id.slice(0, 8)}) ${lead.row.state}${projectLine(lead.row.project)}${lead.row.openedBy ? `, opened by ${lead.row.openedBy}` : ""}${lead.row.topic ? `; topic ${lead.row.topic}` : ""}${lead.row.owes ? `; owes ${lead.row.owes} repl${lead.row.owes === 1 ? "y" : "ies"}` : ""}${lead.row.stale ? " [stale: idle, not updated for over 2 hours]" : ""}${lead.row.now ? `; now: ${lead.row.now}` : ""}${lead.row.open ? ` (${lead.row.open} open)` : ""}${m.members ? `; ${m.members} chatters` : ""}` : `${m.tab}: no main${m.members ? `; ${m.members} chatters` : ""}`;
 	});
 	const mains = ["Mains you supervise:", ...(mainLines.length ? rowsOf(mainLines, CAPS.mains, CAPS.mainRow, 2400) : ["- none: no tab of this workspace has joined"])].join("\n")
 		+ (i.dead?.length ? `\n${["Mains that ended without a close (boss_revive_main revives a dead one):", ...rowsOf(i.dead, 6, 400, 1600)].join("\n")}` : "");
@@ -167,6 +170,32 @@ export interface GatherDeps {
 	/** An ally run's scope, as `tower_list` shows a remote turn: only the sessions whose pane directory is inside the project the sender's team binds (nothing when it binds none). */
 	within?: { project: string | undefined };
 }
+interface ProjectFacts { name: string; count: number; lead?: string }
+const projectLine = (p?: ProjectFacts) => p ? `; ${p.name}: ${p.count} coordinators${p.lead ? `, lead ${p.lead.slice(0, 8)}` : ""}` : "";
+
+/** Local, device-wide facts. A coordinator in a different workspace or worktree still counts. */
+function projectFacts(state: string, sessions: Session[], ps: Pane[]) {
+	const byProject = new Map<string, ProjectFacts>(), bySession = new Map<string, ProjectFacts>();
+	const excluded = new Set(readRecords(state).flatMap(({ record: r }) => r.file && (r.handedOver || r.openedBy?.startsWith("link:")) ? [idOfFile(r.file)] : []));
+	for (const { s, role, duty } of netMembers(sessions, ps)) {
+		if (role !== "main" || excluded.has(s.id) || bySession.has(s.id)) continue;
+		const pane = ps.find(p => p.pane_id === s.herdrLocation?.paneId), tokens = pane?.tokens;
+		if (tokens?.sb_closing || tokens?.sb_opened_by?.startsWith("link:")) continue;
+		const cwd = s.cwd || pane?.cwd, at = cwd && leadProject(cwd);
+		if (!at || !at.ok) continue;
+		const name = at.project;
+		let facts = byProject.get(name);
+		if (!facts) {
+			const seat = projectLead(state, name, sessions, ps);
+			facts = { name, count: 0, ...(seat && !excluded.has(seat.session.id) && !seat.pane.tokens?.sb_closing && !seat.pane.tokens?.sb_opened_by?.startsWith("link:") && { lead: seat.session.id }) };
+			byProject.set(name, facts);
+		}
+		if (!tokens?.sb_duty || duty === "coordinator") facts.count++;
+		bySession.set(s.id, facts);
+	}
+	return bySession;
+}
+
 /** The mains of a workspace as the brief shows them: per tab, the main with its state and board entry, and how many members the tab has. */
 export async function gatherMains(d: GatherDeps): Promise<{ rows: MainRow[]; opened: string[] }> {
 	const [sessions, ps] = await Promise.all([d.sessions(), panes(d.run)]);
@@ -181,6 +210,7 @@ export async function gatherMains(d: GatherDeps): Promise<{ rows: MainRow[]; ope
 	const board = joinLocal(lineEntries(d.boardDir, d.now()), live, d.now());
 	// A main's topic (docs/specs/2026-11-30-topic-mains.md) is this computer's own: a local brief shows it, never an ally run's.
 	const topics = d.within ? new Map<string, Topic>() : readTopics(topicsDir(dirname(d.boardDir)), d.history), owed = d.within ? new Map<string, unknown[]>() : readOwed(owedDir(dirname(d.boardDir)), d.now());
+	const facts = d.within ? undefined : projectFacts(dirname(d.boardDir), sessions, ps);
 	const tabs = Object.values(Object.groupBy(here, (m) => m.tab.id));
 	const rows = tabs.map((group = []): MainRow => {
 		const [main, train] = [group.find((m) => m.role === "main"), group.find((m) => m.role === "train")];
@@ -189,7 +219,7 @@ export async function gatherMains(d: GatherDeps): Promise<{ rows: MainRow[]; ope
 		// An ally run sees what the sender's tower would be sent: an auto-filled entry as the main's name and done count only.
 		const entry = row && d.within && row.now !== undefined ? { ...row, ...forAllies({ now: row.now, items: row.items, src: row.src ?? "set", count: row.count, who: row.who }) } : row;
 		const pane = lead && paneOf(lead.s);
-		const shown = lead && { name: label(nameOf(lead.s)), id: lead.s.id, state: sessionMark(lead.s, pane), ...(lead.duty ? { kind: lead.duty } : {}), ...(pane?.tokens?.sb_opened_by ? { openedBy: label(pane.tokens.sb_opened_by) } : {}), ...(main && holdsTopic(main) && topics.has(lead.s.id) ? { topic: topicScoped(topics.get(lead.s.id)!) } : {}), ...(main && owed.get(lead.s.id)?.length ? { owes: owed.get(lead.s.id)!.length } : {}), ...(entry?.now ? { now: entry.now } : {}), ...(entry ? { open: entry.items.filter((x) => !x.done).length } : {}), ...(entry?.stale ? { stale: true as const } : {}) };
+		const shown = lead && { ...(facts?.has(lead.s.id) && { project: facts.get(lead.s.id) }), name: label(nameOf(lead.s)), id: lead.s.id, state: sessionMark(lead.s, pane), ...(lead.duty ? { kind: lead.duty } : {}), ...(pane?.tokens?.sb_opened_by ? { openedBy: label(pane.tokens.sb_opened_by) } : {}), ...(main && holdsTopic(main) && topics.has(lead.s.id) ? { topic: topicScoped(topics.get(lead.s.id)!) } : {}), ...(main && owed.get(lead.s.id)?.length ? { owes: owed.get(lead.s.id)!.length } : {}), ...(entry?.now ? { now: entry.now } : {}), ...(entry ? { open: entry.items.filter((x) => !x.done).length } : {}), ...(entry?.stale ? { stale: true as const } : {}) };
 		return {
 			tab: label(group[0]!.tab.label),
 			...(main ? { main: shown } : train ? { train: shown } : {}),

@@ -38,11 +38,13 @@ test("size caps: standing.md renders within 2,800 characters and 13 lines, integ
 });
 
 // The project lead (docs/specs/2026-12-23-lead.md, slice 1; 2026-12-23, measured, new): lead.md follows standing.md for the seat's holder alone.
-test("lead.md says who does what and what the seat does not grant, within 768 characters, and promises nothing slice 1 lacks", () => {
+test("lead.md keeps work with the receiver and limits opening to project coordinators", () => {
 	const lead = strip(read("lead"), false).trim(), off = strip(read("lead"), true);
-	assert.ok(lead.length <= 768, `${lead.length} characters`);
+	// Slice 3, measured 952 (+184): the seat's one new power and the holder's choice.
+	assert.ok(lead.length <= 952, `${lead.length} characters`);
 	for (const term of ["nobody needs your go", "Leave alone what runs well", "`call_peer`", "`integrator`", "`releaser`", "panes, revival, load, ports, databases", "no delegate of the boss", "merges, deploys, acceptance and access to data need his words as before"]) assert.ok(lead.includes(term), term);
-	for (const term of ["boss_open_main", "boss_close_wrapped", "grant that", "pool", "must"]) assert.ok(!lead.includes(term), `lead.md says nothing of ${term}`);
+	for (const term of ["boss_open_main", "coordinator", "this project", "pool", "offer", "tower"]) assert.ok(off.includes(term), term);
+	for (const term of ["boss_close_wrapped", "grant that", "must"]) assert.ok(!lead.includes(term), `lead.md says nothing of ${term}`);
 	assert.doesNotMatch(off, /integrator|releaser|train|\bcar/, "with integration off it names no peer that cannot be there");
 	assert.match(off, /`call_peer`: `main` with `of`\. The tower allocates/);
 	assert.ok(!/lead/i.test(read("standing")), "a standing main without the seat reads nothing of it");

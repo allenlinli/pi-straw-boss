@@ -15,7 +15,7 @@ export const MAX_ROUND = 3;
 /** Older coordinator sessions publish no kind. */
 export const TAKES: ReadonlySet<string | undefined | null> = new Set([undefined, null, "coordinator", "standing"]);
 export type OfferOutcome = "accepted" | "declined" | "timeout" | "closed" | "failed";
-export interface Offer { /** Session which held the previous round, if it offered on. */ from?: string; to: string; at: number; round: number; by: "sb" | "run"; dlv: string; outcome?: OfferOutcome; why?: string; /** The tower identity that made it (a hand-over's receiver gets one of its own, M11). */ tower?: string; /** A pi tower's `pool post {for}`: the server's look sends it, and its 15 minutes start then. */ queued?: true; /** The intake told its main once that a text reply does not take it (RV-F009). */ hinted?: number }
+export interface Offer { /** Session which held the previous round, if it offered on. */ from?: string; to: string; at: number; round: number; by: "sb" | "run"; dlv: string; outcome?: OfferOutcome; why?: string; /** The tower identity that made it (a hand-over's receiver gets one of its own, M11). */ tower?: string; /** A pi tower's directed post or a holder's offer: the server's look sends it, and its 15 minutes start then. */ queued?: true; /** The intake told its main once that a text reply does not take it (RV-F009). */ hinted?: number }
 export interface Requester { id: string; name?: string; tower?: true; /** A tower requester's workspace, named in the result line (RV-F018). */ workspace?: string }
 export interface Dispatch {
 	v: 1;
@@ -105,7 +105,7 @@ export function stateOf(it: Item): DState | undefined {
 }
 
 /** The sessions an item was offered to (failed deliveries aside), held by, or opened for: never offered it again (M4). */
-export const touched = (it: Item) => [...new Set([...(it.dispatch?.past ?? []), ...(it.dispatch?.offers ?? []).filter(counted).map((o) => o.to), ...it.history.filter((h) => h.what === "claimed" && h.by).map((h) => h.by!), ...(it.claim ? [it.claim.by] : []), ...(it.dispatch?.opened ? [it.dispatch.opened.main] : [])])];
+export const touched = (it: Item) => [...new Set([...(it.dispatch?.offers ?? []).filter(counted).map((o) => o.to), ...it.history.filter((h) => h.what === "claimed" && h.by).map((h) => h.by!), ...(it.claim ? [it.claim.by] : []), ...(it.dispatch?.opened ? [it.dispatch.opened.main] : [])])];
 /** Lineage of a session: itself, then each successor (pool/lineage.ts `lineageOf`), the caller's IO. */
 export type LineageOf = (session: string) => readonly string[];
 const related = (a: string, b: string, lineage: LineageOf) => a === b || lineage(a).includes(b) || lineage(b).includes(a);
@@ -123,7 +123,8 @@ export function mayOffer(it: Item, to: string, tower: string, lineage: LineageOf
 	if (d.tower !== tower) return `pool item ${it.id} is placed by another tower (${d.tower})`;
 	if (roundOffers(d).length) return "offered once this round: open a main with the boss_open_main call in the notice";
 	if (d.opened && d.opened.round === d.round && (!d.handed || d.opened.at >= d.handed.at)) return "a main was opened for it this round: open again with boss_open_main {pool} if that open failed";
-	const before = touched(it).find((s) => related(s, to, lineage));
+	// The extra no-return history changes placement only, never the readership of an item.
+	const before = [...touched(it), ...(d.past ?? [])].find((s) => related(s, to, lineage));
 	if (before) return `${id8(to)} or its lineage was offered or held pool item ${it.id} before: open a main for it`;
 	void now;
 	return undefined;
@@ -150,7 +151,7 @@ export function withOffer(it: Dispatched, o: { to: string; at: number; by: "sb" 
 	return { ...it, ...(o.failed ? { for: undefined } : { for: { session: o.to, until: o.at + OFFER_MS } }), dispatch: { ...d, offers } };
 }
 /** A pending offer's outcome (§7): accepted, or returned to the tower (declined, timeout, closed). */
-export function withOutcome(it: Dispatched, outcome: Exclude<OfferOutcome, "failed">, now: number, why?: string): Dispatched {
+export function withOutcome(it: Dispatched, outcome: OfferOutcome, now: number, why?: string): Dispatched {
 	const d = it.dispatch, p = pendingOffer(d);
 	if (!p) return it;
 	const offers = d.offers.map((x) => (x === p ? { ...x, outcome, ...(why ? { why: why.slice(0, 200) } : {}) } : x));
@@ -167,11 +168,11 @@ export const withHanded = (it: Dispatched, to: string, now: number, launch?: Mai
  * A holder's give-back or a lapsed lease (M8): round + 1 with the holder's copy kept apart; a give-back in round 3 holds the item for the boss instead. The task's description is rebuilt, so the requester's
  * words stay as they came.
  */
-export function withGiveBack(it: Dispatched, now: number, why: string, holderCopy?: string): Dispatched {
+export function withGiveBack(it: Dispatched, now: number, why: string, holderCopy?: string, returner?: string): Dispatched {
 	const { for: _for, dispatch, ...rest } = it;
 	// A holder may give it back before the minute look has observed its claim.
 	const { noted: _noted, ...prior } = (it.claim && pendingOffer(dispatch) ? withOutcome(it, "accepted", now).dispatch : dispatch);
-	const d = it.claim ? { ...prior, past: [...(prior.past ?? []), it.claim.by] } : prior, copy = holderCopy && holderCopy !== it.task.description ? holderCopy.slice(0, 4000) : d.holderCopy;
+	const d = it.claim ? { ...prior, past: [...new Set([...(prior.past ?? []), it.claim.by, returner ?? it.claim.by])] } : prior, copy = holderCopy && holderCopy !== it.task.description ? holderCopy.slice(0, 4000) : d.holderCopy;
 	const next: Dispatch = d.round >= MAX_ROUND ? { ...d, ...(copy ? { holderCopy: copy } : {}), held: { at: now }, returned: { at: now, round: d.round, why } } : { ...d, ...(copy ? { holderCopy: copy } : {}), round: d.round + 1, returned: { at: now, round: d.round + 1, why, giveBack: true } };
 	const cwd = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;
 	return { ...rest, task: { ...it.task, ...dispatchTask(next, cwd, it.task), subject: it.task.subject, anchor: it.task.anchor }, dispatch: next };

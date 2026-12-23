@@ -15,7 +15,7 @@ export const QUEUE = { grantMs: 10 * MIN, maxWaitMs: 60 * MIN, maxWaitEveryMs: 1
 /** A timer may fire a little before the minute: a pace is met this much early. */
 const EARLY_MS = 1_000;
 /** A queued launch: its main and worker name (`key` folded), the tier it queued at (its todo's effective tier, `high` at least in a boss turn), its points, and the todo with its open prerequisites by id. */
-export interface Ticket { v: 1; id: string; session: string; name: string; key: string; tier: Tier; points: number; queuedAt: number; todo?: number; uid?: string; needs?: number[]; unused?: number; granted?: { at: number; level: Pressure; why?: "maxwait"; /** Its notice reached nobody yet. */ untold?: true }; /** Its launch passed and has not ended. */ starting?: number }
+export interface Ticket { v: 1; launch?: "main"; id: string; session: string; name: string; key: string; tier: Tier; points: number; queuedAt: number; todo?: number; uid?: string; needs?: number[]; unused?: number; granted?: { at: number; level: Pressure; why?: "maxwait"; /** Its notice reached nobody yet. */ untold?: true }; /** Its launch passed and has not ended. */ starting?: number }
 export const queueDir = (capacityDir: string) => join(capacityDir, "_queue");
 const ID = /^q_[0-9a-f]{10}$/, STATE = "_grants.json", NEEDS = 50, NAME = 120;
 /** A worker name as a ticket keeps it (at most 120 characters) and matches it, folded. */
@@ -27,7 +27,7 @@ function readTicket(dir: string, n: string, id: string): Ticket | undefined {
 	const t = read(join(dir, n)), g = t?.granted as Record<string, unknown> | undefined, needs = ids(t?.needs);
 	if (t?.v !== 1 || t.id !== id || typeof t.session !== "string" || !safeSession(t.session) || typeof t.name !== "string" || !isTier(t.tier) || !fin(t.queuedAt) || !fin(t.points)) return undefined;
 	const granted = g && fin(g.at) && (g.level === "green" || g.level === "amber" || g.level === "red") ? { at: g.at, level: g.level as Pressure, ...(g.why === "maxwait" ? { why: "maxwait" as const } : {}), ...(g.untold === true ? { untold: true as const } : {}) } : undefined;
-	return { v: 1, id, session: t.session, name: keep(t.name), key: keyOf(t.name), tier: t.tier, points: t.points, queuedAt: t.queuedAt, ...(Number.isSafeInteger(t.todo) ? { todo: t.todo as number } : {}), ...(typeof t.uid === "string" && UID.test(t.uid) && { uid: t.uid }), ...(needs.length ? { needs } : {}), ...(fin(t.unused) && t.unused > 0 ? { unused: t.unused } : {}), ...(granted ? { granted } : {}), ...(fin(t.starting) ? { starting: t.starting } : {}) };
+	return { v: 1, ...(t.launch === "main" && { launch: "main" }), id, session: t.session, name: keep(t.name), key: keyOf(t.name), tier: t.tier, points: t.points, queuedAt: t.queuedAt, ...(Number.isSafeInteger(t.todo) ? { todo: t.todo as number } : {}), ...(typeof t.uid === "string" && UID.test(t.uid) && { uid: t.uid }), ...(needs.length ? { needs } : {}), ...(fin(t.unused) && t.unused > 0 ? { unused: t.unused } : {}), ...(granted ? { granted } : {}), ...(fin(t.starting) ? { starting: t.starting } : {}) };
 }
 /** Storage reads for mutations: never persist a borrowed tier as the ticket's floor. */
 function stored(dir: string): Ticket[] {
@@ -38,11 +38,11 @@ export function readTickets(dir: string, now = Date.now()): Ticket[] {
 	return tickets.some(t => t.uid) ? projectTickets(tickets, readCaps(dirname(dir), now, true), now) : tickets;
 }
 /** A main's side of the queue in one folder: its tickets, one per main and folded name. */
-export function createQueue(dir: string, now: () => number = Date.now) {
-	const find = (session: string, name: string) => stored(dir).find(t => t.session === session && t.key === keyOf(name));
+export function createQueue(dir: string, now: () => number = Date.now, launch?: Ticket["launch"]) {
+	const find = (session: string, name: string) => stored(dir).find(t => t.launch === launch && t.session === session && t.key === keyOf(name));
 	const update = (id: string, change: (t: Ticket) => Ticket) => { const t = stored(dir).find((x) => x.id === id), next = t && change(t); if (t && next !== t) writeJson(dir, `${id}.json`, next); };
 	return {
-		all: () => readTickets(dir, now()), find: (session: string, name: string) => readTickets(dir, now()).find(t => t.session === session && t.key === keyOf(name)),
+		all: () => readTickets(dir, now()), find: (session: string, name: string) => readTickets(dir, now()).find(t => t.launch === launch && t.session === session && t.key === keyOf(name)),
 		withdraw(session: string, name: string) { const t = find(session, name), at = now(); return t && !isStarting(t, at) ? withdraw(dir, t, at) : undefined; },
 		/** Queues a launch, or refreshes its ticket: the queue time, unused grants and a grant stay, the tier only rises (an insert reorders nothing else), the todo's facts are the latest. Throws when it cannot write. */
 		add(o: Pick<Ticket, "session" | "name" | "tier" | "points" | "todo" | "uid" | "needs">): { ticket: Ticket; created: boolean } {
@@ -52,7 +52,7 @@ export function createQueue(dir: string, now: () => number = Date.now) {
 				if (next.tier !== had.tier || next.points !== had.points || next.todo !== had.todo || next.uid !== had.uid || String(next.needs) !== String(had.needs)) writeJson(dir, `${had.id}.json`, next);
 				return { ticket: next, created: false };
 			}
-			const ticket: Ticket = { v: 1, id: `q_${randomBytes(5).toString("hex")}`, session: o.session, name: keep(o.name), key: keyOf(o.name), tier: o.tier, queuedAt: now(), ...facts };
+			const ticket: Ticket = { v: 1, ...(launch && { launch }), id: `q_${randomBytes(5).toString("hex")}`, session: o.session, name: keep(o.name), key: keyOf(o.name), tier: o.tier, queuedAt: now(), ...facts };
 			writeJson(dir, `${ticket.id}.json`, ticket);
 			return { ticket, created: true };
 		},
@@ -91,7 +91,7 @@ export interface QueueNotice { id: string; session: string; kind: "grant" | "dro
 /** One look's facts: the level (undefined when no fresh sample: green), the live sessions, and the mains' capacity files, whose open todos say which todos are done. `slept`: the spans the computer slept
  * (server/awake.ts), which a wait does not count (docs/specs/2026-12-09-load-allocation.md Q6): the maximum wait is 60 awake minutes, and its pace 15 awake minutes (decided 2026-12-10); a grant's life is wall time. */
 export interface QueueLook { now: number; slept?: readonly Slept[]; level: Pressure | undefined; live: ReadonlySet<string>; caps: readonly QueueCap[]; log(event: string, facts: Record<string, string | number | boolean>): void }
-const grantText = (t: Ticket, why?: "maxwait") => `sb: «${t.name || "unnamed"}» may start now${why ? " (it waited over 60 min at full load)" : ""}; call subagent with that name within 10 min.`;
+const grantText = (t: Ticket, why?: "maxwait") => `sb: «${t.name || "unnamed"}» may start now${why ? " (it waited over 60 min at full load)" : ""}; ${t.launch === "main" ? "repeat the same boss_open_main call" : "call subagent with that name"} within 10 min.`;
 
 /** The server's side, once per capacity look. The last grant and the last maximum-wait grant are kept in `_grants.json`, so a restart keeps their pace. */
 export function createQueueWatch(dir: string) {
@@ -116,7 +116,7 @@ export function createQueueWatch(dir: string) {
 				if (t.todo !== undefined && open(t.session)?.has(t.todo) === false) { drop(t, "todo", "its todo is done or was deleted."); continue; }
 				if (t.granted && o.now - t.granted.at >= QUEUE.grantMs && !isStarting(t, o.now)) {
 					const unused = (t.unused ?? 0) + (t.granted.untold ? 0 : 1), { granted: _g, unused: _u, ...back } = t, next: Ticket = { ...back, ...(unused ? { unused } : {}) };
-					if (unused >= QUEUE.unusedDrop) { drop(t, "unused", `its grant went unused ${unused} times; call subagent again with that name to queue it anew.`); continue; }
+					if (unused >= QUEUE.unusedDrop) { drop(t, "unused", `its grant went unused ${unused} times; ${t.launch === "main" ? "repeat boss_open_main" : "call subagent again with that name"} to queue it anew.`); continue; }
 					if (existsSync(file(t.id))) (writeJson(dir, `${t.id}.json`, next), kept.push(next));
 					continue;
 				}

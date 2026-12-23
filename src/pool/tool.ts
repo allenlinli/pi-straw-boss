@@ -210,7 +210,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				passDispatch(guiDir, key, it, by, cfg.now(), to, copy);
 				return { text: `Offered ${id} on to ${to}. Delete your old todo copy. A decline, failed send or silence for 15 minutes goes to the tower.`, details: { item: id, to } };
 			}
-			returnItem(guiDir, key, id, { n: it.claim.n, now, why: why ?? "given back", ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
+			returnItem(guiDir, key, id, { n: it.claim.n, now, returner: me(), why: why ?? "given back", ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
 			return { text: `Returned ${id} to the pool with your latest copy. Delete your own copy of it (todo update status deleted).`, details: { item: id } };
 		}
 		if (p.action === "drop" && isDispatched(it) && (it.dispatch.requester.id === me() || lineage(it.dispatch.requester.id).includes(me())) && !(it.state === "claimed" && it.posted.by === `session:${me()}`)) {

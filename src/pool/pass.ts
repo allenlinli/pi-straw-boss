@@ -13,7 +13,7 @@ import { returnItem } from "./store.ts";
 export function passDispatch(state: string, key: string, it: Item, by: string, now: number, to?: string, copy?: Record<string, unknown>): Dispatched {
 	const refused = `Dispatched item ${it.id} is not yours to pass on`;
 	if (!it.dispatch || !it.claim || !holdsFor(state, it.claim.by, by)) throw new Error(refused);
-	const next = returnItem(state, key, it.id, { n: it.claim.n, now, copy, why: to ? "offered on" : "opening a main", place: (x, holder) => {
+	const next = returnItem(state, key, it.id, { n: it.claim.n, now, copy, returner: by, why: to ? "offered on" : "opening a main", place: (x, holder) => {
 		if (!holdsFor(state, holder, by)) throw new Error(refused);
 		if (x.dispatch.held) throw new Error(`No new round after round ${MAX_ROUND}: keep the item or return it for the boss`);
 		if (!to) return x; // The opener claims next; a crash here leaves a return for the tower.

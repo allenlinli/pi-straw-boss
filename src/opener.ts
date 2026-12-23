@@ -90,6 +90,8 @@ export interface PeerSender { id: string; label: string; short: string }
  * `role`: "train" opens a train on an integrator's manifest (docs/specs/2026-11-07-train-workers.md §3.3); "integrator" finds the one integrator of `project` or opens it, on the car slip the request carries; anything else is refused.
  */
 export interface OpenRequest extends PickedLaunch {
+	/** Server-only: recheck a project seat after queued opens and yield a held claim just before reservation. */
+	beforeClaim?: (dir: string) => Promise<void>;
 	retry?: Retry;
 	/** Server-only, called on fresh departure after resolving the sender; never persisted. */
 	receipts?(project: string, code: string, sender: string, heads: string[]): DeploymentReceipt[];
@@ -155,7 +157,7 @@ export function opener(env: OpenerEnv) {
 			throw error;
 		} finally { turn.end?.(); }
 	};
-	const openHeld = async ({ request, sender: asked, localRun, label: asked_label, peer, role, project, within, dry, duty, worker, model, thinking, thinkingBias, pick, topic, fork, senderId, adopt, pool, poolClaim, remote, receipts, retry }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
+	const openHeld = async ({ beforeClaim, request, sender: asked, localRun, label: asked_label, peer, role, project, within, dry, duty, worker, model, thinking, thinkingBias, pick, topic, fork, senderId, adopt, pool, poolClaim, remote, receipts, retry }: OpenRequest, turn: { end?: () => void }): Promise<Opened> => {
 		const { run, sleep, terminal = herdrOperations(run) } = env;
 		const badTopic = topic === undefined ? undefined : topicProblem(topic, role); // opens nothing and is not remembered, so the request may come again fixed
 		if (badTopic) throw new OpenLimitError(badTopic);
@@ -302,6 +304,7 @@ export function opener(env: OpenerEnv) {
 		const launchDir = door?.launchDir ?? dir;
 		await assertSettingsSafe([dir, launchDir]); // keep the project check and also check the settings pi actually loads
 		if (localRun && !role && (!pool || dispatched) && !fork && !adopt && env.pendingRouteEvent?.(localRun, sender.id)) throw new OpenLimitError("Read the pending event first: a message from this route's sender comes at your next idle moment. Then open the main with the full request.");
+		if (beforeClaim) await beforeClaim(dir);
 		const pooledAt = pool === undefined ? (worker ? poolClaim : undefined) : ((p) => { if ("refusal" in p) throw new OpenLimitError(`Nothing opened: ${p.refusal}`); return p; })(poolOpenPlan(env.stateDir, pool, Date.now(), undefined, { model, thinking, thinkingBias })), unpool = () => { try { if (pooledAt) poolOpenFailed(env.stateDir!, pooledAt, Date.now()); } catch { /* busy: its opening deadline returns it (review R2-F004) */ } }; // claimed for the reserved id last, right before the tab
 		// The claim found the repository held by another workspace (M11): released with no new round, and the caller hands the item to that workspace's tower.
 		if (pooledAt && holder) throw (releaseOpening(env.stateDir!, pooledAt, Date.now(), "handed over", (x) => x), new DispatchHandOver(holder, pooledAt.item.id));

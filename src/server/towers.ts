@@ -4,6 +4,7 @@ import { herdrOperations } from "../terminal/herdr.ts";
 import type { ClosePane } from "../terminal/operations.ts";
 import { nameOf } from "../reach.ts";
 import { trustDir } from "../trust/files.ts";
+import { leadOpen } from "./leadopen.ts";
 import { towerId } from "./record.ts";
 import { createHead } from "./head.ts";
 import { parkedRows, parkedText, parkOpen, showParked, type Target } from "./autotower.ts";
@@ -190,6 +191,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		},
 		parked: () => parkedRows(slot, now(), targets()),
 		showParked: () => showParked(slot, now(), targets()),
+		leadOpen: (ws, session, args) => leadOpen(slot, core.hub.need(ws, false), now, session, args),
 		runTool: runToolFor,
 		runApprove: runApproveFor,
 		servedTowers: () => !readTowerRuns(slot.stateDir).headless ? [] : [...services.values()].flatMap((l) => (l.stopped || isHeadL(l) || l.record.pane || !l.record.cwd ? [] : [{ id: l.record.id, workspace: l.record.workspace, cwd: l.record.cwd }])),

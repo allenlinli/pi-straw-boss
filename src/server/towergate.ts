@@ -175,10 +175,10 @@ export function createGate(d: GateDeps) {
 		return board ? { wake: true, why: "board", clash: board } : { wake: false };
 	};
 	/** The sender's line after a call that woke nothing: a heads-up is answered; a milestone only when its sender expects a reply. */
-	const answer = (i: Intake, from: Session, fields: Record<string, string>, e: BookEntry, lines: LineReading[]) =>
+	const answer = (i: Intake, from: Session, fields: Record<string, string>, e: BookEntry, lines: readonly LineReading[]) =>
 		e.kind === "milestone"
 			? fields.reply === "expected" ? reply(i, from, fields, "sb: recorded your milestone in the tower's logbook; a milestone wakes no tower run, so no answer comes. If you need one, call_tower again with why blocked.") : Promise.resolve()
-			: reply(i, from, fields, lines.length ? headsUpText(lines, d.now(), cliCommand()) : e.resources?.length
+			: reply(i, from, fields, lines.length ? headsUpText(lines, (x) => x.session === from.id || x.to === from.id, d.now(), cliCommand()) : e.resources?.length
 				? `sb: recorded your heads-up for the tower (open until ${hhmm(e.until!)}); no clash seen with the open heads-ups or your workspace's boards, so no tower run woke. Go ahead.`
 				: `sb: recorded your heads-up for the tower (open until ${hhmm(e.until!)}); it names nothing sb can compare (a port, branch, database, host, or deploy target), so no clash can be seen and no tower run woke. Go ahead.`);
 	/**
@@ -195,8 +195,8 @@ export function createGate(d: GateDeps) {
 			return true;
 		}
 		const base = { kind: sort.book, workspace: ws, label: i.record.label, at: now, from: { id: from.id, name: cutText(from.name ?? from.id, 80) }, text: cutText(body), msg: baseId(message.id), hash, ...(fields.reply === "expected" ? { reply: true as const } : {}) };
-		// A resource with a line needs no comparison: the line says who goes when. The answer names it, but not to a sender that is in it.
-		const named = sort.book === "heads-up" ? linesIn(body, lineRows()) : [], names = new Set(named.map((r) => r.look.line)), free = named.filter(({ look: l }) => ![...l.holders.map((h) => h.entry), ...l.waiters.map((w) => w.entry)].some((x) => x?.session === from.id || x?.to === from.id));
+		// A resource with a line needs no comparison: the line says who goes when. The answer names it, or the sender's place in it.
+		const named = sort.book === "heads-up" ? linesIn(body, lineRows()) : [], names = new Set(named.map((r) => r.look.line));
 		const draft = sort.book === "heads-up" ? { ...base, resources: resourcesOf(body).filter((r) => !names.has(r)), until: untilOf(body, now) } : base;
 		const read = over?.verdict ?? (await classify(i, from, sort, draft, body)), held = sort.book === "heads-up" ? await lock() : undefined;
 		let verdict: Verdict, e: BookEntry;
@@ -218,12 +218,12 @@ export function createGate(d: GateDeps) {
 		if (e.woke) {
 			d.log("tower-gate-wake", { workspace: ws, kind: e.kind, from: from.id, seq: String(e.seq), why });
 			i.queue([e.clashNote ?? e.clash, over?.note].filter(Boolean).join("\n") || undefined);
-			if (free.length && why !== "line") void answer(i, from, fields, e, free).catch(fail);
+			if (named.length && why !== "line") void answer(i, from, fields, e, named).catch(fail);
 			return true;
 		}
 		i.seen();
 		d.log("tower-gate-quiet", { workspace: ws, kind: e.kind, from: from.id, seq: String(e.seq) }); // a test waits for it
-		void answer(i, from, fields, e, free).catch(fail);
+		void answer(i, from, fields, e, named).catch(fail);
 		return true;
 	};
 	/** Queue the route guidance on the call itself so the run takes both in one turn; a net that cannot be read queues the call with a notice that says so, and the run reads the topics with board_read. */

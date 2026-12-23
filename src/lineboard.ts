@@ -1,4 +1,4 @@
-import { pairsOf } from "./lineops.ts";
+import { pairsOf, placeText, withCli } from "./lineops.ts";
 import { able, type Entry, type LineLook, lineNames, lineOf, type Past } from "./lines.ts";
 import { forecast, holderText, lineText, pauseText, rangeText } from "./linetext.ts";
 import { resourcesOf } from "./server/logbook.ts";
@@ -31,13 +31,22 @@ export function briefLines(rows: readonly LineReading[], now: number): string[] 
 
 /** The line a request to the tower names in its first line, `line: box2`. */
 export const requestedLine = (text: string, rows: readonly LineReading[]): LineReading | undefined => { const name = /^\s*line:\s*([a-z0-9-]{1,32})\s*(?:\n|$)/.exec(text)?.[1]; return rows.find((r) => r.look.line === name); };
-/** The lines whose name a text gives as a word. */
+/** The lines a text names: as a resource of the kind heads-ups are compared by (`box2`, `db-main:1433`), or as `line: test` or `database test`. A line may have a common word for its name, and that word alone names nothing. */
 export function linesIn(text: string, rows: readonly LineReading[]): LineReading[] {
-	const words = new Set(text.toLowerCase().split(/[^a-z0-9-]+/));
-	return rows.filter((r) => words.has(r.look.line));
+	const words = new Set(resourcesOf(text)), said = new Set([...text.toLowerCase().matchAll(/\b(?:line|host|server|machine|database|db|port):?\s+([a-z0-9-]+)/g)].map((m) => m[1]!));
+	return rows.filter((r) => words.has(r.look.line) || said.has(r.look.line));
 }
-/** The answer to a heads-up on resources that have lines. Nothing is refused. */
-export const headsUpText = (rows: readonly LineReading[], now: number, cli: string): string => {
+/** Where a session that is in a line stands there: its turn first. */
+function inLine({ look: l }: LineReading, mine: (e: Entry) => boolean, now: number, cli: string): string | undefined {
+	const e = l.holders.find((h) => h.entry && mine(h.entry))?.entry ?? l.waiters.find((w) => mine(w.entry))?.entry;
+	return e && (e.state === "held" ? `you have the turn on ${l.line}: «${e.what}» (${e.id}).` : e.state === "offered" ? withCli(`your turn on ${l.line} is here: «${e.what}», \`cli.mjs turn start ${e.id}\` takes it.`, cli) : `you are in the line ${l.line} already: «${e.what}» (${e.id}) is ${placeText(l, e.id, now)}.`);
+}
+/** The answer to a heads-up on resources that have lines, from a session whose entries are `mine`. Nothing is refused. */
+export const headsUpText = (rows: readonly LineReading[], mine: (e: Entry) => boolean, now: number, cli: string): string => {
+	const places = rows.flatMap((r) => inLine(r, mine, now, cli) ?? []), free = rows.filter((r) => inLine(r, mine, now, cli) === undefined);
+	return `sb: ${[...places, ...(free.length ? [joinText(free, now, cli)] : [])].join(" ")} Your heads-up is recorded and nothing is refused.`;
+};
+const joinText = (rows: readonly LineReading[], now: number, cli: string): string => {
 	const names = rows.map((r) => r.look.line), one = names[0]!;
-	return `sb: ${names.join(" and ")} ${names.length > 1 ? "have lines" : "has a line"}: whoever is next goes when the one before ends, so join it instead of naming a time. A command: \`${cli} turn run --line ${one} --what "…" --est 10-20m -- PROGRAM\` in MonitorCreate; other work: \`${cli} turn join --line ${one} --what "…" --est 10-20m\`, and sb wakes you at your turn. Now: ${briefLines(rows, now).filter((row) => names.some((n) => row.startsWith(`${n}: `))).join(" | ") || `${names.join(" and ")} free`}. Your heads-up is recorded and nothing is refused.`;
+	return `${names.join(" and ")} ${names.length > 1 ? "have lines" : "has a line"}: whoever is next goes when the one before ends, so join it instead of naming a time. A command: \`${cli} turn run --line ${one} --what "…" --est 10-20m -- PROGRAM\` in MonitorCreate; other work: \`${cli} turn join --line ${one} --what "…" --est 10-20m\`, and sb wakes you at your turn. Now: ${briefLines(rows, now).filter((row) => names.some((n) => row.startsWith(`${n}: `))).join(" | ") || `${names.join(" and ")} free`}.`;
 };

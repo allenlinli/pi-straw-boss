@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync } from "node:fs";
 import { join as path } from "node:path";
 import { test } from "node:test";
 import { header } from "../src/header.ts";
@@ -116,6 +116,41 @@ test("a heads-up on a resource that has a line is answered with the line and how
 	assert.match(clash.answer, /^sb: box2 has a line/);
 	w.add("uat", { session: "a" });
 	assert.doesNotMatch((await call(at("a"), "using box2 for the UAT for 1h")).answer, /has a line/, "it is in the line already");
+});
+
+test("a session that is in the line already is told its place or its turn, never to go ahead; a subagent too", async () => {
+	const w = world(), call = gate(w.state, w.rows), held = w.add("hold");
+	w.begin("s-hold", held);
+	const mine = w.add("uat", { session: "a" });
+	const waits = await call(at("a"), "I start the UAT on box2 now, ~1h");
+	assert.equal(waits.answer, `sb: you are in the line box2 already: «uat» (${mine}) is 1st in line, forecast: in 10–20 min. Your heads-up is recorded and nothing is refused.`);
+	w.add("child", { session: "run-1", to: "b" });
+	assert.match((await call(at("b"), "gating on box2 for 1h")).answer, /^sb: you are in the line box2 already: «child» \([0-9a-f]+\) is 2nd in line/);
+	w.change((t) => void t.out(t.find(held)!.entry, 1));
+	w.change(() => {});
+	assert.match((await call(at("a"), "using box2 for 2h")).answer, new RegExp(`^sb: your turn on box2 is here: «uat», \`[^\`]*turn start ${mine}\` takes it\\.`));
+	w.begin("a", mine);
+	assert.match((await call(at("a"), "using box2 for 3h")).answer, new RegExp(`^sb: you have the turn on box2: «uat» \\(${mine}\\)\\.`));
+});
+
+test("a heads-up names a line as a host, a database, a port or `line: name`; a word that happens to be a line's name does not", () => {
+	const w = world();
+	for (const name of ["test", "5432", "db-main", "staging"]) w.add(`x ${name}`, {}, name);
+	const named = (text: string) => linesIn(text, w.rows()).map((r) => r.look.line);
+	for (const text of ["I test the import on my branch until 14:30", "deploying to staging for 1h", "the test database is slow", "inline test of the parser"]) assert.deepEqual(named(text), [], text);
+	for (const [text, line] of [["restoring db-main", "db-main"], ["dump of localhost:5432", "5432"], ["migrating on db-main:1433", "db-main"], ["line: test\nI need it", "test"], ["the line staging for 1h", "staging"], ["restore of database test", "test"], ["on host staging", "staging"]] as const) assert.deepEqual(named(text), [line], text);
+});
+
+test("tower_line removes a line nobody is in, with its times, and no other", async () => {
+	const w = world(), id = w.add("uat"), left = w.change((t) => t.find(id)!.entry);
+	await assert.rejects(w.tool({ line: "box2", op: "remove" }), /«uat» .*is on box2/);
+	w.begin("s-uat", id);
+	w.change((t) => { t.keep(left, "done", MIN); t.out(left, 1); });
+	assert.equal(w.line().past().length, 1);
+	assert.equal((await w.tool({ line: "box2", op: "remove" })).text, "The line box2 is gone; the next turn on it makes it anew.");
+	assert.deepEqual([w.rows(), readdirSync(path(w.state, "locks", "lines"))], [[], []]);
+	w.add("again");
+	assert.deepEqual([w.line().past(), w.rows().length], [[], 1]);
 });
 
 test("a request about a line, named in the first line, wakes the tower with the line as it is; a line that is only mentioned does not", async () => {

@@ -1,6 +1,7 @@
 import { statSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PoolFacts } from "./pool/cap.ts";
+import { createPoolReader } from "./pool/reader.ts";
 import { type PoolRow, poolRows } from "./pool/view.ts";
 import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, type Src } from "./board.ts";
 import { cachedWaits, queueFacts } from "./heavy/waits.ts";
@@ -114,7 +115,7 @@ export function cachedEntries(read: (dir: string) => Entry[] = lineEntries) {
 
 /** What the net reads the board through (`netSource`'s `board`): nothing when there is no row, so an empty computer's snapshot has no `board`. A failed read leaves the board out and the net up. `entries`: how the folder is parsed (a test counts it). */
 export function boardSeam(o: { dir: string; now(): number; entries?: (dir: string) => Entry[] }) {
-	const entries = cachedEntries(o.entries), waits = cachedWaits(dirname(o.dir), queueFacts), begin = displayJson();
+	const entries = cachedEntries(o.entries), waits = cachedWaits(dirname(o.dir), queueFacts), begin = displayJson(), pool = createPoolReader(dirname(o.dir));
 	return { begin, waits: () => waits(o.now()),
 		/** `live`: the session ids the broker lists now; a session it lists is open even when Herdr's reading has no pane for it (BV2-F002, the rule `/boss board` uses). */
 		rows(net: Pick<Net, "bases">, live: readonly string[] = [], read = begin()): BoardViewRow[] | undefined {
@@ -134,7 +135,7 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 			}
 		},
 		/** The work pool's open and claimed items (pool/view.ts) for the head page's Pool fold; none when it is empty. */
-		pool: (): PoolRow[] | undefined => { try { return ((r) => (r.length ? r : undefined))(poolRows(dirname(o.dir))); } catch { return undefined; } },
+		pool: (): PoolRow[] | undefined => { try { return ((r) => (r.length ? r : undefined))(poolRows(dirname(o.dir), pool)); } catch { return undefined; } },
 		/** The device row (capacity.ts) for the board's fold; none without a fresh one. */
 		capacity(read = begin()): CapView | undefined {
 			const dir = capDir(o.dir), d = readDevice(dir, o.now(), undefined, read), h = readHold(dir, o.now(), false, read), mine = readHolding(dir, o.now(), read);

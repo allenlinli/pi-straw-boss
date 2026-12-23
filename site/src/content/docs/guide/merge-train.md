@@ -77,7 +77,13 @@ stateDiagram-v2
 
 A returned or dropped car that its coordinator sends again with the same head, its slip put right, is received or returned as a new car would be. A landed car is not received again: a car lands once, and the coordinator of one that is sent again is told it is on the base already. A car the integrator receives for a train that is already open joins that train while it has not run its first assemble, and sb tells the train to assemble it; after that the receipt is refused, and the car goes with the next train.
 
-If landing is all that remains of a car todo, complete it with sb's `received` notice as evidence. Never move unfinished work to the pool just to wrap. Take the next ready task; if nothing remains, call `boss_wrap` and name the car and head. Only work that needs the landed change waits. After wrap, a return or drop goes straight to the tower for reassignment; a landing goes in its logbook without waking it.
+sb moves your car todo along with the car, so you report nothing and wait for nothing. Name what you still do after the landing in the slip, one `then:` line per step, or write `then: none`.
+
+- **Received:** sb completes the todo as handed over. Take the next ready task; if nothing remains, call `boss_wrap` and name the car and head.
+- **Returned or dropped:** sb opens the same todo again with the reason, and wakes you.
+- **Landed:** your `then:` steps come back as one new todo with the version and commit. Without steps you hear nothing.
+
+Only work that needs the landed change waits, and sb clears that wait when the car lands. After you wrap, a return or drop goes straight to the tower for reassignment, and `then:` steps go to the pool. To see what the first start after an update will move, run `cli.mjs train waits`.
 
 Integrators:
 

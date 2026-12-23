@@ -150,7 +150,7 @@ When no main of its workspace can take it, the tower marks it unplaceable and th
 ## Waiting on a board item
 
 Set `waitsOn` on the todo that needs the result, for example `todo {"action":"update","id":38,"waitsOn":"car:817d7ebf1 car:a2e6a6c1e"}`.
-The sb server tells you about each landing, whoever sent the car slip. When both cars have landed, clear the wait and take the todo. A returned or dropped car still needs your decision.
+When a car lands, sb clears that link itself, whoever sent the car slip. When both have landed, it wakes you and you take the todo. A returned or dropped car still needs your decision.
 You can also wait on `item:<id>`, `train:<code>`, `todo:<session8>#<id>`, `todo:<uid>`, `ticket:<id>` or `release:<app>/<env>@<version>`.
 A car landing for a ticket tells you about progress; the ticket itself must close.
 
@@ -232,6 +232,7 @@ Before handing over the request, sb checks where the main started and reports th
 If the folder differs, sb closes the new pane and returns the claim.
 
 The requester hears at most two lines, neither of which wakes it: where its work was offered, and who took it as a todo.
+From then on the work is its holder's, who reports neither progress nor its end. A requester that needs the result adds a line `result: wanted` to the request.
 It can withdraw its request with `pool {"action":"drop","item":"p_…"}` while no main holds it; a pending offer's main is told the offer is void.
 Only the towers, the offered main or its holder, the requester, and the boss's GUI see a dispatched item.
 

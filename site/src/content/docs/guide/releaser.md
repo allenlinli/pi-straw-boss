@@ -20,8 +20,8 @@ Release duty belongs to a main agent and grants no deployment authority.
 ## Prepare a customer release
 
 1. **Ask the integrator.** On taking up the work and before each release, the releaser uses `call_peer` with `to: integrator` and `ask: true` to ask what can deploy.
-   The integrator's prompt directs it to send a report after each landing and on request, using `call_peer` with `to: releaser`.
-   The report names the apps, versions, integration targets and verified deployment IDs, landed cars and their heads, tickets, and any holds.
+   sb also sends the releaser each landing by itself, built from the cars' records: app, version, verified targets, cars with their heads and commits, and the cars that did not land. The integrator adds only holds.
+   The integrator's answer names the apps, versions, integration targets and verified deployment IDs, landed cars and their heads, tickets, and any holds.
 2. **Check the evidence.** A landing message tells the releaser to check again; it does not authorize a release or prove that the listed version still runs.
    Both agents check the app's integration settings and project workflow to identify the required target (`ws01` for `moldplan-center`).
    If the target is unknown or unverified, the release stays on hold.

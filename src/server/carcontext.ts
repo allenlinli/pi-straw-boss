@@ -45,7 +45,7 @@ export interface BookDeps {
 	keepTrain?(project: string, code: string): () => void;
 	/** One message from the server to a train's session (boardpanel.ts `tellVia`): how it was taken, false when it was not. A car that joined the train is told this way (carjoin.ts). */
 	tellTrain?(session: string, text: string): Promise<string | false>;
-	/** Called when a state was added: the sender looks at once. */
+	/** Called when a state was added or a slip came in: the sender looks at once. */
 	onChange?(): void;
 	/** The saved copy of the book (carstore.ts): read when the book is made, written after each change. Left out, the book keeps everything in memory only. */
 	store?: BookStore;

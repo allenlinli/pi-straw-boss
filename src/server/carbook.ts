@@ -244,6 +244,7 @@ export class CarBook {
 		if (!slips.length) return;
 		this.forwards = [...this.forwards.filter((x) => this.d.now() - x.at < KEEP_MS), { fwd: f.fwd, from: f.from, to: f.to.slice(0, 20), slips, at: this.d.now(), blocks }].slice(-MAX_FORWARDS);
 		this.dirty();
+		this.d.onChange?.();
 	}
 	/** The newest forward of this head to this session, with the slip it carries. */
 	forwardOf(head: string, to: string, project?: string): (ForwardRecord & { slip: SlipFacts }) | undefined {

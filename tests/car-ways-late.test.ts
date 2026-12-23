@@ -56,3 +56,29 @@ test("the receipt and the landing of a wrapped sender's car, both heard at once:
 	await settleDown(t, []);
 	assert.deepEqual(t.items().map((i) => /check ws01/.test(i.task.description ?? "")), [true]);
 });
+
+test("a corrected todo holds from its slip on, whoever has the list by the next look", async () => {
+	const { t, m } = await world("T-15 the fix", "T-15 the other half");
+	m.send(A, { todo: "#1" });
+	await t.set("received", A); await settleDown(t, [m]);
+	let kicked = 0;
+	Object.assign(t.w.deps, { onChange: () => void kicked++ });
+	m.send(A, { todo: "#2" });
+	assert.equal(kicked, 1, "the slip itself makes the server look");
+	await t.tick();
+	const next = await rotated(t, m, "sess-next-1");
+	await next.call({ action: "import", session: m.file });
+	const last = await rotated(t, next, "sess-next-2");
+	await last.call({ action: "import", session: next.file });
+	await settleDown(t, [last]);
+	assert.deepEqual(status(last), ["#1 in_progress", "#2 completed"]);
+});
+test("a todo corrected just after a server start, before the car is taken back, is not put back by the older slip", async () => {
+	const { t, m } = await world("T-15 the fix", "T-15 the other half");
+	m.send(A, { todo: "#1" });
+	await t.set("received", A); await settleDown(t, [m]);
+	await t.restart();
+	m.send(A, { todo: "#2" });
+	await settleDown(t, [m]);
+	assert.deepEqual(status(m), ["#1 in_progress", "#2 completed"]);
+});

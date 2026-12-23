@@ -149,6 +149,7 @@ Look beside the animal icons to read a unit’s state: pencil for work, envelope
 Zen is for the hours when you are answering the net rather than steering it.
 The switch at the start of the header picks the mode, **Dashboard** or **Zen**, and stays in the same place in both (on a phone it shows two icons: a grid and a circle).
 This device stays in Zen across reloads until you switch back; another open tab is never switched.
+Switching keeps what you were doing: the card with your unsent answer, the message to the head tower, the session beside you, and how far you had scrolled in Dashboard.
 **Dashboard** shows your own view again: Standard, Geek, Raven Keep, or Storybook. The settings page sets Zen aside while it is open.
 
 When something waits for you, Zen shows that one thing alone: no map.

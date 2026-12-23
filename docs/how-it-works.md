@@ -2184,7 +2184,7 @@ The workspace route draws the base large on the map's grid: its control tower, e
 
 #### A unit's comms
 
-The session route shows the session's chat as a comms log, with the unit's dossier in a side column (portrait, role, state, model, context use, directory, base, squad, launcher, dispatched subagents). Its **Terminal** button opens the unit's terminal mirror as a tile beside the log.
+The session route shows the session's chat as a comms log, with the unit's dossier in a side column (portrait, role, state, model, context use, directory, base, squad, launcher, dispatched subagents). Its **Terminal** button opens the unit's terminal mirror as a tile beside the log. When its stream starts over (a reconnection, or a switch to Zen and back), a log you are reading higher up stays where it is and takes only the new entries; a log at its end, or one whose history changed, opens at the end.
 
 ##### The log
 

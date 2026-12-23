@@ -505,6 +505,19 @@ test("a main a tower opened wraps with no dialog, tells the tower in a milestone
 	}
 });
 
+test("F009 a draft begun while the milestone went keeps the pane open", async () => {
+	await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ui: true, env: { STRAW_BOSS_ROLE: "main" } }), { delivered } = world.broker, push = delivered.push.bind(delivered);
+	world.herdr.pane("wA:p1").tokens = { ...world.herdr.pane("wA:p1").tokens, sb_open_main: "1", sb_opened_by: "asker-1" };
+	await a.start();
+	await settle();
+	const editor = a.terminalEditor();
+	delivered.push = (...all) => { if (all.some((d) => d.message.includes("wrapped up"))) editor.key("a", "also look at the foo"); return push(...all); };
+	assert.match(textOf(await a.tool("boss_wrap", { summary: "Shipped MP-3." })), /^Milestone sent to the tower, but the session did not close: the boss is writing in this pane\./);
+	await settle();
+	assert.deepEqual([a.stopped, a.dialogs.length, editor.read()], [false, 0, "also look at the foo"]);
+});
+
 test("boss_wrap closes only its own pane: a sibling pane and the tab stay (boss 2026-11-27: Herdr closes a tab its last pane leaves)", async () => {
 	const tower = world.tower("tower-wA", "wA:t9", "wA:p9");
 	await tower.start();

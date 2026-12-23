@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { type Dispatched, isDispatched, withOpenFailed } from "./dispatch.ts";
 import { claimedText, type Item, withHistory } from "./rule.ts";
-import { type ClaimInput, claimItem, findItem, returnItem, updateItem } from "./store.ts";
+import { returnItem } from "./giveback.ts";
+import { type ClaimInput, claimItem, findItem, updateItem } from "./store.ts";
 
 // Opening a main for a pool item (docs/specs/2026-12-02-todo-pool.md §4, "When nobody claims"): the opener reserves the new main's session id, claims the item for that id under the item's lock, and the main's
 // first message names the claim file to import. A failed open returns the item (`open failed`).

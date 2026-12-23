@@ -20,7 +20,8 @@ import { declinedAnswer, isDispatched, mayWithdraw, newDispatch, pendingOffer, w
 import { claimWork } from "./claim.ts";
 import { promote, promoteParks, recordPoolSlips } from "./promote.ts";
 import { claimable, HISTORY, type Item, nextDue, offerRound, type PoolMain, withHistory } from "./rule.ts";
-import { findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, returnItem, updateItem } from "./store.ts";
+import { returnItem, ticketGone } from "./giveback.ts";
+import { findItem, newUid, postItemOnce, markUnplaceable, poolEnabled, poolKey, poolLinks, readItem, readItems, removeItem, updateItem } from "./store.ts";
 import { timeBlocked } from './timeblock.ts';
 import { poolTodoResult } from './timehint.ts';
 import { branchProblem } from "../workerslip.ts";
@@ -152,6 +153,9 @@ export function createPool(kit: Kit, d: PoolDeps) {
 				if(!claimable(i,readItems(guiDir,at),now,i.for?.session,poolLinks(guiDir,at))){updateItem(guiDir,at,i.id,undefined,x=>({...x,device:undefined}));away.push(`${i.id} stays here: blocked until ${timeBlocked(i.until,now)?new Date(i.until!).toISOString():'its dependencies finish'}.`);continue;}
 				away.push(await d.push!(i.id).catch((error: Error) => { if (p.task !== undefined) throw (removeItem(guiDir, at, i.id), new Error(`Nothing was posted: ${error.message}`)); return `${i.id} stays in this pool: ${error.message}`; }));
 			}
+			// Fresh work for a ticket frees the poster's claim on it, once nothing can take the post back; a ticket its words only mention stays claimed. A move freed its own.
+			const forTicket = isObject(p.task) && isObject(p.task.metadata) && typeof p.task.metadata.ticket === "string" ? p.task : undefined;
+			if (forTicket) ticketGone(guiDir, at, forTicket, me());
 			const auto = device?.to === "auto" ? " Only unticketed items can be pushed automatically, once ready and unclaimed for 5 minutes." : "";
 			const text = items.length ? `Posted ${items.map((i) => `${i.id} «${i.task.subject}»`).join(", ")} to the pool of ${project}.${auto}${away.length ? ` ${away.join(" ")}` : ""}` : "That move was posted already.";
 			return promoteParks(kit, caller(at, project), items, { text, details: { items: items.map(i => i.id) } }, local => {

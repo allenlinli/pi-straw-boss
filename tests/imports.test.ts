@@ -23,6 +23,11 @@ test("extension code imports relative modules only as .ts", () => {
 	}
 });
 
+test("work comes back to the pool by giveback.ts alone, which frees its ticket too", () => {
+	const files = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts") && !/pool[\\/](?:giveback|store)\.ts$/.test(f));
+	for (const f of files) for (const [line] of readFileSync(join(root, "src", f), "utf8").matchAll(/^import .*\breturn(?:Item|Unheld)\b.*$/gm)) assert.match(line, /giveback\.ts"/, f);
+});
+
 test("the module loads, its factory runs, and outside Herdr it registers nothing", () => {
 	assert.equal(typeof strawBoss, "function");
 	const registered: string[] = [];

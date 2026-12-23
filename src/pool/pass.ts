@@ -6,7 +6,7 @@ import { readTopic, topicCovers, topicsDir } from "../topic.ts";
 import { type Dispatched, MAX_ROUND, mayOffer, TAKES, withOffer } from "./dispatch.ts";
 import { holdsFor, lineageOf } from "./lineage.ts";
 import { type Item, withHistory } from "./rule.ts";
-import { returnItem } from "./store.ts";
+import { returnItem } from "./giveback.ts";
 import { dispatchWaiting } from "./waitstore.ts";
 
 /** A holder's offer or open spends a round. Check the holder inside the return lock too:

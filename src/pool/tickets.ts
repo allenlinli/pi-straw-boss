@@ -3,6 +3,7 @@ import { existsSync, linkSync, lstatSync, readdirSync, readFileSync, renameSync,
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { safeSession } from "../board.ts";
+import { StoreBusy } from "@weihung1017/work-store";
 import { sideLock } from "./side.ts";
 import { isItemId, openPool, poolDir, readPools } from "./store.ts";
 
@@ -72,13 +73,19 @@ export function heldTickets(stateDir: string, key: string, mine: (holder: string
 export function changeTicket(stateDir: string, key: string, seen: TicketClaim, next?: TicketClaim): boolean {
 	return changeIf(ticketsDir(stateDir, key), seen.ticket, c => JSON.stringify(c) === JSON.stringify(seen), next);
 }
-function changeIf(dir: string, ticket: string, matches: (claim: TicketClaim) => boolean, next?: TicketClaim): boolean {
+/** Drops the claim on `ticket` when `mine` says whose it is and it was made before `before`: a later one is new work. A file that does not read is nobody's to drop. */
+export function releaseTicket(stateDir: string, key: string, ticket: string, mine: (holder: string) => boolean, before = Infinity, waitMs = 0): boolean {
+	if (!/^[a-z0-9_#./-]+$/i.test(ticket) || !ticketTaken(stateDir, key, ticket)) return false;
+	try { return changeIf(ticketsDir(stateDir, key), ticket, c => c.at <= before && mine(c.session), undefined, waitMs); }
+	catch (error) { if (error instanceof StoreBusy) throw error; return false; }
+}
+function changeIf(dir: string, ticket: string, matches: (claim: TicketClaim) => boolean, next?: TicketClaim, waitMs = 0): boolean {
 	const file = fileOf(dir, ticket);
 	return sideLock(dir, stem(ticket), () => {
 		if (!existsSync(file) || !matches(current(dir, file))) return false;
 		if (next) put(dir, next, false); else rmSync(file);
 		return true;
-	});
+	}, waitMs);
 }
 interface Reservation { key: string; pending(): boolean; release(beforeStart?: boolean): boolean }
 /** A pool claim must win a new file. Only the synchronous pre-claim event may reenter via the current lineage head. */

@@ -6,10 +6,10 @@ import { test, type TestContext } from "node:test";
 import { heavyOf } from "../src/heavy.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { type Line, lineOf } from "../src/lines.ts";
-import { ownTodo, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
+import { ownTodo, SESSION_PID, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
 import { sendSignal } from "../src/procs/kill.ts";
 import { run } from "../src/server/cli.ts";
-import { parseRun } from "../src/server/turnargs.ts";
+import { parseTurn } from "../src/server/turnargs.ts";
 import { runTurn, type TurnIo } from "../src/server/turncli.ts";
 import { sleep, until } from "./server-world.ts";
 
@@ -18,7 +18,7 @@ import { sleep, until } from "./server-world.ts";
 const SKIP = process.platform === "win32" ? "process groups" : false, fast = (ms: number) => sleep(Math.min(ms, 20));
 /** The test guard asks for each group by its leader, which the SIGTERM before a SIGCONT may have ended: the SIGCONT goes where that SIGTERM was let through. */
 const guardedSend: TurnIo["send"] = (target, signal) => void (signal === "SIGCONT" ? process.kill(target, signal) : sendSignal(target, signal as "SIGTERM"));
-const CLEAN = ["SB_HEAVY_HELD", "SB_HEAVY_ID", "SB_HEAVY_SLOT_FILE", "SB_TIER", "SB_TODO", "SB_TURN_HELD", TURN_BOSS, TURN_TODO, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"];
+const CLEAN = ["SB_HEAVY_HELD", "SB_HEAVY_ID", "SB_HEAVY_SLOT_FILE", "SB_TIER", "SB_TODO", "SB_TURN_HELD", SESSION_PID, TURN_BOSS, TURN_TODO, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"];
 function world(t: TestContext) {
 	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "turn-")), state = join(base, "state");
 	mkdirSync(state);
@@ -70,7 +70,7 @@ test("turn run exits with the program's code, 127 for a program that is not foun
 	mkdirSync(join(w.base, "bin"));
 	for (const file of ["gate.sh", "bin/gate"]) (writeFileSync(join(w.base, file), "#!/bin/sh\nexit 5\n"), chmodSync(join(w.base, file), 0o755));
 	for (const path of ["./gate.sh", "bin/gate"]) assert.equal(await w.turn("relative", "", { program: [path] }).code, 5, `${path} is meant from the folder turn run is in (review F002)`);
-	assert.equal(await runTurn(["join"], { stateDir: w.state, env: w.env, out: () => {}, err: () => {} }), 2);
+	assert.equal(await runTurn(["leap"], { stateDir: w.state, env: w.env, out: () => {}, err: () => {} }), 2);
 });
 
 test("the next program starts within 5 s of the end of the one before, on the real 2 s looks, and says its place and forecast while it waits", { skip: SKIP }, async (t) => {
@@ -375,10 +375,10 @@ test("a line that cannot be written runs nothing: a turn is the promise that nob
 });
 
 test("what an entry says comes from its options and the names in the environment; its todo is only named", () => {
-	const asked = parseRun(["--line", "box2", "--what", " MP-1\n gate ", "--est", "10-20m", "--urgent", "ws02 is down", "--", "npm", "test"], { PI_SUBAGENT_ID: "sub", PI_INTERCOM_SESSION_ID: "main", PI_SUBAGENT_NAME: "gate-worker", SB_TIER: "high", SB_TODO: "0194-uid", SB_HEAVY_HELD: "2", SB_HEAVY_ID: "ab12", [TURN_BOSS]: "1" }, 0);
+	const asked = parseTurn("run", ["--line", "box2", "--what", " MP-1\n gate ", "--est", "10-20m", "--urgent", "ws02 is down", "--", "npm", "test"], { PI_SUBAGENT_ID: "sub", PI_INTERCOM_SESSION_ID: "main", PI_SUBAGENT_NAME: "gate-worker", SB_TIER: "high", SB_TODO: "0194-uid", SB_HEAVY_HELD: "2", SB_HEAVY_ID: "ab12", [TURN_BOSS]: "1" }, 0);
 	assert.ok(typeof asked === "object");
-	assert.deepEqual(asked.req, { what: "MP-1 gate", key: "MP-1 gate", session: "sub", est: { low: 600_000, high: 1_200_000 }, cap: 1_800_000, tier: "high", head: "npm test", name: "gate-worker", urgent: "ws02 is down", boss: true, todo: "0194-uid", slot: { k: 2, id: "ab12" } });
-	const plain = parseRun(["--line", "box2", "--what", "x", "--est", "1m", "--", "sh", "-c", "make it"], { PI_INTERCOM_SESSION_ID: "main" }, 0);
+	assert.deepEqual(asked.req, { what: "MP-1 gate", key: "MP-1 gate", session: "sub", to: "main", est: { low: 600_000, high: 1_200_000 }, cap: 1_800_000, tier: "high", head: "npm test", name: "gate-worker", urgent: "ws02 is down", boss: true, todo: "0194-uid", slot: { k: 2, id: "ab12" } });
+	const plain = parseTurn("run", ["--line", "box2", "--what", "x", "--est", "1m", "--", "sh", "-c", "make it"], { PI_INTERCOM_SESSION_ID: "main" }, 0);
 	assert.deepEqual(typeof plain === "object" && plain.req, { what: "x", key: "x", session: "main", est: { low: 60_000, high: 60_000 }, cap: 90_000, tier: "normal", head: "make it" });
 });
 
@@ -388,7 +388,7 @@ test("a main's entry takes tier, title and uid from its own todo in progress, pa
 	const handlers = new Map<string, ((event: Record<string, unknown>) => unknown)[]>(), env: NodeJS.ProcessEnv = { PI_INTERCOM_SESSION_ID: "main", [TURN_TODO]: "inherited" };
 	turnMark({ on: (e: string, h: (event: Record<string, unknown>) => unknown) => void handlers.set(e, [...(handlers.get(e) ?? []), h]) } as never, { env, bossTurn: () => false, todo: () => ownTodo(snapshot) });
 	const fire = (e: string, event: Record<string, unknown> = {}) => { for (const h of handlers.get(e) ?? []) h(event); }, argv = ["--line", "box2", "--what", "gate", "--est", "1m", "--", "make"];
-	const asked = (over: NodeJS.ProcessEnv = {}) => { const a = parseRun(argv, { ...env, ...over }, 0); assert.ok(typeof a === "object"); return [a.req.tier, a.req.todo, a.req.title]; };
+	const asked = (over: NodeJS.ProcessEnv = {}) => { const a = parseTurn("run", argv, { ...env, ...over }, 0); assert.ok(typeof a === "object"); return [a.req.tier, a.req.todo, a.req.title]; };
 	assert.deepEqual([env[TURN_TODO], asked()], [undefined, ["normal", undefined, undefined]]);
 	fire("tool_call", { toolName: "MonitorCreate", toolCallId: "1", input: { command: "node cli.mjs turn run --line box2 -- make" } });
 	assert.deepEqual([env.SB_TIER, asked()], [undefined, ["high", "t_aaaaaaaaae", "MP-1 gate"]], "a heavy command beside it sees no other tier");

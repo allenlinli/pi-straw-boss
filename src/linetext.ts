@@ -64,7 +64,7 @@ export function forecast(l: LineLook, now: number, ran: (e: Entry) => number | u
 			return rest;
 		}).sort(asc);
 		const free = left.length >= l.width ? left.slice(left.length - l.width) : [...Array<number>(l.width - left.length).fill(0), ...left]; // a narrowed line passes on only once enough turns ended
-		const queue = l.waiters.filter((w) => side === "high" || !w.kept); // a kept place may come back or not
+		const queue = l.waiters.filter((w) => !w.carried && (side === "high" || !w.kept)); // a kept place may come back or not; a carried entry has no turn of its own
 		const ready = ({ entry: { after: a } }: Waiter) => (!a ? 0 : "at" in a ? a.at - now : ends.get(a.entry) ?? (queue.some((q) => q.entry.id === a.entry) ? Infinity : 0));
 		while (queue.length) {
 			free.sort(asc);
@@ -77,7 +77,7 @@ export function forecast(l: LineLook, now: number, ran: (e: Entry) => number | u
 		return start;
 	};
 	const low = starts("low"), high = starts("high");
-	for (const { entry: { id } } of l.waiters) {
+	for (const { entry: { id }, carried } of l.waiters) if (!carried) {
 		const b = high.get(id)!, a = low.get(id) ?? b;
 		out.set(id, { low: Math.min(a, b), high: Math.max(a, b) });
 	}
@@ -95,6 +95,13 @@ export function afterText(after: After, l: LineLook, now: number): string {
 }
 /** Who asked for the front, and why. */
 export const frontText = (e: Entry) => (e.urgent ? `urgent: ${e.urgent}` : e.boss ? "front: a turn the boss started" : e.tier === "urgent" ? "urgent, by its todo" : undefined);
+/** Who was put where, while the other one still waits. */
+const pinText = (e: Entry, l: LineLook) => { const at = e.pin?.before ?? e.pin?.behind, other = l.waiters.find((w) => w.entry.id === at)?.entry; return other && `put ${e.pin!.before === undefined ? "behind" : "before"} «${other.what}»`; };
+/** Why a waiter does not stand where its age and tier put it, or is passed over. */
+export function whyText({ entry: e, kept, unmet, carried }: Waiter, l: LineLook, now: number): string[] {
+	const carrier = [...l.holders, ...l.waiters].find((x) => x.entry?.id === e.with)?.entry;
+	return [frontText(e), pinText(e, l), e.misses ? "missed its turn once" : undefined, carried ? `carried by ${carrier ? `«${carrier.what}»` : e.with}` : undefined, unmet && e.after ? afterText(e.after, l, now) : undefined, kept ? `its ${e.kind === "join" ? "session is gone" : "turn run ended"}; the place stands 15 minutes` : undefined].filter((x) => x !== undefined);
+}
 const END = { done: "done", failed: "failed", cap: "stopped at its cap", stopped: "stopped", dead: "its turn run died", dropped: "dropped" } as const;
 /** `4711 node, 4712 dotnet and 3 more`: what a program left running. */
 export function leftText(left: readonly Left[]): string {
@@ -105,7 +112,7 @@ export function leftText(left: readonly Left[]): string {
 export function holderText(h: LineLook["holders"][number], ran: (e: Entry) => number | undefined): string {
 	const e = h.entry, took = e && ran(e);
 	if (!e) return "a turn this sb cannot read";
-	return `«${e.what}», ${took === undefined ? `not started yet, ${rangeText(e.est)}` : `${spanText(took)} of ${rangeText(e.est)}${took > e.cap ? ", past its cap" : took > e.est.high ? ", past its range" : ""}`}, cap ${spanText(e.cap)}${e.ran !== undefined ? `; it ended${e.end ? ` (${END[e.end] ?? e.end})` : ""} and left running: ${leftText(Array.isArray(e.behind) ? e.behind : [])}` : h.gone ? "; its turn run is gone and the program still runs" : ""}`;
+	return `«${e.what}», ${took === undefined ? `${e.state === "offered" ? "offered" : "not started yet"}, ${rangeText(e.est)}` : `${spanText(took)} of ${rangeText(e.est)}${took > e.cap ? ", past its cap" : took > e.est.high ? ", past its range" : ""}`}, cap ${spanText(e.cap)}${e.ran !== undefined ? `; it ended${e.end ? ` (${END[e.end] ?? e.end})` : ""} and left running: ${leftText(Array.isArray(e.behind) ? e.behind : [])}` : h.gone ? (e.kind === "join" ? "; its session is gone, and the turn stands 15 minutes for it" : "; its turn run is gone and the program still runs") : ""}${e.yield ? `; asked to make way: ${e.yield.why}` : ""}`;
 }
 /** The lines `turn list` prints for one line. */
 export function lineText(l: LineLook, past: readonly Past[], now: number, ran: (e: Entry) => number | undefined): string {
@@ -115,7 +122,7 @@ export function lineText(l: LineLook, past: readonly Past[], now: number, ran: (
 	return [
 		`${l.line}${l.width > 1 ? ` (${l.width} at once)` : ""}: ${[...(l.holders.length ? [] : ["free"]), ...(l.pause ? [pauseText(l, now)] : []), ...(l.waiters.length ? [`${l.waiters.length} in line`] : [])].join(", ") || "in use"}`,
 		...l.holders.map((h) => `  now: ${holderText(h, ran)}${h.entry ? ` (${whose(h.entry)})` : ""}`),
-		...l.waiters.map(({ entry: e, kept, unmet }) => `  ${kept ? "kept" : unmet ? "–" : `${++place}.`} «${e.what}» · ${rangeText(e.est)}, cap ${spanText(e.cap)} · ${[frontText(e), unmet && e.after ? afterText(e.after, l, now) : undefined, kept ? "its turn run ended; the place stands 15 minutes" : undefined, forecastText(times.get(e.id))].filter(Boolean).join(" · ")} (${whose(e)})`),
+		...l.waiters.map((w) => ((e) => `  ${w.kept ? "kept" : w.unmet || w.carried ? "–" : `${++place}.`} «${e.what}» · ${rangeText(e.est)}, cap ${spanText(e.cap)} · ${[...whyText(w, l, now), ...(w.carried ? [] : [forecastText(times.get(e.id))])].join(" · ")} (${whose(e)})`)(w.entry)),
 		...last.map((r) => `  last: «${r.what}» ${END[r.end] ?? r.end}, ${spanText(r.ms)}; said ${rangeText(r.est)}${Array.isArray(r.behind) && r.behind.length ? `; left running then: ${leftText(r.behind)}` : ""}`),
 	].join("\n") + "\n";
 }

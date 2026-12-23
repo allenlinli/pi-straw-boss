@@ -3,7 +3,7 @@ import { resolveExe } from "../exe.mjs";
 import { heavyOf } from "../heavy.ts";
 import type { Holder as SlotHolder } from "../heavyslots.ts";
 import { JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
-import { type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
+import { able, type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
 import { afterText, forecast, forecastText, holderText, lineText, leftText, missText, pauseText, rangeText, spanText } from "../linetext.ts";
 import { type Left, openFamily } from "../procs/family.ts";
 import { endGroup } from "../procs/group.ts";
@@ -13,10 +13,11 @@ import { startOf } from "../startof.ts";
 import { heldTurns, TURN_BOSS, TURN_HELD, TURN_TODO } from "../turnmark.ts";
 import { awakeStep, type Stamp } from "./awake.ts";
 import { type HeavyIo, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
+import { JOINED, runJoined } from "./joincli.ts";
 import { LOCK_NAME } from "./trainlock.ts";
-import { type Asked, parseRun, TURN_USAGE } from "./turnargs.ts";
+import { type Asked, parseTurn, TURN_USAGE } from "./turnargs.ts";
 
-// `cli.mjs turn run` and `turn list` (turnargs.ts has their words; docs/specs/2026-12-23-baton.md): the process waits for its turn on a line (lines.ts), runs the program in a group of its own, stops it at its cap, and passes the turn on
+// `cli.mjs turn run` and `turn list` (joincli.ts has the others, turnargs.ts their words; docs/specs/2026-12-23-baton.md): the process waits for its turn on a line (lines.ts), runs the program in a group of its own, stops it at its cap, and passes the turn on
 // once all the program started is gone (procs/family.ts). What a program that ended by itself left running is waited for a minute at most (LEFT_MS), not at all when it is in a session of its own, and never killed. It exits with the program's code, 124 at the cap, 2 on a usage error, 127 for a program that is not found, 143 when it was stopped. What it says goes to stderr, so the
 // program's stdout stays the program's; MonitorCreate reads its progress lines from both. A line that cannot be read or written runs nothing: a turn is the promise that nobody else runs.
 // `SB_TURN_HELD` names the turns a program runs in (`box2:<entry>`): a `turn run` for one of those lines inside it runs at once, since it would wait for itself. It counts only while that turn stands: a server or
@@ -38,8 +39,9 @@ const realSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, m
 export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	const now = io.now ?? Date.now, [sub, ...rest] = argv, open = (name: string) => lineOf(io.stateDir, name, io.env, now);
 	if (sub === "list") return list(rest, io, open, now());
-	if (sub !== "run") return usage(io, sub === undefined ? "turn needs run or list" : `unknown command turn ${sub}`);
-	const asked = parseRun(rest, io.env, now());
+	if (sub !== undefined && JOINED.has(sub)) return runJoined(sub, rest, { ...io, open, now, usage: (why) => usage(io, why) });
+	if (sub !== "run") return usage(io, sub === undefined ? "turn needs run, join, start, end, extend, attach, order or list" : `unknown command turn ${sub}`);
+	const asked = parseTurn("run", rest, io.env, now(), io.cwd ?? process.cwd());
 	if (typeof asked === "string") return usage(io, asked);
 	const { program, req } = asked;
 	// A program nobody can start waits for no turn. A path may be made by a turn ahead of this one, so it is looked for at its own; a relative one is meant from here.
@@ -65,6 +67,10 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	if (hint) io.err(`sb: ${hint}\n`);
 	for (;;) {
 		const turn = await waitTurn(ticket, asked, io, stop);
+		if (turn && "state" in turn) { // off the line without a turn: another run carried it, or the tower dropped it
+			io.err(`sb: ${turn.news ?? `the entry left the line ${asked.line}`}\n`);
+			return turn.end === "done" ? 0 : STOPPED;
+		}
 		if (!turn) {
 			ticket.leave();
 			io.err(`sb: stopped while waiting for ${asked.line}; the place stands 15 minutes for the same session and key\n`);
@@ -92,19 +98,19 @@ async function settle<T>(change: () => T | undefined, ms: number, stop?: Stop): 
 }
 
 /** Looks every 2 s until the turn has come; undefined when this process is told to end first. Says its place at once, when it changes, and once a minute. */
-async function waitTurn(ticket: Ticket, { line }: Asked, io: TurnIo, stop: Stop): Promise<Turn | undefined> {
+async function waitTurn(ticket: Ticket, { line }: Asked, io: TurnIo, stop: Stop): Promise<Turn | Entry | undefined> {
 	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep;
 	for (let told = -Infinity, was = ""; ;) {
 		let a: Attempt | undefined, text: string, is: string;
 		try {
 			a = ticket.try();
-			if (a.turn) return a.turn;
-			const { look, wake } = a, me = look.waiters.find((w) => w.entry.id === ticket.entry.id), ran = ranOf(now()), front = look.waiters.find((w) => !w.kept && !w.unmet);
+			if (a.turn ?? a.over) return a.turn ?? a.over;
+			const { look, wake } = a, me = look.waiters.find((w) => w.entry.id === ticket.entry.id), ran = ranOf(now()), front = look.waiters.find(able), carrier = me?.carried && [...look.holders, ...look.waiters].find((x) => x.entry?.id === me.entry.with)?.entry;
 			text = [
-				`waiting for ${line}: ${ordinal(a.place)} of ${a.waiting}`, pauseText(look, now()), me?.unmet && ticket.entry.after ? afterText(ticket.entry.after, look, now()) : undefined, wake ? "the computer just woke, so no turn passes for a minute" : undefined,
-				...look.holders.map((h) => `now: ${holderText(h, ran)}`), !look.holders.length && front && front !== me ? `next: «${front.entry.what}»` : undefined, forecastText(forecast(look, now(), ran).get(ticket.entry.id)),
+				`waiting for ${line}: ${me?.carried ? `its work is carried by ${carrier ? `«${carrier.what}»` : me.entry.with}` : `${ordinal(a.place)} of ${a.waiting}`}`, pauseText(look, now()), me?.unmet && ticket.entry.after ? afterText(ticket.entry.after, look, now()) : undefined, wake ? "the computer just woke, so no turn passes for a minute" : undefined,
+				...look.holders.map((h) => `now: ${holderText(h, ran)}`), !look.holders.length && front && front !== me ? `next: «${front.entry.what}»` : undefined, me?.carried ? undefined : forecastText(forecast(look, now(), ran).get(ticket.entry.id)),
 			].filter(Boolean).join(" · ");
-			is = [a.place, Boolean(look.pause), Boolean(me?.unmet), Boolean(wake)].join();
+			is = [a.place, Boolean(look.pause), Boolean(me?.unmet), Boolean(wake), Boolean(me?.carried)].join();
 		} catch (error) {
 			text = is = `waiting for ${line}: the line cannot be read or written (${(error as Error).message}); looking again`;
 		}
@@ -117,13 +123,13 @@ async function waitTurn(ticket: Ticket, { line }: Asked, io: TurnIo, stop: Stop)
 const progress = (message: string) => `${JSON.stringify({ progress: { message } })}\n`;
 const ranOf = (now: number) => (e: Entry) => (e.startedAt === undefined ? undefined : Math.max(0, now - e.startedAt));
 
-/** The awake time since it was made, and a promise that resolves once it reaches `cap`. */
-function capClock(cap: number, now: () => number) {
+/** The awake time since it was made, and a promise that resolves once it reaches `cap`, which may move meanwhile. */
+function capClock(cap: () => number, now: () => number) {
 	const stamp = (): Stamp => ({ wall: now(), mono: performance.now() });
 	let last = stamp(), awake = 0, timer: NodeJS.Timeout | undefined;
 	const count = () => { const at = stamp(); awake += awakeStep(last, at, TICK_MS); last = at; return awake; };
 	const reached = new Promise<void>((done) => {
-		const next = () => void (timer = setTimeout(() => (count() >= cap ? done() : next()), Math.max(1, Math.min(TICK_MS, cap - awake))));
+		const next = () => void (timer = setTimeout(() => (count() >= cap() ? done() : next()), Math.max(1, Math.min(TICK_MS, cap() - awake))));
 		next();
 	});
 	return { reached, count, stop: () => clearTimeout(timer) };
@@ -173,10 +179,10 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 					return begun === "lost" ? "lost" : back();
 				}
 			}
-			const clock = capClock(req.cap, now);
-			io.err(progress(`${line}: «${req.what}» runs, ${rangeText(req.est)}, cap ${spanText(req.cap)}`)); // or a monitor would go on showing its place
+			const cap = () => turn?.cap() ?? req.cap, clock = capClock(cap, now); // the tower may move the cap of a turn that waits or runs
+			io.err(progress(`${line}: «${req.what}» runs, ${rangeText(req.est)}, cap ${spanText(cap())}`)); // or a monitor would go on showing its place
 			p.go();
-			const most = io.leftMs ?? LEFT_MS, rest = () => Math.max(0, Math.min(req.cap, own!.ms + most) - clock.count()), near = () => family!.left().filter((x) => !x.apart);
+			const most = io.leftMs ?? LEFT_MS, rest = () => Math.max(0, Math.min(cap(), own!.ms + most) - clock.count()), near = () => family!.left().filter((x) => !x.apart);
 			/** `killed`: somebody ended the program with a signal, and what it started still runs. */
 			const ended = (async (): Promise<"ended" | "killed"> => {
 				const exit = await p.exited;
@@ -209,7 +215,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 			clock.stop();
 			let gone = true;
 			if (first !== "ended" && !(first === "cap" && done?.passBy !== undefined)) { // a program that ended by itself before its cap keeps what it left
-				if (first === "cap") io.err(`sb: «${req.what}» reached its cap of ${spanText(req.cap)} and is stopped\n`);
+				if (first === "cap") io.err(`sb: «${req.what}» reached its cap of ${spanText(cap())} and is stopped\n`);
 				if (first === "killed") io.err(`sb: the program was ended by ${done!.exit.signal}, so what it left running is stopped: ${leftText(family!.left())}\n`);
 				if (family) gone = await family.end(GRACE_MS); else await endGroup(p.child, { group: false, graceMs: GRACE_MS, sleep: realSleep });
 				await Promise.race([p.exited, realSleep(500)]);

@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { capTasksOf } from "./capacity.ts";
 import { isTier, type Tier } from "./priority.ts";
 
-// What `cli.mjs turn run` (server/turncli.ts) learns from the pi process it is called in: that the boss started the turn, which only that process knows (`TurnProof`), and a main's todo in progress. While a
+// What `cli.mjs turn run` and `turn join` (server/turncli.ts) learn from the pi process it is called in: that the boss started the turn, which only that process knows (`TurnProof`), and a main's todo in progress. While a
 // `bash` or `MonitorCreate` call that names it runs, this process's environment, which both tools hand their command, carries `SB_TURN_BOSS` and `SB_TURN_TODO`. The command text stays as the agent wrote it,
 // so pi-todo-ledger reads the same command. `turn run` hands the marks to no program.
 
@@ -11,7 +11,9 @@ export const TURN_BOSS = "SB_TURN_BOSS", TURN_TODO = "SB_TURN_TODO";
 export const TURN_HELD = "SB_TURN_HELD";
 /** Their names, `<line>:<entry>` each. A server or a session started inside a turn carries them on after it: whether one still stands is the line's to say (server/turncli.ts). */
 export const heldTurns = (env: NodeJS.ProcessEnv) => (env[TURN_HELD] ?? "").split(" ").filter(Boolean);
-const CALLS = /\bturn\s+run\b/;
+/** The pi process of the session, for the entries that live as long as it does (`turn join`). A pi started below it sets its own. */
+export const SESSION_PID = "SB_SESSION_PID";
+const CALLS = /\bturn\s+(?:run|join)\b/;
 
 /** What an entry takes from a todo. */
 export interface TodoMark { uid?: string; title: string; tier?: Tier }
@@ -34,6 +36,7 @@ export interface MarkDeps { env: NodeJS.ProcessEnv; bossTurn(): boolean; /** The
 export function turnMark(pi: Pick<ExtensionAPI, "on">, d: MarkDeps): void {
 	const open = new Set<string>(), clear = () => { open.clear(); delete d.env[TURN_BOSS]; delete d.env[TURN_TODO]; };
 	clear(); // a pi started from a marked command
+	d.env[SESSION_PID] = String(process.pid);
 	pi.on("tool_call", (event, ctx) => {
 		const command = (event.input as { command?: unknown } | undefined)?.command;
 		if ((event.toolName !== "bash" && event.toolName !== "MonitorCreate") || typeof command !== "string" || !CALLS.test(command)) return;

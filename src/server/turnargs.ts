@@ -1,13 +1,30 @@
+import { basename } from "node:path";
+import { execFileSyncExe } from "../exe.mjs";
+import { leadProject } from "../lead.ts";
+import type { Caller } from "../lineops.ts";
 import type { TurnRequest } from "../lines.ts";
 import { parseAfter, parseRange, parseSpan, rangeText, spanText } from "../linetext.ts";
+import { lineageHead } from "../pool/lineage.ts";
 import { tierOf } from "../priority.ts";
-import { TURN_BOSS, todoMark } from "../turnmark.ts";
+import { pidAlive } from "../slotfiles.ts";
+import { SESSION_PID, TURN_BOSS, todoMark } from "../turnmark.ts";
 import { LOCK_NAME } from "./trainlock.ts";
 
-// The words of `cli.mjs turn …` (turncli.ts): the usage and the options a turn is asked for with.
+// The words of `cli.mjs turn …` (turncli.ts, joincli.ts): the usage, the options a turn is asked for with, and who calls.
 
 export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY] [--session ID] [--name NAME] -- PROGRAM [ARG...]
        cli.mjs turn list [--line NAME] [--json]
+       cli.mjs turn join --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY]
+       cli.mjs turn start|end [ENTRY] [--line NAME]   (end: [--failed | --yield])
+       cli.mjs turn extend [ENTRY] --by 10m [--line NAME]
+       cli.mjs turn attach [ENTRY] --to ENTRY [--line NAME]
+       cli.mjs turn order ENTRY --before ENTRY [--line NAME]
+  run        for a command: waits for the turn, runs the program and passes the turn on; put it in MonitorCreate
+  join       for work that is not one command (a UAT, a dev server, steps with a decision between them): enters the line, and sb wakes
+             this session at its turn; start takes it within 5 minutes, end passes it on, and before its start end leaves the line
+  extend     more time for a joined turn, once, up to half its cap; at the cap sb asks you, and never takes the turn itself
+  attach     lets another entry's run carry this one's work: you get its result, or your old place back when it does not end done
+  order      for the project's lead, between entries of its own project; for any other order: call_tower why shared, first line "line: NAME"
   --line     the resource: 1 to 32 of a-z, 0-9 and -; the first turn makes the line
   --est      how long the program takes, as a range (10-20m, 90s-5m, 1-2h) or one figure
   --cap      where the program and all it started are stopped, counted from its start (default: 1.5 times the high end);
@@ -16,42 +33,80 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
   --key      names a repeated job: its actual times are kept under it, and its place for 15 minutes (default: --what)
   --after    not before a time of day or a date and time, or after another entry (its id in turn list); others pass meanwhile
   --urgent   goes to the front, behind the running turn; the reason is shown in turn list
-exit: the program's own, 124 at the cap, 2 usage, 127 program not found, 143 stopped
+exit of run: the program's own, 124 at the cap, 2 usage, 127 program not found, 143 stopped or dropped; carried by another run: 0
+exit of the others: 0, 1 refused or not your turn yet, 2 usage
 `;
-const FLAGS = new Set(["line", "what", "est", "cap", "key", "after", "urgent", "session", "name"]);
-const oneLine = (text: string, max: number) => text.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, max);
+export const oneLine = (text: string, max: number) => text.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, max);
 
-export interface Asked { line: string; program: string[]; req: TurnRequest }
-/** The words after `turn run`; or what is wrong with them. */
-export function parseRun(argv: readonly string[], env: NodeJS.ProcessEnv, now: number): Asked | string {
-	const flags: Record<string, string> = {};
+/** Options with a value (`--line box2`), those without (`--json`), and the words between them, up to a `--`; or what is wrong with them. */
+export function readOptions(argv: readonly string[], known: readonly string[], plain: readonly string[] = [], words = 0): { flags: Record<string, string>; words: string[]; rest: string[] } | string {
+	const flags: Record<string, string> = {}, found: string[] = [];
 	let i = 0;
-	for (; i < argv.length && argv[i] !== "--"; i += 2) {
-		const m = /^--([a-z]+)$/.exec(argv[i]!);
-		if (!m || !FLAGS.has(m[1]!)) return `unknown option ${argv[i]}`;
+	for (; i < argv.length && argv[i] !== "--"; i++) {
+		const name = /^--([a-z]+)$/.exec(argv[i]!)?.[1];
+		if (name === undefined && !argv[i]!.startsWith("-") && found.length < words) { found.push(argv[i]!); continue; }
+		if (name !== undefined && plain.includes(name)) { flags[name] = ""; continue; }
+		if (name === undefined || !known.includes(name)) return `unknown option ${argv[i]}`;
 		if (argv[i + 1] === undefined || argv[i + 1] === "--") return `${argv[i]} needs a value`;
-		flags[m[1]!] = argv[i + 1]!;
+		flags[name] = argv[++i]!;
 	}
-	const program = argv.slice(i + 1), { line = "" } = flags, what = oneLine(flags.what ?? "", 120), key = oneLine(flags.key ?? what, 80);
-	if (!LOCK_NAME.test(line)) return "turn run needs --line, 1 to 32 of a-z, 0-9 and -";
-	if (!what || !key) return "turn run needs --what: a few words on what runs";
+	return { flags, words: found, rest: argv.slice(i + 1) };
+}
+
+/** The session a call belongs to, and its intercom id where that is another one (a subagent's run). */
+export function sessionOf(env: NodeJS.ProcessEnv, given?: string): { session: string; to?: string } {
+	const reached = env.PI_INTERCOM_SESSION_ID || env.PI_SESSION_ID, session = (given || env.PI_SUBAGENT_ID || reached || "terminal").slice(0, 200);
+	return { session, ...(!given && reached && reached !== session ? { to: reached.slice(0, 200) } : {}) };
+}
+export interface Asked { line: string; program: string[]; req: TurnRequest }
+/** The words after `turn run` or `turn join`; or what is wrong with them. `cwd` names the project. */
+export function parseTurn(sub: "run" | "join", argv: readonly string[], env: NodeJS.ProcessEnv, now: number, cwd?: string): Asked | string {
+	const read = readOptions(argv, ["line", "what", "est", "cap", "key", "after", "urgent", "session", "name"]);
+	if (typeof read === "string") return read;
+	const { flags, rest: program } = read, { line = "" } = flags, what = oneLine(flags.what ?? "", 120), key = oneLine(flags.key ?? what, 80);
+	if (!LOCK_NAME.test(line)) return `turn ${sub} needs --line, 1 to 32 of a-z, 0-9 and -`;
+	if (!what || !key) return `turn ${sub} needs --what: a few words on what runs`;
 	const est = parseRange(flags.est ?? "");
-	if (!est) return "turn run needs --est, a range such as 10-20m";
+	if (!est) return `turn ${sub} needs --est, a range such as 10-20m`;
 	const cap = flags.cap === undefined ? Math.round(est.high * 1.5) : parseSpan(flags.cap);
 	if (cap === undefined) return `--cap ${flags.cap} is not a time such as 30m`;
-	if (cap < est.low) return `--cap ${spanText(cap)} is under the estimate ${rangeText(est)}: the program would always be stopped`;
+	if (cap < est.low) return `--cap ${spanText(cap)} is under the estimate ${rangeText(est)}: ${sub === "run" ? "the program would always be stopped" : "it would always be passed"}`;
 	const after = flags.after === undefined ? undefined : parseAfter(flags.after, now);
 	if (flags.after !== undefined && !after) return `--after ${flags.after} is neither a time such as 08:00 or 2026-12-24T08:00 nor an entry's id`;
 	const urgent = flags.urgent === undefined ? undefined : oneLine(flags.urgent, 200);
 	if (urgent === "") return "--urgent needs its reason";
-	if (!program.length) return "turn run needs a program after --";
+	if (sub === "run" && !program.length) return "turn run needs a program after --";
+	if (sub === "join" && program.length) return "turn join takes no program: turn run runs one";
 	const mark = todoMark(env), todo = mark?.uid ?? (mark ? undefined : env.SB_TODO), title = oneLine(mark?.title ?? "", 120); // a main's todo in progress, or the one a subagent was launched for
-	const session = flags.session || env.PI_SUBAGENT_ID || env.PI_INTERCOM_SESSION_ID || env.PI_SESSION_ID || "terminal", name = oneLine(flags.name ?? env.PI_SUBAGENT_NAME ?? "", 80), slot = Number(env.SB_HEAVY_HELD);
+	const name = oneLine(flags.name ?? env.PI_SUBAGENT_NAME ?? "", 80), slot = Number(env.SB_HEAVY_HELD), project = cwd === undefined ? undefined : projectOf(cwd);
 	return {
 		line, program,
 		req: {
-			what, key, session: session.slice(0, 200), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(after ? { after } : {}), ...(urgent ? { urgent } : {}),
-			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
+			what, key, ...sessionOf(env, flags.session), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(after ? { after } : {}), ...(urgent ? { urgent } : {}),
+			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(project ? { project } : {}), ...(sub === "run" && Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
 		},
 	};
+}
+/** The project whose lead may order this entry; none when the folder does not say. */
+const projectOf = (cwd: string) => { try { const at = leadProject(cwd); return at.ok ? at.project : undefined; } catch { return undefined; } };
+
+const SHELL = /^-?(?:ba|z|da|k|c|tc|fi)?sh$|^(?:env|sudo|timeout|login)$/;
+/** The pi process this command was called from: the one its session's sb names, else (a session whose sb is older) the nearest process above that is no shell. */
+export function callerPid(env: NodeJS.ProcessEnv, from: number = process.ppid): number {
+	const named = Number(env[SESSION_PID]);
+	if (Number.isSafeInteger(named) && named > 1 && pidAlive(named)) return named;
+	if (process.platform === "win32") return from;
+	for (let pid = from, hops = 0; pid > 1 && hops < 12; hops++) {
+		let row: RegExpExecArray | null;
+		try { row = /^\s*(\d+)\s+(.+?)\s*$/.exec(String(execFileSyncExe("ps", ["-o", "ppid=,comm=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }))); } catch { break; }
+		if (!row) break;
+		if (!SHELL.test(basename(row[2]!))) return pid;
+		pid = Number(row[1]);
+	}
+	return from;
+}
+/** Who calls `turn start` and the like. */
+export function callerOf(stateDir: string, env: NodeJS.ProcessEnv): Caller {
+	const { session, to } = sessionOf(env), name = oneLine(env.PI_SUBAGENT_NAME ?? "", 80);
+	return { session, pid: callerPid(env), ...(to ? { to } : {}), ...(name ? { name } : {}), owns: (holder) => holder === session || lineageHead(stateDir, holder) === session };
 }

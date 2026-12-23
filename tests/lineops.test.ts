@@ -1,0 +1,417 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join as path } from "node:path";
+import { test } from "node:test";
+import { adopt, askYield, attach, type Caller, cap, drop, end, extend, join, order, pairsOf, pause, resume, start, suggest } from "../src/lineops.ts";
+import { ANSWER_MS, type Entry, KEEP_MS, openLine, type Table, type Ticket, type Turn, type TurnRequest } from "../src/lines.ts";
+import { lineText } from "../src/linetext.ts";
+import { resourcesOf } from "../src/server/logbook.ts";
+import { fakeClock } from "./fake-clock.ts";
+
+// Work that is not one command in a line, and what the tower does with a line (docs/specs/2026-12-23-baton.md, stage 2; src/lines.ts, src/lineops.ts): the clock and the pids are this test's own.
+
+const MIN = 60_000, HOUR = 60 * MIN, LINE = "box2";
+const req = (what: string, over: Partial<TurnRequest> = {}): TurnRequest => ({ what, key: what, session: `s-${what}`, est: { low: 10 * MIN, high: 20 * MIN }, cap: 30 * MIN, tier: "normal", head: "", ...over });
+function world() {
+	const root = mkdtempSync(path(process.env.SB_TEST_ROOT!, "lineops-")), wall = fakeClock(Date.UTC(2026, 11, 24, 1)), gone = new Set<number>(), heirs = new Map<string, string>(), programs = new Set<number>();
+	let pid = 100;
+	const owns = (holder: string, session: string) => holder === session || heirs.get(holder) === session;
+	const open = (me = ++pid) => openLine({ root, line: LINE, now: wall.now, mono: wall.now, pid: me, alive: (p) => !gone.has(p), startOf: () => "start", runs: (p) => programs.has(p.pid), heartbeatMs: 2 ** 30, owns });
+	const line = open(1), change = <T>(work: (t: Table) => T) => line.change(work)!.done;
+	return {
+		root, wall, gone, heirs, programs, line, change,
+		/** A session: the pi it lives in, and its commands. */
+		session(name: string, at = ++pid) {
+			const by: Caller = { session: name, pid: at, name, owns: (h) => owns(h, name) };
+			return {
+				by, pid: at,
+				join: (what: string, over: Partial<TurnRequest> = {}) => { wall.advance(1); return change((t) => join(t, LINE, req(what, { session: name, name, ...over }), by, wall.now())).id; },
+				start: (id?: string) => change((t) => start(t, LINE, by, id, wall.now())).started,
+				end: (how: "done" | "failed" | "yielded" = "done", id?: string) => change((t) => end(t, LINE, by, id, how, wall.now())),
+				extend: (ms: number, id?: string) => change((t) => extend(t, LINE, by, id, ms)),
+				attach: (id: string, to: string) => change((t) => attach(t, LINE, by, id, to)),
+				adopt: () => change((t) => adopt(t, by)),
+			};
+		},
+		/** A `turn run` of session `s-<what>`. */
+		command(what: string, over: Partial<TurnRequest> = {}) { wall.advance(1); const me = ++pid, ticket = open(me).enter(req(what, { head: "npm test", ...over }))!; return { pid: me, ticket, id: ticket.entry.id }; },
+		/** The sb server told the session of its offer. */
+		told: (id: string) => change((t) => { const at = t.find(id)!; t.put({ ...at.entry, told: wall.now() }, at.k); }),
+		entry: (id: string) => change((t) => t.find(id)?.entry),
+		/** What the line shows: `offered a`, `held b`, then the waiters in order. */
+		seen: () => { const { look } = line.see(); return [...look.holders.map((h) => `${h.entry!.state} ${h.entry!.what}${h.lapsed ? " lapsed" : ""}`), ...look.waiters.map((x) => `${x.kept ? "kept " : x.unmet ? "unmet " : x.carried ? "carried " : ""}${x.entry.what}`)]; },
+		over: () => line.see().over.map((e) => [e.what, e.end, e.news]),
+		/** Time as it passes for processes that look: every 30 s. */
+		pass(ms: number, ...looks: (() => unknown)[]) { for (let left = ms; left > 0; left -= 30_000) { wall.advance(Math.min(left, 30_000)); line.see(); for (const look of looks) look(); } },
+	};
+}
+/** A waiting command that takes its turn when it comes. */
+const taker = (ticket: Ticket) => { const got: { turn?: Turn; over?: Entry } = {}; return { got, look: () => { if (got.turn) return got.turn.beat(); if (!got.over) { const a = ticket.try(); Object.assign(got, a.turn ? { turn: a.turn } : {}, a.over ? { over: a.over } : {}); } } }; };
+
+test("a joined entry is offered its turn by whoever looks, a waiting command with no server too; nobody runs beside the offer, and start takes it", () => {
+	const w = world(), a = w.session("A"), run = w.command("gate").ticket.try().turn!, id = a.join("uat");
+	assert.deepEqual(w.seen(), ["held gate", "uat"]);
+	assert.equal(a.start(), false, "not its turn yet");
+	const next = w.command("next");
+	run.end("done", 5 * MIN);
+	assert.equal(next.ticket.try().turn, undefined, "the command's look offers the turn to the entry before it");
+	assert.deepEqual(w.seen(), ["offered uat", "next"]);
+	assert.equal(next.ticket.try().turn, undefined);
+	assert.equal(a.start(), true);
+	assert.deepEqual([w.seen(), w.entry(id)!.startedAt], [["held uat", "next"], w.wall.now()]);
+	w.pass(12 * MIN, () => next.ticket.try());
+	assert.match(a.end(), /^box2 passed on after 12 min; you had said 10–20 min$/);
+	assert.deepEqual(w.line.past().map((r) => [r.what, r.end, r.ms]), [["gate", "done", 5 * MIN], ["uat", "done", 12 * MIN]]);
+	assert.ok(next.ticket.try().turn);
+});
+
+test("not started within 5 minutes: the next one goes and the entry stands right behind it; after a second miss it leaves the line and its session is told; misses while no server could tell it do not count", () => {
+	const w = world(), a = w.session("A"), id = a.join("uat"), b = taker(w.command("b").ticket), c = taker(w.command("c").ticket), d = taker(w.command("d").ticket), looks = [b.look, c.look, d.look];
+	assert.deepEqual(w.seen(), ["offered uat", "b", "c", "d"]);
+	w.told(id);
+	w.pass(ANSWER_MS - 30_000, ...looks);
+	assert.equal(b.got.turn, undefined);
+	w.pass(30_000, ...looks);
+	assert.deepEqual(w.seen(), ["held b", "uat", "c", "d"], "right behind the one that went");
+	b.got.turn!.end("done");
+	w.pass(30_000, ...looks);
+	assert.deepEqual(w.seen(), ["offered uat", "c", "d"]);
+	w.pass(ANSWER_MS, ...looks);
+	assert.deepEqual([w.seen(), w.entry(id)!.misses], [["held c", "uat", "d"], 1], "nobody told it this time");
+	c.got.turn!.end("done");
+	w.pass(30_000, ...looks);
+	w.told(id);
+	w.pass(ANSWER_MS, ...looks);
+	assert.deepEqual(w.seen(), ["held d"]);
+	assert.deepEqual(w.over().map(([what, end]) => [what, end]), [["uat", "dropped"]]);
+	assert.match(String(w.over()[0]![2]), /«uat» left the line box2: its turn came twice and nobody started it/);
+	w.pass(KEEP_MS + MIN, d.look);
+	assert.equal(w.line.see().due, true, "for whoever looks next");
+	w.change(() => {});
+	assert.deepEqual([w.over(), readdirSync(path(w.root, LINE, "wait"))], [[], []], "a word nobody could send goes after 15 minutes");
+});
+
+test("an offer nobody else could use stands as long as it takes; one missed by two entries in turn goes back and forth, not to the first for ever", () => {
+	const w = world(), a = w.session("A"), b = w.session("B"), first = a.join("a");
+	w.told(first);
+	w.pass(HOUR);
+	assert.deepEqual(w.seen(), ["offered a lapsed"]);
+	const second = b.join("b");
+	assert.deepEqual(w.seen(), ["offered b", "a"], "it was asked an hour ago, and somebody is ready now");
+	w.told(second);
+	w.pass(ANSWER_MS);
+	w.change(() => {});
+	assert.deepEqual(w.seen(), ["offered a", "b"]);
+	assert.equal(a.start(), true);
+});
+
+test("a started turn never passes by itself while its session lives, however long it is over its cap; a session that is gone keeps it 15 minutes", () => {
+	const w = world(), a = w.session("A"), id = a.join("uat"), next = taker(w.command("next").ticket);
+	a.start();
+	w.pass(10 * HOUR, next.look);
+	assert.deepEqual([w.seen(), next.got.turn], [["held uat", "next"], undefined]);
+	w.gone.add(a.pid);
+	w.pass(KEEP_MS, next.look);
+	assert.equal(next.got.turn, undefined, "counted from when it was found gone");
+	w.pass(MIN, next.look);
+	assert.ok(next.got.turn);
+	assert.deepEqual(w.line.past().map((r) => [r.id, r.end]), [[id, "dead"]]);
+});
+
+test("/reload changes nothing; a revived session and a successor have the entry again, in the line and with the turn", () => {
+	const w = world(), a = w.session("A"), b = w.session("B"), held = a.join("uat"), waiting = b.join("smoke");
+	a.start();
+	w.pass(KEEP_MS + 5 * MIN); // /reload keeps the pi process
+	assert.deepEqual(w.seen(), ["held uat", "smoke"]);
+	const next = taker(w.command("next").ticket);
+	for (const pid of [a.pid, b.pid]) w.gone.add(pid);
+	w.pass(10 * MIN, next.look);
+	assert.deepEqual(w.seen(), ["held uat", "kept smoke", "next"]);
+	const revived = w.session("A"), successor = w.session("B2");
+	w.heirs.set("B", "B2");
+	assert.deepEqual([revived.adopt(), successor.adopt()], [1, 1]);
+	w.pass(HOUR, next.look);
+	assert.deepEqual(w.seen(), ["held uat", "smoke", "next"]);
+	assert.deepEqual([w.entry(held)!.pid, w.entry(waiting)!.session], [revived.pid, "B2"]);
+	assert.match(revived.end(), /passed on/);
+	assert.equal(successor.start(), true, "without naming it");
+	assert.throws(() => b.end("done", waiting), /smoke|another session's/, "the one that handed over holds it no more");
+});
+
+test("a command's kept place is the successor's too", () => {
+	const w = world(), hold = w.command("hold").ticket.try().turn!, a = w.command("gate", { session: "A", key: "gate" });
+	w.command("later");
+	a.ticket.leave();
+	w.gone.add(a.pid);
+	w.heirs.set("A", "A2");
+	const again = w.command("gate again", { session: "A2", key: "gate" });
+	assert.deepEqual([again.ticket.back, again.id, w.seen()], [true, a.id, ["held hold", "gate again", "later"]]);
+	hold.end("done");
+});
+
+test("extend works once, up to half the cap; end before the start leaves the line; a call names its entry when there are two, and only its own", () => {
+	const w = world(), a = w.session("A"), b = w.session("B"), id = a.join("uat");
+	assert.throws(() => a.extend(5 * MIN), /has not started/);
+	a.start();
+	assert.throws(() => a.extend(16 * MIN), /up to half the cap, 15 min/);
+	assert.match(a.extend(15 * MIN), /45 min now/);
+	assert.throws(() => a.extend(MIN), /was extended by 15 min already/);
+	assert.throws(() => b.end("done", id), /another session's \(A\)/);
+	const second = a.join("smoke");
+	assert.throws(() => a.end(), /you have 2 entries on box2, so name one/);
+	assert.match(a.end("done", second), /left the line/);
+	assert.throws(() => a.join("uat"), /has the turn on box2 already/);
+	assert.match(a.end(), /passed on/);
+	assert.throws(() => a.end(), /you have no joined entry on box2/);
+	assert.deepEqual([w.seen(), w.line.past().length], [[], 1]);
+});
+
+test("joining again with the same key keeps the place and states a new range and cap", () => {
+	const w = world(), a = w.session("A"), hold = w.command("hold").ticket.try().turn!, id = a.join("uat", { key: "uat" });
+	w.command("later");
+	assert.equal(a.join("uat of two", { key: "uat", est: { low: 20 * MIN, high: 40 * MIN }, cap: HOUR }), id);
+	assert.deepEqual([w.seen(), w.entry(id)!.cap], [["held hold", "uat of two", "later"], HOUR]);
+	hold.end("done");
+});
+
+test("a carried entry stands aside, its carrier has the best place of both, and a run that ends done takes both off the line", () => {
+	const w = world(), a = w.session("A"), b = w.session("B"), hold = w.command("hold").ticket.try().turn!, early = a.join("gate a"), other = taker(w.command("other").ticket), carrier = b.join("gate b"), waiting = w.command("gate c");
+	assert.deepEqual(w.seen(), ["held hold", "gate a", "other", "gate b", "gate c"]);
+	a.attach(early, carrier);
+	const c = taker(waiting.ticket);
+	w.change((t) => attach(t, LINE, { session: "s-gate c", pid: 1, owns: (h) => h === "s-gate c" }, waiting.id, carrier));
+	assert.deepEqual(w.seen(), ["held hold", "gate b", "carried gate a", "other", "carried gate c"]);
+	assert.match(w.entry(carrier)!.news!, /«gate a» of A .* now counts on your «gate b»[^]*«gate c»/);
+	assert.throws(() => b.attach(carrier, early), /stands aside for/);
+	hold.end("done");
+	w.pass(30_000, other.look, c.look);
+	b.start();
+	w.pass(20 * MIN, other.look, c.look);
+	assert.deepEqual(w.seen(), ["held gate b", "carried gate a", "other", "carried gate c"]);
+	b.end("done");
+	w.pass(30_000, other.look, c.look);
+	assert.deepEqual(w.seen(), ["held other"]);
+	assert.deepEqual([c.got.over?.end, c.got.turn], ["done", undefined], "a turn run hears of it at its next look");
+	assert.deepEqual(w.over().map(([what, end]) => [what, end]), [["gate a", "done"]]);
+});
+
+test("a carrying run that failed, hit its cap or left the line: each carried entry is back in its old place for its own run, and its session is told", () => {
+	for (const how of ["failed", "cap", "gone"] as const) {
+		const w = world(), a = w.session("A"), hold = w.command("hold").ticket.try().turn!, id = a.join("gate a");
+		w.command("other");
+		const carrier = w.command("gate b");
+		a.attach(id, carrier.id);
+		hold.end("done");
+		if (how === "gone") { carrier.ticket.leave(); w.gone.add(carrier.pid); w.pass(KEEP_MS + MIN); }
+		else { const turn = carrier.ticket.try().turn!; assert.ok(turn, "it has the place of the one it carries"); turn.end(how, MIN); }
+		w.change(() => {});
+		assert.deepEqual(w.seen().slice(0, 1), ["offered gate a"], how);
+		assert.equal(w.entry(id)!.with, undefined);
+		if (how !== "gone") assert.match(w.line.past().at(-1)!.end, new RegExp(how));
+	}
+	const w = world(), a = w.session("A"), hold = w.command("hold").ticket.try().turn!;
+	const id = a.join("gate a"), carrier = w.session("B").join("gate b");
+	a.attach(id, carrier);
+	w.change((t) => drop(t, LINE, carrier, "not needed", w.wall.now()));
+	assert.match(w.entry(id)!.news!, /did not end done: «gate a» is back in its old place[^]*cli\.mjs turn end/);
+	a.attach(id, w.session("C").join("gate c"));
+	a.join("gate a");
+	assert.deepEqual(w.seen(), ["held hold", "gate a", "gate c"], "joining again takes it out");
+	hold.end("done");
+});
+
+test("the tower's order: an entry stands directly before another for as long as that one waits, and jumps nobody who runs; a lead only orders its own project's entries", () => {
+	const w = world(), hold = w.command("hold").ticket.try().turn!, a = w.command("a", { project: "web" }), b = w.command("b", { project: "web" }), c = w.command("c", { project: "api" }), u = w.command("u", { tier: "urgent" });
+	const put = (x: string, y: string, may?: (e: Entry) => boolean) => { w.wall.advance(1); return w.change((t) => order(t, LINE, x, y, w.wall.now(), may)); };
+	assert.deepEqual(w.seen(), ["held hold", "u", "a", "b", "c"]);
+	put(c.id, a.id);
+	assert.deepEqual(w.seen(), ["held hold", "u", "c", "a", "b"]);
+	put(a.id, u.id);
+	assert.deepEqual(w.seen(), ["held hold", "a", "u", "c", "b"], "a jump moved back; c stays before a only in its own time");
+	const lead = (e: Entry) => e.project === "web";
+	put(b.id, a.id, lead);
+	assert.deepEqual(w.seen().slice(0, 3), ["held hold", "b", "a"]);
+	assert.throws(() => put(c.id, a.id, lead), /«c» is of project api: a lead orders its own project's entries/);
+	assert.throws(() => put(hold.id, a.id), /has its turn already/);
+	assert.match(lineText(w.line.look(), [], w.wall.now(), () => 0), /1\. «b» .* put before «a»/);
+	hold.end("done");
+	assert.equal(a.ticket.try().turn, undefined);
+	assert.ok(b.ticket.try().turn);
+});
+
+test("a pause withdraws an offer without a miss and stops the next turn, not the running one; resume offers again", () => {
+	const w = world(), a = w.session("A"), id = a.join("uat");
+	w.told(id);
+	w.change((t) => pause(t, LINE, { why: "release", at: w.wall.now() }));
+	assert.deepEqual(w.seen(), ["uat"]);
+	assert.equal(a.start(), false);
+	w.pass(HOUR);
+	w.change((t) => resume(t, LINE));
+	assert.deepEqual([w.seen(), w.entry(id)!.misses, w.entry(id)!.told], [["offered uat"], undefined, undefined], "and the session is told again");
+	a.start();
+	w.change((t) => pause(t, LINE, { why: "release", at: w.wall.now() }));
+	assert.deepEqual(w.seen(), ["held uat"]);
+});
+
+test("a holder asked to make way decides; the joined one that yields and the command that is stopped both go back in right behind the next one", () => {
+	const w = world(), a = w.session("A"), id = a.join("uat");
+	a.start();
+	const urgent = w.command("urgent", { urgent: "ws02 is down" }), older = w.command("older", { tier: "low" });
+	w.change((t) => askYield(t, LINE, undefined, "ws02 is down", w.wall.now()));
+	assert.match(w.entry(id)!.news!, /asks «uat» \([0-9a-f]+\) to make way on box2: ws02 is down[^]*turn end [0-9a-f]+ --yield[^]*right behind «urgent»/);
+	w.pass(HOUR, () => urgent.ticket.try(), () => older.ticket.try());
+	assert.deepEqual(w.seen().slice(0, 1), ["held uat"], "no answer changes nothing");
+	assert.match(a.end("yielded"), /passed on to «urgent»; «uat» \([0-9a-f]+\) stands right behind it/);
+	const turn = urgent.ticket.try().turn!;
+	assert.ok(turn);
+	assert.deepEqual([w.seen(), w.line.past()], [["held urgent", "uat", "older"], []]);
+	turn.starts({ pid: 7 });
+	const boss = w.command("boss", { boss: true });
+	w.change((t) => askYield(t, LINE, urgent.id, "the boss waits", w.wall.now()));
+	turn.end("stopped", 5 * MIN);
+	w.gone.add(urgent.pid);
+	assert.ok(boss.ticket.try().turn);
+	assert.deepEqual(w.seen().slice(0, 2), ["held boss", "kept urgent"]);
+	const again = w.command("urgent", { urgent: "ws02 is down" });
+	assert.deepEqual([again.ticket.back, again.id], [true, urgent.id], "the same turn run takes its place back");
+});
+
+test("suggest tells the sessions and changes no place; drop takes an entry off and tells its session, but never a running command", () => {
+	const w = world(), a = w.session("A"), hold = w.command("hold").ticket.try().turn!, one = a.join("a"), two = w.session("B").join("b"), run = w.command("c"), before = w.seen();
+	assert.throws(() => w.change((t) => suggest(t, LINE, [one], "x")), /two or more/);
+	w.change((t) => suggest(t, LINE, [one, two], "both gate the same branch"));
+	assert.deepEqual(w.seen(), before);
+	assert.match(w.entry(one)!.news!, /one run on box2 for «a» .*, «b» .*: both gate the same branch\. If you agree to carry it/);
+	assert.match(w.entry(two)!.news!, new RegExp(`turn attach ${two} --to ${one}`));
+	assert.throws(() => w.change((t) => drop(t, LINE, hold.id, "x", 0)), /is a running command: ask with yield, or lower its cap/);
+	w.change((t) => drop(t, LINE, run.id, "the branch is gone", w.wall.now()));
+	assert.match(run.ticket.try().over!.news!, /took «c» \([0-9a-f]+\) off the line box2: the branch is gone/);
+	assert.deepEqual(w.over(), [], "the process heard it itself");
+	hold.end("done");
+	w.change(() => {});
+	a.start();
+	w.change((t) => drop(t, LINE, one, "its session does not answer", w.wall.now()));
+	assert.match(String(w.over()[0]![2]), /Its turn is over: do not use the resource any more/);
+	assert.deepEqual(w.line.past().at(-1)!.end, "dropped");
+});
+
+test("a cap the tower moves holds for a running command too", () => {
+	const w = world(), run = w.command("gate"), turn = run.ticket.try().turn!;
+	turn.starts({ pid: 7 });
+	w.change((t) => cap(t, LINE, run.id, HOUR));
+	assert.equal(turn.cap(), HOUR);
+	turn.note({ groups: [] });
+	assert.equal(turn.cap(), HOUR, "a note of the running program keeps it");
+});
+
+test("related entries are named as pairs: the same project and key, or a branch both name", () => {
+	const w = world();
+	w.command("hold").ticket.try();
+	w.command("gate 1", { project: "web", key: "gate" });
+	w.command("gate 2", { project: "web", key: "gate" });
+	w.command("gate 3", { project: "api", key: "gate" });
+	w.command("smoke feat/MP-7737-recalc");
+	w.command("uat of feat/MP-7737-recalc");
+	assert.deepEqual(pairsOf(w.line.look(), resourcesOf).map((p) => [p.a.what, p.b.what, p.why]), [["gate 1", "gate 2", "both run gate of web"], ["smoke feat/MP-7737-recalc", "uat of feat/MP-7737-recalc", "both name feat/mp-7737-recalc"]]);
+});
+
+test("nothing here writes a field of a todo: an entry only names it", () => {
+	const w = world(), a = w.session("A"), id = a.join("uat", { todo: "t_aaaaaaaaaa", title: "MP-1" });
+	a.start();
+	a.end();
+	assert.deepEqual([w.entry(id), JSON.parse(readFileSync(path(w.root, LINE, "history.json"), "utf8")).ran[0].todo], [undefined, undefined]);
+	assert.deepEqual(readdirSync(w.root), [LINE]);
+});
+
+// ---- random runs of commands and joined entries together
+
+const FIRST = Number(process.env.JOIN_SIM_FIRST ?? 1), RUNS = Number(process.env.JOIN_SIM_RUNS ?? 60);
+/** Commands and joined entries on one line, with sessions that miss turns, die, and come back, an sb server that is down for a while, a computer that sleeps, and a tower that orders, pauses, asks, suggests and drops. */
+function simulate(seed: number) {
+	let state = seed >>> 0;
+	const rnd = () => (state = (Math.imul(1664525, state) + 1013904223) >>> 0) / 2 ** 32, int = (low: number, high: number) => low + Math.floor(rnd() * (high - low + 1)), chance = (p: number) => rnd() < p;
+	interface Actor { name: string; join: boolean; id: string; s?: ReturnType<ReturnType<typeof world>["session"]>; ticket?: Ticket; turn?: Turn; pid: number; phase: "wait" | "run" | "dead" | "over"; ends: number; back: number; beatAt: number }
+	const w = world(), using = new Set<string>(), actors: Actor[] = [], count = { joined: 0, commands: 0, started: 0, dropped: 0, revived: 0, lost: 0, carried: 0, yields: 0, sleeps: 0, down: 0 }, width = chance(0.2) ? 2 : 1, total = int(3, 6);
+	if (width > 1) w.change((t) => void t.configure({ width }));
+	const now = () => w.wall.now(), seen = (id: string) => { const look = w.line.look(); return look.holders.find((h) => h.entry?.id === id)?.entry ?? look.waiters.find((x) => x.entry.id === id)?.entry; };
+	let up = true, live = true, made = 0, idle = now();
+	const check = (when: string) => assert.ok(using.size <= width, `seed ${seed}: ${[...using]} at once on a line of ${width} ${when}`);
+	const make = () => {
+		const name = `a${made++}`, join = chance(0.6), est = { low: 10_000, high: 60_000 }, over = { est, cap: int(60, 300) * 1000, tier: (["low", "normal", "high", "urgent"] as const)[int(0, 3)]! };
+		if (join) { const s = w.session(name); count.joined++; actors.push({ name, join, id: s.join(name, over), s, pid: s.pid, phase: "wait", ends: 0, back: 0, beatAt: now() }); }
+		else { const c = w.command(name, { session: name, ...over }); count.commands++; actors.push({ name, join, id: c.id, ticket: c.ticket, pid: c.pid, phase: "wait", ends: 0, back: 0, beatAt: now() }); }
+	};
+	const begin = (a: Actor) => { using.add(a.name); count.started++; a.phase = "run"; a.ends = now() + int(5, 600) * 1000; check(`after ${a.name} started`); };
+	const act = (a: Actor) => {
+		if (a.phase === "dead") {
+			if (now() < a.back) return;
+			a.s = w.session(a.name); a.pid = a.s.pid; a.s.adopt(); count.revived++;
+			const e = seen(a.id);
+			if (!e) return void (count.lost++, a.phase = "over");
+			if (e.state === "held") return void (using.add(a.name), a.phase = "run", check(`after ${a.name} came back`));
+			a.phase = "wait";
+		} else if (a.phase === "wait" && a.s) {
+			const e = seen(a.id);
+			if (!e) return void (count.dropped++, a.phase = "over");
+			if (e.state === "offered" && chance(0.08) && a.s.start(a.id)) return begin(a);
+			const other = actors[int(0, actors.length - 1)]!;
+			if (e.state === "waiting" && !e.with && chance(0.01) && other !== a && other.phase === "wait") try { a.s.attach(a.id, other.id); count.carried++; } catch { /* refused: it carries others, or stands aside itself */ }
+		} else if (a.phase === "wait") {
+			const got = a.ticket!.try();
+			if (got.over) return void (count.dropped++, a.phase = "over");
+			if (!got.turn) return;
+			a.turn = got.turn;
+			w.programs.add(a.pid);
+			if (got.turn.starts({ pid: a.pid }) === "ok") begin(a);
+		} else if (a.phase === "run") {
+			if (a.turn && now() - a.beatAt >= 30_000) (a.turn.beat(), a.beatAt = now());
+			const asked = seen(a.id)?.yield && chance(0.3);
+			if (now() < a.ends && !asked) return;
+			using.delete(a.name);
+			w.programs.delete(a.pid);
+			if (asked) count.yields++;
+			if (a.s) { a.s.end(asked ? "yielded" : chance(0.2) ? "failed" : "done", a.id); a.phase = asked ? "wait" : "over"; }
+			else { a.turn!.end(asked ? "stopped" : "done", now() - a.beatAt); w.gone.add(a.pid); a.phase = "over"; }
+		}
+	};
+	const tower = () => {
+		const look = w.line.look(), id = () => look.waiters.length ? look.waiters[int(0, look.waiters.length - 1)]!.entry.id : "none", kind = int(0, 5);
+		try {
+			w.change((t) => kind === 0 ? order(t, LINE, id(), id(), now()) : kind === 1 ? pause(t, LINE, { why: "x", at: now(), until: now() + int(1, 10) * MIN }) : kind === 2 ? resume(t, LINE) : kind === 3 ? askYield(t, LINE, undefined, "x", now()) : kind === 4 ? suggest(t, LINE, [id(), id()], "x") : drop(t, LINE, id(), "x", now()));
+		} catch { /* refused */ }
+	};
+	for (let steps = 0; live; steps++) {
+		assert.ok(steps < 8000, `seed ${seed}: the line stands still: ${JSON.stringify([w.seen(), actors.filter((a) => a.phase !== "over").map((a) => [a.name, a.phase])])}`);
+		w.wall.advance(int(1, 20) * 1000);
+		if (chance(0.004)) { const slept = int(1, 300) * MIN; count.sleeps++; idle += slept; w.wall.advance(slept); for (const a of actors) (a.ends += slept, a.back += slept); }
+		if (chance(0.01)) (up = !up, count.down += up ? 0 : 1);
+		if (made < total && chance(0.3)) make();
+		if (up) {
+			const { look, over, due } = w.line.see();
+			if (due) w.change(() => {});
+			for (const h of look.holders) if (h.entry?.state === "offered" && h.entry.told === undefined && seen(h.entry.id)) w.told(h.entry.id);
+			for (const e of over) if (e.kind === "join") w.change((t) => t.out({ ...e, news: undefined } as Entry));
+		}
+		if (chance(0.02)) tower();
+		for (const a of [...actors].sort(() => rnd() - 0.5)) {
+			if (a.phase === "over") continue;
+			if (a.s && a.phase !== "dead" && chance(0.004)) (w.gone.add(a.pid), using.delete(a.name), a.phase = "dead", a.back = now() + int(1, 25) * MIN); // its work goes with it
+			else act(a);
+			check(`after ${a.name} acted`);
+		}
+		// Nobody uses the line, and somebody whose process lives waits for it: that ends within the 15 minutes a place is kept, and an offer's 5.
+		const look = w.line.look(), waits = actors.some((a) => a.phase === "wait") && (up || actors.some((a) => a.phase === "wait" && !a.join));
+		if (look.pause || look.holders.length || !waits) idle = now();
+		assert.ok(now() - idle < 25 * MIN, `seed ${seed}: the line is free and nobody goes: ${w.seen()}`);
+		live = made < total || actors.some((a) => a.phase !== "over");
+	}
+	rmSync(w.root, { recursive: true, force: true });
+	return count;
+}
+
+test(`${RUNS} random runs of commands and joined entries: never more at once than the width, and nobody stands in line for ever`, () => {
+	const sum: Record<string, number> = {};
+	for (let seed = FIRST; seed < FIRST + RUNS; seed++) for (const [k, n] of Object.entries(simulate(seed))) sum[k] = (sum[k] ?? 0) + n;
+	if (RUNS >= 60) for (const k of ["joined", "commands", "started", "dropped", "revived", "lost", "carried", "yields", "sleeps", "down"]) assert.ok(sum[k]! >= 5, `the runs met too few of ${k}: ${JSON.stringify(sum)}`);
+	console.log(JSON.stringify(sum));
+});

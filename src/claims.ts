@@ -38,9 +38,14 @@ const TICKET = /(?<![\w/-])[A-Z]{2,10}-\d+(?![\w-])/g, STANDARD = /^(?:UTF|SHA|I
 /** The ticket a todo names: `metadata.ticket`, else the first ticket id in its subject. */
 export const ticketOf = (t: { subject: string; metadata?: unknown }) => ticketField(obj(t.metadata).ticket).ticket ?? t.subject.match(TICKET)?.find((id) => !STANDARD.test(id));
 
+/** Every ticket it names there, folded: "MP-1 and MP-2 rollout" is work on both. */
+const ticketsOf = (t: { subject: string; metadata?: unknown }) => { const own = str(obj(t.metadata).ticket) ?? "", ids = `${own} ${t.subject}`.match(TICKET)?.filter((id) => !STANDARD.test(id)) ?? []; return [...new Set([ticketField(own).ticket, ...ids].flatMap((id) => (id ? [fold(id)] : [])))]; };
+/** Whether a child's name carries the ticket: `w-mp-12-api` is MP-12's, never MP-1's. */
+const carries = (name: string, ticket: string) => /\d$/.test(ticket) && new RegExp(`(?<![a-z0-9])${ticket.split(/[^a-z0-9]+/).join("[^a-z0-9]*")}(?!\\d)`).test(name);
+
 /** One todo as its history knows it. `since`: its last change. `waitAt`: when its wait was set. `rounds`: how many times it got a new `until` since the last change (R6). `fired`: its loop fired, or its monitor ended, after the wait was set. `told`: when the stale reminder last named it. */
 export interface Track {
-	key: string; id: number; status: string; ticket?: string; pool?: string; names: string[]; runs: string[]; blockedBy: number[]; commands: string[];
+	key: string; id: number; status: string; ticket?: string; tickets: string[]; pool?: string; names: string[]; runs: string[]; blockedBy: number[]; commands: string[];
 	wait?: string; until?: number; bound?: { repo: string; ref: string };
 	since: number; touched: boolean; waitAt?: number; rounds: number; fired?: number; told?: number; closed?: number;
 }
@@ -56,10 +61,10 @@ const signature = (t: Json) => {
 	const child = obj(obj(t.metadata).herdr), evidence = arr(t.evidence);
 	return JSON.stringify([t.status, t.owner ?? "", evidence.length, obj(evidence.at(-1)).at, arr(obj(t.check).recorded).length, child.id, child.older, arr(child.runs).length, obj(child.spend).runs]);
 };
-function facts(t: Json): Pick<Track, "id" | "status" | "ticket" | "pool" | "names" | "runs" | "blockedBy" | "commands" | "wait" | "until" | "bound"> {
+function facts(t: Json): Pick<Track, "id" | "status" | "ticket" | "tickets" | "pool" | "names" | "runs" | "blockedBy" | "commands" | "wait" | "until" | "bound"> {
 	const md = obj(t.metadata), child = obj(md.herdr), bound = obj(md.boundBranch), pool = obj(md.pool), runs = [child, ...arr(child.runs).map(obj)], until = untilOf(md.until), wait = str(md.waitsOn), ticket = ticketOf(t as { subject: string });
 	return {
-		id: t.id as number, status: t.status as string, names: [...new Set([t.owner, ...runs.map((r) => r.name)].flatMap((n) => (str(n) ? [fold(n as string)] : [])))], runs: runs.flatMap((r) => (str(r.id) ? [r.id as string] : [])),
+		id: t.id as number, status: t.status as string, tickets: ticketsOf(t as { subject: string }), names: [...new Set([t.owner, ...runs.map((r) => r.name)].flatMap((n) => (str(n) ? [fold(n as string)] : [])))], runs: runs.flatMap((r) => (str(r.id) ? [r.id as string] : [])),
 		blockedBy: arr(t.blockedBy).filter((n): n is number => typeof n === "number"), commands: arr(obj(t.check).commands).flatMap((c) => str(c) ?? []), ...(ticket && { ticket }), ...(str(pool.item) && { pool: pool.item as string }), ...(wait && { wait }), ...(until !== undefined && { until }),
 		...(str(bound.repo) && str(bound.ref) && { bound: { repo: bound.repo as string, ref: bound.ref as string } }),
 	};
@@ -118,7 +123,7 @@ function empty() {
 		if (call.slip === undefined) return void (at - call.at >= STILL_MIN && still.push([call.at, at]));
 		if (m.isError === true) return;
 		const sent = new Set(slipsInText(call.slip).flatMap((s) => (s.problems?.length ? [] : s.tickets.map(fold))));
-		for (const t of tracks.values()) if (t.ticket && t.closed === undefined && sent.has(fold(t.ticket))) change(t, at);
+		for (const t of tracks.values()) if (t.closed === undefined && t.tickets.some((x) => sent.has(x))) change(t, at);
 	}
 	function take(entry: unknown, now: number) {
 		if (!isObject(entry)) return;
@@ -203,8 +208,8 @@ const IDLE: Verdict = { state: "idle" }, WAITING: Verdict = { state: "waiting" }
 /** The rules R1 to R4, R6 and R8 over one session's todos (the spec's table). */
 export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[] } {
 	const open = [...h.tracks.values()].filter((t) => t.closed === undefined && (t.status === "in_progress" || t.status === "pending")), byId = new Map(open.map((t) => [t.id, t])), spans = [...w.spans, ...h.still], ran = (from: number) => ranFor(spans, from, w.now);
-	const held = new Map(w.claims.map((c) => [fold(c.ticket), c])), me = w.session.slice(0, 8), named = (t: Track, k: Kid) => (k.uid !== undefined ? k.uid === t.key : k.todo === t.id) || (k.id !== undefined && t.runs.includes(k.id)) || t.names.includes(fold(k.name)) || (t.ticket !== undefined && fold(k.name).replace(/[^a-z0-9]/g, "").includes(fold(t.ticket).replace(/[^a-z0-9]/g, "")) && /\d/.test(t.ticket));
-	const riding = (t: Track) => w.cars?.some((c) => c.item === t.key || c.item === `${me}#${t.id}` || (t.ticket !== undefined && c.tickets.some((x) => fold(x) === fold(t.ticket!))));
+	const held = new Map(w.claims.map((c) => [fold(c.ticket), c])), me = w.session.slice(0, 8), named = (t: Track, k: Kid) => (k.uid !== undefined ? k.uid === t.key : k.todo === t.id) || (k.id !== undefined && t.runs.includes(k.id)) || t.names.includes(fold(k.name)) || t.tickets.some((x) => carries(fold(k.name), x));
+	const riding = (t: Track) => w.cars?.some((c) => c.item === t.key || c.item === `${me}#${t.id}` || c.tickets.some((x) => t.tickets.includes(fold(x))));
 	const loose = w.kids?.some((k) => !open.some((t) => named(t, k)) && w.now - k.since < DAY), known = new Map<string, Verdict>(), commits = new Map<string, number>();
 	let circles = 0;
 	const linked = (t: Track, link: string, seen: ReadonlySet<string>): Verdict => {
@@ -235,7 +240,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (t.until !== undefined && t.rounds >= 2) return { state: "lead" };
 		return t.wait ? IDLE : upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [b.key.startsWith("t_") ? `todo:${b.key}` : `todo:${me}#${b.id}`, ((v) => (v.state === "worked" ? WAITING : v.state === "lead" ? IDLE : v))(verdict(b, seen))]));
 	};
-	const asksFor = (t: Track) => (t.ticket !== undefined || t.pool !== undefined) && (t.status === "in_progress" || (t.ticket !== undefined && held.has(fold(t.ticket)))), shown = (t: Track) => t.status === "in_progress" || asksFor(t);
+	const asksFor = (t: Track) => (t.ticket !== undefined || t.pool !== undefined) && (t.status === "in_progress" || t.tickets.some((x) => held.has(x))), shown = (t: Track) => t.status === "in_progress" || asksFor(t);
 	const verdict = (t: Track, from: ReadonlySet<string> = new Set()): Verdict => {
 		const had = known.get(t.key);
 		if (had) return had;
@@ -266,7 +271,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	}
 	// R8: a local claim whose todos are all closed. A car on its way is what the ticket waits for.
 	for (const c of w.claims) {
-		const mine = [...h.tracks.values()].filter((t) => t.ticket !== undefined && fold(t.ticket) === fold(c.ticket)), at = Math.max(c.at, ...mine.map((t) => t.closed ?? 0));
+		const mine = [...h.tracks.values()].filter((t) => t.tickets.includes(fold(c.ticket))), at = Math.max(c.at, ...mine.map((t) => t.closed ?? 0));
 		if (w.cars && !w.busy && !mine.some((t) => t.closed === undefined) && !w.cars.some((x) => x.tickets.some((k) => fold(k) === fold(c.ticket))) && ran(at) >= DAY) items.push({ kind: "ticket", key: `ticket:${fold(c.ticket)}`, since: at, text: `${c.ticket} (${days(ran(at))} d)` });
 	}
 	for (const l of w.taken ?? []) if (ran(l.at) >= DAY) items.push({ kind: l.side, key: `link:${l.key}`, since: l.at, text: `${l.id} (${l.label}, ${days(w.now - l.at)} d)` });

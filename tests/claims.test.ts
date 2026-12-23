@@ -307,3 +307,11 @@ test("the capacity field: read back as written, absent from an older session, ju
 	assert.equal(sumClaims([{ id: 5, since: 1, state: "worked", claimed: true }]), undefined);
 	assert.deepEqual([...askedInstead([{ id: 1, since: 1, state: "unworked", claimed: true }, { id: 2, since: 1, state: "unworked", claimed: true, asked: NOW - 2 * DAY }, { id: 3, since: 1, state: "waiting", claimed: true, asked: NOW - HOUR }, { id: 4, since: 1, state: "unworked" }], NOW)], [1, 3]);
 });
+
+test("a child, a car and a claim are matched by every ticket a todo names, and by whole ticket numbers", () => {
+	for (const [name, state] of [["mp12-api", "unworked"], ["w-mp-1-api", "worked"], ["MP1", "worked"], ["wmp1", "unworked"]] as const) assert.equal(stateOf(old(), { kids: [kid(name)] }), state, name);
+	const both = (more: object = {}) => new Branch().list(NOW - 5 * DAY, [row(1, { subject: "MP-1 and MP-2 rollout", ...more })]), claims = [{ ticket: "MP-2", at: NOW - 5 * DAY }];
+	assert.deepEqual(asks(both(), { claims, kids: [kid("w-mp1")] }), [], "MP-2 has an open todo: the one that names both");
+	assert.equal(stateOf(both(), { cars: [{ tickets: ["MP-2"] }] }), "waiting", "a car of the second");
+	assert.deepEqual(asks(both({ status: "pending" }), { claims }).map((i) => i.kind), ["todo"], "a pending one whose second ticket is held is claimed work");
+});

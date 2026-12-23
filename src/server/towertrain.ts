@@ -8,7 +8,8 @@ import { liveIntegrator } from "../integrator.ts";
 import { clean } from "../board.ts";
 import type { LedgerRow, Opened, OpenRequest } from "../opener.ts";
 import { OpenLimitError } from "../openlimits.ts";
-import { boardPath, boardState, readBoard, readEnd } from "../train/board.ts";
+import { namedTrain } from "../train/archive.ts";
+import { boardState } from "../train/board.ts";
 import { TRAIN, type TrainId, trainLabel, trainToken } from "../trainrole.ts";
 import { type DirectCall, directLine } from "./towerdirect.ts";
 
@@ -129,7 +130,7 @@ export const openedTrain = (rows: readonly LedgerRow[], session: string): TrainI
 /** Whether a train's board says it ended (`land` completed, or `train end`): its done milestone is then no judgment, and its pane closes by code. A board that is not there or does not read has not ended. */
 export function trainEnded(stateDir: string, train: TrainId, now: number): boolean {
 	try {
-		const file = boardPath(stateDir, train.project, train.code), read = readBoard(file), end = read.ok ? readEnd(file).end : undefined;
+		const { board: read, ending: { end } } = namedTrain(stateDir, train.project, train.code);
 		return read.ok && boardState(read.board, { now, alive: true, ...(end ? { end } : {}) }) === "ended";
 	} catch { return false; }
 }

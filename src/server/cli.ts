@@ -59,7 +59,7 @@ const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
 };
 // `train` has a word of its own, and each word its flags.
 const TRAIN: Record<string, { value: string[]; switch: string[] }> = {
-	clash: {value:['app','head','slip'],switch:['json']}, gate: { value: ["spec"], switch: [] }, check: { value: ["step", "accept", "app", "app-accept", "slip"], switch: [] }, status: { value: ["project", "state", "every"], switch: ["json", "watch"] }, clear: { value: ["project", "train", "lane", "target", "reason"], switch: [] }, end: { value: ["project", "train", "outcome", "reason", "evidence", "commit"], switch: [] }, notices: { value: ["project"], switch: ["pending", "json"] },
+	clash: {value:['app','head','slip'],switch:['json']}, gate: { value: ["spec"], switch: [] }, check: { value: ["step", "accept", "app", "app-accept", "slip"], switch: [] }, status: { value: ["project", "train", "state", "every"], switch: ["json", "watch"] }, clear: { value: ["project", "train", "lane", "target", "reason"], switch: [] }, end: { value: ["project", "train", "outcome", "reason", "evidence", "commit"], switch: [] }, notices: { value: ["project", "train"], switch: ["pending", "json"] }, archive: { value: [], switch: ["off", "on", "json"] },
 };
 export interface Args { command: string; flags: Record<string, string | true> }
 export function parseArgs(argv: string[]): Args {
@@ -72,7 +72,7 @@ export function parseArgs(argv: string[]): Args {
 	if (command === "worktrees" && rest.shift() !== "prune") throw new UsageError(`worktrees needs prune\n${USAGE}`);
 	if (command === "train") {
 		const sub = rest.shift() ?? "";
-		if (!Object.hasOwn(TRAIN, sub)) throw new UsageError(`train needs gate, check, status, clear, end, notices or clash\n${USAGE}`);
+		if (!Object.hasOwn(TRAIN, sub)) throw new UsageError(`train needs gate, check, status, clear, end, notices, archive or clash\n${USAGE}`);
 		allowed = TRAIN[sub]!;
 		flags.sub = sub;
 	}

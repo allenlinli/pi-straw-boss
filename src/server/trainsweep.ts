@@ -1,50 +1,58 @@
 import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Board, carsDir, expired, KEEP_MS, readJsonFile, readTrainboards, readYard, trainboardDir, type Writer, yardPath } from "../train/board.ts";
+import { headsOf } from "../train/archive.ts";
+import { type Board, type BoardRead, carsDir, expired, KEEP_MS, readTrainboards, readYard, trainboardDir, type Writer, yardPath } from "../train/board.ts";
 import { carFileName } from "../train/cars.ts";
 import { departureFile, staleDepartures } from "../train/departure.ts";
-import { isName, shortCode } from "../train/spec.ts";
+import { isName } from "../train/spec.ts";
 import { carsFolderOk } from "../trainboard.ts";
+import { sweepArchive, sweepCars } from "./archivesweep.ts";
 import { writerAlive } from "./traingate.ts";
+import { type LedgerIndexes, ledgerOf } from "./trainledger.ts";
 
 export interface SweepDeps {
 	stateDir: string;
 	now?: () => number;
 	alive?: (writer: Writer, board: Board) => boolean;
 	dryRun?: boolean;
+	/** The car files the server's book names now, as `<project>/<file name>`; its saved copies are read besides (archivesweep.ts). */
+	named?: () => Iterable<string>;
 }
 export interface Sweep {
 	removed: { project: string; code: string; cars: number }[];
+	/** Trains gone from the archive, and car files gone that nothing carried. */
+	archived: { project: string; code: string }[]; orphans: number;
 	boards: number;
 	files: number;
 	ledgerFiles: number;
 	problems: string[];
 }
 
-const headsOf = (board: Board): string[] => [...board.cars.map((c) => c.head), ...(board.removed ?? []).flatMap((r) => r.head ? [r.head] : [])];
 const isDir = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 const projectsOf = (root: string): string[] => { try { return readdirSync(root).filter(isName); } catch { return []; } };
 const countFiles = (folder: string): number => readdirSync(folder, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? countFiles(join(folder, e.name)) : 1), 0);
 
-// These indexes are written by integrators, not a schema we own. Protect a canonical or legacy short code wherever it appears (including explicit path references or map keys).
-// Refuse to infer absence from an unreadable index. Do not interpret free-form stage names as proof that a train ended.
-function indexReferences(value: unknown, project: string, code: string) {
-	const words = new Set([code, shortCode(code)]), parts = [value];
-	let ledger = false, board = false;
-	while (parts.length) {
-		const part = parts.pop();
-		if (typeof part === "string") {
-			ledger ||= part.toLowerCase().split(/[^a-z0-9-]+/).some((word) => words.has(word));
-			board ||= `/${part.replaceAll("\\", "/")}/`.includes(`/trainboard/${project}/${code}/`);
-		} else if (part && typeof part === "object") for (const [key, item] of Object.entries(part)) parts.push(key, item);
-	}
-	return { ledger, board };
-}
-
-/** Ended train folders and unreferenced per-train ledgers go together. A kept board or yard protects its shared car and notice files. */
+/** What has aged out of the live folder, of the archive of finished trains, and of the car files nothing carries. */
 export function sweepTrainboards(d: SweepDeps): Sweep {
+	const now = (d.now ?? Date.now)(), indexes: LedgerIndexes = new Map(), at = { stateDir: d.stateDir, now, ...(d.dryRun ? { dryRun: true } : {}) };
+	const { trains, ...out } = sweepLive({ ...d, now: () => now }, indexes), kept = sweepArchive(at, indexes);
+	out.archived.push(...kept.removed);
+	out.boards += kept.trains;
+	out.files += kept.files;
+	out.ledgerFiles += kept.ledgerFiles;
+	out.problems.push(...kept.problems);
+	if (trains) {
+		const loose = sweepCars({ ...at, ...(d.named ? { named: d.named } : {}) }, trains);
+		out.orphans = loose.cars;
+		out.files += loose.files;
+		out.problems.push(...loose.problems);
+	}
+	return out;
+}
+/** Ended train folders and unreferenced per-train ledgers go together. A kept board or yard protects its shared car and notice files. `trains`: the live trains that stay, when the live folder could be listed whole. */
+function sweepLive(d: SweepDeps, indexes: LedgerIndexes): Sweep & { trains?: BoardRead[] } {
 	const { stateDir } = d, now = (d.now ?? Date.now)(), alive = d.alive ?? ((writer: Writer) => writerAlive(writer));
-	const out: Sweep = { removed: [], boards: 0, files: 0, ledgerFiles: 0, problems: [] };
+	const out: Sweep & { trains?: BoardRead[] } = { removed: [], archived: [], orphans: 0, boards: 0, files: 0, ledgerFiles: 0, problems: [] };
 	const root = trainboardDir(stateDir), rootStat = lstatSync(root, { throwIfNoEntry: false });
 	if (!rootStat) return out;
 	if (!rootStat.isDirectory()) throw new Error("trainboard is not a directory");
@@ -54,7 +62,6 @@ export function sweepTrainboards(d: SweepDeps): Sweep {
 	if (unlisted.length) return out;
 	const carried = new Set<string>(), unsure = new Set<string>(), gone = new Set<typeof trains[number]>();
 	const yards = new Map<string, ReturnType<typeof readYard>>();
-	const indexes = new Map<string, ReturnType<typeof readJsonFile>>();
 	const carKey = (project: string, app: string, head: string) => `${project}/${carFileName(app, head)}`;
 	for (const t of trains) {
 		if (!t.ok) { unsure.add(t.project); continue; }
@@ -68,27 +75,11 @@ export function sweepTrainboards(d: SweepDeps): Sweep {
 			if (yard.ok) for (const row of yard.yard.trains) for (const car of row.cars) carried.add(carKey(t.project, row.app, car.head));
 			const folder = dirname(t.file);
 			if (!isDir(dirname(folder)) || !isDir(folder)) continue;
-			const ledgerRoot = join(stateDir, "trains"), project = join(ledgerRoot, t.project);
-			const ledgerDir = join(project, t.board.app), ledger = join(ledgerDir, `${t.code}.json`);
-			// Never walk a symlink in an ancestor. A present but unreadable ledger path leaves both parts for a later pass.
-			for (const dir of [ledgerRoot, project, ledgerDir]) {
-				const stat = lstatSync(dir, { throwIfNoEntry: false });
-				if (!stat) break;
-				if (!stat.isDirectory()) throw new Error("train ledger path is not a directory");
-			}
-			const st = lstatSync(ledger, { throwIfNoEntry: false });
-			const file = join(project, `${t.board.app}.json`);
-			const index = indexes.get(file) ?? readJsonFile(file, 8 * 1024 * 1024);
-			indexes.set(file, index);
-			if (!index.ok && index.reason !== "cannot read: ENOENT") throw new Error(`train index: ${index.reason}`);
-			if (index.ok && (!index.value || typeof index.value !== "object" || Array.isArray(index.value))) throw new Error("train index is not an object");
-			const referenced = index.ok ? indexReferences(index.value, t.project, t.code) : undefined;
-			if (referenced?.board) continue;
-			const dropLedger = st?.isFile() && !referenced?.ledger;
-			if (dropLedger && st && now - st.mtimeMs < KEEP_MS) continue; // an integrator may still be writing a new ledger against an old board
+			const ledger = ledgerOf(stateDir, { project: t.project, app: t.board.app, code: t.code }, now, indexes);
+			if (ledger === "keep") continue;
 			const departure = departureFile(stateDir, t.project, t.code), kept = lstatSync(departure, { throwIfNoEntry: false })?.isFile() ? 1 : 0, files = countFiles(folder) + kept;
-			if (dropLedger) {
-				if (!d.dryRun) rmSync(ledger);
+			if (ledger.drop) {
+				if (!d.dryRun) rmSync(ledger.drop);
 				out.ledgerFiles++;
 			}
 			if (!d.dryRun) (rmSync(folder, { recursive: true }), kept && rmSync(departure, { force: true })); // the settings it departed with go with the train (train/departure.ts)
@@ -119,5 +110,6 @@ export function sweepTrainboards(d: SweepDeps): Sweep {
 		}
 		out.removed.push({ project: t.project, code: t.code, cars });
 	}
+	out.trains = trains.filter((t) => !gone.has(t));
 	return out;
 }

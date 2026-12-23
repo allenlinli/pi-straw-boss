@@ -35,6 +35,8 @@ export interface PruneDeps {
 	workspaces(): Promise<Workspace[]>;
 	sessions(): Promise<Session[]>;
 	carHolders?(): Iterable<string>;
+	/** The car files the server's book names (`<project>/<file name>`): none of them goes. */
+	carNames?(): Iterable<string>;
 	alive?: NonNullable<SweepDeps["alive"]>;
 	/** Rechecked after asynchronous reads: a server that lost the slot can't remove anything. */
 	skip?(): boolean;
@@ -193,8 +195,8 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 	if (integrationOff(d.env, root)) out.skipped.trainboard = out.skipped.trains = "merge train is off";
 	else attempt("trainboard", () => {
 		const liveTrains = new Set(ps.flatMap((p) => { const id = trainFromToken(p.tokens?.sb_train); return id ? [`${id.project}/${id.code}`] : []; }));
-		const swept = sweepTrainboards({ stateDir: root, now: () => now, dryRun, alive: (writer, board) => active.has(writer.session) || (writer.pane !== undefined && paneIds.has(writer.pane)) || liveTrains.has(`${board.project}/${board.code}`) || (d.alive ? d.alive(writer, board) : writerAlive(writer)) });
-		out.trainboard = { scanned: swept.boards, remove: swept.removed.length, files: swept.files, cars: swept.removed.reduce((sum, r) => sum + r.cars, 0) };
+		const swept = sweepTrainboards({ stateDir: root, now: () => now, dryRun, ...(d.carNames ? { named: () => d.carNames!() } : {}), alive: (writer, board) => active.has(writer.session) || (writer.pane !== undefined && paneIds.has(writer.pane)) || liveTrains.has(`${board.project}/${board.code}`) || (d.alive ? d.alive(writer, board) : writerAlive(writer)) });
+		out.trainboard = { scanned: swept.boards, remove: swept.removed.length + swept.archived.length, files: swept.files, cars: swept.orphans + swept.removed.reduce((sum, r) => sum + r.cars, 0) };
 		out.trains.remove = swept.ledgerFiles;
 		out.problems.push(...swept.problems);
 	});

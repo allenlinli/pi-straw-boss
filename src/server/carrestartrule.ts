@@ -1,4 +1,5 @@
-import { boardPath, endOf, readBoard, readEnd } from "../train/board.ts";
+import { namedTrain } from "../train/archive.ts";
+import { endOf } from "../train/board.ts";
 import { openHeads } from "../train/takeback.ts";
 import type { BookDeps, TrainRecord } from "./carcontext.ts";
 import { liveForward, type Unconfirmed } from "./carkeep.ts";
@@ -8,7 +9,7 @@ export type RestartRule = "landed" | { wait: string } | { why: string } | undefi
 /** A train record can prevent a take-back but never authorize one. Neither a missing board nor an end commit proves that a particular head landed. */
 export function trainRestartRule(d: BookDeps, u: Unconfirmed, code: string, train?: TrainRecord): RestartRule {
 	const { project, file } = u, { head } = file.car;
-	const path = boardPath(d.stateDir, project, code), b = readBoard(path), ending = readEnd(path);
+	const { board: b, ending } = namedTrain(d.stateDir, project, code);
 	const open = d.openOf?.(project, code);
 	if (!b.ok || b.board.app !== file.app) {
 		if (b.ok || b.reason !== "cannot read: ENOENT" || ending.end || ending.problem || open || train) return { wait: "missing, unreadable or mismatched train board" };

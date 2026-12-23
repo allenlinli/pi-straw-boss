@@ -4,7 +4,9 @@ import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readd
 import { entryName as nameOf, inherited, INHERITED, olderRows, owned, pending } from "./queuejournal.ts";
 import { admit, planNotice } from "./queueadmission.ts";
 export { QueueFull } from "./queueadmission.ts";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { type ArchivedOpen, readArchived } from "../train/archive.ts";
+import { isCode, isName } from "../train/spec.ts";
 import { boardPath } from "../train/board.ts";
 import { HEAD_KEY } from "../headkey.ts";
 import type { LedgerRow } from "../opener.ts";
@@ -108,8 +110,9 @@ const readJson = <T>(file: string): T | undefined => {
 	}
 };
 /** Written whole by rename, flushed to disk first: a reader never sees half a file, and a crash after the call loses nothing. */
-export const writeDurable = (file: string, value: unknown): void => writeDurableText(file, JSON.stringify(value));
-export function writeDurableText(file: string, text: string): void {
+export const writeDurable = (file: string, value: unknown): void => void writeDurableText(file, JSON.stringify(value));
+/** With `still`, asked right before the rename: when it says no, the file has moved on since it was read, it is left as it is, and the answer is false. */
+export function writeDurableText(file: string, text: string, still?: () => boolean): boolean {
 	const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	const fd = openSync(temp, "wx", 0o600);
 	try {
@@ -119,7 +122,9 @@ export function writeDurableText(file: string, text: string): void {
 		closeSync(fd);
 	}
 	try {
+		if (still && !still()) return (rmSync(temp, { force: true }), false);
 		renameInto(temp, file);
+		return true;
 	} catch (error) {
 		rmSync(temp, { force: true });
 		throw error;
@@ -315,7 +320,7 @@ export function purgeAll(slot: Slot): number {
 	return gone;
 }
 
-/** Whether a ledger row is kept at `now`: one of the last 24 h, and a train's open while its trainboard is kept, so a train left overnight can still be taken back after a restart (trainrestart-F004). */
+/** Whether a ledger row is kept at `now`: one of the last 24 h, and a train's open while its folder is live, so a train left overnight can still be taken back after a restart (trainrestart-F004). The open of a finished train goes into its archive with it (`archivedOpens`). */
 const live = (slot: Slot, e: LedgerRow, now: number) => now - e.at <= KEEP_MS || (e.outcome === "opened" && !!e.opened?.train && ((t) => { try { return existsSync(dirname(boardPath(slot.stateDir, t.project, t.code))); } catch { return false; } })(e.opened.train));
 /** The opener's ledger of one workspace: the entries of the last 24 h, and trains' opens while their trainboards are kept. `file` is the ally runs' ledger when it is theirs (allyroute.ts). */
 export function readLedger(slot: Slot, workspace: string, now: number, file: string = OPENED): LedgerRow[] {
@@ -351,6 +356,57 @@ export function joinTrainOpen(slot: Slot, project: string, code: string, head: s
 	}
 	for (const [file, found] of files) writeDurable(file, found);
 }
+/**
+ * The opens of finished trains (docs/specs/2026-12-23-train-archive.md), as the archiver moves them: `of` reads a train's newest open from the ledgers of every server on this state folder, and `put` writes it back into the ledger it came from when
+ * no ledger has one. The readers skip the row of a train that left once it is a day old (`live`), and the tower's next open drops it (`putLedger`). A ledger is parsed again only when its file changed.
+ */
+export function archivedOpens(slot: Slot) {
+	const read = new Map<string, { stamp: string; rows: LedgerRow[] }>();
+	const files = () => [slot.stateDir, ...subfolders(join(slot.stateDir, "servers"))].flatMap((dir) => subfolders(join(dir, "tower")).map((tower) => join(tower, OPENED)));
+	const stampOf = (file: string) => ((stat) => stat && `${stat.ino}:${stat.size}:${stat.mtimeMs}`)(statSync(file, { throwIfNoEntry: false }));
+	const rowsOf = (file: string): LedgerRow[] => {
+		const stamp = stampOf(file), known = read.get(file);
+		if (!stamp) return [];
+		if (known?.stamp === stamp) return known.rows;
+		const found = readJson<{ entries?: LedgerRow[] }>(file), rows = Array.isArray(found?.entries) ? found.entries : [];
+		read.set(file, { stamp, rows });
+		return rows;
+	};
+	const of = (project: string, code: string): ArchivedOpen | undefined => {
+		const rows = files().flatMap((file) => rowsOf(file).filter((e) => typeof e?.at === "number" && e.outcome === "opened" && e.opened?.train?.project === project && e.opened.train.code === code).map((row) => ({ file, row })));
+		const last = rows.sort((a, b) => a.row.at - b.row.at).at(-1);
+		return last && { ledger: relative(slot.stateDir, last.file).split("\\").join("/"), row: last.row as unknown as Record<string, unknown> };
+	};
+	return {
+		of,
+		put(...opens: ArchivedOpen[]): void {
+			const back = new Map<string, LedgerRow[]>();
+			for (const open of opens) {
+				const row = open.row as unknown as LedgerRow, train = row.opened?.train;
+				if (!train || of(train.project, train.code)) continue;
+				// Only a ledger this folder's towers keep: the path comes from a file.
+				if (!/^(servers\/[A-Za-z0-9._-]+\/)?tower\/[A-Za-z0-9._-]+\/opened\.json$/.test(open.ledger) || open.ledger.includes("..")) throw new Error(`the archived open of train ${train.code} names no opener ledger`);
+				const file = join(slot.stateDir, open.ledger);
+				back.set(file, [...(back.get(file) ?? []), row]);
+			}
+			// `train archive --off` puts them back beside a server that writes the same ledgers: what it wrote during the flush is read, and the file written again.
+			for (const [file, rows] of back) {
+				ensureDir(dirname(file));
+				for (let written = false; !written;) {
+					const was = stampOf(file), held = rowsOf(file), entries = [...held, ...rows.filter((row) => !held.some((e) => e?.key === row.key))];
+					written = writeDurableText(file, JSON.stringify({ entries }), () => stampOf(file) === was);
+				}
+			}
+		},
+	};
+}
+/** The open of a finished train, by its code, from its archive: what the ledger row said while the train was live. */
+export function archivedOpen(stateDir: string, project: string, code: string): LedgerRow["opened"] {
+	if (!isName(project) || !isCode(code)) return undefined;
+	const kept = readArchived(stateDir, project, code), row = kept && "train" in kept ? kept.train.open?.row as unknown as LedgerRow | undefined : undefined;
+	return row?.opened?.train?.project === project && row.opened.train.code === code ? row.opened : undefined;
+}
+const subfolders = (dir: string): string[] => { try { return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(dir, e.name)); } catch { return []; } };
 export function putLedger(slot: Slot, workspace: string, entry: LedgerRow, now: number, file: string = OPENED): void {
 	const entries = [...readLedger(slot, workspace, now, file).filter((e) => e.key !== entry.key), entry];
 	ensureDir(towerDir(slot, workspace));

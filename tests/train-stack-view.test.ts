@@ -36,7 +36,7 @@ test("stackWords: on the base at its head, re-cut with the gates kept or rerun, 
 
 test("train status: a stack line under the stacked train, its re-cut waiting on the base, and --json carrying stack.json", async () => {
 	const { state } = world();
-	const status = trainStatus({ stateDir: state, now: () => NOW, alive: () => true, load: () => ({ now: 1, cores: 8 }) }, "acme");
+	const status = trainStatus({ stateDir: state, now: () => NOW, alive: () => true, load: () => ({ now: 1, cores: 8 }) }, { project: "acme" });
 	const mine = status.trains.find((t) => t.code === N1)!;
 	assert.equal(mine.stack?.stack?.state, "stacked");
 	assert.deepEqual(mine.steps.find((s) => s.id === 3)?.waits, [{ base: { train: N, round: 1, head: B } }]);

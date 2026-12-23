@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import type { IntercomLike } from "./kit.ts";
 import { stamp } from "../header.ts";
 import { withNext } from "../moments.ts";
-import { type Attempt, type CarState, RETRY_MS, stateLine, type StateEntry, type StateNotice } from "../train/cars.ts";
+import { type Attempt, type CarFile, type CarState, RETRY_MS, stateLine, type StateEntry, type StateNotice } from "../train/cars.ts";
 import type { CarBook } from "./carbook.ts";
 
 // The sb server's sender of car notices (docs/specs/2026-11-07-train-workers.md §5.5, D14): for every car state without a told notice it sends one intercom message to the coordinator's session id under a `car_notice` header, writes what the broker
@@ -18,6 +18,9 @@ const AWAY_MS = 30_000, MAX_AWAY_MS = 600_000;
 /** The answer an attempt at a coordinator's successor is written under: one per state. */
 const SUCCESSOR = "successor ";
 const ROUTE_REWORK = "Route rework to the main covering the topic, or open one.";
+
+/** Whether the sender no longer tries this state's notice: a day after the state was set, but for a receipt of a car that still rides. */
+export const noticeDropped = (file: CarFile, entry: StateEntry, now: number): boolean => !(entry.state === "received" && file.states.length === 1) && now - Date.parse(entry.at) > KEEP_MS;
 
 export type Intercom = Pick<IntercomLike, "listSessions" | "send">;
 
@@ -77,8 +80,7 @@ export class CarNotices {
 	private async step(item: ReturnType<CarBook["pending"]>[number]): Promise<void> {
 		const { project, name, file, entry } = item, state = entry.state, record: StateNotice = item.notice ?? { attempts: [] };
 		const now = this.d.now();
-		const openReceipt = state === "received" && file.states.length === 1;
-		if (record.deliveredAt || (!openReceipt && now - Date.parse(entry.at) > KEEP_MS)) return;
+		if (record.deliveredAt || noticeDropped(file, entry, now)) return;
 		const wrap = this.d.wrap;
 		const wrapped = async (id: string, ended: (session: string) => Promise<boolean>) => {
 			if (await ended(id)) return true;

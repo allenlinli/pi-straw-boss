@@ -463,15 +463,18 @@ function safely<T>(read: () => FileRead<T>): FileRead<T> {
 	}
 }
 
-export const readBoard = (file: string, files?: TrainFiles): FileRead<{ board: Board }> => safely(() => {
-	const read = readFile(file, files);
-	if (!read.ok) return read;
-	const refusals = validateBoard(read.value);
+/** What a parsed `board.json` says, whether it was read from the train's folder or from its archive (train/archive.ts). */
+export function boardFrom(value: unknown, project: string, code: string): FileRead<{ board: Board }> {
+	const refusals = validateBoard(value);
 	if (refusals.length) return { ok: false, reason: reasonOf(refusals) };
-	const board = read.value as Board, code = basename(dirname(file)), project = basename(dirname(dirname(file)));
+	const board = value as Board;
 	if (board.code !== code) return { ok: false, reason: `code ${board.code} is not the folder's ${code}` };
 	if (board.project !== project) return { ok: false, reason: `project ${board.project} is not the folder's ${project}` };
 	return { ok: true, board };
+}
+export const readBoard = (file: string, files?: TrainFiles): FileRead<{ board: Board }> => safely(() => {
+	const read = readFile(file, files);
+	return read.ok ? boardFrom(read.value, basename(dirname(dirname(file))), basename(dirname(file))) : read;
 });
 
 /**
@@ -483,9 +486,12 @@ export function readEnd(boardFile: string, files?: TrainFiles): { end?: BoardEnd
 		if (!lstatSync(file, { throwIfNoEntry: false })) return {};
 	} catch { /* the read says why */ }
 	const read = readJsonFile(file, MAX_END_BYTES, undefined, files);
-	if (!read.ok) return { problem: `end.json: ${read.reason}` };
-	const refusals = validateEnd(read.value);
-	return refusals.length ? { problem: `end.json: ${reasonOf(refusals)}` } : { end: read.value as BoardEnd };
+	return read.ok ? endFrom(read.value) : { problem: `end.json: ${read.reason}` };
+}
+/** What a parsed `end.json` says. */
+export function endFrom(value: unknown): { end?: BoardEnd; problem?: string } {
+	const refusals = validateEnd(value);
+	return refusals.length ? { problem: `end.json: ${reasonOf(refusals)}` } : { end: value as BoardEnd };
 }
 
 /** The `stack.json` beside a board file: none when it is not there, `problem` when it is there and does not read or validate (the train is then unknown, §1). */
@@ -495,9 +501,12 @@ export function readStackFile(boardFile: string, files?: TrainFiles): { stack?: 
 		if (!lstatSync(file, { throwIfNoEntry: false })) return {};
 	} catch { /* the read says why */ }
 	const read = readJsonFile(file, MAX_STACK_BYTES, undefined, files);
-	if (!read.ok) return { problem: `${STACK_FILE}: ${read.reason}` };
-	const refusals = validateStack(read.value);
-	return refusals.length ? { problem: `${STACK_FILE}: ${reasonOf(refusals)}` } : { stack: read.value as StackFile };
+	return read.ok ? stackFrom(read.value) : { problem: `${STACK_FILE}: ${read.reason}` };
+}
+/** What a parsed `stack.json` says. */
+export function stackFrom(value: unknown): { stack?: StackFile; problem?: string } {
+	const refusals = validateStack(value);
+	return refusals.length ? { problem: `${STACK_FILE}: ${reasonOf(refusals)}` } : { stack: value as StackFile };
 }
 
 export const readYard = (file: string, files?: TrainFiles): FileRead<{ yard: Yard }> => safely(() => {
@@ -527,6 +536,13 @@ const dirs = (path: string, failed: string[]) => {
 	}
 };
 
+/** One train's folder as the listing reads it: its board with the `end.json` and `stack.json` beside it. */
+export function boardReadOf(root: string, project: string, code: string, files?: TrainFiles): BoardRead {
+	const file = join(root, project, code, "board.json");
+	const read = readBoard(file, files), ended = read.ok ? readEnd(file, files) : {}, stack = read.ok ? readStackFile(file, files) : {};
+	return { project, code, file, ...(read.ok ? { ...read, ...ended.end ? { end: ended.end } : {}, ...ended.problem ? { endProblem: ended.problem } : {}, ...stack.stack ? { stack: stack.stack } : {}, ...stack.problem ? { stackProblem: stack.problem } : {} } : read.reason === "cannot read: ENOENT" ? { ok: false, reason: "no board.json", unwritten: true, ...((c) => (c.length ? { clears: c } : {}))(readUnwrittenClears(file, files).clears) } : { ok: false, reason: read.reason }) } as BoardRead;
+}
+
 /**
  * Every train's board under the state folder, the newest `max` (64 unless asked for more) by code, then listed by project and code; `truncated` when there are more. A folder that does not read shows as unreadable with its reason. Folders that are
  * not trains (the car files, the yard) are skipped. A folder that exists and cannot be listed (a permission, a descriptor limit, an I/O error) is in `unlisted` with the reason: what is in it is unknown, which the gate takes as a refusal.
@@ -538,11 +554,7 @@ export function readTrainboards(stateDir: string, opts: { project?: string; max?
 	const max = opts.max ?? MAX_TRAINS;
 	// The newest by departure order, whatever the project; shown by project, then code.
 	const kept = [...found].sort((a, b) => compareCodes(a.code, b.code) || (a.project < b.project ? -1 : a.project > b.project ? 1 : 0)).slice(Math.max(0, found.length - max));
-	const trains = kept.sort((a, b) => (a.project < b.project ? -1 : a.project > b.project ? 1 : compareCodes(a.code, b.code))).map(({ project, code }): BoardRead => {
-		const file = join(root, project, code, "board.json");
-		const read = readBoard(file, opts.files), ended = read.ok ? readEnd(file, opts.files) : {}, stack = read.ok ? readStackFile(file, opts.files) : {};
-		return { project, code, file, ...(read.ok ? { ...read, ...ended.end ? { end: ended.end } : {}, ...ended.problem ? { endProblem: ended.problem } : {}, ...stack.stack ? { stack: stack.stack } : {}, ...stack.problem ? { stackProblem: stack.problem } : {} } : read.reason === "cannot read: ENOENT" ? { ok: false, reason: "no board.json", unwritten: true, ...((c) => (c.length ? { clears: c } : {}))(readUnwrittenClears(file, opts.files).clears) } : { ok: false, reason: read.reason }) } as BoardRead;
-	});
+	const trains = kept.sort((a, b) => (a.project < b.project ? -1 : a.project > b.project ? 1 : compareCodes(a.code, b.code))).map(({ project, code }) => boardReadOf(root, project, code, opts.files));
 	return { trains, truncated: found.length > max, unlisted };
 }
 
@@ -560,6 +572,9 @@ export function boardState(board: Board, { now, alive, end }: Life): "ended" | "
 	if (board.steps.some((s) => s.kind === "land" && s.status === "completed" && s.outcome !== "void")) return "ended";
 	return !alive && now - Date.parse(board.updated) >= STALE_MS ? "stale" : "live";
 }
+
+/** Whether a train that read has ended. One that does not read is not known to have. */
+export const hasEnded = (read: BoardRead): read is BoardRead & { ok: true } => read.ok && boardState(read.board, { now: 0, alive: true, ...(read.end ? { end: read.end } : {}) }) === "ended";
 
 /** An open train stays even after `train clear`, which releases holds but does not end the train. An ended train with a live writer stays too. */
 export function expired(board: Board, life: Life): boolean {

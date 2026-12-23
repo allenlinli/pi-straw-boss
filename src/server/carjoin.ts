@@ -19,7 +19,7 @@ export interface Joined { deployment?: TrainDeployment; record: TrainRecord; car
  * Whether train `at` is past forming (`past`: it ran its round-1 assemble, or ended), cannot be told (`unsure`), or neither (undefined). The server learns it from two places: a state the train set on one of its cars in the book, other than
  * `returned` (a car round 1's assemble leaves out is returned while that assemble is still pending; `dropped` and `landed` come only after a round ran), and the train's board, written by its guard: an `end.json` that holds, a round past 1, or a
  * step other than `hold` that has started. A train writes its board, so a board can only refuse here. A board that is there and does not read cannot be told; nor can a missing one once the train is `running` (it registered with the server,
- * and its guard writes the board at its first step): only a train that has not started yet is taken as forming without one.
+ * and its guard writes the board at its first step): only a train that has not started yet is taken as forming without one. A finished train in the archive is brought back before this is asked (carbook.ts `setNow`).
  */
 export function forming(stateDir: string, at: { project: string; code: string }, cars: readonly CarFile[], running: boolean): { past: string } | { unsure: string } | undefined {
 	const set = cars.flatMap((f) => f.states).find((s) => s.by.role === "train" && s.state !== "returned");

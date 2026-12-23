@@ -164,3 +164,19 @@ test("a server that died between a car's notice and the car as it removed them l
 	const said = await off(dir);
 	assert.deepEqual([said.exit, said.failed, filesOf(trainboardDir(dir))], [0, [], before]);
 });
+
+test("a car that an older train landed after a newer one gave it back comes back landed: the train archived last goes first", async () => {
+	const { dir } = ended(), car = join(carsDir(dir, "acme"), carFileName("web", one));
+	let now = NOW;
+	const w = archiver(dir, { at: () => now });
+	rmSync(liveFolder(dir, "acme", A), { recursive: true });
+	plantTrain(dir, B, [one]);
+	plantCar(dir, one, { end: "returned", train: B, at: ago(HOUR) });
+	assert.equal(await w.look(), 1);
+	plantTrain(dir, A, [one]);
+	plantCar(dir, one, { end: "landed", at: ago(2 * MIN) });
+	const last = readFileSync(car, "utf8");
+	now += MIN;
+	assert.equal(await w.look(), 1);
+	assert.deepEqual([(await off(dir)).back, readFileSync(car, "utf8")], [2, last]);
+});

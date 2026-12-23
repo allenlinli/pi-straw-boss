@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { carsDir } from "../train/board.ts";
-import { type ArchivedTrain, archiveDir, archiveOff, archivePath, archiveProject, departurePath, folderText, indexPath, leavingDir, liveFolder, noticeFile, offMarker, readText, restoreTrain, stayLive, there } from "../train/archive.ts";
+import { type ArchivedTrain, archiveDir, archiveOff, archivePath, archiveProject, departurePath, folderText, indexPath, leavingDir, liveFolder, noticeFile, offMarker, readArchived, readText, restoreTrain, stayLive, there } from "../train/archive.ts";
 import { compareCodes, isCode, isName } from "../train/spec.ts";
 import { lockArchive } from "./archivelock.ts";
 import { slotOf } from "./record.ts";
@@ -37,8 +37,9 @@ function lacking(stateDir: string, train: ArchivedTrain): string | undefined {
 function restoreAll(io: Io): { back: number; failed: { project: string; code: string; error: string }[] } {
 	const { stateDir } = io, out = { back: 0, failed: [] as { project: string; code: string; error: string }[] }, trains: ArchivedTrain[] = [];
 	const failed = (project: string, code: string, error: unknown) => void out.failed.push({ project, code, error: (error as Error).message.slice(0, 200) });
-	// The newest first: where two trains carried a car, the life it lived last is the one that comes back, as it was before they left.
-	for (const { project, codes } of archivedCodes(stateDir)) for (const code of codes.sort((a, b) => compareCodes(b, a))) try {
+	// The one that left last first: where two trains carried a car, the life it lived last is the one that comes back, as it was before they left. One that does not read names itself below.
+	const leftAt = (project: string, code: string) => { const kept = readArchived(stateDir, project, code); return kept && "train" in kept ? Date.parse(kept.train.archived) : 0; };
+	for (const { project, codes } of archivedCodes(stateDir)) for (const { code } of codes.map((code) => ({ code, at: leftAt(project, code) })).sort((a, b) => b.at - a.at || compareCodes(b.code, a.code))) try {
 		const train = restoreTrain(stateDir, project, code);
 		if (!train) throw new Error("its archive file is gone");
 		trains.push(train);

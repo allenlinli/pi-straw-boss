@@ -77,8 +77,8 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 	pi.on("before_agent_start", () => { try { inherit(); } catch { /* a record that does not read: the ages start anew */ } });
 	pi.on("agent_start", () => { busy = true; });
 	pi.on("agent_settled", () => { busy = false; });
-	pi.on("ui_prompt_start", () => { dialogs++; dialogAt ??= cfg.now(); });
-	pi.on("ui_prompt_end", () => { if (--dialogs <= 0) dialogAt = undefined; }); // an end can precede its start (blocked.ts)
+	pi.on("ui_prompt_start", () => { if (++dialogs > 0) dialogAt ??= cfg.now(); }); // an end can precede its start (blocked.ts)
+	pi.on("ui_prompt_end", () => { if (--dialogs <= 0) dialogAt = undefined; });
 	pi.on("session_shutdown", () => { try { mark(cfg.now()); } catch { /* the session is gone */ } });
 	pi.events?.on(CHANGED_EVENT, () => { due = 0; });
 

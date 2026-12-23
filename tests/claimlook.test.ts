@@ -254,3 +254,9 @@ test("a session that is no main writes no claims, and one that takes over from a
 	writeCap(m.caps(), { ...older, session: "older" });
 	assert.equal(readCaps(m.caps(), m.now()).find((c) => c.session === "older")!.claims, undefined);
 });
+
+test("a dialog whose end comes before its start leaves the main askable", async () => {
+	const m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] });
+	await r.a.fire("ui_prompt_end"); await r.a.fire("ui_prompt_start");
+	assert.equal((await r.look()).length, 1);
+});

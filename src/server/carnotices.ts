@@ -194,6 +194,8 @@ export class CarNotices {
 		if (heir === undefined && missed && this.d.now() - Date.parse(missed.at) < STEPS_MS) return void (item.notice!.waivedAt || this.record(item, false, true));
 		if (heir === undefined && entry.state === "landed" && (this.isListed(item) || await this.toPool(item))) { this.d.todos?.close(entry, "posted", true); return this.record(item, true); }
 		await this.escalate(item, why, absent);
+		// The tower routes the steps of a sender that is away: one that comes back must not do them as well.
+		if (absent && entry.state === "landed" && this.d.book.noticeOf(item.project, item.name, entry)?.escalatedAt) this.d.todos?.close(entry, "tower", true);
 	}
 	/** The live session the coordinator's work went on to; null when the broker cannot be asked. */
 	private async heir(coordinator: string): Promise<string | undefined | null> {

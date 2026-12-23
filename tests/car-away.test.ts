@@ -129,3 +129,16 @@ test("settle5-F003 a car taken back meanwhile gets its whole day when a later st
 	for (let h = 0; h < 2; h++) await t.tick(HOUR);
 	assert.equal(toTower(t).length, 1);
 });
+
+test("steps the pool cannot take and the tower was told of are not made a todo of the sender as well when it comes back", async () => {
+	const t = await scene({ pool: false }), m = (open.push(t), await main(t));
+	await m.call({ action: "create", subject: "T-15 the fix" }); await m.call({ action: "update", id: 1, status: "in_progress" });
+	m.send(A, { todo: "#1", then: "check ws01" });
+	m.record(); t.live.delete(m.id);
+	await t.set("received", A); await t.set("landed", A);
+	await away(t, HOUR);
+	assert.match(toTower(t).join("\n"), /check ws01/);
+	t.live.add(m.id);
+	await settleDown(t, [m]);
+	assert.deepEqual(m.tasks().map((x) => [x.id, x.status, x.settled?.length]), [[1, "completed", 1]]);
+});

@@ -288,3 +288,14 @@ test("a server that never answers silences a main for a day by its clock, over a
 	assert.deepEqual(await r.look(), []); up = true; o.advance(2 * MIN);
 	assert.deepEqual([(await r.look()).length, marks(r.a)], [1, 0]);
 });
+
+test("F107: a clock ten days ahead at the question, then put right, keeps nobody silent: the next one comes a day later", async () => {
+	const m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] });
+	m.advance(10 * DAY);
+	assert.equal((await r.look()).length, 1);
+	m.advance(-10 * DAY);
+	r.a.entries.push(m.list(m.now(), [row(1), row(2)]));
+	for (let h = 0; h < 23; h++) { m.advance(HOUR); assert.deepEqual(await r.look(), [], `${h + 1} h`); }
+	m.advance(HOUR);
+	assert.match((await r.look())[0]!, /: #2 MP-2 \(1 d\)\./);
+});

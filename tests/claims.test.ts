@@ -5,7 +5,7 @@ import { ledgerOfBranch } from "../src/todo/replay.ts";
 
 // src/claims.ts (docs/specs/2026-12-24-claims.md): the table R1 to R4, R6, R8 and R9 over a session's own history, the clock that stands still, the causes the audit of 2026-12-24 found, and the one message of a day. No clock and no file: every history is made here.
 
-const NOW = Date.parse("2026-12-24T00:00:00Z"), uid = (n: number) => `t_${[...n.toString(25)].map((c) => String.fromCharCode(98 + parseInt(c, 25))).join("").padStart(10, "a")}`;
+const NOW = Date.parse("2026-12-24T00:00:00Z"), MINUTE = 60_000, uid = (n: number) => `t_${[...n.toString(25)].map((c) => String.fromCharCode(98 + parseInt(c, 25))).join("").padStart(10, "a")}`;
 type Row = Record<string, unknown> & { id: number };
 const row = (id: number, more: object = {}): Row => ({ id, uid: uid(id), subject: `MP-${id} work`, status: "in_progress", ...more });
 /** A branch built entry by entry, each at its own time. */
@@ -485,4 +485,25 @@ test("F109: a car matched by its ticket stands for a week in one stage, as a lin
 	assert.deepEqual(hourly(long(), 30, () => ({ cars: [{ tickets: ["MP-1"], since: T0 }] })), [7 * 24]);
 	const shut = () => old({}, { status: "completed" }, 20 * DAY);
 	assert.deepEqual([asks(shut(), { claims, ...at(6) }), asks(shut(), { claims, ...at(8) }).map((i) => i.kind)], [[], ["ticket"]], "its ticket, with no open todo");
+});
+
+test("F107: a clock turned back silences nobody: what was written by the old one is no later than the turn", () => {
+	const ahead = NOW + 10 * DAY, read = claimHistory(), b = new Branch().list(NOW - 5 * DAY, [row(1), row(2), row(3)]);
+	const at = (now: number, w: Partial<World> = {}) => { const h = read(b.entries, now), r = judge(h, world({ now, ...w })); return { h, rows: r.rows, asked: Object.keys(question(r.items, h, now)?.details.asked ?? {}) }; };
+	b.delta(ahead - HOUR, row(3, { owner: "w" })).add(ahead, { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(1)]: ahead - HOUR } } });
+	assert.deepEqual(at(ahead + MINUTE).asked, [], "asked a minute ago");
+	assert.deepEqual([at(NOW).h.last, at(NOW).asked], [NOW, []]);
+	assert.deepEqual(at(NOW + 25 * HOUR).asked, [uid(2), uid(3)], "a day after the turn; #1 was asked about");
+	assert.deepEqual([...askedInstead(at(NOW + 25 * HOUR).rows, NOW + 25 * HOUR)], []);
+	b.delta(NOW + 2 * DAY, row(1, { owner: "w" }));
+	assert.equal(at(NOW + 2 * DAY).h.tracks.get(uid(1))!.since, NOW + 2 * DAY, "a change by the clock as it is now");
+	assert.equal(claimHistory()(b.entries, NOW + 2 * DAY).tracks.get(uid(3))!.since, NOW + 2 * DAY, "read anew, nothing is later than what follows it");
+	assert.deepEqual([...askedInstead([{ id: 1, since: 1, state: "unworked", claimed: true, asked: ahead }], NOW)], [], "a row written before the turn");
+	assert.deepEqual([...claimHistory()(new Branch().add(NOW, { type: "custom", customType: CLAIMS, data: { still: [NOW - HOUR, ahead], dark: { x: ahead } } }).entries, NOW).dark], [["x", NOW]]);
+	// A fact dated ahead is not known, for a day.
+	const dark = (h: number, ...keys: string[]) => ({ now: NOW + h * HOUR, dark: new Map(keys.map((k) => [k, NOW])) }), car = { waitsOn: `car:${"a".repeat(40)}` };
+	for (const [what, md, w] of [["a commit", {}, { commit: () => ahead }], ["a car", {}, { ended: [{ tickets: ["MP-1"], at: ahead }] }], ["a link", car, links("ended", ahead)]] as [string, object, Partial<World>][])
+		assert.deepEqual([1, 25].map((h) => stateOf(old(md), { ...w, ...dark(h, `look ${uid(1)}`) })), ["unknown", "unworked"], what);
+	const claims = [{ ticket: "MP-7", at: ahead }], taken = [{ id: "L3", key: "w3", side: "holder" as const, label: "box", at: ahead }];
+	assert.deepEqual([1, 25].map((h) => asks(new Branch(), { claims, taken, ...dark(h, "look ticket:mp-7", "look link:w3") }).map((i) => i.text)), [[], ["MP-7", "L3 (box)"]]);
 });

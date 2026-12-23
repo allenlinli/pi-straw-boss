@@ -7,7 +7,7 @@ import { capDir, type MainCap, readCaps, readSent } from "./capacity.ts";
 import { queueDir, readTickets } from "./capqueue.ts";
 import type { CarRowV1 } from "./carline.ts";
 import { CARRY_MS, readCarry } from "./carry.ts";
-import { type AskItem, claimHistory, type ClaimRow, CLAIMS, darkness, DAY, type History, HOUR, inLine, judge, type Kid, type LinkFact, question, ranFor, type Span, STILL_MIN, type Taken, type Track, type World } from "./claims.ts";
+import { type AskItem, claimHistory, type ClaimRow, CLAIMS, darkness, DAY, type History, HOUR, inLine, judge, type Kid, type LinkFact, question, ranFor, type Span, STEP, STILL_MIN, type Taken, type Track, type World } from "./claims.ts";
 import { execFileExe } from "./exe.mjs";
 import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
 import { readHold } from "./hold.ts";
@@ -67,7 +67,7 @@ export function elsewhere(caps: readonly MainCap[], me: string, start: Pick<Trac
 /** A main's look; it answers whether it sent the question. */
 export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) => Promise<boolean> {
 	const { pi, cfg, s, me, role, guiDir } = kit, dir = capDir(join(guiDir, "board")), loops = d.loopsDir ?? join(homedir(), ".pi", "loops"), tip = d.tip ?? branchTip;
-	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[]; ended?: World["ended"] } | undefined, judges = false;
+	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, before = 0, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[]; ended?: World["ended"] } | undefined, judges = false;
 	const unseen = new Map<string, number>(), tips = new Map<string, { at: number; tip: number | null }>(), firstEnd = new Map<string, number>(), stale = new Map<string, { mtime: number; at: number }>();
 	const reset = () => { unseen.clear(); [history, stamp, due, items, dialogs, dialogAt, still, sent, taken] = [claimHistory(), undefined, 0, [], 0, undefined, undefined, undefined, undefined]; };
 	const mark = (to: number) => { if (still !== undefined && to - still >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [still, to] }); still = undefined; };
@@ -105,8 +105,8 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 	const kids = (now: number, spans: readonly Span[]): Kid[] | undefined => {
 		const rows = hostRows();
 		if (!rows) return undefined;
-		const moved = (file: string | undefined) => { try { return file ? statSync(file).mtimeMs : 0; } catch { return 0; } };
-		return [...[...rows.values()].filter((r) => ranFor(spans, Math.max(r.startTime ?? now, moved(r.sessionFile)), now) < DAY).map((r) => ({ id: r.id, name: r.name, since: r.startTime ?? now })),
+		const past = (at: number) => (at <= now + HOUR ? at : 0), moved = (file: string | undefined) => { try { return file ? past(statSync(file).mtimeMs) : 0; } catch { return 0; } };
+		return [...[...rows.values()].filter((r) => ranFor(spans, Math.max(past(r.startTime ?? now), moved(r.sessionFile)), now) < DAY).map((r) => ({ id: r.id, name: r.name, since: r.startTime ?? now })),
 			...readTickets(queueDir(dir), now).filter((t) => t.session === me()).map((t) => ({ name: t.name, since: t.queuedAt, ...(t.todo !== undefined && { todo: t.todo }), ...(t.uid !== undefined && { uid: t.uid }) }))];
 	};
 
@@ -153,10 +153,22 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		}
 	}
 
+	/** The computer's clock was turned back: what this look keeps by the old one is read again, and no moment stays ahead of now. The branch is claims.ts's. */
+	const turnBack = (now: number) => {
+		[due, taken, stamp] = [0, undefined, undefined];
+		for (const m of [tips, firstEnd, stale]) m.clear();
+		for (const [k, at] of unseen) if (at > now) unseen.set(k, now);
+		if (sent !== undefined) sent = Math.min(sent, now);
+		if (still !== undefined) still = Math.min(still, now);
+		if (dialogAt !== undefined) dialogAt = Math.min(dialogAt, now);
+	};
 	const look = async (ctx: ExtensionContext): Promise<boolean> => {
 		if (role() !== "main" || s.isTrain || s.isTower || s.stopped || !me()) { if (judges) { judges = false; d.write(undefined); } return false; }
 		inherit();
-		const now = cfg.now(), h = history(s.branch(), now), table = openTable({ dir: heavyDirOf(lockDirOf(guiDir)), now: () => now, slots: () => slotCountOf(guiDir, now) }).look();
+		const now = cfg.now();
+		if (now < before - STEP) turnBack(now);
+		before = now;
+		const h = history(s.branch(), now), table = openTable({ dir: heavyDirOf(lockDirOf(guiDir)), now: () => now, slots: () => slotCountOf(guiDir, now) }).look();
 		// The clock stands still from the first of these to the end of the last.
 		const since = [d.paused(), readHold(dir, now)?.since, ...table.waiters.filter((w) => w.session === me()).map((w) => w.queuedAt), dialogAt, ctx.isIdle() ? undefined : h.dialog].filter((x) => x !== undefined);
 		if (since.length) still = Math.min(still ?? now, ...since); else mark(now);

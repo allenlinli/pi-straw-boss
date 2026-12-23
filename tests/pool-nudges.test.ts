@@ -69,7 +69,7 @@ test('a moved todo nudges another owner, never the waiter or its successor', asy
 	await w.tick({ ...wait, ...index, waits: wait.waits });
 	writeHeir(w.dir, poster, heir, start); w.live.add(heir);
 	await w.tick(wait, cap(heir, index));
-	assert.deepEqual(w.notices, []);
+	assert.equal(w.notices.length, 0);
 	await w.tick(wait, cap(owner, index));
 	assert.deepEqual(w.notices.map(n => n.to), [owner]);
 });

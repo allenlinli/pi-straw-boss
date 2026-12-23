@@ -68,7 +68,7 @@ test('passing train steps and individual child finishes appear on the list and n
 	await w.beat(netOf([unit({ subs: [a, b] })]));
 	const next = netOf([unit({ subs: [b] })]);
 	next.yards = { projects: [{ project: 'p', forming: [], waiting: [], trains: [{ code: '1114-a', state: 'live', key: 'u1', cars: [], steps: [{ id: 1, kind: 'full-check', name: 'unit', status: 'completed', round: 1, waits: [], outcome: 'passed' }] }] }] };
-	await w.beat(next); assert.deepEqual(w.sent, []);
+	await w.beat(next); assert.equal(w.sent.length, 0);
 	assert.match(JSON.stringify(w.watches.list('s1')), /child finished: alpha.*passed/);
 	await w.beat(netOf([unit({ mark: 'done' })]));
 	assert.match(w.sent[0]!.text, /mark done.*child started: alpha, beta.*child finished: alpha.*passed/);
@@ -80,7 +80,7 @@ test('pre-upgrade watches retain progress without waking, then wake on a questio
 	const w = world({ file });
 	writeFileSync(file, JSON.stringify({ watches: [{ session: 's1', key: 'u1', workspace: 'w1', deadline: w.clock.now() + HOUR_MS, pending: { state: 'changed', facts: 'old', line: 'watch u1: changed · mark working', id: 'old', at: w.clock.now() } }] }));
 	w.watches.start(); await settle();
-	await w.beat(netOf([unit({ mark: 'commanding' })])); assert.deepEqual(w.sent, []);
+	await w.beat(netOf([unit({ mark: 'commanding' })])); assert.equal(w.sent.length, 0);
 	await w.beat(netOf([unit({ mark: 'commanding', asks: 1 })]));
 	assert.match(w.sent[0]!.text, /asking.*commanding/);
 	await w.beat(netOf([unit({ mark: 'commanding', ended: true })]), RATE_MS);

@@ -248,7 +248,7 @@ test("F007 the notices of one head in two apps: the first landing waits for the 
 	const voice = (i: number) => s.todos.voice(lives[i]!.file.states.at(-1)!);
 	await s.todos.ask(ME, []);
 	s.tick(HOLD_MS);
-	assert.deepEqual(voice(0), { wait: true });
+	assert.deepEqual(voice(0), { wait: true, waived: true });
 	assert.deepEqual(s.todos.steps(lives[0]!.file.states.at(-1)!)!.lines.slice(1), ["check ws01"], "nobody is there to wait: they are posted at once");
 	lives[1]!.file.states.push({ state: "landed", at: at(90), by, version: "1.68.0", commit: "9f9f9f9f9f9f" });
 	const then = (await s.todos.ask(ME, [])).moves.find((m) => m.event === "todo:follow-up")!;

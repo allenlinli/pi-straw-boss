@@ -9,6 +9,7 @@ import { postSteps, ridingItem } from "../src/server/carsteps.ts";
 import { CarTodos, type Move } from "../src/server/cartodos.ts";
 import { readBook } from "../src/server/logbook.ts";
 import { trainSettled } from "../src/server/trainsettled.ts";
+import { noticeSatisfied, noticeStatus } from "../src/train/cars.ts";
 import { slipBlock } from "./train-guard-rig.ts";
 import { type CarWorld, carWorld, COORD, INTEG, repo } from "./train-car-rig.ts";
 import { SHA_A, SHA_B } from "./train-fixtures.ts";
@@ -206,7 +207,8 @@ for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a la
 	}
 });
 
-test("F007 one head in two apps that land days apart: the book keeps the first landing, and its steps come with the last", async () => {
+/** One head received for two apps, whose first has landed. */
+async function twoApps() {
 	const t = await world({ then: ["check ws01"] }), { w } = t;
 	writeFileSync(join(w.checkout, ".straw-boss", "apps.json"), JSON.stringify({ apps: ["web", "rest-api"].map((name) => ({ name, dir: ".", integration: { base: "develop" } })) }));
 	const receive = (app: string) => w.integ.set({ car: { project: "acme", app, head: SHA_A }, state: "received", fields: { train: "2026-11-06-m", departs: "next train" } });
@@ -219,10 +221,52 @@ test("F007 one head in two apps that land days apart: the book keeps the first l
 	const lives = () => w.cars.book.todoRead().lives, web = lives().find((l) => l.file.app === "web")!;
 	web.file.states.push({ state: "landed", at: new Date(w.now()).toISOString(), by: web.file.states[0]!.by, version: "1.68.0", commit: repo(w).pushed });
 	assert.deepEqual(await t.work(), []);
+	return { ...t, web, api: lives().find((l) => l.file.app === "rest-api")! };
+}
+test("F007 the first landing of a head in two apps holds up no train, and tells its sender nothing yet", async () => {
+	const { w, sent, tick, ask, web } = await twoApps(), missing = () => noticeSatisfied(w.cars.book.read("acme"), ["T-15"], "landed", { app: "web" });
+	sent.length = 0;
+	assert.match(missing().join(), /waits for sb to tell/, "the control: a pending notice is what the train's landing step waits for");
+	await tick(SECOND); await ask(); await tick(SECOND);
+	assert.deepEqual([missing(), sent, noticeStatus(web.notice, "landed").kind], [[], [], "recorded"]);
+});
+
+for (const [end, restart] of [["wrapped", false], ["died", false], ["died", true]] as const) test(`F007 a sender that ${end} between the two${restart ? ", with a restart" : ""}: the steps of the first landing are a pool item, also when the second car only comes back days later`, async () => {
+	const { w, tick, ask, live, wrapped, checkout, api, start } = await twoApps(), items = () => readItems(w.stateDir, poolKey(checkout).key).map((i) => i.task.description);
+	await tick(SECOND); await ask(); await tick(SECOND);
+	w.tick(2 * 24 * 3600 * SECOND); await ask(); await tick();
+	assert.deepEqual(items(), []);
+	live.delete(COORD);
+	if (end === "wrapped") wrapped.add(COORD);
+	const book = restart ? await start() : w.cars.book, [u] = book.heldCars(), file = u?.file ?? api.file;
+	assert.equal(u !== undefined && book.adopt(u, { file, notice: u.told!, slip: u.slip! }), restart);
+	file.states.push({ state: "returned", at: new Date(w.now()).toISOString(), by: file.states[0]!.by, reason: "gate red" });
+	for (let i = 0; i < 4; i++) await tick(60 * SECOND);
+	assert.equal(items().length, 1);
+	assert.match(items()[0]!, /check ws01$/);
+});
+
+test("F007 a first landing older than three days outlives a restart and the return of the second car; nothing goes on before the start has the second car back", async () => {
+	const t = await twoApps(), { w } = t;
+	await t.tick(SECOND); await t.ask(); await t.tick(SECOND);
+	await t.tick(4 * 24 * 3600 * SECOND);
+	const book = await t.start(), [u] = book.heldCars(), lives = () => book.todoRead().lives.map((l) => l.file.app);
+	assert.deepEqual([lives(), u!.file.app], [["web"], "rest-api"]);
+	assert.deepEqual(await t.work(), [], "the second car may still land");
+	assert.ok(book.adopt(u!, { file: u!.file, notice: u!.told!, slip: u!.slip! }), "taken back as carrehydrate.ts does");
+	assert.deepEqual(await t.work(), []);
+	u!.file.states.push({ state: "returned", at: new Date(w.now()).toISOString(), by: u!.file.states[0]!.by, reason: "gate red" });
+	w.cars.book.noteForward({ fwd: "c".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ head: SHA_B, branch: "other" }) });
+	book.flush();
+	assert.deepEqual(lives().sort(), ["rest-api", "web"], "a look of the book after the return lets go of neither");
+	assert.deepEqual((await t.ask()).moves.map((m) => m.event), ["todo:reopen", "todo:follow-up"]);
+});
+
+test("F007 one head in two apps that land days apart: the book keeps the first landing, and its steps come with the last", async () => {
+	const t = await twoApps(), { w, api } = t;
 	await t.tick(4 * 24 * 3600 * SECOND);
 	w.cars.book.noteForward({ fwd: "c".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ head: SHA_B }) });
 	w.cars.book.flush();
-	const api = lives().find((l) => l.file.app === "rest-api")!;
 	api.file.states.push({ state: "landed", at: new Date(w.now()).toISOString(), by: api.file.states[0]!.by, version: "2.0.0", commit: repo(w).pushed });
 	assert.deepEqual((await t.ask()).moves.map((m) => [m.event, (m.fields.lines as string[] | undefined)?.filter((l) => !l.includes(" landed "))]), [["todo:settle", undefined], ["todo:follow-up", ["check ws01", "run the job"]]]);
 });

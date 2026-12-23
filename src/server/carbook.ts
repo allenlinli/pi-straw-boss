@@ -22,7 +22,7 @@ import { requiredTargets, withReceipt, type DeploymentReceipt } from "../train/t
 import { readCar, writePrivate } from "../trainboard.ts";
 import { lstatSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { FORWARD_KEEP_MS, type Life, liveForward, liveLife, MAX_FORWARDS, MAX_RESTART_READ, MAX_SLIP_CHARS, RESTART_KEEP_MS, receiptSessions, restartEntries, restartWord, restoredOf, savedOf, type Kept, type Unconfirmed } from "./carkeep.ts";
+import { FORWARD_KEEP_MS, type Life, keptLife, liveForward, MAX_FORWARDS, MAX_RESTART_READ, MAX_SLIP_CHARS, RESTART_KEEP_MS, receiptSessions, restartEntries, restartWord, restoredOf, savedOf, type Kept, type Unconfirmed } from "./carkeep.ts";
 import type { Loaded, SavedForward } from "./carstore.ts";
 
 // The server's book of cars (docs/specs/2026-11-07-train-workers.md §5.5, §24; todo #125 task 5a). Every car state is set here, and every check that rests on a state or a notice asks here. The train's shell runs as the same user as pi and this server: it can
@@ -202,18 +202,17 @@ export class CarBook {
 		this.forwards = this.forwards.filter((f) => liveForward(f, now));
 		const reached = this.reached();
 		this.held = this.held.filter((f) => liveForward(f, now) && !reached.has(`${f.slips[0]?.head}\0${f.to[0]}`));
-		const rode = new Set<string>();
+		const rode = new Set<string>(), all = [...[...this.cars.values()].flatMap((lives) => [...lives.values()]), ...this.unconfirmed.values()];
 		for (const [project, lives] of this.cars) {
 			for (const [key, h] of lives) {
-				// A landing stays while its head still rides for another app: what follows it comes with the last one (cartodos.ts).
-				if (!liveLife(h, now) && !(endOf(h.file)?.state === "landed" && [...lives.values()].some((o) => o.file.car.head === h.file.car.head && !endOf(o.file)))) { lives.delete(key); continue; }
+				if (!keptLife(h, all, now)) { lives.delete(key); continue; }
 				const r = h.file.states.find((s) => s.state === "received");
 				if (r) rode.add(`${project}/${String(r.train)}`);
 			}
 			if (!lives.size) this.cars.delete(project);
 		}
 		this.landing.reclaimTrains(now, rode);
-		for (const [key, u] of this.unconfirmed) if (!liveLife(u, now)) this.unconfirmed.delete(key);
+		for (const [key, u] of this.unconfirmed) if (!keptLife(u, all, now)) this.unconfirmed.delete(key);
 		this.landing.reclaimFailures(now);
 	}
 	/** Writes the saved copy once the changes of this turn are made (a microtask): the changes of one turn are one write. */
@@ -386,10 +385,14 @@ export class CarBook {
 		this.dirty();
 	}
 
-	/** Every life with its notices, the ended ones a start took back too, and the forwards: what the sender's todos are moved by (cartodos.ts). No copy: read only. */
+	/**
+	 * Every life with its notices, the ended ones a start took back too, and the forwards: what the sender's todos are moved by (cartodos.ts). A received car that a start has not taken back or returned yet counts as a slip without its answer:
+	 * it may still land, so nothing goes on without it. No copy: read only.
+	 */
 	todoRead(): { lives: TodoLife[]; forwards: readonly ForwardRecord[] } {
 		const own = [...this.cars].flatMap(([project, held]) => [...held].map(([key, h]) => ({ project, key, file: h.file, ...(h.notice ? { notice: h.notice } : {}) })));
-		return { forwards: this.forwards, lives: [...own, ...[...this.unconfirmed.values()].flatMap((u) => (u.delivery ? [{ project: u.project, key: u.key, ...u.delivery }] : []))] };
+		const back = this.heldCars().map(({ file, told }): ForwardRecord => { const todo = told?.todo?.uid ?? file.todo; return { fwd: "", from: file.coordinator, to: [], at: Date.parse(told?.todo?.since ?? file.sent ?? file.states[0]!.at), slips: [{ app: file.app, ...file.car, ...(todo ? { todo } : {}) }] }; });
+		return { forwards: [...this.forwards, ...back], lives: [...own, ...[...this.unconfirmed.values()].flatMap((u) => (u.delivery ? [{ project: u.project, key: u.key, ...u.delivery }] : []))] };
 	}
 	/** Changes what is kept of the sender's todo on the life `entry` was set in. */
 	updateTodo(project: string, key: string, entry: StateEntry, change: (todo: CarTodo) => void): void {

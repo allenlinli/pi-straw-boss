@@ -91,7 +91,8 @@ export class CarNotices {
 	private async step(item: Item): Promise<void> {
 		const { project, name, file, entry } = item, state = entry.state, record: StateNotice = item.notice ?? { attempts: [] };
 		const now = this.d.now();
-		if (record.deliveredAt || noticeDropped(file, entry, now)) return;
+		// Steps after a landing stay due for as long as the book has the car: they may wait days for the last landing of its head.
+		if (record.deliveredAt || (noticeDropped(file, entry, now) && !this.steps(item))) return;
 		const wrap = this.d.wrap;
 		const wrapped = async (id: string, ended: (session: string) => Promise<boolean>) => {
 			if (await ended(id)) return true;
@@ -120,7 +121,7 @@ export class CarNotices {
 		try { live = (await intercom.listSessions()).some((s) => s.id === file.coordinator); } catch { return; } // the broker cannot be asked: not the coordinator's absence
 		if (live) this.away.delete(key);
 		else { const wait = gone ? Math.min(gone.wait * 2, MAX_AWAY_MS) : AWAY_MS; this.away.set(key, { next: now + wait, wait }); }
-		const over = record.escalatedAt ?? record.waivedAt, sends = record.attempts.filter((a) => a.outcome !== "not-live");
+		const over = record.escalatedAt ?? (this.needsNobody(item) ? record.waivedAt : undefined), sends = record.attempts.filter((a) => a.outcome !== "not-live");
 		const change = (fn: (r: StateNotice) => void) => this.d.book.updateNotice(project, name, entry, fn);
 		if (!live) {
 			// Not live at an attempt: told to the tower once, and only from the second look that misses it (B6: one look misses a coordinator during a broker reconnect or under load, and the next delivers); a coordinator that comes back live later still gets the notice.
@@ -131,7 +132,7 @@ export class CarNotices {
 			return;
 		}
 		const voice = this.voice(file.coordinator, item);
-		if (voice && ("wait" in voice || "quiet" in voice)) { if ("quiet" in voice) this.record(item); return; }
+		if (voice && ("wait" in voice || "quiet" in voice)) { if ("quiet" in voice) this.record(item); else if (voice.waived && !record.waivedAt) this.record(item, false, true); return; }
 		if (sends.length >= SEND_TRIES) { if (!over) await this.unheard(item, `${sends.length} sends were not delivered`); return; }
 		const due = sends.length === 0 ? now : Date.parse(sends.at(-1)!.at) + RETRY_MS[sends.length - 1]!;
 		if (now < due) return;

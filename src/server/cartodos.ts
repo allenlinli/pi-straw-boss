@@ -90,6 +90,8 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 interface Landing { file: CarFile; end: StateEntry; rest?: Rest }
 const landingOf = (life: TodoLife): Landing => { const rest = left(life); return { file: life.file, end: endOf(life.file)!, ...(rest ? { rest } : {}) }; };
 const owes = ({ file, rest }: Landing) => Boolean(file.then?.length || rest);
+/** Whether a car landed whose sender's steps are no todo and no pool item yet. */
+export const stillOwes = (life: TodoLife): boolean => endOf(life.file)?.state === "landed" && !recordOf(life).done.then && owes(landingOf(life));
 /** The todo of a car whose slip was written before a slip had `then:` and `todo:`: nobody was asked what comes after the landing, and only the todo's own text says it. */
 interface Rest { id: number; text?: string }
 const left = (life: TodoLife): Rest | undefined => {
@@ -139,8 +141,8 @@ const RECEIVED: Record<"todo" | "none" | "lost" | "asked", string> = {
 const NO_TODO = "No todo went with the car: complete the one it lands, if one is still open.";
 /** What the sender of a car that came back does when a later slip of its own took the car's place. */
 export const replacedWord = (head: string) => `Your later slip for this branch (head ${head.slice(0, 12)}) takes its place: there is nothing to rework.`;
-/** How a notice goes to a session that moves its own todos: not yet, not at all, as a note for its next turn, or as a wake; with what follows the notice's own line. */
-export type Voice = { wait: true } | { quiet: true } | { note: boolean; next: string };
+/** How a notice goes to a session that moves its own todos: not yet (`waived`: and no gate waits for it), not at all, as a note for its next turn, or as a wake; with what follows the notice's own line. */
+export type Voice = { wait: true; waived?: true } | { quiet: true } | { note: boolean; next: string };
 
 export class CarTodos {
 	private readonly d: TodosDeps;
@@ -241,7 +243,7 @@ export class CarTodos {
 	close(entry: StateEntry, how: string): void {
 		for (const due of this.due()) if (due.lives.some((l) => l.file.states.includes(entry))) this.change(due.lives, (r) => { r.done[due.step] = { at: iso(this.d.now()), how }; });
 		const life = this.landed(entry);
-		if (life && !recordOf(life).done.then && owes(landingOf(life))) this.change([life], (r) => { r.done.then = { at: iso(this.d.now()), how }; });
+		if (life && stillOwes(life)) this.change([life], (r) => { r.done.then = { at: iso(this.d.now()), how }; });
 	}
 	private landed(entry: StateEntry): TodoLife | undefined { return entry.state === "landed" ? this.d.book.todoRead().lives.find((l) => l.file.states.includes(entry)) : undefined; }
 	/** The later slip that took the place of a car that came back: its head, and its car once it was answered. */
@@ -252,8 +254,8 @@ export class CarTodos {
 	private dueSteps(entry: StateEntry): Due | undefined { return this.due().find((x) => x.step === "then" && x.lives.some((l) => l.file.states.includes(entry))); }
 	/** The steps after this landing that still have to become a todo: with those of the head's other apps when it is the last, else its own, for a sender that is not there to wait for the rest. */
 	steps(entry: StateEntry): Steps | undefined {
-		const due = this.dueSteps(entry), life = this.landed(entry), own = life && !recordOf(life).done.then ? landingOf(life) : undefined;
-		return due ? (due.move.fields as unknown as Steps) : own && owes(own) ? followUp([own]) : undefined;
+		const due = this.dueSteps(entry), life = this.landed(entry), own = life && stillOwes(life) ? landingOf(life) : undefined;
+		return due ? (due.move.fields as unknown as Steps) : own && followUp([own]);
 	}
 	/** What is still due of a train's departure, in words (trainsettled.ts). */
 	openTrain(project: string, code: string): string[] { return this.departures().some(({ train }) => train.project === project && train.code === code && this.present(train.integrator)) ? ["its departure todo has not moved"] : []; }
@@ -269,8 +271,8 @@ export class CarTodos {
 		if (entry.state === "landed" && step !== "then" && quiet) return { quiet: true };
 		// The train's departure waits for this word, and nobody has to act on it: it is said at once, ahead of the todo.
 		if (entry.state === "received") return { note: true, next: RECEIVED[went ?? (life && uidOf(life) ? "todo" : "asked")] };
-		// The steps of a head come once, after its last landing: until then this notice is what remembers them for a sender that leaves meanwhile.
-		if (step === "then" && !steps && !record.done.then) return { wait: true };
+		// The steps of a head come once, after its last landing: until then this notice is what remembers them for a sender that leaves meanwhile. Its train does not wait for that.
+		if (step === "then" && !steps && !record.done.then) return { wait: true, waived: true };
 		const hold = this.d.now() - Math.max(time(entry.at), this.since) < HOLD_MS;
 		if (hold && this.due().some((x) => (x.step === step || (entry.state === "landed" && x.step === "received")) && x.lives.some((l) => l.file.states.includes(entry)))) return { wait: true };
 		const by = this.replaced(entry), id = record.done[step]?.id, todo = id === undefined ? undefined : `todo #${id}`;

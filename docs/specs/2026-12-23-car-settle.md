@@ -36,7 +36,7 @@ To settle a todo is to write the landing on it. Until then it holds what depends
 - Several cars of one todo: it is handed over when the last one is received.
 - A slip sent again with another `todo:` corrects the todo of a car that rides or has landed: the right one goes with it, the wrong one is open again.
 - A newer slip for the same branch takes the place of the older one, by the time it was sent and not by the order of the integrator's answers. The return of a car that has been replaced opens nothing.
-- One head can ride for several apps, and the todo list knows a car by its head alone. The todo is settled, waits end and the `then:` steps of all its apps come back once, after the last landing of that head.
+- One head can ride for several apps, and the todo list knows a car by its head alone. The todo is settled, waits end and the `then:` steps of all its apps come back once, after the last landing of that head. The train of an earlier landing does not wait for that. If the sender leaves in between, the steps of the apps that landed go to the pool.
 - When the sender has wrapped, its successor or the pool gets the `then:` todo or the reopened one, by the route a returned car takes today.
 - Work that needs the landed change to begin (`blockedBy`, or `waitsOn: car:`) still waits. That is a real wait. It is a different todo from the one that sent the car. On `landed` sb clears that link itself instead of asking for it.
 

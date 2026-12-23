@@ -14,8 +14,8 @@ import type { MusicDeps } from "./zenmusicbar.ts";
 import type { Sound, With } from "./zenmodel.ts";
 
 // What the Zen layer (zen.ts) is given: the page's hooks and the panels it mounts.
-/** Where leaving Zen goes (the page shows Standard first): an item's dialog opens over it (`item`), a session's comms open (`route`), or nothing more. */
-export interface Exit { item?: Alert; route?: Route }
+/** Where leaving Zen for Dashboard goes: a session or page opened from Zen (`route`), or the page as it was. */
+export interface Exit { route?: Route }
 /** A terminal Zen shows in its own layer (zenterm.ts): a session's by its key, a pane an answer opened by `grant:<id>`. `armed`: the unit waits on this terminal now, so its next work ends the step. */
 export interface Term { key: string; armed?: boolean }
 /** The page's terminals behind the overlay chunk (mirror.ts, layer.ts): the full terminal embedded in a host, a terminal's connection without a screen (the card's), and what a write to its keys needs. */

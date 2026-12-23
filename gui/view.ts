@@ -123,6 +123,3 @@ export function mountPick(group: HTMLElement, view: PageView, label?: (server: C
 	view.onStored(() => (view.reread(), sync()));
 	sync();
 }
-
-/** The header's Zen button (`#zen-enter`): in every theme's header, the settings page's included, while the shell shows; a press turns the mode on (viewface.ts `enter`). */
-export const mountZenEnter = (button: Pick<HTMLElement, "addEventListener">, enter: () => void) => button.addEventListener("click", () => enter());

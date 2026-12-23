@@ -4,8 +4,8 @@ import type { PageMode } from "./mode.ts";
 // What the page's face does when something moves it (docs/specs/2026-11-26-storybook-theme/spec.md Part A): the one place that knows. Two axes: the device's theme (view.ts) and the Zen mode (mode.ts). The face is Zen while the mode is on
 // and the route is not the settings page, and the theme otherwise. Everything that moves the face goes through `faceAfter`, so the rules are one table (tests/viewface.test.ts walks it for every state).
 //
-//   enter    the header's Zen button: the mode goes on, and Zen shows at once; on the settings page it first leaves the page (its Back), as the settings route is never covered.
-//   leave    Esc Esc, the corner control, the palette's way out, an item's or a session's exit: the mode goes off and the device's theme shows.
+//   enter    the mode switch, to Zen: the mode goes on, and Zen shows at once; on the settings page it first leaves the page (its Back), as the settings route is never covered.
+//   leave    the mode switch, to Dashboard, the palette's entry, or a session opened from Zen: the mode goes off and the device's theme shows.
 //   pick     the person chose a theme (the settings page, or another page of this device): the theme changes, the mode is not touched.
 //   follow   Auto followed the server's default or the screen: the same, the mode is not touched (a page in Zen keeps its face: Z-D20).
 //   route    the page opened or left the settings route: the settings page suspends Zen (it shows the theme's page), and leaving it shows Zen again while the mode is on.
@@ -18,7 +18,7 @@ export interface At {
 	settings: boolean;
 }
 export interface Next extends At {
-	/** The page must go back off the settings route so Zen can show (the Zen button pressed there). */
+	/** The page must go back off the settings route so Zen can show (Zen picked there). */
 	leaveSettings: boolean;
 }
 
@@ -61,9 +61,9 @@ export function mountFace(d: FaceDeps) {
 	}
 	d.view.onChange((_view, cause: Cause) => move({ on: cause }));
 	return {
-		/** The header's Zen button. */
+		/** The mode switch, to Zen. */
 		enter: () => move({ on: "enter" }),
-		/** Esc Esc, the corner control, the palette, or an item's or a session's exit: this page shows the device's theme. */
+		/** To Dashboard, by the mode switch, the palette, or a session opened from Zen: this page shows the device's theme. */
 		leave: () => move({ on: "leave" }),
 		/** The route moved onto or off the settings page (`settings` is where it is now). */
 		route: (settings: boolean) => move({ on: "route", settings }),

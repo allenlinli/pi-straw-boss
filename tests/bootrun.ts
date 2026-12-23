@@ -40,5 +40,5 @@ export function boot(stored: string | null, contrast: boolean, server: string | 
 	const context: Record<string, unknown> = { document, matchMedia: () => ({ matches: contrast }), localStorage: { getItem }, Date: FakeDate };
 	context.globalThis = context;
 	vm.runInNewContext(BOOT, context);
-	return { view: dataset.view, phase: dataset.phase, color: metas["theme-color"]!.content, colorStandard: metas["theme-color"]!.attrs?.get("data-standard"), icon: attrs.get("href"), standard: attrs.get("data-standard"), wrote, resolve: context.sbBoot as SbBoot };
+	return { view: dataset.view, mode: dataset.mode, phase: dataset.phase, color: metas["theme-color"]!.content, colorStandard: metas["theme-color"]!.attrs?.get("data-standard"), icon: attrs.get("href"), standard: attrs.get("data-standard"), wrote, resolve: context.sbBoot as SbBoot };
 }

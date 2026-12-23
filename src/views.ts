@@ -4,7 +4,7 @@
 /** The themes a device can show; Standard is the base the page entry carries, the others are themes (gui/themes/). Raven Keep (鴉閣) is the gothic one, Storybook (繪本) the picture book with a day and a night. */
 export const VIEWS = ["standard", "geek", "raven", "storybook"] as const;
 export type View = (typeof VIEWS)[number];
-/** The page's modes, on or off on a device whatever its theme (docs/specs/2026-11-26-storybook-theme/spec.md Part A): Zen, entered by the header's Zen button. A mode is no view: the server cannot default a page into it. Its code lives in a theme folder of its own all the same (gui/themes/zen/). */
+/** The page's modes, on or off on a device whatever its theme (docs/specs/2026-11-26-storybook-theme/spec.md Part A): Zen, entered by the header's mode switch. A mode is no view: the server cannot default a page into it. Its code lives in a theme folder of its own all the same (gui/themes/zen/). */
 export const MODES = ["zen"] as const;
 export type Mode = (typeof MODES)[number];
 /** What the page shows (`data-view` on <html>): Zen while the mode is on and the route is not the settings page, else the device's theme. */

@@ -1,6 +1,7 @@
 import "./style.css";
-import { domEnv, mountPick, mountView, mountZenEnter } from "./view.ts";
+import { domEnv, mountPick, mountView } from "./view.ts";
 import { mountMode } from "./mode.ts";
+import { mountModes } from "./modeswitch.ts";
 import { KEYS } from "./prefs.ts";
 import { forcePhase, phaseNow } from "./phase.ts";
 import type { Face } from "../src/views.ts";
@@ -57,8 +58,7 @@ mountMenus();
 mountPick(document.getElementById("view-pick")!, view, followLabel);
 const page = mountPage(), timeline = mountTimeline(document.getElementById("timeline") as HTMLDetailsElement);
 const el = (id: string) => document.getElementById(id)!;
-// The header's Zen button, in every theme: it turns the mode on (pagecore.ts `enterZen`).
-mountZenEnter(el("zen-enter"), () => core.enterZen());
+const modes = mountModes(el("mode-switch"), { root: document.documentElement, on: mode.on, pick: (name) => core.pickMode(name) });
 const time = (at?: number) => (at ? new Date(at).toLocaleTimeString([], { hour12: false }) : m.never());
 
 let started = false, hello = "";
@@ -194,7 +194,7 @@ const leaveSettings = () => (depthOf(window.history.state) > 0 ? window.history.
 const modal = () => document.querySelector(MODAL) !== null;
 // The page's face, route, stream state, and watch live in pagecore.ts, with what the page does when asked (open a session, an alert, a pane, leave or come back to Zen, Escape); this file gives it the parts (the DOM, the lazy chunks, the stream).
 const core = createPage({
-	view, mode, zenEl: el("zen"), zen: () => zen, withZen, hidden: () => document.hidden, faced: () => showFace(), leaveSettings, restart: () => started && stream.restart(),
+	view, mode, zenEl: el("zen"), zen: () => zen, withZen, hidden: () => document.hidden, faced: () => (modes.sync(), showFace()), leaveSettings, restart: () => started && stream.restart(),
 	icon, link: (link) => linkBar.net(link), signal: (fresh) => notify.signal(fresh), draw, map: page.show, navigate, layout: () => requestAnimationFrame(page.layout),
 	panels: () => panels, withPanels, withFocus, go: (route) => router.go(route), modal, chime: () => notify.chime(),
 });

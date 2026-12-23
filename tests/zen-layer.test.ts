@@ -107,9 +107,9 @@ test("Zen's menu links to Teams at zero activity, updates quietly in place and l
 	assert.ok(entry, "a real Teams link even without a Link reading");
 	assert.equal(entry.getAttribute("data-route"), "settings/teams");
 	assert.match(entry.textContent, /Straw Link.*Unknown.*Teams/);
-	const leave = r.root.querySelector(".zen-leave")!;
-	leave.focus(); leave.bubble("keydown", { key: "Tab", shiftKey: true });
-	assert.equal(page.activeElement, entry);
+	const first = r.root.querySelector(".zen-menu .zen-opt")!;
+	first.focus(); first.bubble("keydown", { key: "Tab", shiftKey: true });
+	assert.equal(page.activeElement, entry, "the menu's last control");
 	const card = r.root.querySelector(".zen-card")!;
 	assert.ok(card);
 	n.linkStatus = { state: "active", teams: 0, online: 0, known: 0, pending: 0, joins: 0, notices: 0, outages: [] };
@@ -778,8 +778,7 @@ test("Esc on a card whose answer is on its way, or with its outcome showing, is 
 	assert.equal(r.calls.posts.length, 1);
 	esc(r);
 	assert.equal(r.calls.posts.length, 1, "the outcome is showing: no second cancel");
-	assert.deepEqual(r.calls.leave, [], "one Esc is only the hint");
-	assert.equal(r.by((el) => el.dataset.on !== undefined && el.getAttribute("class") === "zen-esc").length, 1, "the quiet line shows");
+	assert.deepEqual(r.calls.leave, [], "and Zen stays");
 });
 
 test("a field with text takes the first Esc as a blur (the text stays); an empty one is let go of on the companion's screen, and on a card Esc goes on to the card", async () => {
@@ -810,7 +809,6 @@ test("a field with text takes the first Esc as a blur (the text stays); an empty
 	box.focus();
 	esc(idle);
 	assert.notEqual(page.focused, box, "an empty box is let go of");
-	assert.equal(idle.by((el) => el.getAttribute("class") === "zen-esc" && el.dataset.on !== undefined).length, 0, "and no hint: the key was taken");
 	box.focus();
 	box.type("half a thought");
 	esc(idle);
@@ -819,78 +817,33 @@ test("a field with text takes the first Esc as a blur (the text stays); an empty
 	assert.deepEqual(idle.calls.leave, []);
 });
 
-test("on the companion, the empty state, and the pause one Esc does nothing but show the line; a second within 600 ms leaves, a later one starts again", async () => {
-	const idle = rig();
-	idle.feed(net([unit("m", "working")]));
-	idle.z.show();
-	await idle.settle();
-	idle.z.key("talk"); // the boss takes the card: none takes the screen by itself (Z-D20)
-	await idle.settle();
-	const hint = () => idle.by((el) => el.getAttribute("class") === "zen-esc")[0]!;
-	assert.equal(hint().textContent, "");
-	esc(idle);
-	assert.deepEqual(idle.calls.leave, [], "one Esc does not leave");
-	assert.equal(hint().textContent, "Press Esc again to leave Zen");
-	assert.notEqual(hint().dataset.on, undefined);
-	await idle.advance(599);
-	esc(idle);
-	assert.deepEqual(idle.calls.leave, [{ route: { view: "session", ws: "w", key: "t" } }], "the second within 600 ms leaves for the companion's session");
-	assert.equal(hint().textContent, "", "the line goes");
-	const slow = rig();
-	slow.feed(net([unit("m", "working")]));
-	slow.z.show();
-	await slow.settle();
-	slow.z.key("talk"); // the boss takes the card: none takes the screen by itself (Z-D20)
-	await slow.settle();
-	esc(slow);
-	await slow.advance(601);
-	assert.equal(slow.by((el) => el.getAttribute("class") === "zen-esc")[0]!.dataset.on, undefined, "the line fades with the window");
-	await slow.advance(400);
-	assert.equal(slow.by((el) => el.getAttribute("class") === "zen-esc")[0]!.textContent, "", "and its words go after the fade");
-	esc(slow);
-	assert.deepEqual(slow.calls.leave, [], "a second after the window is a first again");
-	const empty = rig();
-	empty.feed(net([unit("m", "working")], [], false));
-	empty.z.show();
-	await empty.settle();
-	empty.z.key("talk"); // the boss takes the card: none takes the screen by itself (Z-D20)
-	await empty.settle();
-	esc(empty);
-	esc(empty);
-	assert.deepEqual(empty.calls.leave, [{}], "the empty state leaves for the page");
-	const pause = rig();
-	pause.feed(net([unit("a", "waiting", { since: 5, pending: select() })]));
-	pause.z.show();
-	await pause.settle();
-	pause.z.key("talk"); // the boss takes the card: none takes the screen by itself (Z-D20)
-	await pause.settle();
-	pause.button("Maybe later")!.click();
-	esc(pause);
-	assert.deepEqual(pause.calls.leave, []);
-	esc(pause);
-	assert.deepEqual(pause.calls.leave, [{}], "a pause just returns to the page");
+test("on the companion, the empty state, and the pause Esc Esc does nothing: no line and no way out (boss, 2026-12-24: the mode switch leaves Zen)", async () => {
+	const screens: [string, ReturnType<typeof net>, boolean][] = [["companion", net([unit("m", "working")]), false], ["empty", net([unit("m", "working")], [], false), false], ["pause", net([unit("a", "waiting", { since: 5, pending: select() })]), true]];
+	for (const [name, n, pause] of screens) {
+		const r = rig();
+		r.feed(n);
+		r.z.show();
+		await r.settle();
+		r.z.key("talk"); // the boss takes the card: none takes the screen by itself (Z-D20)
+		await r.settle();
+		if (pause) r.button("Maybe later")!.click();
+		const before = r.root.textContent;
+		for (let i = 0; i < 3; i++) assert.equal(esc(r).took, true, `${name}: the key is Zen's, so the page behind goes up no route`);
+		assert.deepEqual([r.calls.leave, r.root.textContent], [[], before], name);
+	}
 });
 
-test("a held Esc repeats into nothing; another key taken between two Esc breaks the pair; Esc in the menu closes the menu only", async () => {
+test("Esc in the menu closes the menu only, and a held Esc repeats into nothing", async () => {
 	const r = rig();
 	r.feed(net([unit("m", "working")]));
 	r.z.show();
 	await r.settle();
-	esc(r);
-	assert.deepEqual([esc(r, true).took, r.calls.leave], [true, []], "a repeat is no second press");
-	const box = r.calls.composers[0]!.box;
-	box.focus();
-	esc(r);
-	esc(r);
-	assert.deepEqual(r.calls.leave, [], "a blur between the two took one of them: the pair starts over");
-	const menu = r.by((el) => el.getAttribute("class") === "zen-menubtn")[0]!;
+	const menu = r.by((el) => el.getAttribute("class") === "zen-menubtn")[0]!, panel = r.by((el) => el.getAttribute("class") === "zen-menu")[0]!;
 	menu.click();
+	assert.deepEqual([esc(r, true).took, panel.hidden], [true, false], "a repeat closes nothing");
 	esc(r);
-	assert.equal(r.by((el) => el.getAttribute("class") === "zen-menu")[0]!.hidden, true, "the menu closed");
+	assert.equal(panel.hidden, true, "the menu closed");
 	assert.deepEqual(r.calls.leave, [], "and nothing else");
-	esc(r);
-	esc(r);
-	assert.equal(r.calls.leave.length, 1, "the next two leave");
 });
 
 test("Esc is Zen's only while it shows: a hidden layer lets the page have it", async () => {
@@ -1229,7 +1182,7 @@ test("Enter and Space end the pause wherever the focus is, the circle takes it, 
 	r.z.key("talk"); // the boss takes the card: none takes the screen by itself (Z-D20)
 	await r.settle();
 	r.button("Maybe later")!.click();
-	const corner = r.by((el) => el.getAttribute("class") === "zen-leave")[0]!;
+	const corner = r.by((el) => el.getAttribute("class") === "zen-menubtn")[0]!;
 	corner.focus();
 	assert.equal(press(r.z, corner, "Enter"), false, "the button keeps its Enter");
 	assert.ok(r.by((el) => el.getAttribute("role") === "img").length, "the pause stands");
@@ -1306,8 +1259,7 @@ test("Esc while an answer is on its way does nothing to the card: no cancel, no 
 	assert.equal(r.calls.posts.length, 1, "the answer is on its way");
 	esc(r);
 	assert.equal(r.calls.posts.length, 1, "no cancel is posted");
-	assert.deepEqual(r.calls.leave, [], "one Esc is only the hint toward leaving, not a rest");
-	assert.equal(r.by((el) => el.dataset.on !== undefined && el.getAttribute("class") === "zen-esc").length, 1, "the quiet line shows");
+	assert.deepEqual(r.calls.leave, [], "and Zen stays");
 	assert.equal(r.by((el) => el.getAttribute("role") === "img").length, 0, "no pause screen");
 	await r.reply({ outcome: "rejected", reason: "digest" });
 	assert.ok(r.button("Maybe later"), "the card is still there with its outcome");
@@ -1327,7 +1279,7 @@ test("Esc on a secret_drop whose snapshot carries answer.cancel posts nothing: r
 	assert.ok(r.by((el) => el.getAttribute("role") === "img").length, "Not now");
 });
 
-test("hiding the layer stops the ripples and disarms a first Esc (M29, M30)", async () => {
+test("hiding the layer stops the ripples (M29)", async () => {
 	let cancelled = 0, frames = 0;
 	const r = rig({ ripple: { now: () => r.now(), frame: () => (frames++, () => void cancelled++), still: () => false, idle: () => false, size: () => ({ w: 100, h: 100, dpr: 1 }) } });
 	r.feed(net([unit("m", "working")]));
@@ -1337,16 +1289,6 @@ test("hiding the layer stops the ripples and disarms a first Esc (M29, M30)", as
 	assert.ok(frames > 0, "a ripple was started");
 	r.z.hide();
 	assert.ok(cancelled > 0, "hide stops the ripples");
-	r.z.show();
-	await r.settle();
-	await r.advance(100);
-	esc(r);
-	await r.advance(100);
-	r.z.hide();
-	r.z.show();
-	await r.settle();
-	esc(r);
-	assert.deepEqual(r.calls.leave, [], "an Esc armed before hide does not pair with one after");
 });
 
 test("Esc on a card whose unit is offline is Not now: Cancel is disabled, so it is not pressed (UR2-F002, M04)", async () => {
@@ -1689,7 +1631,7 @@ test("the palette opens over Zen with the page's actions and the menu's preferen
 	const palette = r.by((el) => el.getAttribute("role") === "dialog")[0]!, box = r.by((el) => el.getAttribute("role") === "combobox")[0]!;
 	assert.equal(page.focused, box);
 	const labels = r.by((el) => el.getAttribute("role") === "option").map((o) => o.textContent);
-	for (const want of ["Open tower's session", "Open tower's terminal", "Previous companion", "Next companion", "Settings", "Leave Zen (Esc Esc)", "Sound effects", "Sound effects volume up", "Background sound", "Background volume up"]) assert.ok(labels.some((l) => l.startsWith(want)), want);
+	for (const want of ["Open tower's session", "Open tower's terminal", "Previous companion", "Next companion", "Settings", "Switch to Dashboard", "Sound effects", "Sound effects volume up", "Background sound", "Background volume up"]) assert.ok(labels.some((l) => l.startsWith(want)), want);
 	assert.ok(r.by((el) => el.getAttribute("class") === "zen-stage")[0]!.getAttribute("inert") !== null, "the stage is inert");
 	assert.equal(palette.hidden, false);
 	r.feed(net([unit("a", "working"), unit("q", "waiting", { since: 5, pending: select() })]));
@@ -1700,7 +1642,7 @@ test("the palette opens over Zen with the page's actions and the menu's preferen
 	assert.equal(r.by((el) => el.getAttribute("class") === "zen-stage")[0]!.getAttribute("inert"), null);
 });
 
-test("palette entries act through the page: settings, Leave Zen (the way out), the companion's session (the same exit as Esc Esc), and its terminal", async () => {
+test("palette entries act through the page: settings, Dashboard, the companion's session (which opens in Dashboard), and its terminal", async () => {
 	const r = rig({ z4b: true });
 	r.feed(net([unit("a", "working")]));
 	r.z.show();
@@ -1708,7 +1650,7 @@ test("palette entries act through the page: settings, Leave Zen (the way out), t
 	const pick = (label: string) => (r.z.palette(), r.by((el) => el.getAttribute("role") === "option" && el.textContent.startsWith(label))[0]!.click());
 	pick("Settings");
 	assert.equal(r.calls.settings, 1);
-	pick("Leave Zen (Esc Esc)");
+	pick("Switch to Dashboard");
 	pick("Open tower's session");
 	assert.deepEqual(r.calls.leave, [{}, { route: { view: "session", ws: "w", key: "t" } }]);
 	pick("Open tower's terminal");
@@ -1728,7 +1670,6 @@ test("Esc closes the palette first and does nothing else; it is the layer's key 
 	assert.equal(e.took, true);
 	assert.equal(r.by((el) => el.getAttribute("role") === "dialog")[0]!.hidden, true);
 	assert.deepEqual(r.calls.leave, []);
-	assert.equal(r.by((el) => el.getAttribute("class") === "zen-esc")[0]!.textContent, "", "and no hint of leaving");
 });
 
 test("the palette key does nothing in a hidden layer or over the terminal layer", async () => {
@@ -2071,26 +2012,6 @@ test("a proposal the memory refuses keeps its card with the tower's refusal", as
 	assert.deepEqual(r.calls.sound, ["bowl", "low"]);
 });
 
-test("the corner leaves a card for where Standard has it: the tower's comms for a proposal, the page itself for the others; no dialog is opened for a card", async () => {
-	server();
-	const p = rig();
-	p.feed(linkNet({ proposals: [PROPOSAL] }));
-	p.z.show();
-	await p.settle();
-	p.z.key("talk"); // the boss takes the card: none takes the screen by itself (Z-D20)
-	await p.settle();
-	p.z.leave();
-	assert.deepEqual(p.calls.leave, [{ route: { view: "session", ws: "w", key: "t" } }]);
-	const c = rig();
-	c.feed(linkNet({ confirms: [CONFIRM] }));
-	c.z.show();
-	await c.settle();
-	c.z.key("talk"); // the boss takes the card: none takes the screen by itself (Z-D20)
-	await c.settle();
-	c.z.leave();
-	assert.deepEqual(c.calls.leave, [{}]);
-});
-
 test("two cards at once show one: nothing on the page counts or hints at the other", async () => {
 	server();
 	const r = rig();
@@ -2338,7 +2259,7 @@ test("T1: a question that was the card when Zen was left, and was answered and c
 	r.z.key("talk"); // the boss takes the card: none takes the screen by itself (Z-D20)
 	await r.settle();
 	assert.equal(r.by((el) => el.classes.has("zen-card")).length, 1, "the card");
-	r.z.hide(); // Esc Esc: Standard shows it, and the boss answers it in the ally base's panel
+	r.z.hide(); // to Dashboard, which shows it, and the boss answers it in the ally base's panel
 	r.feed(linkNet()); // the dialog closed: the link no longer lists it
 	r.z.show();
 	await r.settle();
@@ -3201,7 +3122,7 @@ test("Z-D22 (ZCR-F001, Z-D16): leaving Zen within the outcome and coming back la
 	await answerCard(r);
 	r.feed(trio(["a"]));
 	await r.advance(300);
-	r.z.hide(); // Esc Esc, the menu, or the palette's Standard
+	r.z.hide(); // to Dashboard
 	await r.advance(60_000);
 	r.z.show();
 	await r.settle();

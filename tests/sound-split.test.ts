@@ -209,7 +209,7 @@ test("the words exist in both languages and the page's static text knows them; t
 test("Zen's corner menu rows and the theme CSS: the new rows are the menu's 44 px classes, the menu scrolls on a short screen, and the palette starts its sound group at the effects", () => {
 	const zen = readFileSync(join(root, "gui/zen.css"), "utf8");
 	assert.match(zen, /\.zen-row \{[^}]*min-height: 44px/);
-	assert.match(zen, /\.zen-opt, \[data-view="zen"\] \.zen-leave \{ min-width: 44px; min-height: 44px;/);
+	assert.match(zen, /\.zen-opt \{ min-width: 44px; min-height: 44px;/);
 	assert.match(zen, /\.zen-menu input\[type="range"\] \{[^}]*min-height: 44px/);
 	assert.match(zen, /\.zen-menu \{[^}]*max-height: calc\(100dvh - 72px\); overflow-y: auto;/);
 	assert.match(zen, /\[data-id="effects"\], \[data-id="music"\]:not\(\[data-id="background-quieter"\] \+ \*\)/);

@@ -45,6 +45,7 @@
 			stored = localStorage.getItem("sb.view");
 			storedZen = localStorage.getItem("sb.zen");
 		} catch (e) {} // storage refused: the screen and the server decide, and the mode is off
+		root.dataset.mode = zen(storedZen, stored) ? "zen" : "dashboard"; // the header's mode switch (gui/modeswitch.ts)
 		var view = face(stored, storedZen, matchMedia("(prefers-contrast: more)").matches, meta("sb-view"));
 		root.dataset.view = view;
 		var now = phase(new Date().getHours());

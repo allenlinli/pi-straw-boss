@@ -325,8 +325,7 @@ test("Esc folds the input and does nothing else; the draft is kept for this visi
 	r.typed("half a thought");
 	assert.equal(r.esc(), true);
 	assert.equal(r.form().hidden, true, "folded");
-	assert.equal(r.calls.leave.length, 0, "and nothing else: no hint, no leaving");
-	assert.equal(r.by("zen-esc")[0]?.textContent, "", "the quiet line did not show");
+	assert.equal(r.calls.leave.length, 0, "and nothing else");
 	r.unfold();
 	assert.equal(r.box().value, "half a thought", "the draft came back");
 	r.typed("");
@@ -745,29 +744,24 @@ test("Esc rests the strip at once: the lines go, the mindfulness line comes back
 	assert.equal(r.form().hidden, true);
 	assert.equal(r.hint().hidden, false, "the folded input is how a phone calls the head back");
 	assert.equal(r.calls.leave.length, 0);
-	assert.equal(r.by("zen-esc")[0]!.textContent, "", "no \"press again\" line: this Esc was taken");
 	assert.equal(r.lines().length, 2, "the lines are kept for the whole conversation and for the wake; only their showing goes");
 });
 
-test("after the rest, the Esc rows are as they were: the first says \"press again\", the second leaves", async () => {
+test("after the rest Esc has nothing left to do: the strip stays at rest and Zen is not left", async () => {
 	const r = await ready();
-	r.esc();
-	r.esc();
-	assert.equal(r.by("zen-esc")[0]!.textContent, "Press Esc again to leave Zen");
+	for (let i = 0; i < 4; i++) r.esc();
+	assert.equal(hushed(r), true);
 	assert.equal(r.calls.leave.length, 0);
-	r.esc();
-	assert.equal(r.calls.leave.length, 1);
 });
 
-test("a strip with nothing to rest (no lines, or every line already at its rest level) does not take Esc: the hint comes first", async () => {
+test("a strip with nothing to rest (no lines, or every line already at its rest level) is not rested by Esc", async () => {
 	const empty = await ready([]);
 	empty.esc();
-	assert.equal(empty.by("zen-esc")[0]!.textContent, "Press Esc again to leave Zen");
+	assert.equal(empty.calls.leave.length, 0);
 	const faded = await ready();
 	await faded.advance(CLEAR_MS + FADE_MS + 20);
 	faded.esc();
 	assert.equal(hushed(faded), false, "already at rest on its own: nothing to send away");
-	assert.equal(faded.by("zen-esc")[0]!.textContent, "Press Esc again to leave Zen");
 });
 
 test("Esc folds an open input first (its draft kept); the next Esc rests the strip", async () => {
@@ -818,7 +812,6 @@ test("a tap does not rest the strip when it is a control's, the strip's own, a s
 	stage(open).bubble("click");
 	assert.equal(open.form().hidden, true, "the press folded the empty input");
 	assert.equal(hushed(open), true, "and the input losing the focus rested the strip with it: the click adds nothing, and nothing wakes it again");
-	assert.equal(open.by("zen-esc")[0]?.textContent, "", "the click was not a second rest to answer for");
 });
 
 /** A press and its click, as a mouse makes them: the press first (the menu and the music list close on it, at the document), then the click. */
@@ -1364,14 +1357,12 @@ test("ZF §5.3: a pick moves the draft and the focus to the tower's companion; t
 	await r.settle();
 	assert.equal(r.calls.composers.at(-1)!.key, "addr:wQ", "a workspace with no tower is still a target");
 	assert.ok(r.root.textContent.includes(m.zen_no_tower_yet()));
-	r.z.leave();
 	const dest = { route: { view: "workspace", ws: "wQ" } };
-	assert.deepEqual(r.calls.leave.at(-1), dest);
 	r.z.palette();
 	const rows = r.by("palette-item");
 	assert.ok(!rows.some((row) => /terminal/i.test(row.textContent)));
 	rows[0]!.click();
-	assert.deepEqual(r.calls.leave.slice(-2), [dest, dest]);
+	assert.deepEqual(r.calls.leave, [dest]);
 	r.z.hide();
 	r.z.show();
 	await r.settle();

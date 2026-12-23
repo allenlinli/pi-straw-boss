@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { followLabel } from "../gui/viewlabel.ts";
 import { manifests, THEME } from "./theme-fixture.ts";
 import { boot } from "./bootrun.ts";
-import { autoView, mountZenEnter, choiceOf, KEY, mountPick, mountView, resolve, type ViewEnv } from "../gui/view.ts";
+import { autoView, choiceOf, KEY, mountPick, mountView, resolve, type ViewEnv } from "../gui/view.ts";
 
 // The page's view (gui/view.ts): Auto, Standard, or Geek from the device's storage and the OS's contrast preference, set on <html> before the first render.
 
@@ -276,22 +276,6 @@ test("the page's Auto label names the server's default", () => {
 	assert.equal(followLabel("auto"), "Auto");
 	assert.equal(followLabel("geek"), "Follow server (Geek)");
 	assert.equal(followLabel("standard"), "Follow server (Standard)");
-});
-
-test("the header's Zen button is always there; a press calls enter", () => {
-	let click: () => void = () => {}, entered = 0;
-	mountZenEnter({ addEventListener: (_: string, fn: () => void) => (click = fn) } as unknown as HTMLElement, () => void entered++);
-	click();
-	click();
-	assert.equal(entered, 2);
-	const html = readFileSync(new URL("../gui/index.html", import.meta.url), "utf8");
-	const button = /<button class="pair-btn zen-enter" id="zen-enter"[^>]*>[\s\S]*?<\/button>/.exec(html)?.[0] ?? "";
-	assert.ok(button && !/\shidden\b/.test(button), "never hidden in the markup");
-	assert.match(button, /data-m-label="zen_enter_title"/);
-	assert.match(button, /<use data-icon="zen" href="#i-zen"\/>/, "the ensō glyph a phone shows");
-	assert.match(button, /<span data-m="zen_enter">Zen<\/span>/);
-	assert.match(html, /<symbol id="i-zen" /, "the glyph is a symbol of Standard's inline sprite");
-	assert.ok(!html.includes("zen-back"), "the old way back is gone");
 });
 
 test("the face is Zen while the page shows Zen and the theme otherwise: the theme color follows the face, the device's choice and storage stay", () => {

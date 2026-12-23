@@ -25,7 +25,7 @@
 	--zen-glow: rgba(235, 227, 211, 0.045); --zen-tint: rgba(235, 227, 211, 0.035); --zen-veil: rgba(12, 10, 8, 0.82); --zen-seal-glow: rgba(196, 85, 58, 0.3); /* the visual language (Z-D15): a lit line, a faint ground for code, the veil an overlay lays on the page, the keys' ring around a dot */
 	--zen-edge: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 10px), transparent); --zen-edge-more: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 40px), transparent); /* the soft edges of what scrolls inside the card; deeper at the foot while more lies below */
 }
-[data-view="zen"] #zen { position: fixed; inset: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); background: var(--zen-ground); color: var(--zen-paper); font: 16px/1.6 var(--sans); }
+[data-view="zen"] #zen { position: fixed; inset: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; padding: calc(max(12px, env(safe-area-inset-top)) + var(--zen-band, 0px)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); background: var(--zen-ground); color: var(--zen-paper); font: 16px/1.6 var(--sans); }
 [data-view="zen"] #zen[hidden] { display: none; }
 [data-view="zen"] #zen :focus-visible { outline: 2px solid var(--zen-seal); outline-offset: 3px; border-radius: 8px; }
 [data-view="zen"] #zen :is(button, input, textarea) { font-family: inherit; }
@@ -58,6 +58,7 @@
 [data-view="zen"] .zen-line-ja:not([hidden]) { display: block; margin-top: 6px; font: 0.74rem/1.5 var(--serif); letter-spacing: 0.1em; color: var(--zen-ash); }
 [data-view="zen"] .zen-line-text { display: block; } [data-view="zen"] :is(.zen-line-text, .zen-line-ja) { text-wrap: balance; line-break: strict; } /* balance needs a block: no one-character orphan on a phone (ZL-F001) */
 /* The corner: one quiet menu button, and full screen beside it. */
+[data-view="zen"] body:has(#zen :is(.zen-term, .palette:not([hidden]), .zen-menu:not([hidden]), .zen-musicpanel:not([hidden]), .target-veil:not([hidden]))) #mode-switch { visibility: hidden; } /* the header's mode switch (style.css) lies over the layer: what covers the page covers it too, for the eye and for Tab */
 [data-view="zen"] .zen-corner { position: fixed; z-index: 3; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); display: flex; gap: 2px; }
 [data-view="zen"] :is(.zen-fs, .zen-menubtn, .zen-music-btn, .zen-musicmore) { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--zen-ash); opacity: 0.6; cursor: pointer; transition: opacity 0.6s var(--zen-ease); font-size: 1.5rem; line-height: 1; }
 [data-view="zen"] :is(.zen-fs, .zen-menubtn, .zen-music-btn, .zen-musicmore):is(:hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; }
@@ -91,13 +92,11 @@
 [data-view="zen"] .zen-row:has(.zen-opt[lang]) { margin-bottom: 20px; }
 [data-view="zen"] .zen-rowlab { color: var(--zen-ash); font-size: 16px; }
 [data-view="zen"] .zen-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-[data-view="zen"] .zen-opt, [data-view="zen"] .zen-leave { min-width: 44px; min-height: 44px; padding: 0 14px; border: 1px solid transparent; border-radius: 22px; background: transparent; color: var(--zen-paper); font: inherit; cursor: pointer; transition: background-color 0.6s var(--zen-ease); }
-[data-view="zen"] .zen-opt:hover, [data-view="zen"] .zen-leave:hover { background: var(--zen-sunken); }
+[data-view="zen"] .zen-opt { min-width: 44px; min-height: 44px; padding: 0 14px; border: 1px solid transparent; border-radius: 22px; background: transparent; color: var(--zen-paper); font: inherit; cursor: pointer; transition: background-color 0.6s var(--zen-ease); }
+[data-view="zen"] .zen-opt:hover { background: var(--zen-sunken); }
 [data-view="zen"] .zen-menu input[type="range"] { width: min(185px, 50vw); min-height: 44px; accent-color: var(--zen-paper); }
 [data-view="zen"] .zen-hint { position: fixed; z-index: 3; left: 50%; bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px)); translate: -50% 0; width: max-content; max-width: min(24rem, 90vw); margin: 0; text-align: center; font-size: 0.9rem; color: var(--zen-ash); animation: zen-hint 9s both; pointer-events: none; }
 /* The line after a first Esc that nothing took: quiet, at the foot of the page, gone with the 600 ms window. */
-[data-view="zen"] .zen-esc { position: fixed; z-index: 3; left: 50%; bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px)); translate: -50% 0; width: max-content; max-width: min(24rem, 90vw); margin: 0; text-align: center; font-size: 0.9rem; color: var(--zen-ash); opacity: 0; transition: opacity 0.4s var(--zen-ease); pointer-events: none; }
-[data-view="zen"] .zen-esc[data-on] { opacity: 1; }
 /* The line while a new build waits for the breath (zen.ts `upgrade`): quiet, at the foot of the page, above the terminal layer, and gone with the reload. While it shows, the page keeps its foot (`--zen-foot`, set by the layer's `data-update`) clear of the card, the head's input, and the terminal layer, so it never lies over anything. It takes no focus and no pointer. */
 [data-view="zen"] #zen[data-update] { --zen-foot: 3rem; padding-bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--zen-foot)); }
 [data-view="zen"] #zen[data-update] .zen-term { padding-bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--zen-foot)); }
@@ -188,7 +187,7 @@
 [data-view="zen"] .zen-card .ask-acts > :last-child { margin-left: 0; } /* Standard pushes the last control right (style.css); a lone line (a secret_drop's "answer in the terminal", a read-only dialog's Open the terminal) would stand at the right edge of a centred row */
 [data-view="zen"] .zen-card button:disabled, [data-view="zen"] .composer button:disabled { opacity: 0.55; }
 /* A dialog on the card (ask.ts): the room is the page's, and the send row is never given up for it. The card's inner box is a column no taller than the page, down to the panel; what lies above the send row (the questions, a select's options) gives way and scrolls inside the room that is left, with a soft edge. */
-[data-view="zen"] .zen-card:has(.zen-ask) .zen-card-in { display: flex; flex-direction: column; max-height: calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)) - var(--zen-foot, 0px)); box-sizing: border-box; }
+[data-view="zen"] .zen-card:has(.zen-ask) .zen-card-in { display: flex; flex-direction: column; max-height: calc(100dvh - max(12px, env(safe-area-inset-top)) - var(--zen-band, 0px) - max(12px, env(safe-area-inset-bottom)) - var(--zen-foot, 0px)); box-sizing: border-box; }
 [data-view="zen"] .zen-card:has(.zen-ask) .zen-card-in > * { flex: none; }
 [data-view="zen"] .zen-card:has(.zen-ask) :is(.zen-answer, .zen-ask, .ask) { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; gap: 8px; }
 [data-view="zen"] .zen-ask .ask > :not(.ask-acts, .ask-note) { flex: 0 1 auto; min-height: 5rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding-block: 10px; -webkit-mask-image: var(--zen-edge); mask-image: var(--zen-edge); }
@@ -289,9 +288,13 @@
 	[data-view="zen"] .zen-card:has(.zen-ask) .zen-out:empty { min-height: 0; }
 }
 /* A short window (a phone turned sideways, a small browser): the card gives the questions the room: no unit sub-line or intro, a smaller name, question and gaps, and a send row that stays one line. */
-@media (max-width: 640px) { /* a phone's strip stands at the left, clear of the corner buttons (the fullscreen, the music with its list, and the menu take the right 160 px) and above the companion's name */
-	[data-view="zen"] .zen-strip { left: max(12px, env(safe-area-inset-left)); translate: none; max-width: calc(100vw - 190px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 0.7rem; letter-spacing: 0.02em; } /* the strip says the trains too (todo #125 task 7): a phone's line keeps all four counts in the room the corner leaves it */
+/* The mode switch stands at the top left (style.css). Where the page is too narrow for it beside the companion's 46rem, everything begins under it; a short window has no room to give, so the companion's name stands beside it. */
+@media (max-width: 1180px) and (min-height: 561px) { [data-view="zen"] #zen { --zen-band: 56px; } }
+@media (max-width: 1180px) and (max-height: 560px) { [data-view="zen"] .zen-company > header { padding-left: 116px; } }
+@media (max-width: 640px) { /* a phone's strip stands at the left, under the mode switch and above the companion's name */
+	[data-view="zen"] .zen-strip { top: calc(max(12px, env(safe-area-inset-top)) + 58px); left: max(12px, env(safe-area-inset-left)); translate: none; max-width: calc(100vw - 24px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 0.7rem; letter-spacing: 0.02em; } /* the strip says the trains too (todo #125 task 7): a phone's line keeps all four counts */
 }
+@media (max-width: 640px) and (max-height: 560px) { [data-view="zen"] .zen-strip { top: max(18px, calc(env(safe-area-inset-top) + 8px)); left: 118px; max-width: calc(100vw - 280px); } }
 @media (max-width: 600px) { /* a phone: the choices and the gaps are a little tighter, so more of the list is in view before it scrolls */
 	[data-view="zen"] .zen-card:has(.zen-ask) .zen-card-in { gap: 6px; }
 	[data-view="zen"] .zen-card:has(.zen-ask) :is(.zen-answer, .zen-ask, .ask) { gap: 4px; }
@@ -324,7 +327,7 @@
    The seal marks only where the keyboard is, as a line under a word or a dot's ring, never a ring around a box, so no scroller can cut it. An overlay lets the page
    recede. Borders turn transparent rather than go, so forced colours (below) still draws every one of them. ── */
 [data-view="zen"] .zen-who { font-weight: 400; letter-spacing: 0.14em; }
-[data-view="zen"] #zen :is(.ask-send, .ask-cancel, .cmp-send, .cmp-alt, .cmp-yes, .zen-skip, .zen-history-btn, .cmp-link, .wait-panel .pair-btn, .zen-opt, .zen-leave, .tcard-full, .tcard-go, .tcard-mask, .zen-term-back, .pad-yes, .pad-no, .palette-item):focus-visible { outline: none; text-decoration: underline 1px var(--zen-seal); text-decoration-skip-ink: none; text-underline-offset: 7px; }
+[data-view="zen"] #zen :is(.ask-send, .ask-cancel, .cmp-send, .cmp-alt, .cmp-yes, .zen-skip, .zen-history-btn, .cmp-link, .wait-panel .pair-btn, .zen-opt, .tcard-full, .tcard-go, .tcard-mask, .zen-term-back, .pad-yes, .pad-no, .palette-item):focus-visible { outline: none; text-decoration: underline 1px var(--zen-seal); text-decoration-skip-ink: none; text-underline-offset: 7px; }
 /* The choices: one line each, a dot before it (filled when chosen), the description in ash below; a pointer or the keys light the line, the keys ring the dot in seal. */
 [data-view="zen"] .zen-card .ask-opts { gap: 2px; text-align: left; }
 [data-view="zen"] .zen-card button.ask-opt { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 10px; row-gap: 0; /* the dot spans 9 rows: no gap between the empty ones */ align-items: baseline; padding: 10px 14px; border: 1px solid transparent; border-radius: 14px; background: transparent; color: var(--zen-paper); font: 400 1.05rem/1.5 var(--sans); letter-spacing: 0.04em; text-align: left; transition: background 0.4s var(--zen-ease); }
@@ -371,16 +374,15 @@
 [data-view="zen"] .palette-item:is([data-id="settings"], [data-id="standard"]:not([data-id="settings"] + *), [data-id="effects"], [data-id="music"]:not([data-id="background-quieter"] + *)), [data-view="zen"] .palette-item:not([data-id^="view:"]) + .palette-item[data-id^="view:"], [data-view="zen"] .palette-item:not([data-id^="language:"]) + .palette-item[data-id^="language:"] { margin-top: 14px; } /* the groups: this session, the page, the view, the language, the sounds */
 [data-view="zen"] .zen-musicpanel { border-color: transparent; background: transparent; box-shadow: none; }
 [data-view="zen"] :is(.zen-menuhost:has(> .zen-menu:not([hidden])), .zen-musichost:has(> .zen-musicpanel:not([hidden])))::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--zen-veil); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); pointer-events: auto; /* the veil takes the press that closes the list: it never reaches the card under it (ZVL-F002) */ animation: zen-fade 0.4s var(--zen-ease) both; }
-[data-view="zen"] :is(.zen-opt, .zen-leave) { border-color: transparent; color: var(--zen-ash); transition: color 0.3s var(--zen-ease); }
-[data-view="zen"] :is(.zen-opt, .zen-leave):hover { background: transparent; color: var(--zen-paper); }
+[data-view="zen"] .zen-opt { border-color: transparent; color: var(--zen-ash); transition: color 0.3s var(--zen-ease); }
+[data-view="zen"] .zen-opt:hover { background: transparent; color: var(--zen-paper); }
 [data-view="zen"] .zen-opt:is([aria-pressed="true"], [aria-checked="true"]) { border-color: transparent; background: transparent; color: var(--zen-paper); }
 [data-view="zen"] .zen-opt[aria-checked="true"]::before { content: "● "; font-size: 0.6em; vertical-align: 0.25em; }
-[data-view="zen"] .zen-menu :is(.zen-opt, .zen-leave) { min-height: 46px; min-width: min(78px, 100%); border-radius: 9px; }
-[data-view="zen"] .zen-menu .zen-leave { width: 100%; background: var(--zen-sunken); }
+[data-view="zen"] .zen-menu .zen-opt { min-height: 46px; min-width: min(78px, 100%); border-radius: 9px; }
 [data-view="zen"] .zen-menu .zen-opt[aria-pressed="true"] { background: var(--zen-pick); border-color: var(--zen-line); }
-[data-view="zen"] .zen-menu :is(.zen-opt, .zen-leave, .zen-teams):hover { background: var(--zen-checked); }
+[data-view="zen"] .zen-menu :is(.zen-opt, .zen-teams):hover { background: var(--zen-checked); }
 [data-view="zen"] #zen .zen-menu :is(button, a, input):focus-visible { outline: 2px solid var(--zen-paper); outline-offset: 2px; text-decoration: none; }
-@media (prefers-reduced-motion: reduce) { [data-view="zen"] .zen-ripples { display: none; } [data-view="zen"] .zen-card[data-gone] { display: none; } [data-view="zen"] .zen-line, [data-view="zen"] :is(.zen-fs, .zen-menubtn, .zen-music-btn, .zen-musicmore, .zen-opt, .zen-esc) { transition: none; } [data-view="zen"] .zen-card-in > *, [data-view="zen"] .zen-card [data-fade] { animation: none; } [data-view="zen"] .zen-qs > .ask-one { transition: none; animation: none; } [data-view="zen"] .zen-drift i:last-child { opacity: 0; } [data-view="zen"] .zen-update { animation: none; } }
+@media (prefers-reduced-motion: reduce) { [data-view="zen"] .zen-ripples { display: none; } [data-view="zen"] .zen-card[data-gone] { display: none; } [data-view="zen"] .zen-line, [data-view="zen"] :is(.zen-fs, .zen-menubtn, .zen-music-btn, .zen-musicmore, .zen-opt) { transition: none; } [data-view="zen"] .zen-card-in > *, [data-view="zen"] .zen-card [data-fade] { animation: none; } [data-view="zen"] .zen-qs > .ask-one { transition: none; animation: none; } [data-view="zen"] .zen-drift i:last-child { opacity: 0; } [data-view="zen"] .zen-update { animation: none; } }
 @media (prefers-reduced-motion: reduce) { [data-view="zen"] .tcard { animation: none; } }
 @media (prefers-reduced-motion: reduce) { [data-view="zen"] .palette { animation: none; } }
 @media (forced-colors: active) { [data-view="zen"] .tcard :is(.tcard-cmd, .tcard-input) { border: 1px solid CanvasText; } }
@@ -391,7 +393,7 @@
 	[data-view="zen"] :is(.zen-card, .zen-menu, .zen-musicpanel, .palette-panel, .palette-box) { border: 1px solid CanvasText; }
 	[data-view="zen"] .palette-item[aria-selected="true"] { border: 1px solid Highlight; }
 	[data-view="zen"] .zen-qs > .ask-one[data-dim] { opacity: 0.6; border: 1px dashed GrayText; border-radius: 12px; } /* faded stays readable, and the border says it is the other question */
-	[data-view="zen"] :is(.zen-opt, .zen-leave, .ask-opt, .ask-send, .cmp-send, .ask-cancel, .cmp-alt, .zen-skip)[aria-pressed="true"], [data-view="zen"] :is(.ask-opt, .zen-opt)[aria-checked="true"] { border: 1px solid Highlight; }
+	[data-view="zen"] :is(.zen-opt, .ask-opt, .ask-send, .cmp-send, .ask-cancel, .cmp-alt, .zen-skip)[aria-pressed="true"], [data-view="zen"] :is(.ask-opt, .zen-opt)[aria-checked="true"] { border: 1px solid Highlight; }
 	[data-view="zen"] :is(.ask-send, .cmp-send) { border: 1px solid ButtonText; }
 	[data-view="zen"] .zen-card .ask-opt[aria-checked="true"]::before { forced-color-adjust: none; border-color: Highlight; background: Highlight; } /* the chosen dot, which the block's transparent fill would lose (ZVL-F003) */
 	[data-view="zen"] .zen-card button.ask-opt:focus-visible::before { forced-color-adjust: none; border-color: Highlight; }

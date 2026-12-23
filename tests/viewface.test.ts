@@ -4,7 +4,7 @@ import { type Choice, mountView, resolve, type ViewEnv } from "../gui/view.ts";
 import { mountMode } from "../gui/mode.ts";
 import { type At, faceAfter, type Move, mountFace, zenShows } from "../gui/viewface.ts";
 
-// The page's face when something moves it (gui/viewface.ts, docs/specs/2026-11-26-storybook-theme/spec.md Part A): every control that moves it (the header's Zen button, Esc Esc and the exits, the settings page's picks,
+// The page's face when something moves it (gui/viewface.ts, docs/specs/2026-11-26-storybook-theme/spec.md Part A): every control that moves it (the header's mode switch, a session opened from Zen, the settings page's picks,
 // another tab's pick, the settings route, a new server default, the OS) walked from every start (mode × route × theme), against a plain statement of what the person should see.
 
 const CHOICES: Choice[] = ["auto", "standard", "geek", "raven"];

@@ -252,13 +252,12 @@ test("openAlert shows the alert's dialog through the overlay layer; openStep sho
 	assert.deepEqual(std.core.current, { view: "session", ws: "w", key: "k" }, "the route does not change: the chat keeps showing the command's output");
 });
 
-test("leaving Zen: Standard first, then the item's dialog or the session's comms, and the newest snapshot is drawn (a terminal is Zen's own and never leaves)", () => {
-	const item = alert("a");
+test("to Dashboard: the switch shows the page as it was, a session opened from Zen its comms, and the newest snapshot is drawn (a terminal is Zen's own and never leaves)", () => {
 	const w = world({ stored: "zen" });
 	w.core.snapshot(net(unit("a", "waiting")));
 	assert.equal(w.draws.length, 0, "Standard draws nothing while Zen is shown");
-	w.core.leaveZen({ item });
-	assert.deepEqual([w.core.zenOn(), w.calls, w.draws.length, w.icons.at(-1)], [false, ["show:a"], 1, 1], "the dialog opens over Standard, which draws the snapshot it kept back");
+	w.core.pickMode("dashboard");
+	assert.deepEqual([w.core.zenOn(), w.calls, w.draws.length, w.icons.at(-1)], [false, [], 1, 1], "a plain switch: the page he was on, with the snapshot it kept back, whose new alerts queue as ever");
 	const comms = world({ stored: "zen" });
 	comms.core.leaveZen({ route: { view: "session", ws: "w", key: "s" } });
 	assert.deepEqual([comms.core.zenOn(), comms.calls], [false, ['go:{"view":"session","ws":"w","key":"s"}']]);
@@ -267,16 +266,19 @@ test("leaving Zen: Standard first, then the item's dialog or the session's comms
 	assert.deepEqual([none.core.zenOn(), none.calls], [false, []], "a pause just returns to the page");
 });
 
-test("the header's Zen button: the mode goes on and Zen shows; from the settings page the page leaves it first", () => {
+test("the switch to Zen: the mode goes on and Zen shows; from the settings page the page leaves it first, and to Dashboard the settings page stays", () => {
 	const w = world({ stored: "zen" });
 	w.core.face.leave();
 	assert.equal(w.core.zenOn(), false);
-	w.core.enterZen();
+	w.core.pickMode("zen");
 	assert.deepEqual([w.core.zenOn(), w.mode.on(), w.zenEl.hidden, w.root.dataset.view], [true, true, false, "zen"]);
 	const settings = world({ stored: "zen", route: { view: "settings" } });
 	assert.equal(settings.core.zenOn(), false);
-	settings.core.enterZen();
-	assert.deepEqual([settings.leftSettings, settings.mode.on()], [1, true], "the Zen button on the settings page leaves the page, as Back would, and the mode is on");
+	settings.core.pickMode("zen");
+	assert.deepEqual([settings.leftSettings, settings.mode.on()], [1, true], "Zen on the settings page leaves the page, as Back would, and the mode is on");
+	const stay = world({ stored: "zen", route: { view: "settings" } });
+	stay.core.pickMode("dashboard");
+	assert.deepEqual([stay.leftSettings, stay.mode.on()], [0, false]);
 });
 
 test("a click on a system notification: Zen changes nothing (it tells its item itself), a trust question opens its dialog, any other alert opens its session", () => {

@@ -149,17 +149,6 @@ test("the lists: Zen is a mode, not a view; the completions and the build's them
 	assert.deepEqual(Object.keys(VIEW_ARGUMENTS), ["gui view auto", "gui view standard", "gui view geek", "gui view raven", "gui view storybook"]);
 });
 
-test("the Zen button's look: the word beside the gear, the ensō alone on a 44 px target on a phone, and [Zen] in Geek", () => {
-	const css = readFileSync(new URL("../gui/style.css", import.meta.url), "utf8"), geek = readFileSync(new URL("../gui/themes/geek/geek.css", import.meta.url), "utf8");
-	assert.match(css, /^\.zen-enter \{ display: inline-flex;[^}]*\} \.zen-enter svg \{ display: none;/m, "the word on a wide screen, in every theme");
-	const phone = css.slice(css.indexOf("A phone's tap targets"));
-	assert.match(phone, /\.zen-enter \{ width: 44px; height: 44px; padding: 0; \} \.zen-enter svg \{ display: block; \} \.zen-enter span \{ display: none; \}/, "the ensō alone on a phone, 44 px");
-	assert.ok(!/zen-back|data-zen-away/.test(css), "the old way back and its mark are gone");
-	assert.match(geek, /\[data-view="geek"\] \.zen-enter span::before \{ content: "\["; \} \[data-view="geek"\] \.zen-enter span::after \{ content: "\]"; \}/);
-	assert.match(geek, /\[data-view="geek"\] \.zen-enter svg \{ display: none; \}/, "Geek keeps the word on a phone");
-	assert.match(geek, /\[data-view="geek"\] \.zen-enter b \{ display: none; \}/, "Geek hides the wide label so only [Zen] appears on Home and Settings");
-});
-
 let world = new World();
 afterEach(async () => {
 	await stopHosted();
@@ -172,14 +161,14 @@ test("the server cannot put a page into Zen: gui-view zen is refused with the wa
 	const h = await startHosted(world);
 	await h.ask("gui-view", { view: "raven" });
 	const reply = await h.ask("gui-view", { view: "zen" });
-	assert.deepEqual(reply, { ok: false, error: "Zen is a mode now: enter it with the Zen button in the page's header. The default view is auto, standard, geek, raven, or storybook" });
+	assert.deepEqual(reply, { ok: false, error: "Zen is a mode now: switch to it in the page's header. The default view is auto, standard, geek, raven, or storybook" });
 	assert.deepEqual(JSON.parse(readFileSync(prefs(h.slot.dir), "utf8")), { v: 1, view: "raven" }, "the file is untouched");
 	assert.equal(h.gui().view, "raven", "gui.json keeps the theme");
 	const viewer = world.agent({ id: "viewer", pane: "wA:p1", tab: "wA:t1", deps: { openUrl: async () => {} } });
 	await viewer.start();
 	await viewer.command("gui view zen");
 	assert.equal(viewer.notices.at(-1)!.level, "error");
-	assert.equal(viewer.notices.at(-1)!.text, "Straw net GUI: Zen is a mode now: enter it with the Zen button in the page's header. The default view is auto, standard, geek, raven, or storybook");
+	assert.equal(viewer.notices.at(-1)!.text, "Straw net GUI: Zen is a mode now: switch to it in the page's header. The default view is auto, standard, geek, raven, or storybook");
 });
 
 test("a gui-prefs.json that still says zen reads as auto, the tell adds one line, and nothing rewrites the file until the boss sets a default", async () => {

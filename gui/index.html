@@ -53,6 +53,11 @@
 <div class="shell" inert>
   <header class="hud" id="hud">
     <i class="deco" data-slot="hud" aria-hidden="true"></i>
+    <!-- The modes (modeswitch.ts), on every route and in Zen, which hides the rest of this header around it. First, so no theme's fonts move it. -->
+    <div class="mode-switch" id="mode-switch" role="group" aria-label="Mode" data-m-label="mode_label">
+      <button type="button" data-mode="dashboard" aria-pressed="true" aria-label="Dashboard: the whole page" title="Dashboard: the whole page" data-m-label="mode_dashboard_title" data-m-title="mode_dashboard_title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z"/></svg><span data-m="mode_dashboard">Dashboard</span></button>
+      <button type="button" data-mode="zen" aria-pressed="false" aria-label="Zen: one waiting item at a time" title="Zen: one waiting item at a time" data-m-label="mode_zen_title" data-m-title="mode_zen_title"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-zen"/></svg><span data-m="view_zen">Zen</span></button>
+    </div>
     <a class="brand" href="./" data-route="" aria-label="Straw Net: all bases" data-m-label="brand_label">
       <span class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><use data-icon="brand" href="#i-brand"/></svg></span>
       <div><h1>Straw Net</h1><p data-m="tagline">live net · comms</p></div>
@@ -78,8 +83,6 @@
     <!-- A phone keeps map actions, Head and Settings behind More. -->
     <button class="pair-btn menu-btn bar-more" id="bar-more" type="button" popovertarget="bar-pop" aria-haspopup="true" aria-label="More" title="More" data-m-label="menu_more" data-m-title="menu_more" hidden>⋯</button>
     <a class="pair-btn prefs-btn" id="prefs" href="settings" data-route="settings" aria-label="Settings" data-m-label="settings" data-m-title="settings"><span data-m="settings">Settings</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg></a>
-    <!-- Zen remains available on every route, including Settings. -->
-    <button class="pair-btn zen-enter" id="zen-enter" type="button" aria-label="Enter Zen (one waiting item at a time)" title="Enter Zen (one waiting item at a time)" data-m-label="zen_enter_title" data-m-title="zen_enter_title"><svg viewBox="0 0 24 24" aria-hidden="true"><use data-icon="zen" href="#i-zen"/></svg><span data-m="zen_enter">Zen</span><b data-m="zen_enter_wide">Zen</b></button>
     <small id="map-last"></small>
   </header>
   <div id="link-home"></div>

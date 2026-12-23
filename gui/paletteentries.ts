@@ -5,12 +5,12 @@ import type { MenuDeps } from "./zenmenu.ts";
 // What Zen puts in the palette: the page's actions it can do now, then the preferences the corner menu has (no theme: it is the settings page's, O4) (the same functions, so the two never disagree), and Music when a switch for it is given.
 /** The page's actions; one left out is one the page cannot do now (no companion, nothing to step to). */
 export interface Acts {
-	/** Leave Zen: the device's theme shows. */
+	/** Switch to Dashboard: the device's theme shows. */
 	leave(): void;
 	settings?(): void;
 	companion?: { name: string; session(): void; terminal?(): void; /** Back to the breathing circle (Z-D16). */ rest(): void };
 	cycle?: { prev(): void; next(): void };
-	/** The head tower, on the circle screen: talk to it, read the whole conversation, or open its page in Standard. */
+	/** The head tower, on the circle screen: talk to it, read the whole conversation, or open its page in Dashboard. */
 	head?: { talk(): void; history(): void; page(): void };
 }
 export interface Prefs extends MenuDeps { music?: { on(): boolean; set(on: boolean): void } }

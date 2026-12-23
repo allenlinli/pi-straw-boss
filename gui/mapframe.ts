@@ -26,7 +26,7 @@ export function mapFrame(el: (id: string) => HTMLElement) {
 				hud.insertBefore(el("stats"), el("alert-row"));
 				el("bar").append(el("legend"));
 				hud.insertBefore(el("link"), el("map-last"));
-				hud.insertBefore(more, el("zen-enter"));
+				hud.insertBefore(more, el("link"));
 			}
 		}
 		acts.hidden = view === "settings";
@@ -35,7 +35,7 @@ export function mapFrame(el: (id: string) => HTMLElement) {
 			if (tabs && !phone) el("map-nav").append(head);
 			else acts.insertBefore(head, dismiss);
 			if (tabs && phone) acts.append(prefs);
-			else hud.insertBefore(prefs, el(tabs ? "map-last" : "zen-enter"));
+			else hud.insertBefore(prefs, el(tabs ? "map-last" : "link"));
 		}
 		if (focused === tab && (phone || !tabs)) hud.querySelector<HTMLElement>(".brand")!.focus();
 		else if (focused === prefs || focused === head || focused === more || pop.contains(focused)) {

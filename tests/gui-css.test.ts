@@ -271,8 +271,8 @@ test("Zen: a trust list is centred without bullets, and the companion's name has
 	assert.match(zenRule(".zen-company > header").map((r) => r.body).join(";"), /padding:\s*24px 100px 0 0/);
 });
 
-test("Zen: on a phone the status strip stands at the left, clear of the corner buttons", () => {
-	const narrow = /@media \(max-width: 640px\) \{[^@]*\.zen-strip \{[^}]*left:\s*max\(12px[^}]*translate:\s*none[^}]*max-width:\s*calc\(100vw - 190px\)/;
+test("Zen: on a phone the status strip stands at the left, under the mode switch", () => {
+	const narrow = /@media \(max-width: 640px\) \{[^@]*\.zen-strip \{ top: calc\([^;]*\+ 58px\);[^}]*left:\s*max\(12px[^}]*translate:\s*none/;
 	assert.match(zen, narrow);
 });
 

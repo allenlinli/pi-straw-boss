@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { capLine, capOfTodos, capTasksOf, type DeviceCap, joinCaps, type MainCap, type MainFacts, pauseOf, pauseText, readCaps, readDevice, roomFor, staleOf, underFor, writeCap, writeDevice } from "../src/capacity.ts";
+import { capLine, capOfTodos, capTasksOf, type DeviceCap, joinCaps, type MainCap, type MainFacts, openOf, pauseOf, pauseText, readCaps, readDevice, roomFor, staleFacts, staleOf, underFor, writeCap, writeDevice } from "../src/capacity.ts";
 import { todosOf } from "../src/items.ts";
 
 // Device capacity (docs/specs/2026-11-24-capacity.md): the todo list's facts, the join with the workers that run, the device row's flags, and the files.
@@ -64,6 +64,15 @@ test("only a named person suppresses stale and ready work", () => {
 		const d = join_([main("a", { state: "idle", fileMtime: 1, entryUpdated: 1 })], readCaps(dir));
 		assert.deepEqual([d.ready, !!d.mains[0]?.stale], waitsOn === " boss " ? [0, false] : [1, true]);
 	}
+});
+
+test("an until beside a waitsOn ends the deferral (docs/specs/2026-12-24-claims.md, cause 1a); a waitsOn without one still has no end", () => {
+	const at = Date.parse("2026-12-24T00:00:00Z"), list = (metadata: object) => { const snapshot = { nextId: 2, tasks: [{ id: 1, subject: "review", status: "in_progress", metadata }] }, tasks = capTasksOf(snapshot); return { ...capOfTodos(tasks, snapshot), ...openOf(tasks, snapshot) }; };
+	const idle = { session: "s", state: "idle", worked: at - 6 * 3600_000, entryUpdated: at - 6 * 3600_000 }, hold = (metadata: object, now = at) => staleFacts(idle, list(metadata), true, now).hold;
+	assert.equal(hold({ waitsOn: "alice", until: "2026-12-24T01:00:00Z" }), "deferred", "until it comes the wait defers");
+	assert.equal(hold({ waitsOn: "alice", until: "2026-12-23T23:00:00Z" }), undefined, "past it the todo is unanswered again");
+	assert.equal(hold({ waitsOn: "alice", until: "next week" }), "deferred", "a date nobody can read is none");
+	assert.equal(hold({ waitsOn: "alice" }), "deferred");
 });
 
 test("background work clears stale in both modes without reserving capacity", () => {

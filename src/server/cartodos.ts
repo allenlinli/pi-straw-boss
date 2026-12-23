@@ -244,9 +244,9 @@ export class CarTodos {
 	}
 	private change(lives: readonly TodoLife[], fn: (r: CarTodo) => void): void { for (const l of lives) this.d.book.updateTodo(l.project, l.key, l.file.states.at(-1)!, fn); }
 
-	/** Nobody holds a list any more (its session wrapped): what is due of this life is over; the steps after a landing only with the landing itself. */
-	close(entry: StateEntry, how: string): void {
-		for (const due of this.due()) if ((due.step !== "then" || entry.state === "landed") && due.lives.some((l) => l.file.states.includes(entry))) this.change(due.lives, (r) => { r.done[due.step] = { at: iso(this.d.now()), how }; });
+	/** Nobody holds a list any more (its session wrapped): what is due of this life is over; the steps after a landing only with the landing itself. `steps`: they alone are elsewhere now, and a sender that comes back still moves its todo. */
+	close(entry: StateEntry, how: string, steps = false): void {
+		for (const due of this.due()) if ((due.step === "then" ? entry.state === "landed" : !steps) && due.lives.some((l) => l.file.states.includes(entry))) this.change(due.lives, (r) => { r.done[due.step] = { at: iso(this.d.now()), how }; });
 		const life = this.landed(entry);
 		if (life && stillOwes(life)) this.change([life], (r) => { r.done.then = { at: iso(this.d.now()), how }; });
 	}

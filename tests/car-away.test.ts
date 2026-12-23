@@ -71,3 +71,17 @@ test("what waits on the todo of a sender that is away hears of the landing", asy
 	await t.set("landed", A);
 	assert.equal(t.w.cars.book.todoFate(uid!)?.where?.is, "landed");
 });
+
+for (const [minutes, places] of [[5, "its list"], [45, "the pool"]] as const) test(`settle5-F002 a sender ${minutes} minutes away over the receipt and the landing: its todo is settled, what it blocks goes on, and the steps are in ${places} alone`, async () => {
+	const { t, m, item, id } = await claimed();
+	await m.call({ action: "create", subject: "use it", blockedBy: [id] });
+	m.send(A, { todo: `#${id}`, then: "check ws01" });
+	m.record(); t.live.delete(m.id);
+	await t.set("received", A); await t.tick(MIN); await t.set("landed", A);
+	for (let i = 0; i < minutes; i++) { await t.tick(MIN); await t.look(); }
+	t.live.add(m.id);
+	await settleDown(t, [m]); await settleDown(t, [m], 5, HOUR);
+	const own = m.tasks().filter((x) => /check ws01/.test(x.description ?? "")).length, pool = t.items().filter((x) => /check ws01/.test(x.task.description ?? "")).length;
+	assert.deepEqual([m.task(id).status, m.task(id).settled?.length, own, pool, t.item(item).state], ["completed", 1, minutes === 5 ? 1 : 0, minutes === 5 ? 0 : 1, "done"]);
+	assert.match(m.msgs.join("\n"), /«use it» can go on: landed/);
+});

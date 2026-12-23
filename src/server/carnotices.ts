@@ -189,7 +189,7 @@ export class CarNotices {
 		// A slow reload is not an end: in the pool its steps would be somebody else's when it is back. No train waits meanwhile.
 		const missed = absent && entry.state === "landed" && this.steps(item) ? item.notice?.attempts.find((a) => a.outcome === "not-live") : undefined;
 		if (heir === undefined && missed && this.d.now() - Date.parse(missed.at) < STEPS_MS) return void (item.notice!.waivedAt || this.record(item, false, true));
-		if (heir === undefined && entry.state === "landed" && await this.toPool(item)) { this.d.todos?.close(entry, "posted"); return this.record(item, true); }
+		if (heir === undefined && entry.state === "landed" && await this.toPool(item)) { this.d.todos?.close(entry, "posted", true); return this.record(item, true); }
 		await this.escalate(item, why, absent);
 	}
 	/** The live session the coordinator's work went on to; null when the broker cannot be asked. */

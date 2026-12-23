@@ -40,11 +40,12 @@ export const boardPath = (dir: string, root: string) => join(dir, '.boards', `${
 export const pointer = (file: string) => join(dirname(file), 'artifacts', file.slice(file.lastIndexOf('_') + 1, -6), 'sb-board.json');
 
 /** The index names a record, never grants control. Check the owner, file and original place against the server's committed state on every read. */
-function lookup(file: string): Board | undefined {
+function lookup(file: string, json = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'))): Board | undefined {
 	if (!/_[a-zA-Z0-9][a-zA-Z0-9.-]*\.jsonl$/.test(file)) return;
-	const ref = JSON.parse(readFileSync(pointer(file), 'utf8')) as { dir: string; root: string };
+	const ref = json(pointer(file)) as { dir: string; root: string } | undefined;
+	if (ref === undefined) return;
 	if (!uuid(ref.root)) throw new Error('Invalid board pointer');
-	const b = JSON.parse(readFileSync(boardPath(ref.dir, ref.root), 'utf8')) as Board;
+	const b = json(boardPath(ref.dir, ref.root)) as Board;
 	if (b.root !== ref.root) throw new Error('Invalid rotation record');
 	return b;
 }
@@ -64,9 +65,9 @@ export function inheritedPairs(owner: string, file?: string): readonly Pair[] {
 	} catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 	return [];
 }
-function launchFolders(parent: Pane, file: string) {
+function launchFolders(parent: Pane, file: string, json?: (file: string) => unknown) {
 	try {
-		const b = lookup(file);
+		const b = lookup(file, json);
 		if (!b?.active) return;
 		const last = b.owners.at(-1)!;
 		const visible = last.file === file && parent.agent === 'pi' && (!parent.tokens?.sb_role || parent.tokens.sb_role === 'main') && sameTerminal(b.place, { paneId: parent.pane_id, tabId: parent.tab_id, workspaceId: parent.workspace_id ?? '', terminalId: parent.terminal_id });
@@ -77,10 +78,10 @@ function launchFolders(parent: Pane, file: string) {
 }
 
 /** Resolve each run once before the ordinary transcript and limit rules. A fallback may launch in any later owner's folder. */
-export function boardRows<T extends { row: { id?: string } }>(parent: Pane | undefined, read: (file: string, only?: Set<string>) => T[]): T[] {
+export function boardRows<T extends { row: { id?: string } }>(parent: Pane | undefined, read: (file: string, only?: Set<string>) => T[], json?: (file: string) => unknown): T[] {
 	const file = parent?.agent_session?.value;
 	if (!parent || !file) return [];
-	const board = launchFolders(parent, file);
+	const board = launchFolders(parent, file, json);
 	if (!board?.runs.length) return read(file);
 	const transferred = new Set(board.runs.filter(r => r.first <= board.index).map(r => r.id));
 	const own = read(file).filter(c => !transferred.has(c.row.id!));

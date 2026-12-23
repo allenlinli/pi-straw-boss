@@ -1,8 +1,9 @@
 import { readdirSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 import { dirname, join } from "node:path";
-import { integrationOff } from "../trainswitch.ts";
-import { type BoardRead, type BoardStep, type CarRow, factsOf, readJsonFile, type ReadBudget, readTrainboards, readYard, trainboardDir, type Writer, yardPath } from "../train/board.ts";
+import { displayFiles } from "../displayfiles.ts";
+import { SWITCH, type SwitchState, switchState } from "../trainswitch.ts";
+import { type BoardRead, type BoardStep, type CarRow, factsOf, readJsonFile, type ReadBudget, readTrainboards, readYard, trainboardDir, trainFiles, type TrainFiles, type Writer, yardPath } from "../train/board.ts";
 import { departedApp } from "../train/departure.ts";
 import { carFacts, type CarFact, type Life } from "../train/carfacts.ts";
 import { carFileName, type CarState, type CarView, noticeStatus } from "../train/cars.ts";
@@ -195,21 +196,21 @@ function unitOf(join: YardJoin, project: string, code: string, writer?: string):
  * The yards of the snapshot: per project the forming trains of its `yard.json` and every train of its trainboards, with the unit of the net that runs each. `undefined` when there is nothing to show (no trainboard folder, or no project in
  * it has a train or a yard). Never throws on what a file holds; a folder that cannot be listed is told in `problems`.
  */
-export function readYards(deps: YardDeps, join_: YardJoin): Yards | undefined {
+export function readYards(deps: YardDeps, join_: YardJoin, files?: TrainFiles): Yards | undefined {
 	const { stateDir } = deps, now = (deps.now ?? Date.now)(), isAlive = deps.alive ?? ((w: Writer) => writerAlive(w)), clean = text(stateDir);
 	const root = trainboardDir(stateDir), listed = listDirs(root), problems = listed.failed ? [listed.failed] : [];
-	const names = listed.names.slice(0, MAX_PROJECTS), { trains: reads, truncated, unlisted } = readTrainboards(stateDir);
+	const names = listed.names.slice(0, MAX_PROJECTS), { trains: reads, truncated, unlisted } = readTrainboards(stateDir, { files });
 	problems.push(...unlisted);
 	// A board's writer is asked once, however many ways its liveness is used.
-	const lives = new Map<BoardRead, boolean>(), opened = departedApp(stateDir);
+	const lives = new Map<BoardRead, boolean>(), opened = departedApp(stateDir, files);
 	const live = (read: BoardRead & { ok: true }) => (lives.has(read) ? lives.get(read)! : (lives.set(read, isAlive(read.board.writer)), lives.get(read)!));
 	const facts: TrainFacts[] = reads.map((read) => factsOf(read, { now, alive: () => (read.ok ? live(read) : false), opened }));
 	const load = deps.load ? { now: deps.load.now, cores: deps.load.cores } : undefined;
-	const budget: ReadBudget = { left: deps.budget ?? READ_BUDGET_BYTES };
+	const budget: ReadBudget = { left: deps.budget ?? READ_BUDGET_BYTES, files };
 	const projects: ProjectYard[] = [];
 	for (const project of names) {
 		const mine = reads.flatMap((read, i) => (read.project === project ? [{ read, fact: facts[i]! }] : []));
-		const yard = readYard(yardPath(stateDir, project)), missing = !yard.ok && yard.reason === "cannot read: ENOENT";
+		const yard = readYard(yardPath(stateDir, project), files), missing = !yard.ok && yard.reason === "cannot read: ENOENT";
 		const lives = lifeLookup(stateDir, project, budget, deps.book), seen = deps.seen ?? seenAt;
 		if (!mine.length && missing && !lives.others.some(l => l.holder)) continue;
 		const noticeOf = noticeLookup(stateDir, project, budget, clean, deps.book);
@@ -292,14 +293,15 @@ export function trainyardSeam(o: TrainyardOptions) {
 		const now = o.load?.() ?? { now: loadavg()[0]!, cores: availableParallelism() };
 		return Number.isFinite(now.now) && now.cores > 0 ? { now: Math.round(now.now), cores: now.cores } : undefined;
 	};
-	const off = () => integrationOff(o.env, o.stateDir);
+	const begin = trainFiles(), config = displayFiles<SwitchState>(s => !s.problem);
+	const off = () => config()(join(o.stateDir, "config.json"), () => switchState(o.env, o.stateDir), JSON.stringify([o.env[SWITCH], o.env.STRAW_BOSS_DESK])).off;
 	return {
 		yards(join_: YardJoin): Yards | undefined {
 			if (off()) return undefined;
 			try {
 				const load = reading();
 				const book = o.book?.();
-				return readYards({ stateDir: o.stateDir, ...(o.now ? { now: o.now } : {}), ...(o.alive ? { alive: o.alive } : {}), ...(load ? { load } : {}), ...(book ? { book } : {}) }, join_);
+				return readYards({ stateDir: o.stateDir, ...(o.now ? { now: o.now } : {}), ...(o.alive ? { alive: o.alive } : {}), ...(load ? { load } : {}), ...(book ? { book } : {}) }, join_, begin());
 			} catch (error) {
 				return { projects: [], problems: [plain(`the trains could not be read: ${(error as Error).message}`.split(o.stateDir).join("<state>"), 200)] };
 			}

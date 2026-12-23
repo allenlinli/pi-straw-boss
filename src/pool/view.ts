@@ -1,6 +1,8 @@
 import { basename } from 'node:path';
 import type { PoolFacts } from './cap.ts';
 import type { Item } from './rule.ts';
+import type { PoolReader, PoolSnapshot } from './reader.ts';
+import { projectLinks } from './waitstore.ts';
 import { readItems, readPools } from './store.ts';
 import { type PoolStatus, poolStatus, statusText } from './viewstatus.ts';
 
@@ -9,8 +11,17 @@ export interface PoolRow extends PoolStatus {
 	id: string; project: string; kind: Item['kind']; subject: string; points: number; holder?: string; due?: number;
 }
 /** Open first, oldest first; resolve links only for the 50 displayed rows. */
-export function poolRows(stateDir: string): PoolRow[] {
-	const status = poolStatus(), items = readPools(stateDir).flatMap(p => readItems(stateDir, p.key)).filter(it => it.state === 'open' || it.state === 'claimed');
+export function poolRows(stateDir: string, reader?: PoolReader): PoolRow[] {
+	// Reuse the records that supplied the rows, even for a prerequisite outside the display cut.
+	// A pending push may name a different project; projectLinks still looks that one up itself.
+	const snapshots = new Map<string, PoolSnapshot>();
+	const items = (reader?.projects() ?? readPools(stateDir)).flatMap(({ key }) => {
+		if (!reader) return readItems(stateDir, key);
+		const snapshot = reader.read(key);
+		if (snapshot.project !== undefined) snapshots.set(snapshot.project, snapshot);
+		return snapshot.items;
+	}).filter(it => it.state === 'open' || it.state === 'claimed');
+	const status = poolStatus(projectLinks(project => snapshots.get(project)?.links()));
 	return items.sort((a, b) => Number(a.state === 'claimed') - Number(b.state === 'claimed') || a.posted.at - b.posted.at).slice(0, 50).map(it => ({
 		...status(it), id: it.id, project: basename(it.project), kind: it.kind, subject: it.task.subject.slice(0, 120), points: it.task.points ?? 1,
 		...(it.claim && { holder: it.claim.by.slice(0, it.claim.by.startsWith('script:') ? 40 : 8) }), ...(it.kind === 'standing' && it.due !== undefined && { due: it.due }),

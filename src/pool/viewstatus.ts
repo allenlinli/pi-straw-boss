@@ -21,8 +21,7 @@ function displayLink(raw: string) {
 }
 
 /** One resolver per local view; only item and ticket references need a live store snapshot. */
-export function poolStatus() {
-	const links = projectLinks();
+export function poolStatus(links = projectLinks()) {
 	return (it: Item): PoolStatus => {
 		const status: PoolStatus = { state: it.state, ...ticketField(it.source?.id) };
 		if (it.state !== 'open' && it.state !== 'claimed') return status;

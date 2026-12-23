@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { commanding, type Mark, markOf, type Row, sessionMark, subagentsOfAll } from "./netdata.ts";
 import { attention } from "./coordination/domain/projection.ts";
+import { displayJson } from "./displayfiles.ts";
 import { tabsOf } from "./coordination/domain/roster.ts";
 import { sessionRoster } from "./coordination/session-roster.ts";
 import { cutCards } from "./waitbudget.ts";
@@ -106,9 +107,9 @@ export function buildNet({ sessions, panes: ps, workspaces: all, children, servi
 }
 
 /** One reading of Herdr and intercom as a net. */
-export async function collectNet({ run, world = worldOf(run), sessions, now = Date.now(), refs, sessionDir, trust, services, head, leads }: { leads?: () => ReadonlySet<string>; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; now?: number; refs?: Map<string, Ref>; sessionDir?: string; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }): Promise<Net> {
+export async function collectNet({ run, world = worldOf(run), sessions, now = Date.now(), refs, sessionDir, trust, services, head, leads }: { leads?: () => ReadonlySet<string>; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; now?: number; refs?: Map<string, Ref>; sessionDir?: string; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }, activity?: (file: string) => unknown): Promise<Net> {
 	const [live, { panes: ps, workspaces: all }] = await Promise.all([sessions(), world()]);
-	const net = buildNet({ sessions: live, panes: ps, workspaces: all, children: subagentsOfAll(ps, now), sessionDir, ...(services ? { services } : {}), ...(head ? { head } : {}), ...(leads ? { leads: leads() } : {}) }, refs), asks = trust?.asks(ps, all) ?? [];
+	const net = buildNet({ sessions: live, panes: ps, workspaces: all, children: subagentsOfAll(ps, now, undefined, false, activity), sessionDir, ...(services ? { services } : {}), ...(head ? { head } : {}), ...(leads ? { leads: leads() } : {}) }, refs), asks = trust?.asks(ps, all) ?? [];
 	return asks.length ? { ...net, trust: asks } : net;
 }
 
@@ -125,10 +126,10 @@ export function joinOf(net: Net): YardJoin {
 export function netSource(env: { leads?: () => ReadonlySet<string>; auto?: () => AutoSnap | undefined; autoable?: () => boolean; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
 	let refs = new Map<string, Ref>(), live: Session[] = [];
 	const gone = new Map<string, { ref: Ref; at: number }>(), sessions = async () => (live = await env.sessions()), dismissed = new Set<string>(), ended = new Set<string>();
-	const lately = trackActivity();
+	const lately = trackActivity(), activity = displayJson();
 	const drop = (u: { subs: Unit[] }) => (u.subs.forEach((c) => c.ended && ended.add(c.key)), (u.subs = u.subs.filter((c) => !(c.ended && dismissed.has(c.key))))); // finished subagents the page dismissed
 	async function read(lite = false): Promise<Net> {
-		const next = new Map<string, Ref>(), at = Date.now(), net = await collectNet({ ...env, sessions, refs: next });
+		const next = new Map<string, Ref>(), at = Date.now(), net = await collectNet({ ...env, sessions, refs: next }, activity());
 		await withPending(net, (key) => next.get(key), env.hub?.relayed(live, next), env.board?.waits?.()); // what waiting units wait on, and the dialogs bridges relay; a subagent watching a monitor is not finished, so this comes before the finished are counted
 		ended.clear();
 		net.bases.forEach((b) => [...(b.tower ? [b.tower] : []), ...b.tabs.flatMap((t) => t.units), ...b.outside].forEach(drop));
@@ -138,7 +139,8 @@ export function netSource(env: { leads?: () => ReadonlySet<string>; auto?: () =>
 		refs = next;
 		const seen = lately(net); // after the dialogs and the finished: the marks the page shows
 		if (lite) return seen; // a timer's reading (the backstop, the dialog forwarder): the registry and the dialogs' binding, not what only the page draws
-		const board = env.board?.rows(seen, live.map((x) => x.id)), cap = board && env.board?.capacity?.(), pool = board && env.board?.pool?.(), boarded = board ? { ...seen, board, ...(cap ? { capacity: cap } : {}), ...(pool ? { pool } : {}) } : seen, snap = env.auto?.(), able = env.autoable?.() ? { ...boarded, autoable: true as const } : boarded, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
+		const files = env.board?.begin?.();
+		const board = env.board?.rows(seen, live.map((x) => x.id), files), cap = board && env.board?.capacity?.(files), pool = board && env.board?.pool?.(), boarded = board ? { ...seen, board, ...(cap ? { capacity: cap } : {}), ...(pool ? { pool } : {}) } : seen, snap = env.auto?.(), able = env.autoable?.() ? { ...boarded, autoable: true as const } : boarded, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
 		if (!yards) return shown;
 		const load = env.trainyard!.load();
 		return { ...shown, yards, ...(load ? { load } : {}) };

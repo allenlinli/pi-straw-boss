@@ -1,6 +1,7 @@
 import { statSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PoolFacts } from "./pool/cap.ts";
+import { createPoolReader } from "./pool/reader.ts";
 import { type PoolRow, poolRows } from "./pool/view.ts";
 import { type BoardItem, clean, type Count, type Entry, joinLocal, type LiveMain, type Src } from "./board.ts";
 import { cachedWaits, queueFacts } from "./heavy/waits.ts";
@@ -9,6 +10,7 @@ import { lineEntries } from "./boardline.ts";
 import type { Plan } from "./boardplan.ts";
 import { capDir, capLine, type DeviceCap, readDevice, rowCap, snoozeLine, underFor } from "./capacity.ts";
 import { isCoordinatorDuty } from "./duty.ts";
+import { displayJson, stamp } from "./displayfiles.ts";
 import { readHold, readHolding } from "./hold.ts";
 import type { Net } from "./net.ts";
 import type { Snooze } from "./snooze.ts";
@@ -102,7 +104,7 @@ export function cachedEntries(read: (dir: string) => Entry[] = lineEntries) {
 		let sig: string | undefined;
 		try {
 			const caps = capDir(dir);
-			sig = readdirSync(caps).filter((n) => n.endsWith(".json") && !n.startsWith("_")).sort().map((n) => { const st = statSync(join(caps, n)); return `${n}:${st.size}:${st.mtimeMs}:${st.ino}`; }).join("|");
+			sig = readdirSync(caps).filter((n) => n.endsWith(".json") && !n.startsWith("_")).sort().map((n) => { return `${n}:${stamp(statSync(join(caps, n), { bigint: true }))}`; }).join("|");
 		} catch { /* no folder yet, or a file went away between the listing and the stat: read it plainly */ }
 		if (sig !== undefined && last?.dir === dir && last.sig === sig) return last.entries;
 		const entries = read(dir);
@@ -113,18 +115,18 @@ export function cachedEntries(read: (dir: string) => Entry[] = lineEntries) {
 
 /** What the net reads the board through (`netSource`'s `board`): nothing when there is no row, so an empty computer's snapshot has no `board`. A failed read leaves the board out and the net up. `entries`: how the folder is parsed (a test counts it). */
 export function boardSeam(o: { dir: string; now(): number; entries?: (dir: string) => Entry[] }) {
-	const entries = cachedEntries(o.entries), waits = cachedWaits(dirname(o.dir), queueFacts);
-	return { waits: () => waits(o.now()),
+	const entries = cachedEntries(o.entries), waits = cachedWaits(dirname(o.dir), queueFacts), begin = displayJson(), pool = createPoolReader(dirname(o.dir));
+	return { begin, waits: () => waits(o.now()),
 		/** `live`: the session ids the broker lists now; a session it lists is open even when Herdr's reading has no pane for it (BV2-F002, the rule `/boss board` uses). */
-		rows(net: Pick<Net, "bases">, live: readonly string[] = []): BoardViewRow[] | undefined {
+		rows(net: Pick<Net, "bases">, live: readonly string[] = [], read = begin()): BoardViewRow[] | undefined {
 			try {
 				const open = openSessions(net);
 				for (const id of live) open.add(id);
 				const mains = mainsOfNet(net), dir = topicsDir(dirname(o.dir));
-				const rows = boardRows(entries(o.dir), mains, o.now(), open, readDevice(capDir(o.dir), o.now()));
+				const rows = boardRows(entries(o.dir), mains, o.now(), open, readDevice(capDir(o.dir), o.now(), undefined, read));
 				const owners = new Set(mains.filter(m => holdsTopic({ role: m.role ?? "main", duty: m.duty })).map(m => m.session));
 				for (const row of rows) {
-					const p = owners.has(row.session) && readTopic(dir, row.session)?.pick;
+					const p = owners.has(row.session) && readTopic(dir, row.session, undefined, read)?.pick;
 					if (p) row.pick = { by: p.by, key: p.key, model: p.model, thinking: p.thinking ?? (p.thinkingBias ? "auto" : undefined) };
 				}
 				return rows.length ? rows : undefined;
@@ -133,10 +135,10 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 			}
 		},
 		/** The work pool's open and claimed items (pool/view.ts) for the head page's Pool fold; none when it is empty. */
-		pool: (): PoolRow[] | undefined => { try { return ((r) => (r.length ? r : undefined))(poolRows(dirname(o.dir))); } catch { return undefined; } },
+		pool: (): PoolRow[] | undefined => { try { return ((r) => (r.length ? r : undefined))(poolRows(dirname(o.dir), pool)); } catch { return undefined; } },
 		/** The device row (capacity.ts) for the board's fold; none without a fresh one. */
-		capacity(): CapView | undefined {
-			const d = readDevice(capDir(o.dir), o.now()), h = readHold(capDir(o.dir), o.now()), mine = readHolding(capDir(o.dir), o.now());
+		capacity(read = begin()): CapView | undefined {
+			const dir = capDir(o.dir), d = readDevice(dir, o.now(), undefined, read), h = readHold(dir, o.now(), false, read), mine = readHolding(dir, o.now(), read);
 			return d && { ...capView(d, o.now()), ...(h ? { held: { label: h.label, short: h.short, main: h.byName } } : {}), ...(mine.length ? { holds: mine.map((x) => ({ label: x.label, short: x.short, main: x.main, honoured: x.honoured })) } : {}) };
 		},
 	};

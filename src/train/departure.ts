@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type AppIntegration, appIntegrationOf, appsSnapshot } from "./appsconfig.ts";
-import { readJsonFile, trainboardDir, writePrivate } from "./board.ts";
+import { readJsonFile, type TrainFiles, trainboardDir, writePrivate } from "./board.ts";
 import { FOLDER_CODE_RE, isCode, isName, isObject } from "./spec.ts";
 import type { Unwritten } from "./waits.ts";
 
@@ -37,10 +37,10 @@ export function saveDeparture(stateDir: string, t: { project: string; code: stri
 export const dropDeparture = (file: string | undefined): void => void (file && rmSync(file, { force: true }));
 
 /** The snapshot of train `code` of `project`: undefined when it has none; a refusal when it is there and cannot be read or is no snapshot, never the funnel instead. */
-export function readDeparture(stateDir: string, project: string, code: string): Departure | { refusal: string } | undefined {
+export function readDeparture(stateDir: string, project: string, code: string, files?: TrainFiles): Departure | { refusal: string } | undefined {
 	let file: string;
 	try { file = departureFile(stateDir, project, code); } catch { return undefined; }
-	const read = readJsonFile(file, MAX_BYTES), unknown = `so the settings train ${code} departed with are unknown`;
+	const read = readJsonFile(file, MAX_BYTES, undefined, files), unknown = `so the settings train ${code} departed with are unknown`;
 	if (!read.ok) return read.reason === "cannot read: ENOENT" ? undefined : { refusal: `sb: ${file} cannot be read (${read.reason}), ${unknown}` };
 	const d = read.value;
 	if (!isObject(d) || d.v !== 1 || typeof d.file !== "string" || !isObject(d.apps) || (d.defaults !== undefined && !isObject(d.defaults))) return { refusal: `sb: ${file} is no departure snapshot, ${unknown}` };
@@ -51,9 +51,9 @@ export function readDeparture(stateDir: string, project: string, code: string): 
  * The app train `code` of `project` departed with, and the targets that app deploys to in those settings: what a train that has not written its board yet might hold (board.ts `factsOf`). Undefined when the train kept no
  * snapshot, it does not read, it names no app (an open without a manifest's app keeps every app's), or the app's settings or targets are no object: then nothing narrows what the train holds.
  */
-export function departedApp(stateDir: string): (project: string, code: string) => Unwritten | undefined {
+export function departedApp(stateDir: string, files?: TrainFiles): (project: string, code: string) => Unwritten | undefined {
 	return (project, code) => {
-		const read = readDeparture(stateDir, project, code);
+		const read = readDeparture(stateDir, project, code, files);
 		if (read === undefined || "refusal" in read || read.project !== project || read.code !== code || !isName(read.app)) return undefined;
 		const integration = read.apps[read.app] ?? {}, targets = integration.targets ?? {};
 		if (!isObject(integration) || !isObject(targets)) return undefined;

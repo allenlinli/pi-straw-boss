@@ -126,10 +126,10 @@ export function deriveTopic(o: { session: string; name?: string; tab?: string; c
 
 const fileOf = (dir: string, session: string) => join(dir, `${session}.json`);
 /** The topic of `session`, or none: a file that fails the structure check is none. */
-export function readTopic(dir: string, session: string, history?: (rows: TopicWrite[]) => void): Topic | undefined {
+export function readTopic(dir: string, session: string, history?: (rows: TopicWrite[]) => void, read = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"))): Topic | undefined {
 	if (!safeSession(session)) return undefined;
 	try {
-		const raw = JSON.parse(readFileSync(fileOf(dir, session), "utf8")) as Record<string, unknown>;
+		const raw = read(fileOf(dir, session)) as Record<string, unknown>;
 		if (raw?.v !== 1 || raw.session !== session || typeof raw.at !== "number" || (raw.by !== "tower" && raw.by !== "proposed" && raw.by !== "derived")) return undefined;
 		const parts = checkTopic(raw), pick = readMainPick(raw.pick);
 		const topic: Topic = { v: 1, session, ...parts, by: raw.by, at: raw.at, ...(pick && { pick }), ...(typeof raw.tower === "string" ? { tower: clean(raw.tower, 128) } : {}), ...(typeof raw.why === "string" ? { why: clean(raw.why, 200) } : {}), ...(typeof raw.narrowed === "number" ? { narrowed: raw.narrowed } : {}), ...(Number.isSafeInteger(raw.rev) && (raw.rev as number) > 0 ? { rev: raw.rev as number } : {}) };

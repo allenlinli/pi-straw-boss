@@ -80,7 +80,7 @@ A train is settled when it has ended, each of its cars has its end, each notice 
 
 ## Moving over
 
-At the first start sb handles today's waits once: a todo waiting on a landed car is asked to close with the landing as evidence, one waiting on a received car becomes handed over. It lists what it changed to each main in one message. A slip from before `then:` never said what comes after the landing, so its landing brings one new todo that asks for what the old one still names. `cli.mjs train waits` shows first what will move, and writes nothing.
+At the first start sb handles today's waits once: a todo waiting on a landed car is asked to close with the landing as evidence, one waiting on a received car becomes handed over. It lists what it changed to each main in one message. A slip from before `then:` never said what comes after the landing, so its landing brings one new todo that asks for what the old one still names. The code for that (`Rest` in `src/server/cartodos.ts`) goes after 0.188.0. `cli.mjs train waits` shows first what will move, and writes nothing.
 
 ## Done when
 

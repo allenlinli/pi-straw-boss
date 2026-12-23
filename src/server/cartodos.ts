@@ -94,7 +94,10 @@ const landingOf = (life: TodoLife): Landing => { const rest = left(life); return
 const owes = ({ file, rest }: Landing) => Boolean(file.then?.length || rest);
 /** Whether a car landed whose sender's steps are no todo and no pool item yet. */
 export const stillOwes = (life: TodoLife): boolean => endOf(life.file)?.state === "landed" && !recordOf(life).done.then && owes(landingOf(life));
-/** The todo of a car whose slip was written before a slip had `then:` and `todo:`: nobody was asked what comes after the landing, and only the todo's own text says it. */
+/**
+ * The todo of a car whose slip was written before a slip had `then:` and `todo:` (0.186.0 and older): nobody was asked what comes after the landing, and only the todo's own text says it. `Rest`, `left`, `restName` and `CarTodo.text` go after 0.188.0:
+ * by then no server that wrote such a slip, or dropped the lines after a rollback, still has a car that rides.
+ */
 interface Rest { id: number; text?: string }
 const left = (life: TodoLife): Rest | undefined => {
 	const { done: { received: over }, text, since } = recordOf(life);

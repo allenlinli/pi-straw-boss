@@ -9,7 +9,7 @@ interface Reading {
 	monitors?: ({ id: string; status: string; exit?: number } | string)[];
 	waits?: { id: string }[];
 }
-export interface Signals { alerts: string[]; waits: string[]; running: string[]; children: number }
+export interface Signals { alerts: string[]; waits: string[]; running: string[]; children: string[] }
 const needs = new Set(['waiting', 'asking', 'blocked', 'stalled', 'idle', 'offline', 'gone', 'done', 'finished', 'failed', 'error', 'dead', 'stopped']);
 
 /** Compare edges, not levels: ticking a todo while a completed monitor remains visible is progress. */
@@ -23,10 +23,10 @@ export function signals(r: Reply, idleMs?: number): Signals {
 	if (u.finished) alerts.push('finished');
 	for (const m of u.mains ?? []) add(m.handle, m.state);
 	for (const m of u.units ?? []) add(m.unit, m.state);
-	let children = 0;
+	const children: string[] = [];
 	for (const child of u.subs ?? []) {
 		if (child.mark === 'done' || child.mark === 'finished') continue;
-		children++; add(`child:${child.name}`, child.mark);
+		children.push(child.name); add(`child:${child.name}`, child.mark);
 	}
 	for (const m of u.monitors ?? []) {
 		if (typeof m === 'string') { if (/\b(done|error|failed|stale|stopped|exit)\b/.test(m)) alerts.push(m); }
@@ -40,5 +40,5 @@ export function signals(r: Reply, idleMs?: number): Signals {
 }
 export function actionable(state: string, before: Signals | undefined, after: Signals): boolean {
 	return needs.has(state) && state !== 'waiting' || state === 'expired' || after.alerts.some(a => !before?.alerts.includes(a)) ||
-		!!before && (before.children > 0 && !after.children || before.running.some(id => !after.running.includes(id)) || before.waits.some(id => !after.waits.includes(id)));
+		!!before && (before.children.length > 0 && !after.children.length || before.running.some(id => !after.running.includes(id)) || before.waits.some(id => !after.waits.includes(id)));
 }

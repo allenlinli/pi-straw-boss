@@ -62,6 +62,19 @@ test('a default watch retains progress across restart and reports it on the next
 	assert.match(b.sent[0]!.text, /waiting.*worker.*todo 1\/3/); b.watches.stopAll();
 });
 
+test('passing train steps and individual child finishes appear on the list and next wake, not as separate messages', async () => {
+	const w = world(); await w.add({ everyChange: undefined });
+	const a = unit({ key: 'a', name: 'alpha' }), b = unit({ key: 'b', name: 'beta' });
+	await w.beat(netOf([unit({ subs: [a, b] })]));
+	const next = netOf([unit({ subs: [b] })]);
+	next.yards = { projects: [{ project: 'p', forming: [], waiting: [], trains: [{ code: '1114-a', state: 'live', key: 'u1', cars: [], steps: [{ id: 1, kind: 'full-check', name: 'unit', status: 'completed', round: 1, waits: [], outcome: 'passed' }] }] }] };
+	await w.beat(next); assert.deepEqual(w.sent, []);
+	assert.match(JSON.stringify(w.watches.list('s1')), /child finished: alpha.*passed/);
+	await w.beat(netOf([unit({ mark: 'done' })]));
+	assert.match(w.sent[0]!.text, /mark done.*child started: alpha, beta.*child finished: alpha.*passed/);
+	w.watches.stopAll();
+});
+
 test('pre-upgrade watches retain progress without waking, then wake on a question and finish', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'legacy-watch-')), file = join(dir, 'watches.json'); dirs.push(dir);
 	const w = world({ file });

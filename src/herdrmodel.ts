@@ -20,7 +20,7 @@ export interface HerdrTab { tab_id: string; workspace_id: string; label?: string
 export type { Location, Session } from "./intercom/session.ts";
 export type { ServiceKind } from "./coordination/roles.ts";
 export { HEAD_LABEL, SEAT_LABEL, TOWER_LABEL } from "./terminal/seats.ts";
-export { ALLY_MARK, ARROW, KIND_MARK, MARK } from "./terminal/marks.ts";
+export { ALLY_MARK, ARROW, KIND_MARK, LEAD_MARK, MARK } from "./terminal/marks.ts";
 
 // The stand-in agent: the sb server reports `tower` on a standing pane while the tower prompt runs there, so the tower keeps its row in Herdr's Agents list between runs (docs/how-it-works.md,
 // The standing pane). Herdr clears a reported agent about a second after the pane's foreground is back at its idle shell prompt, whatever the label, which is why the prompt is a process of its

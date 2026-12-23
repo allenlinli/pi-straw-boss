@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
 import { boardResult } from "../src/boardlevels.ts";
 import { ARM_IDLE_MS, ARM_MESSAGE } from "../src/idlewake.ts";
+import { KIND_MARK, LEAD_MARK } from "../src/herdr.ts";
 import { leadOf, leadProject, leadSessions } from "../src/lead.ts";
 import { ARM_TEXT, REARM_TEXT } from "../src/moments.ts";
 import { buildNet } from "../src/net.ts";
@@ -100,6 +101,8 @@ test("two standing mains: neither leads until one takes the seat, and the second
 	assert.equal(asked(a).length, 1);
 	assert.match(asked(a)[0]!.title, /lead.*acme/i);
 	assert.equal(lead(), "a");
+	await until(() => mark(1).sb_mark === LEAD_MARK, "the lead's star in the sidebar");
+	assert.equal(mark(2).sb_mark, KIND_MARK.standing, "another standing main keeps the plain lighthouse");
 	await assert.rejects(duty(b, { lead: true }), /acme already has a lead: a \(session a\)/);
 	assert.equal(asked(b).length, 0);
 	assert.equal(mark(2).sb_duty, "standing", "the refused one stays standing");
@@ -109,6 +112,7 @@ test("two standing mains: neither leads until one takes the seat, and the second
 	await duty(a, { lead: false });
 	assert.equal(lead(), undefined);
 	assert.equal(mark(1).sb_duty, "standing");
+	await until(() => mark(1).sb_mark === KIND_MARK.standing, "the star goes with the seat");
 	await take(b);
 	assert.equal(lead(), "b");
 });
@@ -251,6 +255,7 @@ test("a handover passes the seat: the successor leads without a confirm, call_pe
 	world.herdr.pane(next.pane).cwd = a.cwd;
 	assert.match(world.broker.delivered.find((m) => m.to === next.id)!.message, /lead seat of project acme passes to you/);
 	assert.equal(lead(), next.id, "from the moment the old main let go");
+	await until(() => mark(1).sb_mark === KIND_MARK.standing, "the old lead's star goes with the seat");
 	await toLead(c, "before its next turn");
 	await next.fire("agent_settled");
 	await world.quiet();

@@ -24,6 +24,8 @@ export interface MainDuty {
 	leadGranted(): boolean;
 	/** A handover's commit: the lead's seat goes to the successor. Throws, with the seat still held here, when the pass cannot be written. */
 	passLead(to: string): void;
+	/** Called once the seat passed on: the old lead's tokens are written again. No kind changed, so `onWrite` stays silent. */
+	onPass(cb: () => void): void;
 	/** Take or release a project seat when this session becomes or ceases to be main. */
 	mainChanged(): void;
 	/** Writes a kind entry (all four fields), sets `s.duty`, and returns what it was. */
@@ -40,7 +42,7 @@ export interface MainDuty {
 
 export function createMainDuty(kit: Kit): MainDuty {
 	const { pi, s, cfg, guiDir } = kit;
-	const listeners: Parameters<MainDuty["onWrite"]>[0][] = [];
+	const listeners: Parameters<MainDuty["onWrite"]>[0][] = [], passed: (() => void)[] = [];
 	let off: () => boolean | undefined = () => undefined, guarded: (() => boolean) | undefined;
 	const integrationOn = () => (guarded ? guarded() : !integrationOff(cfg.env, guiDir)) && off() !== true;
 	const seat = releaseSeat(kit), leading = leadSeat(kit), trains = () => (todosOfBranch(s.branch()) ?? []).filter((t) => t.sb?.kind === "train");
@@ -81,6 +83,7 @@ export function createMainDuty(kit: Kit): MainDuty {
 	const duty: MainDuty = {
 		integrationOn,
 		onWrite: (cb) => void listeners.push(cb),
+		onPass: (cb) => void passed.push(cb),
 		promptsOff: (read) => void (off = read),
 		trainOn: (read) => void (guarded = read),
 		now: () => s.duty && available(s.duty) ? s.duty : "coordinator",
@@ -99,6 +102,7 @@ export function createMainDuty(kit: Kit): MainDuty {
 			leading.pass(to);
 			s.lead = undefined;
 			try { forget(); } catch { /* the pass is newer than this claim, which ends it all the same */ }
+			for (const cb of passed) cb();
 		},
 		check(duty, reason, lead) {
 			const why = reason.replace(/\s+/g, " ").trim(), role = kit.role();

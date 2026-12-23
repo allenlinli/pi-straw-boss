@@ -4,14 +4,14 @@ import { isCode, isName, shortCode } from "./train/spec.ts";
 import { type CoordinatorDuty, isCoordinatorDuty } from "./duty.ts";
 import type { Role } from "./coordination/roles.ts";
 import { type HerdrRun, type HerdrTab, type HerdrWorld, isHead, isSub, type Pane, type Place, report, type Workspace, worldOf } from "./herdr.ts";
-import { ALLY_MARK, ARROW, KIND_MARK, MARK } from "./terminal/marks.ts";
+import { ALLY_MARK, ARROW, KIND_MARK, LEAD_MARK, MARK } from "./terminal/marks.ts";
 
 // Five display tokens for the sidebar plugin and for Herdr's own Agents rows, written next to `sb_role`:
 //  - `sb_order`: a sort key that lays the net out as the head tower's workspace first, then the other workspaces in Herdr's order, in each the tower
 //    and then the tabs in tab order, in each tab the main agent and then the members, and every subagent right after the session that launched it,
 //    its own subagents after it in turn. Segments are fixed-width and `.`-separated, so plain string order is the numeric order of every segment,
 //    and a subagent's key is its parent's key plus one more segment, which sorts after the parent and before the parent's next sibling.
-//  - `sb_mark`: a short label that says what a net member is, its kind's glyph alone for a main agent (`KIND_MARK`; the star U+F005 when it has none), a person (U+F007) alone for a member, and for a subagent its kind's glyph alone (`[sub]` and the launcher's name when it has none).
+//  - `sb_mark`: a short label that says what a net member is, its kind's glyph alone for a main agent (`KIND_MARK`; a project lead's has a star after it, `LEAD_MARK`; the star U+F005 when it has none), a person (U+F007) alone for a member, and for a subagent its kind's glyph alone (`[sub]` and the launcher's name when it has none).
 //    A tower has none: its tab already carries the radio tower glyph.
 //  - `sb_main_tab` / `sb_tab`: a main agent's or a member's tab label, one token per role so a row can color each (a Herdr rule sees only its own token).
 //    A member's keeps the `sb_tab` name it has had since 0.7.2, so a row reading it works with sessions that have not reloaded; 0.13.3's `sb_member_tab` is cleared.
@@ -31,7 +31,7 @@ const part = (n: number, width = 3) => String(n).padStart(width, "0");
 const short = (name: string) => (name.length > NAME_MAX ? `${name.slice(0, NAME_MAX - 1)}…` : name);
 
 /** A train's own code and project. Integrators are identified by a main's duty or, for a member, by its tab main's `sb_duty` token. */
-export interface Who { code?: string; project?: string; integrator?: boolean; /** A main's own kind (its `sb_duty`): its mark. */ duty?: CoordinatorDuty }
+export interface Who { code?: string; project?: string; integrator?: boolean; /** A main's own kind (its `sb_duty`): its mark. */ duty?: CoordinatorDuty; /** It holds its project's lead seat: the star after its kind's glyph. */ lead?: boolean }
 
 /**
  * The key of a session that is in the net, or undefined when Herdr cannot place it. Workspaces count among the base ones (a sub workspace is a
@@ -99,7 +99,7 @@ export function allyKids(towerKey: string, allies: { pane: string; label: string
 
 /** The mark of a role: none for a tower (its tab carries the glyph), a main's kind glyph (the code-fork for the integrator), the train glyph and the short code for a train (none when the code is no code). */
 const markOf = (role: Role, who: Who): string | null =>
-	role === "tower" ? null : role === "train" ? (who.code ? `${MARK.train} ${shortCode(who.code)}` : null) : role === "main" ? (isCoordinatorDuty(who.duty) ? KIND_MARK[who.duty] : who.integrator ? MARK.integrator : MARK.main) : MARK[role];
+	role === "tower" ? null : role === "train" ? (who.code ? `${MARK.train} ${shortCode(who.code)}` : null) : role === "main" ? (who.lead && who.duty === "standing" ? LEAD_MARK : isCoordinatorDuty(who.duty) ? KIND_MARK[who.duty] : who.integrator ? MARK.integrator : MARK.main) : MARK[role];
 
 /**
  * What a session publishes besides its role: its own tokens (null clears them when Herdr cannot place the session, a tower has no mark, and none
@@ -110,7 +110,7 @@ export async function netTokens(run: HerdrRun, place: Place, role: Role, name: s
 	const { panes: ps, workspaces: all, tabs: tabList } = await world(place.workspaceId);
 	const pane = ps.find((p) => p.pane_id === place.paneId);
 	const parent = role === "member" && pane && tabDuty(pane, ps);
-	const mine: Who = { ...(role === "train" && who.code !== undefined && isCode(who.code) && isName(who.project) ? { code: who.code, project: who.project } : {}), ...(role === "main" && who.integrator ? { integrator: true } : {}), ...(role === "main" && who.duty ? { duty: who.duty } : {}), ...(isCoordinatorDuty(parent) ? { duty: parent } : {}) };
+	const mine: Who = { ...(role === "train" && who.code !== undefined && isCode(who.code) && isName(who.project) ? { code: who.code, project: who.project } : {}), ...(role === "main" && who.integrator ? { integrator: true } : {}), ...(role === "main" && who.duty ? { duty: who.duty } : {}), ...(role === "main" && who.lead ? { lead: true } : {}), ...(isCoordinatorDuty(parent) ? { duty: parent } : {}) };
 	const key = pane && orderKey(role, pane, ps, all, tabList, mine);
 	const children = subagentsOfAll(ps, now, MAX_KIDS, true);
 	// Never clear another publisher's pane: a former child may now belong to a resumer, even before it has sb tokens.

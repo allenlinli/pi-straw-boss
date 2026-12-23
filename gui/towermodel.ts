@@ -56,6 +56,11 @@ function noticeText(n: TowerService["notices"][number], o?: Opts): string {
 	if (n.kind === "loop" && n.retryAt === undefined && n.text === "The tower is held after repeated start failures; check the standing pane.") return m.tower_notice_start_hold({}, o);
 	if (n.kind === "loop" && n.id === "loop") return n.retryAt === undefined ? m.tower_notice_loop({}, o) : m.tower_notice_retry_at({ time: clock(n.retryAt) }, o);
 	if (n.kind === "start" && n.id.startsWith("backoff") && n.retryAt !== undefined) return (n.id === "backoff" ? m.tower_notice_backoff : m.tower_notice_backoff_ally)({ why: BACKOFF_WHY[n.cause ?? ""]?.({}, o) ?? n.text, time: clock(n.retryAt), n: String(n.n ?? 1) }, o); // runinfra.ts; a held tower's own retry is the `loop` notice
+	if (n.id === "quarantine") {
+		const count = /^(\d+) quarantined /.exec(n.text)?.[1]; // server/crashhold.ts showQuarantine
+		if (count) return m.tower_notice_quarantine({ count }, o);
+		if (n.text.startsWith("Cannot read quarantine count")) return m.tower_notice_quarantine_unread({}, o);
+	}
 	if (n.kind === "late" && n.text.startsWith(LATE)) return m.tower_notice_late({ what: n.text.slice(LATE.length) }, o);
 	return n.text;
 }

@@ -11,6 +11,8 @@ export const KIND_MARK = {
 	coordinator: "\u{f0833}", integrator: MARK.integrator, releaser: "\uf135", standing: "\u{f09ff}", train: MARK.train,
 	worker: "\u{f05b7}", scout: "\u{f00a5}", planner: "\u{f1353}", reviewer: "\u{f0349}",
 } as const satisfies Record<Duty | "train", string>;
+/** A project lead's mark: its standing kind, then the star. A sidebar rule that starts with the lighthouse still matches it. */
+export const LEAD_MARK = `${KIND_MARK.standing} ${MARK.main}`;
 export const ARROW = "[sub]";
 /** The `sb_mark` prefix of an ally run's pane; the device's label follows it. */
 export const ALLY_MARK = "[ally]";

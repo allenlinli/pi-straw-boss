@@ -1,7 +1,7 @@
 import { execFileExe } from "../exe.mjs";
 import { refuses, sendSignal } from "./kill.ts";
 import type { Proc, Ref } from "./proc.ts";
-import { readTable, type Run } from "./table.ts";
+import { named, programOf, readTable, type Run } from "./table.ts";
 
 // What a program started, as the process groups it is in, for a wrapper that must know when all of it is gone (`turn run`, server/turncli.ts). A program's own group does not hold it all: GNU `timeout`, `heavy run`, a train
 // gate and a nested `turn run` each give what they start a group of its own.
@@ -16,6 +16,9 @@ import { readTable, type Run } from "./table.ts";
 //
 // Without a table (`ps` failed) a signal goes to the groups of the last good look while that is under a minute old (`GAP_MS`), and to those this end has stopped: a stopped group cannot end by itself, so its number is still its own.
 // The program's number is its own for as long as this process holds the child. No other number is signalled, and never 1 or below or the group this process is in.
+//
+// A session of its own. What the program left running after its own end may be a server that put itself in one (a daemon). `quiet` does not wait for those; a session shows by its leader, so one whose leader had ended before any look
+// saw it is waited for like the rest.
 //
 // Out of reach: a process in a group of its own whose starter had ended before the first look that could have shown it (a daemon; the wrapper looks after 0.25 s, 0.5 s, 1 s, 2 s, then every 5 s), a process of another
 // account (sudo), and work on another machine or in a container, whose processes the daemon there started. The program did not wait for the first, for only a parent can wait. A SIGTERM handler that starts such a process and ends at once is
@@ -33,6 +36,8 @@ export interface FamilyDeps {
 	/** Runs after each look that read the table. */ looked?(): void;
 }
 export type Family = ReturnType<typeof openFamily>;
+/** A process of the program that still runs: its pid and its name (never a command line). `apart`: in a session of its own. */
+export interface Left { pid: number; program: string; apart?: true }
 
 /** The rows of `table` that are the program's: the `known` ones (pid to start time) still there, what stands in `groups` that were its at the look before, and all that those started. */
 export function familyOf(table: readonly Proc[], known: ReadonlyMap<number, string>, groups: ReadonlySet<number>): Proc[] {
@@ -57,6 +62,14 @@ export function innerFirst(rows: readonly Proc[]): number[] {
 	return [...depth].sort(([, a], [, b]) => b - a).map(([g]) => g);
 }
 
+/** The groups of `rows` in another session than the program's, on top of those `known` to be: a session's leader has its own, and what a member of one starts is in it. */
+function apartOf(rows: readonly Proc[], program: number, known: Set<number>): Set<number> {
+	const group = new Map(rows.map((p) => [p.pid, p.pgid])), leaders = rows.filter((p) => p.pid === p.pgid && p.pid !== program);
+	for (const p of leaders) if (p.session) known.add(p.pid);
+	for (let size = -1; size !== known.size;) { size = known.size; for (const p of leaders) if (known.has(group.get(p.ppid) ?? 0)) known.add(p.pid); }
+	return known;
+}
+
 /** `ps` that fails, or is cut off, gives no table: a part of one would read as processes that are gone. */
 const whole: Run = (file, args) => new Promise((done, fail) => execFileExe(file, args, { encoding: "utf8", maxBuffer: 1 << 26, deadline: 3000, env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }, (error, stdout) => (error ? fail(error) : done(String(stdout)))));
 const readAll = async () => { const table = await readTable(whole, { all: true }); return table?.some((p) => p.pid === process.pid) ? table : undefined; };
@@ -67,7 +80,7 @@ const GAP_MS = 60_000, LOOK_MS = 250;
 export function openFamily(d: FamilyDeps) {
 	const now = d.now ?? Date.now, sleep = d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))), read = d.read ?? readAll, answers = d.answers ?? groupAnswers, send = d.send ?? sendSignal;
 	let known = new Map<number, string>(d.started ? [[d.pid, d.started]] : []), groups = new Map<number, string | undefined>([[d.pid, d.started]]), doubt = new Set<number>(), at = now(), last: Promise<unknown> = Promise.resolve();
-	let me = { pid: process.pid, pgid: -1 }; /** What this end has stopped. */ const stopped = new Set<number>();
+	let rows: Proc[] = [], me = { pid: process.pid, pgid: -1 }; /** The groups in a session of their own. */ let apart = new Set<number>(); /** What this end has stopped. */ const stopped = new Set<number>();
 
 	async function once(): Promise<boolean> {
 		const from = now(), table = await read().catch(() => undefined);
@@ -77,7 +90,7 @@ export function openFamily(d: FamilyDeps) {
 		}
 		const root = d.held() ? table.find((p) => p.pid === d.pid) : undefined, stale = from - at > GAP_MS;
 		if (root) known.set(d.pid, root.started);
-		const rows = familyOf(table, known, stale ? stopped : new Set(groups.keys()));
+		rows = familyOf(table, known, stale ? stopped : new Set(groups.keys()));
 		me = { pid: process.pid, pgid: table.find((p) => p.pid === process.pid)?.pgid ?? me.pgid };
 		const before = groups;
 		const run = new Set(rows.filter((p) => !p.zombie).map((p) => p.pgid));
@@ -85,6 +98,7 @@ export function openFamily(d: FamilyDeps) {
 		groups = new Map(innerFirst(rows).filter((g) => run.has(g)).map((g) => [g, known.get(g) ?? before.get(g)]));
 		// A group nobody in it proves any more, and whose leader is not there to tell: it still counts, and is never signalled.
 		doubt = new Set([...doubt, ...(stale ? before.keys() : [])].filter((g) => !groups.has(g) && table.some((p) => p.pgid === g && !p.zombie) && !table.some((p) => p.pid === g)));
+		apart = apartOf(rows, d.pid, new Set([...apart].filter((g) => groups.has(g))));
 		at = from;
 		d.looked?.();
 		return true;
@@ -103,19 +117,28 @@ export function openFamily(d: FamilyDeps) {
 			signal(["SIGSTOP"], more);
 		}
 	}
-	/** Waits up to `ms` for all of it to end; whether nothing of it runs. */
-	async function gone(ms: number, every = 50, lookEvery = LOOK_MS): Promise<boolean> {
+	const all = () => [...groups.keys(), ...doubt], near = () => all().filter((g) => !apart.has(g));
+	async function wait(of: () => number[], ms: number, every: number, lookEvery: number): Promise<boolean> {
 		for (const end = now() + ms; ; await sleep(every)) {
-			if (![...groups.keys(), ...doubt].some(answers)) return true;
+			if (!of().some(answers)) return true;
 			if (now() < end && now() - at < lookEvery) continue;
-			if ((await look()) && !groups.size && !doubt.size) return true; // only zombies answered
+			if ((await look()) && !of().length) return true; // only zombies answered
 			if (now() >= end) return false;
 		}
 	}
+	/** Waits up to `ms` for all of it to end; whether nothing of it runs. */
+	const gone = (ms: number) => wait(all, ms, 50, LOOK_MS);
 	return {
 		look, gone,
-		/** The groups that ran at the last look, the program's own left out. */
-		groups: (): Group[] => [...[...groups].map(([pid, started]) => ({ pid, ...(started ? { started } : {}) })), ...[...doubt].map((pid) => ({ pid }))].filter((g) => g.pid !== d.pid).sort((a, b) => a.pid - b.pid),
+		/** `gone`, but for what is in a session of its own. */
+		quiet: (ms: number, every = 50, lookEvery = LOOK_MS) => wait(near, ms, every, lookEvery),
+		/** The groups that ran at the last look, the program's own left out; `near`: those in a session of their own too. */
+		groups: (only?: "near"): Group[] => (only ? near() : all()).filter((g) => g !== d.pid).sort((a, b) => a - b).map((pid) => ((started) => ({ pid, ...(started ? { started } : {}) }))(groups.get(pid))),
+		/** What of it still runs, as the last look named it, for a person to read. */
+		left: (): Left[] => [
+			...rows.filter((p) => !p.zombie && (p.pid !== d.pid || d.held()) && answers(p.pgid)).map((p) => ({ pid: p.pid, program: programOf(named(p)).replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").slice(0, 40), ...(apart.has(p.pgid) ? { apart: true as const } : {}) })),
+			...[...doubt].map((pid) => ({ pid, program: "a group whose first process has ended" })),
+		].sort((a, b) => a.pid - b.pid),
 		/** Every process of it seen at the last look. */
 		known: (): Ref[] => [...known].map(([pid, started]) => ({ pid, started })),
 		/** Ends all of it: SIGTERM, and SIGKILL to what is left `graceMs` after this call; whether nothing of it runs. */

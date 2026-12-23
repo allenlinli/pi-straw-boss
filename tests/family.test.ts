@@ -132,6 +132,20 @@ test("no signal goes to group 1 or to the group this process is in, whatever the
 	assert.deepEqual([...new Set(w.sent.map((s) => s.split(" ")[1]))].sort(), ["100", "130"]);
 });
 
+test("what is left after the program's end: a group in the program's session is waited for, one in a session of its own is not, nor what that one started, also once its leader ended", async () => {
+	const w = world([row(100, 50, 100, { session: true }), row(101, 100, 100, { comm: "/bin/sleep" }), row(110, 100, 110, { session: true, comm: "node" }), row(111, 110, 111), row(120, 100, 120)]);
+	await w.family.look();
+	w.held = false;
+	w.rows = w.rows.filter((p) => p.pid !== 100 && p.pid !== 110).map((p) => ({ ...p, ppid: 1 })).concat(row(112, 111, 110));
+	await w.family.look();
+	assert.deepEqual(w.family.left(), [{ pid: 101, program: "sleep" }, { pid: 111, program: "x", apart: true }, { pid: 112, program: "x", apart: true }, { pid: 120, program: "x" }]);
+	assert.deepEqual(w.family.groups("near").map((g) => g.pid), [120]);
+	assert.equal(await w.family.quiet(300), false);
+	w.rows = w.rows.filter((p) => p.pid === 111 || p.pid === 112);
+	assert.equal(await w.family.quiet(300), true);
+	assert.deepEqual([await w.family.gone(300), w.sent], [false, []]);
+});
+
 test("a zombie nobody reaps does not run, and a program whose start time could not be read is known while it is this process's child", async () => {
 	const w = world([row(100, 50, 100, { zombie: true }), row(110, 100, 110)], { started: undefined });
 	await w.family.look();

@@ -4,9 +4,9 @@ import { heavyOf } from "../heavy.ts";
 import type { Holder as SlotHolder } from "../heavyslots.ts";
 import { JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
 import { type Attempt, type End, type Entry, graceOf, type Leader, type Line, lineNames, lineOf, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
-import { afterText, forecast, forecastText, frontText, holderText, lineText, missText, parseAfter, parseRange, parseSpan, pauseText, rangeText, spanText } from "../linetext.ts";
+import { afterText, forecast, forecastText, frontText, holderText, lineText, leftText, missText, parseAfter, parseRange, parseSpan, pauseText, rangeText, spanText } from "../linetext.ts";
 import { tierOf } from "../priority.ts";
-import { openFamily } from "../procs/family.ts";
+import { type Left, openFamily } from "../procs/family.ts";
 import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { codeOf, type Exit, guardProgram, startProgram } from "../procs/program.ts";
@@ -17,20 +17,25 @@ import { type HeavyIo, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.t
 import { LOCK_NAME } from "./trainlock.ts";
 
 // `cli.mjs turn run` and `turn list` (docs/specs/2026-12-23-baton.md): the process waits for its turn on a line (lines.ts), runs the program in a group of its own, stops it at its cap, and passes the turn on
-// once all the program started is gone (procs/family.ts). It exits with the program's code, 124 at the cap, 2 on a usage error, 127 for a program that is not found, 143 when it was stopped. What it says goes to stderr, so the
+// once all the program started is gone (procs/family.ts). What a program that ended by itself left running is waited for a minute at most (LEFT_MS), not at all when it is in a session of its own, and never killed. It exits with the program's code, 124 at the cap, 2 on a usage error, 127 for a program that is not found, 143 when it was stopped. What it says goes to stderr, so the
 // program's stdout stays the program's; MonitorCreate reads its progress lines from both. A line that cannot be read or written runs nothing: a turn is the promise that nobody else runs.
 // `SB_TURN_HELD` names the turns a program runs in (`box2:<entry>`): a `turn run` for one of those lines inside it runs at once, since it would wait for itself. It counts only while that turn stands: a server or
 // a session started inside a turn carries the name on after it.
 
 export const CAPPED = 124;
 const TELL_MS = 60_000, GRACE_MS = 4_000, TICK_MS = 1_000, PASS_MS = 3_000, FIRST_LOOK_MS = 250, LOOK_MS = 5_000;
-export interface TurnIo extends HeavyIo { /** For tests: sends a signal to a group of the program. */ send?(target: number, signal: NodeJS.Signals): void }
+/** How long, in awake time, a turn waits for what its program left running; it says so 6 times meanwhile, since a monitor without output is stopped. */
+const LEFT_MS = 60_000;
+/** The signals somebody else ends a program with. One it brings on itself (SIGSEGV, SIGABRT) is its own end, as an exit code is. */
+const KILLED = new Set<NodeJS.Signals>(["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGQUIT"]);
+export interface TurnIo extends HeavyIo { /** For tests: sends a signal to a group of the program. */ send?(target: number, signal: NodeJS.Signals): void; /** For tests: LEFT_MS. */ leftMs?: number }
 
 const USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY] [--session ID] [--name NAME] -- PROGRAM [ARG...]
        cli.mjs turn list [--line NAME] [--json]
   --line     the resource: 1 to 32 of a-z, 0-9 and -; the first turn makes the line
   --est      how long the program takes, as a range (10-20m, 90s-5m, 1-2h) or one figure
-  --cap      where the program and all it started are stopped, counted from its start (default: 1.5 times the high end)
+  --cap      where the program and all it started are stopped, counted from its start (default: 1.5 times the high end);
+             what a program that ended by itself left running is not stopped, and holds the turn for a minute at most
              a stop ends a local ssh, not what it runs on the other machine: use ssh -tt, or a timeout there equal to the cap
   --key      names a repeated job: its actual times are kept under it, and its place for 15 minutes (default: --what)
   --after    not before a time of day or a date and time, or after another entry (its id in turn list); others pass meanwhile
@@ -178,7 +183,7 @@ function capClock(cap: number, now: () => number) {
 async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io: TurnIo, stop: Stop): Promise<number | "lost" | "back"> {
 	const now = io.now ?? Date.now, grace = () => graceOf(io.stateDir, io.env, GRACE_MS);
 	const change = async (what: () => unknown) => { try { return await settle(what, PASS_MS) !== undefined; } catch { return false; } };
-	const pass = async (how: End, ms?: number) => { if (turn && !(await change(() => turn.end(how, ms)))) await change(() => turn.leave(how, ms)); }; // a turn that cannot be passed on is freed as a dead one's is
+	const pass = async (how: End, ms?: number, behind?: readonly Left[]) => { if (turn && !(await change(() => turn.end(how, ms, behind)))) await change(() => turn.leave(how, ms, true)); }; // a turn that cannot be passed on is freed as a dead one's is
 	const back = async () => { if (turn) await change(() => turn.back()); return "back" as const; };
 	const slot = await slotFor(program, line, req, io, stop);
 	if (slot === "stopped") return back();
@@ -193,14 +198,18 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 		noted.add(p.pid);
 		const leaderOf = (pid: number): Leader => { const started = startOf(pid); return { pid, ...(started ? { started } : {}) }; }, leader = leaderOf(p.pid), guard = p.group ? guardProgram(leader) : undefined;
 		const drop = async () => { p.drop(); await endGroup(p.child, { group: p.group, graceMs: grace(), sleep: realSleep }); await Promise.race([p.exited, realSleep(500)]); guard?.ended(); };
-		let over = false, written = "[]";
+		let over = false, written = JSON.stringify({ groups: [] });
+		/** The program's own end; what it started may run on, till `passBy` at most. */
+		let own: { exit: Exit; code: number; ms: number; passBy?: number } | undefined;
+		/** What others must know of the running program, and of its end even if this process is killed meanwhile. */
+		const facts = () => (own ? { end: endOf(own.code), ran: Math.round(own.ms), ...(own.passBy === undefined ? { groups: family!.groups() } : { groups: family!.groups("near"), behind: family!.left(), passBy: own.passBy }) } : { groups: family!.groups() });
+		const write = () => { const f = facts(), text = JSON.stringify(f); if (text === written) return true; if (turn && !turn.note(f)) return undefined; written = text; return true; };
 		const family = p.group ? openFamily({
 			...leader, held: () => p.child.exitCode === null && p.child.signalCode === null, ...(io.send ? { send: io.send } : {}),
 			looked() {
-				const groups = family!.groups(), text = JSON.stringify(groups);
 				guard?.tell(family!.known());
-				for (const { pid, started } of groups) if (started && !noted.has(pid)) (noted.add(pid), noteOwned(pid)); // only a test run keeps note
-				if (text !== written) try { if (!turn || turn.note({ groups })) written = text; } catch { /* the next look writes it */ }
+				for (const { pid, started } of family!.groups()) if (started && !noted.has(pid)) (noted.add(pid), noteOwned(pid)); // only a test run keeps note
+				try { write(); } catch { /* the next look writes it */ }
 			},
 		}) : undefined;
 		try {
@@ -216,33 +225,53 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 			const clock = capClock(req.cap, now);
 			io.err(progress(`${line}: «${req.what}» runs, ${rangeText(req.est)}, cap ${spanText(req.cap)}`)); // or a monitor would go on showing its place
 			p.go();
-			/** The program's own end; what it started may run on. */
-			let own: { exit: Exit; code: number; ms: number } | undefined;
-			const ended = (async () => {
+			const most = io.leftMs ?? LEFT_MS, rest = () => Math.max(0, Math.min(req.cap, own!.ms + most) - clock.count()), near = () => family!.left().filter((x) => !x.apart);
+			/** `killed`: somebody ended the program with a signal, and what it started still runs. */
+			const ended = (async (): Promise<"ended" | "killed"> => {
 				const exit = await p.exited;
-				if (over) return;
+				if (over) return "ended";
 				own = { exit, code: exit.error ? 1 : codeOf(exit), ms: clock.count() };
-				if (!family || (await family.gone(300))) return;
-				if (over) return;
-				io.err(`sb: the program ended with ${own.code} and something it started still runs; ${line} passes on when that ends, or at the cap\n`);
-				await change(() => (turn ? turn.note({ end: endOf(own!.code), ran: Math.round(own!.ms) }) : true)); // it counts even if this process is killed meanwhile
-				while (!over && !(await family.gone(LOOK_MS, 250, LOOK_MS)));
+				if (exit.signal && KILLED.has(exit.signal)) return !family || (await family.gone(300)) ? "ended" : "killed";
+				held?.release(); // as `heavy run` does: what a program leaves running keeps no slot
+				own.passBy = now() + rest();
+				if (family) await waitForLeft();
+				return "ended";
 			})();
+			/** Waits for what the program left running, but for what is in a session of its own, until LEFT_MS passed or the cap came. */
+			async function waitForLeft() {
+				await family!.look();
+				let quiet = await family!.quiet(300);
+				if (over) return;
+				const apart = family!.left().filter((x) => x.apart), said = `the program ended with ${own!.code}`;
+				if (!quiet || apart.length) await change(write);
+				if (apart.length) io.err(`sb: ${said} and left running, in a session of its own: ${leftText(apart)}; ${line} does not wait for that\n`);
+				if (!quiet && !over) io.err(`sb: ${said} and left running: ${leftText(near())}; ${line} passes on when that ends, in ${spanText(rest())} at the latest\n`);
+				while (!quiet && !over && rest() > 0) {
+					io.err(progress(`${line}: ${said} · still running: ${leftText(near())} · passes on in ${spanText(rest())} at the latest`));
+					quiet = await family!.quiet(Math.min(rest(), most / 6), 100, LOOK_MS);
+				}
+			}
 			// What it starts in groups of its own is seen while the process that started it still runs.
 			void (async () => { for (let ms = FIRST_LOOK_MS; family && !own; ms = Math.min(ms * 2, LOOK_MS)) { await Promise.race([new Promise<void>((done) => setTimeout(done, ms).unref()), ended]); if (over || own) return; await family.look(); } })();
-			const first = await Promise.race([ended.then(() => "ended" as const), stop.asked.then(() => "stopped" as const), clock.reached.then(() => "cap" as const)]), ms = clock.count(), done = own;
+			const first = await Promise.race([ended, stop.asked.then(() => "stopped" as const), clock.reached.then(() => "cap" as const)]), ms = clock.count(), done = own;
 			over = true;
 			clock.stop();
 			let gone = true;
-			if (first !== "ended") {
-				if (first === "cap") io.err(`sb: ${done ? `what «${req.what}» left behind` : `«${req.what}»`} reached its cap of ${spanText(req.cap)} and is stopped\n`);
+			if (first !== "ended" && !(first === "cap" && done?.passBy !== undefined)) { // a program that ended by itself before its cap keeps what it left
+				if (first === "cap") io.err(`sb: «${req.what}» reached its cap of ${spanText(req.cap)} and is stopped\n`);
+				if (first === "killed") io.err(`sb: the program was ended by ${done!.exit.signal}, so what it left running is stopped: ${leftText(family!.left())}\n`);
 				if (family) gone = await family.end(grace()); else await endGroup(p.child, { group: false, graceMs: grace(), sleep: realSleep });
 				await Promise.race([p.exited, realSleep(500)]);
 			}
 			held?.release();
 			if (done?.exit.error) io.err(`could not start ${program[0]}: ${done.exit.error.message}\n`);
 			const how: End = done ? endOf(done.code) : first === "cap" ? "cap" : "stopped", ran = done?.ms ?? ms;
-			if (gone) (guard?.ended(), await pass(how, ran));
+			if (gone) {
+				const behind = done?.passBy === undefined || !family ? [] : family.left(), stay = behind.filter((x) => !x.apart);
+				guard?.ended();
+				await pass(how, ran, behind);
+				if (stay.length && turn) io.err(`sb: ${line} passed on; still running, and not stopped: ${leftText(stay)}\n`);
+			}
 			else (turn && (await change(() => turn.leave(how, ran))), io.err(`sb: part of «${req.what}» does not end; ${line} passes on once it does\n`)); // the guard tries again when this process ends
 			return done?.code ?? (first === "cap" ? CAPPED : STOPPED);
 		} finally {

@@ -100,22 +100,66 @@ test("at its cap a program's whole group is ended, one that ignores SIGTERM too;
 	assert.match(next.said.join(""), /sb: you said 2–3 min; the last one took \d s \(1 stopped at its cap\)/);
 });
 
-test("the turn lasts as long as anything of the program: what it leaves behind holds the turn, at most to the cap, and the program's own code and time count (review F003)", { skip: SKIP }, async (t) => {
-	const w = world(t), send = (target: number, signal: NodeJS.Signals) => void process.kill(target, signal); // the group's leader is gone by then, which the test guard refuses
-	const a = w.turn("leaves one", "(sleep 1; echo > late) & exit 0", {});
-	await until(() => a.said.some((l) => /the program ended with 0 and something it started still runs/.test(l)), "its word");
-	assert.equal(w.line().look().holders.length, 1);
-	assert.match(await w.list(), /it ended and something it started still runs/);
-	assert.equal(await a.code, 0);
-	assert.ok(w.has("late"), "it ended first");
+/** Ends what a test left running on purpose. */
+const reaps = (t: TestContext, w: ReturnType<typeof world>) => t.after(() => { for (const pid of w.has("pids") ? pids(w.text("pids")) : []) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
+
+test("a program that ended by itself: what it left running holds the turn for a while and is not stopped, the heavy slot goes back at once, and its own code and time count (review 2, F001, F003)", { skip: SKIP }, async (t) => {
 	for (const [code, end] of [[0, "done"], [3, "failed"]] as const) {
-		const b = w.turn("daemon", `sleep 60 & echo $! > pids; exit ${code}`, { est: "1s", args: ["--cap", "2s"], io: { send } });
-		assert.equal(await b.code, code);
-		assert.match(b.said.join(""), /what «daemon» left behind reached its cap of 2 s and is stopped/);
-		assert.deepEqual(pids(w.text("pids")).filter(alive), []);
-		assert.deepEqual([w.line().look().holders, w.line().past().at(-1)?.end], [[], end]);
-		assert.ok(w.line().past().at(-1)!.ms < 1500, "its own time, not the cap's");
+		const w = world(t);
+		reaps(t, w);
+		const job = heavyJob(w, "a", `sleep 60 & echo $! > pids; exit ${code}\n`), a = w.turn("server", "", { ...job, io: { leftMs: 3000 } });
+		await until(() => a.said.some((l) => l.startsWith("sb: the program ended")), "its word");
+		const [pid] = pids(w.text("pids"));
+		assert.match(a.said.join(""), new RegExp(`sb: the program ended with ${code} and left running: ${pid} sleep; box2 passes on when that ends, in [23] s at the latest\\n`));
+		assert.deepEqual([w.table.look().holders, w.line().look().holders.length], [[], 1]);
+		assert.match(await w.list(), new RegExp(`it ended \\(${end}\\) and left running: ${pid} sleep `));
+		assert.equal(await a.code, code);
+		const told = a.progress().filter((m) => m.startsWith(`box2: the program ended with ${code} · still running: ${pid} sleep · passes on in `));
+		assert.ok(told.length >= 4, `a monitor hears of it all along: ${a.progress().join("\n")}`);
+		assert.match(a.said.at(-1)!, new RegExp(`box2 passed on; still running, and not stopped: ${pid} sleep`));
+		assert.ok(alive(pid!));
+		const [past] = w.line().past();
+		assert.deepEqual([w.line().look().holders, past!.end, past!.behind], [[], end, [{ pid, program: "sleep" }]]);
+		assert.ok(past!.ms < 2000, `its own time, ${past!.ms} ms`);
 	}
+	const w = world(t), late = w.turn("late", "(sleep 1; echo > late) & exit 0");
+	assert.equal(await late.code, 0);
+	assert.ok(w.has("late"), "the turn passes on as soon as it has ended");
+	assert.equal(w.line().past()[0]!.behind, undefined);
+});
+
+test("a server the program left in a session of its own does not hold the turn and is not stopped (review 2, F003)", { skip: SKIP }, async (t) => {
+	const w = world(t);
+	reaps(t, w);
+	const a = w.turn("daemon", "perl -MPOSIX -e 'setsid(); exec @ARGV' sleep 60 & echo $! > pids; sleep 1; exit 0");
+	assert.equal(await a.code, 0);
+	const [pid] = pids(w.text("pids"));
+	assert.match(a.said.join(""), new RegExp(`left running, in a session of its own: ${pid} sleep; box2 does not wait for that`));
+	assert.ok(alive(pid!) && !a.said.join("").includes("still running"));
+	assert.deepEqual([w.line().look().holders, w.line().past()[0]!.behind], [[], [{ pid, program: "sleep", apart: true }]]);
+	assert.match(await w.list(), new RegExp(`last: «daemon» done, .*; left running then: ${pid} sleep`));
+});
+
+test("a cap reached while the turn waits for what was left passes the turn on: nothing is stopped, and the result is the program's own (review 2, F003)", { skip: SKIP }, async (t) => {
+	const w = world(t);
+	reaps(t, w);
+	const a = w.turn("build", "sleep 60 & echo $! > pids; exit 0", { est: "1s", args: ["--cap", "2s"] });
+	assert.equal(await a.code, 0);
+	assert.ok(alive(pids(w.text("pids"))[0]!) && !a.said.join("").includes("reached its cap"));
+	assert.deepEqual([w.line().look().holders, w.line().past().map((r) => r.end)], [[], ["done"]]);
+});
+
+test("a program somebody killed, and a turn stopped while it waits for what was left: all of it ends before the turn passes on", { skip: SKIP }, async (t) => {
+	const send = (target: number, signal: NodeJS.Signals) => void process.kill(target, signal); // the group's leader is gone by then, which the test guard refuses
+	const w = world(t), a = w.turn("killed", "sleep 60 & echo $! > pids; kill -9 $$", { io: { send } });
+	assert.equal(await a.code, 137);
+	assert.match(a.said.join(""), /the program was ended by SIGKILL, so what it left running is stopped: \d+ sleep\n/);
+	assert.deepEqual([pids(w.text("pids")).filter(alive), w.line().look().holders, w.line().past().at(-1)!.end], [[], [], "failed"]);
+	const b = w.turn("stopped", "sleep 60 & echo $! > pids; exit 0", { io: { send } });
+	await until(() => b.said.some((l) => l.startsWith("sb: the program ended")), "its word");
+	b.stop();
+	assert.equal(await b.code, 0);
+	assert.deepEqual([pids(w.text("pids")).filter(alive), w.line().look().holders, w.line().past().at(-1)!.end], [[], [], "done"]);
 });
 
 test("at a cap, a stop, or a kill of turn run, what the program started in process groups of its own ends too before the next program starts (review F001)", { skip: SKIP }, async (t) => {

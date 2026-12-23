@@ -1,5 +1,6 @@
 import { clock } from "./capacity.ts";
 import type { After, Entry, Est, LineLook, Past, Waiter } from "./lines.ts";
+import type { Left } from "./procs/family.ts";
 
 // The words of the resource lines (lines.ts): the times a person writes (`10-20m`, `30m`, `08:00`), the forecast of a turn, and the text of `turn list`. Pure.
 
@@ -58,7 +59,7 @@ export function forecast(l: LineLook, now: number, ran: (e: Entry) => number | u
 		const ends = new Map<string, number>(), start = new Map<string, number>();
 		const left = l.holders.map(({ entry: e }) => {
 			if (!e) return 0;
-			const past = ran(e) ?? 0, rest = Math.max(0, (side === "low" ? e.est.low : past <= e.est.high ? e.est.high : e.cap) - past); // past its range it may run to its cap
+			const past = ran(e) ?? 0, rest = e.passBy !== undefined ? (side === "low" ? 0 : Math.max(0, e.passBy - now)) : Math.max(0, (side === "low" ? e.est.low : past <= e.est.high ? e.est.high : e.cap) - past); // past its range it may run to its cap
 			ends.set(e.id, rest);
 			return rest;
 		}).sort(asc);
@@ -94,13 +95,18 @@ export function afterText(after: After, l: LineLook, now: number): string {
 }
 /** Who asked for the front, and why. */
 export const frontText = (e: Entry) => (e.urgent ? `urgent: ${e.urgent}` : e.boss ? "front: a turn the boss started" : e.tier === "urgent" ? "urgent, by its todo" : undefined);
+const END = { done: "done", failed: "failed", cap: "stopped at its cap", stopped: "stopped", dead: "its turn run died", dropped: "dropped" } as const;
+/** `4711 node, 4712 dotnet and 3 more`: what a program left running. */
+export function leftText(left: readonly Left[]): string {
+	const names = left.slice(0, 5).map((p) => `${p.pid} ${p.program}`), more = left.length - names.length;
+	return names.length ? `${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}` : "something it started";
+}
 /** `«MP-1 gate», 12 min of 10–20 min, cap 30 min`: a turn. */
 export function holderText(h: LineLook["holders"][number], ran: (e: Entry) => number | undefined): string {
 	const e = h.entry, took = e && ran(e);
 	if (!e) return "a turn this sb cannot read";
-	return `«${e.what}», ${took === undefined ? `not started yet, ${rangeText(e.est)}` : `${spanText(took)} of ${rangeText(e.est)}${took > e.cap ? ", past its cap" : took > e.est.high ? ", past its range" : ""}`}, cap ${spanText(e.cap)}${e.ran !== undefined ? "; it ended and something it started still runs" : h.gone ? "; its turn run is gone and the program still runs" : ""}`;
+	return `«${e.what}», ${took === undefined ? `not started yet, ${rangeText(e.est)}` : `${spanText(took)} of ${rangeText(e.est)}${took > e.cap ? ", past its cap" : took > e.est.high ? ", past its range" : ""}`}, cap ${spanText(e.cap)}${e.ran !== undefined ? `; it ended${e.end ? ` (${END[e.end] ?? e.end})` : ""} and left running: ${leftText(Array.isArray(e.behind) ? e.behind : [])}` : h.gone ? "; its turn run is gone and the program still runs" : ""}`;
 }
-const END = { done: "done", failed: "failed", cap: "stopped at its cap", stopped: "stopped", dead: "its turn run died", dropped: "dropped" } as const;
 /** The lines `turn list` prints for one line. */
 export function lineText(l: LineLook, past: readonly Past[], now: number, ran: (e: Entry) => number | undefined): string {
 	const times = forecast(l, now, ran), whose = (e: Entry) => [e.name ?? e.session.slice(0, 8), ...(e.title ? [`todo «${e.title}»`] : e.todo ? [`todo ${e.todo}`] : []), e.id].join(", ");
@@ -110,6 +116,6 @@ export function lineText(l: LineLook, past: readonly Past[], now: number, ran: (
 		`${l.line}${l.width > 1 ? ` (${l.width} at once)` : ""}: ${[...(l.holders.length ? [] : ["free"]), ...(l.pause ? [pauseText(l, now)] : []), ...(l.waiters.length ? [`${l.waiters.length} in line`] : [])].join(", ") || "in use"}`,
 		...l.holders.map((h) => `  now: ${holderText(h, ran)}${h.entry ? ` (${whose(h.entry)})` : ""}`),
 		...l.waiters.map(({ entry: e, kept, unmet }) => `  ${kept ? "kept" : unmet ? "–" : `${++place}.`} «${e.what}» · ${rangeText(e.est)}, cap ${spanText(e.cap)} · ${[frontText(e), unmet && e.after ? afterText(e.after, l, now) : undefined, kept ? "its turn run ended; the place stands 15 minutes" : undefined, forecastText(times.get(e.id))].filter(Boolean).join(" · ")} (${whose(e)})`),
-		...last.map((r) => `  last: «${r.what}» ${END[r.end] ?? r.end}, ${spanText(r.ms)}; said ${rangeText(r.est)}`),
+		...last.map((r) => `  last: «${r.what}» ${END[r.end] ?? r.end}, ${spanText(r.ms)}; said ${rangeText(r.est)}${Array.isArray(r.behind) && r.behind.length ? `; left running then: ${leftText(r.behind)}` : ""}`),
 	].join("\n") + "\n";
 }

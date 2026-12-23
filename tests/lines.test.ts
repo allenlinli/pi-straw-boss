@@ -410,6 +410,26 @@ test(`${RUNS} random runs with kills, caps, stale holders and sleeps: programs o
 	console.log(JSON.stringify(sum));
 });
 
+test("a turn whose program ended is held by what that left running until its last moment, and no longer, also when turn run is gone; the list names pid and program", () => {
+	const w = world(), a = w.join("a"), turn = a.ticket.try().turn!, b = w.join("b", { est: { low: MIN, high: MIN } });
+	const behind = [{ pid: 4711, program: "node" }, { pid: 4712, program: "dotnet" }];
+	assert.equal(turn.starts({ pid: 4700 }), "ok");
+	w.programs.add(4700);
+	w.wall.advance(5000);
+	assert.equal(turn.note({ end: "done", ran: 5000, behind, passBy: w.wall.now() + MIN }), "ok");
+	const text = () => lineText(b.line.look(), b.line.past(), w.wall.now(), () => 5000);
+	assert.match(text(), /now: «a», 5 s of 10–20 min, cap 30 min; it ended \(done\) and left running: 4711 node, 4712 dotnet /);
+	assert.match(text(), /1\. «b» .* forecast: in 0–60 s/);
+	w.gone.add(a.pid);
+	w.pass(30_000, () => assert.equal(b.ticket.try().turn, undefined, "it still holds"));
+	w.wall.advance(30_000);
+	const next = b.ticket.try().turn;
+	assert.ok(next, "the minute is over, and 4700 still runs");
+	assert.deepEqual(b.line.past().map((r) => [r.what, r.end, r.ms]), [["a", "done", 5000]]);
+	assert.equal(next.end("done", 1000, behind.slice(0, 1)), true);
+	assert.match(text(), /last: «b» done, 1 s; said 60 s; left running then: 4711 node\n/);
+});
+
 test("the shorter grace holds only while the outer turn stands (review 2, F007)", () => {
 	const state = mkdtempSync(join(process.env.SB_TEST_ROOT!, "grace-")), line = lineOf(state, "box2", {}), turn = line.enter(req("outer"))!.try().turn!, env = { SB_TURN_HELD: `db1:00000001 box2:${turn.id}` };
 	assert.deepEqual([graceOf(state, env, 4000), graceOf(state, {}, 4000), graceOf(state, { SB_TURN_HELD: "Box 2:x" }, 4000)], [2000, 4000, 4000]);

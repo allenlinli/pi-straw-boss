@@ -145,6 +145,8 @@ One function answers this for the todo, the pool item, the ticket, the waits and
 - **Moving a todo asks for more**: its return opens nothing only when the later slip for the branch carries *that* todo. Row 6 with another todo or none opens it again and says so, while the pool item, which holds the work and not the todo, stays with B.
 - A sender is told that there is nothing to rework only for rows 6 and 7. In rows 8 and 10 the later car may be something else that was sent before the return was read.
 
+`tests/car-random.test.ts` lives random days of a sender through sb's own code and checks what must hold at their end, with seeds that failed before. `tests/ledger-contract.test.ts` holds the fake todo list of these tests to pi-todo-ledger's code where that is found.
+
 ## Beside an older sb
 
 An sb server keeps its version until its trains have ended, and a session until it reloads, so both versions run side by side for hours. A rollback puts them side by side the other way round. 0.186.0 refuses a slip and a car record with fields it does not know.

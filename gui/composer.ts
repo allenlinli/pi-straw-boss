@@ -24,10 +24,17 @@ export const ENDING = /^\s*\/(quit|exit|new|resume|fork|clone|import|reload)(?=\
  */
 export const endsSession = (text: string, unit: Pick<Unit, "wakes">): string | undefined => (unit.wakes ? undefined : text.match(ENDING)?.[0].trim());
 export type Post = (action: "input" | "keys" | "focus" | "answer" | "mirror" | "commands" | "dequeue", body: Record<string, unknown>) => Promise<Answer>;
-type Flight = { sent?: string; answer: Promise<Answer> };
+type Flight = { sent?: string; answer: Promise<Answer>; /** What the composers say once it went. */ said?: string };
 // Sends on their way, by session key. They outlive a composer replaced meanwhile (the route left and came back), whose successor waits for
 // them before it sends again and settles its own box, so text is neither shown as unsent after it went nor sent twice.
 const flights = new Map<string, Flight>();
+/**
+ * The composers on the page. One session can have two: Dashboard's comms stay mounted under Zen, and Zen's session for company under Dashboard. They are one box to the boss, so they hold one text and wait for the same sends: what one is
+ * given the others show at once (`show`), whether or not the storage takes it.
+ */
+interface Mounted { key: string; form: HTMLElement; box: HTMLTextAreaElement; save(): void; show(text: string): void; land(f: Flight): unknown; landTake(f: Promise<Answer | undefined>): unknown }
+let mounted: Mounted[] = [];
+const here = (key: string) => (mounted = mounted.filter((c) => c.form.isConnected)).filter((c) => c.key === key);
 /**
  * What the unit is doing while the box is open (sessionfacts.ts `activityOf`; none at rest, ended, or gone): `text` is the words, said to assistive tech and never drawn in the log; `mark` and `kind` tell the ring round the box which
  * state to show (style.css): working in its three kinds (the thought, a tool, a monitor watched), commanding, and the two that ask for the boss or failed, which stand still.
@@ -116,8 +123,8 @@ export function takeWhy(r: Answer, locale?: "en" | "zh-TW"): string | undefined 
 	const why: Record<string, () => string> = { no_key: () => m.take_no_key({}, o), no_editor: () => m.take_no_editor({}, o), stale: () => m.take_stale({}, o), not_taken: () => m.take_not_taken({ key }, o), changed: () => m.take_changed({}, o), too_large: () => m.take_too_large({}, o), not_cleared: () => m.take_not_cleared({}, o), blocked: () => m.take_blocked({}, o), local_only: () => m.take_local_only({}, o), rate: () => m.take_rate({}, o), busy: () => m.take_busy({}, o) };
 	return r.status >= 400 && r.status !== 504 ? why[r.body.error ?? ""]?.() : undefined;
 }
-/** What a take-back's answer does, whoever asked: its text goes into the box of the composer still on the page (`into`), else into the stored draft; and the id is dropped only once the answer settles it. Any other refusal (a dialog open, the pane moved, Herdr or the page's token failing, busy, unsure) keeps it: the session may still hold messages it pulled and a reply that never arrived. */
-export function settleTake(key: string, r: Answer, into?: { box: { value: string }; save(): void }) {
+/** What a take-back's answer does, whoever asked: its text goes into the box of a composer on the page (`into`), else into the stored draft; and the id is dropped only once the answer settles it. Any other refusal (a dialog open, the pane moved, Herdr or the page's token failing, busy, unsure) keeps it: the session may still hold messages it pulled and a reply that never arrived. */
+export function settleTake(key: string, r: Answer, into: { box: { value: string }; save(): void } | undefined = here(key)[0]) {
 	if (r.ok && typeof r.body.text === "string") {
 		if (into) (into.box.value = withPulled(r.body.text, into.box.value), into.save());
 		else deposit(key, r.body.text);
@@ -169,9 +176,13 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		} catch {} // storage refused: the draft lives in the box only
 	};
 	keep(() => (box.value = sessionStorage.getItem(store) ?? ""));
-	box.value = rescue(key, box.value);
-	const save = () => keep(() => (box.value ? sessionStorage.setItem(store, box.value) : sessionStorage.removeItem(store)));
-	const grow = CSS.supports("field-sizing", "content") ? () => {} : () => ((box.style.height = "auto"), (box.style.height = `${Math.min(box.scrollHeight, 220)}px`)); // a browser that sizes the box to its text (style.css) needs no measuring per keystroke
+	box.value = rescue(key, here(key)[0]?.box.value ?? box.value);
+	const save = () => {
+		keep(() => (box.value ? sessionStorage.setItem(store, box.value) : sessionStorage.removeItem(store)));
+		for (const c of here(key)) c.show(box.value);
+	};
+	const show = (text: string) => (box.value !== text && ((box.value = text), grow()), draw());
+	const grow = CSS.supports("field-sizing", "content") ? () => {} : () => ((box.style.height = "auto"), box.scrollHeight && (box.style.height = `${Math.min(box.scrollHeight, 220)}px`)); // none of a box that is not drawn; a browser that sizes the box to its text (style.css) needs no measuring per keystroke
 	const say = (text: string, tone = "", ...kids: HTMLElement[]) => ((note.dataset.tone = tone), note.replaceChildren(text, ...kids));
 	/** An inline confirm in the note line: the action runs only on its button. */
 	const ask = (question: string, label: string, run: () => void) => {
@@ -185,20 +196,24 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 	const [noteKey, read] = [`${store}:note`, () => { try { return sessionStorage.getItem(store) ?? ""; } catch { return undefined; } }];
 	const stash = (n?: Note) => keep(() => (n ? sessionStorage.setItem(noteKey, JSON.stringify(n)) : sessionStorage.removeItem(noteKey)));
 	function call(action: "input" | "keys", body: Record<string, unknown>, sent?: string) {
-		const flight = { sent, answer: post(action, body) };
-		// The send settles the stored draft once, mounted composer or not. Its note is written before the answer (a page reloaded before Herdr
+		const flight: Flight = { sent, answer: post(action, body) };
+		// The send settles the draft once: the text the composers on the page hold, or with none there the stored one. Its note is written before the answer (a page reloaded before Herdr
 		// answered must warn) and after it (a refusal's reason, or an edit of the sent text, for a composer that is not there to say it).
 		if (sent !== undefined) {
 			stash(["error", m.unsure()]), flights.set(key, flight);
 			void flight.answer.then((r) => {
-				const now = read();
-				if (r.ok && now !== undefined) keep(() => sessionStorage.setItem(store, settle(now, sent)));
+				const [c] = here(key), now = c ? c.box.value : read();
+				if (r.ok && now !== undefined) {
+					flight.said = confirmed(now, sent);
+					c ? ((c.box.value = settle(now, sent)), c.save()) : keep(() => sessionStorage.setItem(store, settle(now, sent)));
+				}
 				stash(aftermath(r, now, sent));
 			}, () => stash(["error", m.unsure()]));
+			for (const c of here(key)) if (c.box !== box) void c.land(flight);
 		}
 		return land(flight);
 	}
-	/** Waits for a send, this composer's or one a replaced composer started, and settles the box; a detached composer touches nothing. */
+	/** Waits for a send, this composer's or another's of the session, and says how it went; a detached composer touches nothing. */
 	async function land(flight: Flight, { sent } = flight) {
 		(busy = true), (asking = false), draw(), say(sent === undefined ? "" : m.sending()); // a request replaces an open confirm
 		try {
@@ -207,9 +222,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 			if (!r.ok) return (r.status === 504 || stash(), say(towerWhy(r) ?? (r.status === 403 && r.body.error === "local_only" ? m.composer_local_only() : undefined) ?? r.body.reason ?? m.refused({ status: r.status }), "error")); // shown here, so only an unconfirmed send keeps its note
 			if (sent === undefined) return say("");
 			stash();
-			const said = confirmed(box.value, sent);
-			(box.value = settle(box.value, sent)), save(), grow();
-			say(said, "ok");
+			grow(), say(flight.said ?? "", "ok");
 		} catch {
 			say(m.unsure(), "error");
 		} finally {
@@ -249,10 +262,10 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		fetchIt.onclick = () => void takeQueue();
 		say(m.edit_unsure(), "error", fetchIt);
 	};
-	/** One take-back on its way: the reply is stored whether this composer is still there or not (the successor reads it). */
+	/** One take-back on its way: the reply is stored whether a composer is still there or not (the successor reads it). */
 	function askTake(): Promise<Answer | undefined> {
 		const id = recallTake(key) ?? startTake(key);
-		return post("dequeue", { take: id }).then((r) => (settleTake(key, r, form.isConnected ? { box, save } : undefined), r), () => undefined);
+		return post("dequeue", { take: id }).then((r) => (settleTake(key, r), r), () => undefined);
 	}
 	/** The queue's Edit: asks the server to take the session's queued messages back (pi's Alt+Up, src/pull.ts); what comes back is one text, put in front of what is already in the box. Nothing is cleared on any refusal. */
 	async function takeQueue() {
@@ -261,10 +274,11 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		if (why) return say(why, "error");
 		const flight = askTake();
 		takes.set(key, flight);
-		await landTake(flight);
+		for (const c of here(key)) if (c.box !== box) void c.landTake(flight);
+		await landTake(flight, true);
 	}
-	/** Waits for a take-back, this composer's or one a replaced composer started, and shows what it brought. */
-	async function landTake(flight: Promise<Answer | undefined>) {
+	/** Waits for a take-back, this composer's or another's of the session, and says what it brought; `enter` puts the caret after it. */
+	async function landTake(flight: Promise<Answer | undefined>, enter = false) {
 		(busy = true), draw(), say(m.edit_taking());
 		try {
 			const r = await flight;
@@ -272,10 +286,8 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 			if (!r || r.status === 504) return unsure();
 			if (!r.ok) return say(takeWhy(r) ?? r.body.reason ?? m.refused({ status: r.status }), "error");
 			if (typeof r.body.text !== "string") return say(m.edit_none());
-			const kept = read(); // a composer that was replaced meanwhile left the messages in the stored draft
-			if (kept !== undefined && kept !== box.value) box.value = kept;
-			(box.value = rescue(key, box.value)), save();
-			stash(), grow(), box.focus(), (box.selectionStart = box.selectionEnd = box.value.length);
+			stash(), grow();
+			if (enter) box.focus(), (box.selectionStart = box.selectionEnd = box.value.length);
 			say(m.edit_taken(), "ok");
 		} finally {
 			if (takes.get(key) === flight) takes.delete(key);
@@ -330,13 +342,14 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 	const vv = window.visualViewport, fit = () => [["--vvh", vv!.height], ["--vvt", vv!.offsetTop]].forEach(([k, v]) => document.documentElement.style.setProperty(k as string, `${v}px`));
 	if (vv) (vv.addEventListener("resize", fit), vv.addEventListener("scroll", fit), fit());
 	grow();
+	mounted.push({ key, form, box, save, show, land, landTake });
 	if (flights.has(key)) void land(flights.get(key)!);
-	else if (takes.has(key)) void landTake(takes.get(key)!);
+	else if (takes.has(key)) void landTake(takes.get(key)!, true);
 	else keep(() => {
 		const kept = recall(sessionStorage.getItem(noteKey));
 		sessionStorage.removeItem(noteKey);
 		if (kept) say(kept[1], kept[0]);
 		else if (recallTake(key)) unsure(); // a take-back whose answer never came: its button asks for the messages again
 	});
-	return { box, update: (next: Unit) => ((unit = next), draw()), ready: () => !blocked(unit), takeQueue, /** Draws again (the target changed). */ redraw: draw };
+	return { box, update: (next: Unit) => ((unit = next), draw()), ready: () => !blocked(unit), /** A send or a take-back is on its way. */ sending: () => busy, takeQueue, /** Draws again (the target changed). */ redraw: draw };
 }

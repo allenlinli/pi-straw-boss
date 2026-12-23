@@ -3,15 +3,16 @@ import { execFileSync } from "node:child_process";
 import fs, { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import timers from "node:timers/promises";
 import { afterEach, test } from "node:test";
 import { archiveCommand, archivedCodes } from "../src/server/archivecli.ts";
 import { lockArchive } from "../src/server/archivelock.ts";
 import { run } from "../src/server/cli.ts";
 import { takeLock } from "../src/server/trainlock.ts";
-import { archivePath, leavingDir, liveFolder, noticeFile, offMarker } from "../src/train/archive.ts";
+import { archivePath, departurePath, leavingDir, liveFolder, noticeFile, offMarker } from "../src/train/archive.ts";
 import { carsDir, trainboardDir, writeBoard } from "../src/train/board.ts";
 import { carFileName } from "../src/train/cars.ts";
-import { ago, archiver, boardOf, cleanStates, filesOf, HOUR, liveCodes, MIN, newState, NOW, plantCar, plantTrain, sha, step } from "./train-archive-rig.ts";
+import { ago, archiver, boardOf, cleanStates, filesOf, HOUR, liveCodes, MIN, newState, NOW, plantCar, plantTrain, sha, step, Stopped } from "./train-archive-rig.ts";
 
 // `train archive --off` beside a server that moves trains (docs/specs/2026-12-23-train-archive.md, "The way back"): whichever comes first, each train is whole in one place, and a train's archive file goes only when the train is whole in the live folder.
 
@@ -79,12 +80,39 @@ test("--off touches nothing while a server stays at work on the archive, and a s
 	assert.equal(await v.look(), 1);
 });
 
+test("--off waits 30 seconds for the lock, asking ten times a second, and then gives up", async (t) => {
+	for (const freed of [30_000, undefined]) {
+		const { dir } = ended();
+		assert.equal(await archiver(dir).look(), 1);
+		const held = await lockArchive(dir);
+		assert.ok(held.ok);
+		let waited = 0;
+		t.mock.method(timers, "setTimeout", async (ms: number) => { waited += ms; assert.equal(ms, 100); if (waited === freed) held.release(); });
+		syncBuiltinESMExports();
+		let said: Awaited<ReturnType<typeof off>>;
+		try { said = await off(dir); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); held.release(); }
+		assert.deepEqual([waited, said.exit, said.back, said.busy !== undefined], freed ? [30_000, 0, 1, false] : [30_000, 1, 0, true]);
+	}
+});
+
+test("a server leaves the rest of an earlier move alone while another process holds the lock", async () => {
+	const { dir } = ended(), out = join(leavingDir(dir, "acme"), A);
+	await archiver(dir, { step: (name) => { if (name === "out") throw new Stopped(); } }).look();
+	const before = filesOf(dir), held = await lockArchive(dir);
+	assert.ok(held.ok && existsSync(out));
+	await archiver(dir).look();
+	held.release();
+	assert.deepEqual(filesOf(dir), before);
+	await archiver(dir).look();
+	assert.deepEqual([existsSync(out), filesOf(trainboardDir(dir))], [false, {}]);
+});
+
 test("--off deletes an archive file only while the train is whole in the live folder: one that another process takes away meanwhile stays in the archive", async (t) => {
-	for (const taken of ["folder", "file", "car"] as const) {
+	for (const taken of ["folder", "file", "car", "notice", "departure"] as const) {
 		const { dir, before } = ended();
 		plantTrain(dir, B, []);
 		assert.equal(await archiver(dir).look(), 2);
-		const live = liveFolder(dir, "acme", A), lost = { folder: live, file: join(live, "board.json"), car: join(carsDir(dir, "acme"), carFileName("web", one)) }[taken], aside = join(dir, "aside"), { rmSync } = fs;
+		const live = liveFolder(dir, "acme", A), car = join(carsDir(dir, "acme"), carFileName("web", one)), lost = { folder: live, file: join(live, "board.json"), car, notice: noticeFile(car), departure: departurePath(dir, "acme", A) }[taken], aside = join(dir, "aside"), { rmSync } = fs;
 		// B goes first; as its archive file is deleted, a process that knows no lock takes something of A.
 		t.mock.method(fs, "rmSync", (...args: Parameters<typeof rmSync>) => { if (args[0] === archivePath(dir, "acme", B)) renameSync(lost, aside); return rmSync(...args); });
 		syncBuiltinESMExports();

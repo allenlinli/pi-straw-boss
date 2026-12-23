@@ -1825,7 +1825,7 @@ The head forwards a leftover item only if its path matches the repository checko
 
 A train leaves the live folder as soon as it is settled: it ended, each of its cars is returned, dropped or landed, and each notice is told or given up.
 The primary server looks once a minute. An hour after the end the train goes all the same, and the log names what was still open (`train-archive-missing`).
-It stays longer only while its session still runs, while an open train is stacked on it or may be (a board or stack of the project does not read), while its own files do not read, or for 10 minutes after a late `train_car`; the log says which (`train-archive-held`).
+It stays longer only while its session still runs, while an open train is stacked on it or may be (a board or stack of the project does not read), while its own files do not read, while another process is at work on the archive (`train archive --off`, or a second server on the state directory), or for 10 minutes after a late `train_car`; the log says which (`train-archive-held`).
 
 The archive is `<state>/trainarchive/<project>/`: one `<code>.json` per train with its board, steps, gates, stack, end, departure settings, cars, notices and its row of the opener's ledger, and `index.jsonl` with one line per train.
 No listing reads it. A lookup of one train goes by its code; a lookup by car or ticket reads the index.

@@ -1,0 +1,106 @@
+# A finished train leaves the live folder
+
+Status: ordered by the boss, 2026-12-23. Built on `feat/train-archive`. The next step, which also moves the sender's todos, is [car-settle](2026-12-23-car-settle.md).
+
+> 列車記錄就算不清，一直讀取也並不合理，卸貨以後應該端時間那就該撤下
+
+> 如果整合者要一直回查，那就有問題，應該要和 todo 一起整理好，todo 結束後，車開走，就要歸檔
+
+## What happened before
+
+One project held 802 train folders on 2026-12-23, 797 of them ended, in 16,100 files (11.9 MB of content, 63 MB on disk). About 27 trains are added a day and nothing left before day 30. Every reading of the page, every wait round of a train's step and every todo call of a train read them again.
+
+## When a train goes
+
+A train goes to the archive once it is **settled**: it ended (`land` completed, or `train end`), each of its cars has its end, and each notice of those cars is delivered or given up. The server looks once a minute, so that is at most a minute later. `trainSettled` (`src/server/trainsettled.ts`) is the one function that says so and names what is missing. The next step adds the todos there.
+
+One hour after the end (`LONGEST_WAIT_MS`) the train goes all the same, and the log names what was missing (`train-archive-missing`).
+
+Four guards keep an ended train longer. Each is named in the log once (`train-archive-held`):
+
+| Guard | Why |
+|---|---|
+| `session` | The process that wrote its board still runs. It writes the board again at every todo call, its monitors read the frozen steps, and it can still void its `land`. |
+| `stack` | An open train is stacked on it. That train's guard reads this one's end, head and removed cars at each publish and at its re-cut, and it may run an older sb that knows no archive. A board or `stack.json` of the project that cannot be read holds them too, since it may name any base. |
+| `unreadable` | Its `end.json` or `stack.json` does not read, or its folder holds something that is not a small regular file. Nothing is moved that cannot be moved whole. |
+| `back` | A late `train_car` brought it back in the last 10 minutes (below). |
+
+A train that has not ended, or whose board does not read, never goes.
+
+## Where it goes
+
+`<state>/trainarchive/<project>/`, beside `trainboard/` and in no listing of it:
+
+- `<code>.json`, one file per train: `files` (each file of its folder by name, as text, so it comes back byte for byte), `cars` (its car and notice files), `departure`, `open` (its row in the tower's opener ledger, with what a landing is checked against), `ended`, `archived`, and `missing` when it left unsettled.
+- `index.jsonl`, one line per train, the last line of a code counts: code, app, when and how it ended, its session, and each car's tickets, head, coordinator and end. Lookups by car or ticket read this file and no train.
+- `.leaving/<code>/`, the live folder on its way out.
+
+## The move
+
+1. Write `<code>.json` under a temporary name, flush it, rename it.
+2. Add its line to `index.jsonl`.
+3. Compare the live files with what was read. If anything changed, take 1 back and leave the train for the next look.
+4. Rename the live folder to `.leaving/<code>`. This is the moment it leaves, and it is one rename.
+5. Compare `.leaving/<code>` with `<code>.json` once more, write `<code>.json` again if a write slipped in, then remove the departure file, the car files and the folder.
+
+Until 4 the live train is whole, and every reader takes the live one first. After 4 the archive is whole. A stop after 4 leaves a `.leaving` folder, and the next look goes on at 5. A `.leaving` folder with no archive file goes back to the live folder.
+
+A car file that a train still in the live folder carries stays there. The archive has its copy.
+
+The first run takes the newest train first, one at a time with a pause between them. Reads are cut into slices of a few milliseconds and the flush runs off the main thread.
+
+## Who reads what
+
+"Ended" marks a reader that looks back at an ended train, and the fact it takes.
+
+| Reader | Runs | Now | Ended: which fact |
+|---|---|---|---|
+| Page and car rows (`trainyard.ts`) | each reading | live folder, and the newest archived trains from memory | the ended trains the page lists, and the stages of the app's last landed train. Each archived train is read once per server start or when it is moved |
+| Auto watch (`autowatch.ts`) | 15 min | the page's reading | cars landed since the last look |
+| Wait round of a step (`traingate.ts`) | each poll | live | how the base of a stacked train ended: guard `stack` |
+| A train's guard (`trainguard.ts` `others`, `recutGate`) | each todo call | live | the same, and the base's removed cars: guard `stack` |
+| Restart and reload guard (`restartguard.ts`) | on demand, reload pass | live | none |
+| The opener's quota (`door.ts`) | each open | live | none |
+| Code used once (`unusedBoard`) | each open | live folder, else whether the archive file exists | that the code was used |
+| Opener ledger rows (`towerstore.ts` `live`) | each ledger read | a row lives 24 h or while its train is live. 577 rows had stayed for ended trains | what the train went on, now `open` in the archive |
+| `train:` waits (`waitresolve.ts`) | each pool round | live, else the index | that it landed or ended. Before, this fact was lost when its cars left the book after 3 days |
+| Owner lookup by ticket (`owner/trains.ts`) | on demand | live, and the index | who carried the ticket and how it ended |
+| Reminder of an overdue slip (`endedSlip`) | 15 min per slip | book, live car file, else the index | that the car landed or was dropped |
+| Weight of a car sent again (`carretake.ts`) | each receipt | the car | the tier it rode with. It was looked up in the yard row of the ended train. Now it is written on the car when it is returned or dropped |
+| Receipt for a train (`carjoin.ts`) | each receipt | live, else whether it is archived | that it is past forming |
+| Late `returned`, `dropped`, `landed` by the integrator (`carbook.ts`, `carlanding.ts`, `carproof.ts`) | a car set after its train left | the train is brought back first, for 10 minutes | end, steps, gates, open row: the whole landing proof, unchanged |
+| A car taken back after a restart (`carrestartrule.ts`) | start, until decided | live, else the archive by code | whether the car landed with it or left it |
+| Settings a train departed with (`departure.ts`) | the integrator edits an old `train` todo | live, else the archive by code | base, accept and sizes at its departure |
+| Done milestone (`towertrain.ts` `trainEnded`), revive (`reviver.ts`) | per call | live, else the archive by code | that it ended |
+| `train status`, `train end`, `train clear`, `train notices` | on demand | live; `--train CODE` and `--state ended` also read the archive by code | everything |
+| The daily prune (`trainsweep.ts`) | 24 h | live, and the index | when it ended |
+| Role records of trains (`stateprune.ts`) | 24 h | live | none: an archived train needs no restore |
+| pi-evals `work/sb.ts` (another package) | its extraction | `trainboard/<project>/cars` only | landed cars per coordinator. It has to read `index.jsonl` as well |
+
+A train's row keeps what the page showed before: the newest 64 trains, open ones first.
+
+## Late words about an archived train
+
+When the integrator sets a car whose train is in the archive, the server first puts the train back into the live folder, with its open row, and then runs the same checks as before. No proof has a second path. The archive copy stays until the train is moved again, and the live one wins.
+
+A session that comes back and writes its board makes a new live folder. It wins too, and the files it lacks are taken from the archive copy at the next move.
+
+## How long it stays
+
+30 days after the end, as before, now counted on the index. The rules that protect a train stay: an integrator index that names its path, a yard that lists it. Its ledger file in `trains/` goes with it as before.
+
+A car file on no live board and in no yard goes 30 days after its last state, with its notice. A car that any server's book names stays, in memory or in its saved copy; if a saved copy cannot be read, no such car goes. 123 of these had been left behind, 113 of them `received` cars no book knew any more.
+
+## The way back to 0.186.0
+
+`node dist/server/cli.mjs train archive --off` stops the archiving, also in a running server, and moves every archived train back whole. Then install 0.186.0, which reads them as if they had never left. `train archive --on` starts it again. `train archive` alone prints how many trains it holds and whether it is on.
+
+An older sb beside the new one sees an archived train as one it has already deleted. Its lookups refuse or find nothing. Only one rule is weaker there: an older tower session would let a code be used again more than a day after its open, until it reloads. A code names its day, so that takes a deliberate reuse.
+
+## Premises, checked before the build
+
+- A train's folder holds only small JSON files: 802 folders, at most 48 files and 62 KB.
+- `trainarchive/` is on the same file system as `trainboard/`, so a folder moves by one rename.
+- Whoever writes a board makes its folder first (`writePrivate`), so a late writer makes a live folder again and never writes into the archive.
+- The server's book in memory, not the car files, decides a car. After a restart it holds no ended car, so every car it weighs again was ended by the running version.
+- No file under the state folder names a path of a train: 0 in the integrator's indexes, 0 in 3,800 car files, 0 in 802 boards.

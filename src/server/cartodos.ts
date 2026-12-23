@@ -77,15 +77,14 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 			if (last) add("landed", "todo:settle", of, { link: carLinkOf(of[0]!.file), line: landedLine(last.end), at: iso(Math.max(last.at, ...of.map((l) => time(recordOf(l).since ?? last.end.at)))) }, { item: uid });
 		}
 	}
-	// A list knows the todo of a landing by its link, so the steps of every app a sender's head lands in come as one, and those of a head that lands once more under a link of their own.
-	const landings = new Map<string, TodoLife[]>(), made = new Set(lives.filter((l) => recordOf(l).done.then).map((l) => l.file.car.head));
+	// A list knows the todo of a landing by its link, so the steps of every app a sender's head lands in come as one, and the train tells them from those of a head that lands once more, however much later.
+	const landings = new Map<string, TodoLife[]>();
 	for (const life of lives) if (endOf(life.file)?.state === "landed" && !recordOf(life).done.then) { const key = `${life.file.car.head} ${life.file.coordinator}`; landings.set(key, [...(landings.get(key) ?? []), life]); }
 	for (const of of landings.values()) {
 		const [{ file }] = of as [TodoLife], { head } = file.car, cars = of.sort((a, b) => time(endOf(a.file)!.at) - time(endOf(b.file)!.at)).map(landingOf);
 		if (!cars.some(owes) || slips.some((s) => s.head === head && s.from === file.coordinator && flying(s))) continue;
 		const last = cars.at(-1)!, train = last.end.carrier ?? received(of.at(-1)!)?.train;
-		add("then", "todo:follow-up", of, { link: `${carLinkOf(file)}${made.has(head) && isCode(train) ? ` train:${train}` : ""}`, ...followUp(cars) }, { holder: file.coordinator });
-		made.add(head);
+		add("then", "todo:follow-up", of, { link: `${carLinkOf(file)}${isCode(train) ? ` train:${train}` : ""}`, ...followUp(cars) }, { holder: file.coordinator });
 	}
 	return out;
 }

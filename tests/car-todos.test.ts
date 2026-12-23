@@ -44,7 +44,7 @@ test("landed: the todo is settled whether or not steps follow; the steps become 
 	const settle = ["todo:settle", T, { link: `car:${A}`, line: "landed 1.68.0 @ 9f9f9f9f9", at: at(60) }] as const;
 	assert.deepEqual(due([life(A, [["received", 14], ["landed", 60]], { record: done("received"), then: [] })]), [settle]);
 	assert.deepEqual(due([life(A, [["received", 14], ["landed", 60]], { record: done("received"), then: ["check ws01", "close MP-1"] })]), [settle,
-		["todo:follow-up", undefined, { link: `car:${A}`, subject: "After MP-1 landed: check ws01", lines: ["web landed 1.68.0 @ 9f9f9f9f9, train 1224ha", "check ws01", "close MP-1"] }]]);
+		["todo:follow-up", undefined, { link: `car:${A} train:2026-12-24-ha`, subject: "After MP-1 landed: check ws01", lines: ["web landed 1.68.0 @ 9f9f9f9f9, train 1224ha", "check ws01", "close MP-1"] }]]);
 	assert.deepEqual(events([life(A, [["received", 14], ["landed", 60]], { record: done("received", "landed", "then"), then: ["check ws01"] })]), []);
 	assert.deepEqual(events([life(A, [["received", 14], ["landed", 60]])]), ["todo:hand-over", "todo:settle"], "a session that was away hears of both, the receipt first");
 	assert.deepEqual(events([life(A, [["received", 14], ["landed", 60]], { todo: undefined, then: ["check ws01"] })]), ["todo:follow-up"], "the steps need no todo");
@@ -220,7 +220,7 @@ test("F007 one head in two apps: the todo is settled, waits end and the steps co
 	assert.deepEqual(events([one[0]!], [forward(A, 20)].map((f) => ({ ...f, slips: [{ ...f.slips[0]!, app: "rest-api" }] }))), [], "nor when the second slip has no answer yet");
 	const all = both([["received", 14], ["landed", 60]], [["received", 14], ["landed", 90]], { web: rec(), api: rec() });
 	assert.deepEqual(due(all).map(([e, i, f]) => [e, i, f.link, f.at ?? f.lines]), [["todo:settle", T, `car:${A}`, at(90)],
-		["todo:follow-up", undefined, `car:${A}`, ["web landed 1.68.0 @ 9f9f9f9f9, train 1224ha", "check ws01", "rest-api landed 1.68.0 @ 9f9f9f9f9, train 1224ha", "run the job", "close MP-1"]]]);
+		["todo:follow-up", undefined, `car:${A} train:2026-12-24-ha`, ["web landed 1.68.0 @ 9f9f9f9f9, train 1224ha", "check ws01", "rest-api landed 1.68.0 @ 9f9f9f9f9, train 1224ha", "run the job", "close MP-1"]]]);
 	assert.deepEqual((await server(all).todos.ask("someone", [`car:${A}`])).landed.map((l) => l.at), [at(90)]);
 	// Another app's car is another sender's: each hears of its own steps, and the waits still end together.
 	const theirs = both([["received", 14], ["landed", 60]], [["received", 14]], { web: rec(), api: { ...rec(), coordinator: NEXT, todo: T2 } });

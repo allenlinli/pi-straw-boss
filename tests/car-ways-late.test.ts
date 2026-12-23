@@ -108,3 +108,13 @@ test("a sender away for some minutes finds its steps in its own list; one away f
 		if (!long) assert.match(t.sent.filter((s) => s.to === m.id).at(-1)!.text, /What you still do is todo #2/);
 	}
 });
+
+test("one head that lands in another app days later brings its new steps", async () => {
+	const { t, m } = await world("T-15 the fix", "T-15 for the api");
+	for (const [app, n] of [["web", 1], ["api", 2]] as const) {
+		m.send(A, { app, todo: `#${n}`, then: `check ${app}` });
+		await t.set("received", A, app); await settleDown(t, [m]); await t.set("landed", A, app); await settleDown(t, [m]);
+		await t.tick(4 * DAY);
+	}
+	assert.deepEqual(m.tasks().filter((x) => x.source).map((x) => /check (\w+)/.exec(x.description!)![1]), ["web", "api"]);
+});

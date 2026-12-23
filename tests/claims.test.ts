@@ -85,7 +85,10 @@ test("R1: a running child, a heavy command, a commit or a change in the last day
 	assert.equal(stateOf(old(), { commit: () => NOW - HOUR }), "worked");
 	assert.equal(stateOf(old(), { commit: () => NOW - 2 * DAY }), "unworked");
 	assert.equal(Math.round((NOW - judge(old().history(), world({ commit: () => NOW - 2 * DAY })).rows[0]!.since) / DAY), 2, "its age runs from the commit");
-	assert.equal(inLine("s"), false);
+	assert.equal(stateOf(old(), { placed: new Set([uid(1)]) }), "worked", "a place in a line taken for it");
+	assert.equal(stateOf(old(), { placed: new Set([uid(2)]) }), "unworked");
+	const place = (session: string, todo?: string) => ({ session, ...(todo && { todo }) }), line = (...places: { session: string; todo?: string }[]) => { const r = inLine(places, (s) => s === "me" || s === "me-before", (s) => s.startsWith("main")); return [r.busy, [...r.todos]]; };
+	assert.deepEqual([line(), line(place("me")), line(place("me-before", "t")), line(place("child", "t"), place("child")), line(place("main-2", "t"))], [[false, []], [true, []], [true, []], [false, ["t"]], [false, []]]);
 	assert.deepEqual(asks(old(), { busy: true }), []);
 });
 

@@ -13,6 +13,8 @@ import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
 import { readHold } from "./hold.ts";
 import type { Ask } from "./host.ts";
 import { hostRows } from "./host/launch-proof.ts";
+import { readLines } from "./lineboard.ts";
+import { ownsIn } from "./lines.ts";
 import { poolEnabled, readPools } from "./pool/store.ts";
 import { ticketClaims } from "./pool/tickets.ts";
 import { readSlept } from "./server/awake.ts";
@@ -110,8 +112,14 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 			...readTickets(queueDir(dir), now).filter((t) => t.session === me()).map((t) => ({ name: t.name, since: t.queuedAt, ...(t.todo !== undefined && { todo: t.todo }), ...(t.uid !== undefined && { uid: t.uid }) }))];
 	};
 
+	/** What the resource lines say of this main's work (lines.ts); its predecessor's place is its own. */
+	const lines = (now: number) => {
+		const places = readLines(guiDir, cfg.env, () => now).flatMap(({ look: l }) => [...l.holders.flatMap((x) => x.entry ?? []), ...l.waiters.map((x) => x.entry)]), owns = ownsIn(guiDir), mains = places.length ? new Set(readCaps(dir, now, true).map((c) => c.session)) : undefined;
+		return inLine(places, (session) => owns(session, me()), (session) => Boolean(mains?.has(session)));
+	};
+
 	/** Judges every todo anew, reading only what the rules ask for: first the links, then the branches of the todos about to be shown. */
-	async function judgeAll(h: History, now: number, spans: readonly Span[], running: boolean, children: Kid[] | undefined) {
+	async function judgeAll(h: History, now: number, spans: readonly Span[], work: Pick<World, "busy" | "placed">, children: Kid[] | undefined) {
 		const dark = new Map([...unseen, ...h.dark]), caps = readCaps(dir, now, true), wakes = readSent(join(guiDir, "pool")), facts = new Map<string, LinkFact>(), silent = new Set<string>(), asks = d.asks(), cars = d.cars(), on = armed(h, now), sessions = [me(), ...h.from].slice(0, 16);
 		const claims = (await Promise.all(readPools(guiDir).map(({ key }) => ticketClaims(guiDir, key, () => {})))).flat().filter((c) => c.session === me()).map(({ ticket, at }) => ({ ticket, at }));
 		let complete = Boolean(asks && cars && children && on), tried = false;
@@ -133,7 +141,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		for (let pass = 0; ; pass++) {
 			const links = new Set<string>(), branches = new Map<string, { repo: string; ref: string }>();
 			const world: World = {
-				now, session: me(), spans, busy: running, claims, dark, ...(children && { kids: children }), ...(on && { armed: on }), ...(taken && { taken: taken.list, ended: taken.ended }),
+				now, session: me(), spans, ...work, claims, dark, ...(children && { kids: children }), ...(on && { armed: on }), ...(taken && { taken: taken.list, ended: taken.ended }),
 				...(asks && { asks: asks.filter((a) => a.mine).map((a) => (a.item?.session === me() ? { id: a.item.id, ...(a.item.uid && { uid: a.item.uid }) } : {})) }),
 				...(cars && { cars: cars.filter((c) => ON_ITS_WAY.has(c.phase)).map((c) => ({ tickets: c.tickets, since: c.since, ...(c.item && { item: c.item }) })) }),
 				link: (t, link) => { const f = (link.startsWith("todo:") ? elsewhere(caps, me(), t, link) : undefined) ?? facts.get(link); if (!f) links.add(link); return f ? dated(t, link, f) : { state: "unknown" }; },
@@ -172,10 +180,10 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		// The clock stands still from the first of these to the end of the last.
 		const since = [d.paused(), readHold(dir, now)?.since, ...table.waiters.filter((w) => w.session === me()).map((w) => w.queuedAt), dialogAt, ctx.isIdle() ? undefined : h.dialog].filter((x) => x !== undefined);
 		if (since.length) still = Math.min(still ?? now, ...since); else mark(now);
-		const spans: Span[] = [...readSlept(dir), ...(still !== undefined ? [[still, now] as const] : [])], running = table.holders.some((x) => x.session === me()) || inLine(me()), children = kids(now, spans);
-		const seen = JSON.stringify([h.tracks.size, [...h.tracks.values()].reduce((n, t) => n + t.since, 0), running, children?.map((k) => k.id ?? k.name) ?? null, h.last ?? 0]);
+		const spans: Span[] = [...readSlept(dir), ...(still !== undefined ? [[still, now] as const] : [])], line = lines(now), running = table.holders.some((x) => x.session === me()) || line.busy, children = kids(now, spans);
+		const seen = JSON.stringify([h.tracks.size, [...h.tracks.values()].reduce((n, t) => n + t.since, 0), running, [...line.todos].sort(), children?.map((k) => k.id ?? k.name) ?? null, h.last ?? 0]);
 		const judgeNow = async () => {
-			const r = await judgeAll(h, now, spans, running, children);
+			const r = await judgeAll(h, now, spans, { busy: running, placed: line.todos }, children);
 			[items, stamp, due, judges] = [r.items, seen, now + (r.complete ? HOUR : RETRY), true];
 			d.write(r.rows);
 			const dark = darkness(unseen, h, r.dark, now);

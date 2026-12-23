@@ -209,6 +209,7 @@ export interface World {
 	now: number; session: string;
 	/** The sleeps, and the span that stands still now, if one does. */ spans: readonly Span[];
 	/** A heavy command of this main runs, or it has a place in a resource line. */ busy?: boolean;
+	/** The uids of the todos a place in a line is for (`inLine`). */ placed?: ReadonlySet<string>;
 	kids?: readonly Kid[];
 	/** The open questions to the boss of this session, with the todo they block when they name one. */ asks?: readonly { id?: number; uid?: string }[];
 	/** Its cars on their way, by the todo they stand under and their tickets. */ cars?: readonly { item?: string; tickets: readonly string[]; /** When its present stage began. */ since?: number }[];
@@ -294,7 +295,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (from.has(t.key)) return circles++, IDLE; // a circle of waits waits on nothing
 		const before = circles;
 		const v = ((): Verdict => {
-			if (w.busy || w.kids?.some((k) => named(t, k)) || ran(t.since) < DAY) return WORKED;
+			if (w.busy || w.placed?.has(t.key) || w.kids?.some((k) => named(t, k)) || ran(t.since) < DAY) return WORKED;
 			const car = riding(t);
 			if (car !== undefined) return w.now - car >= WEEK ? { state: "waiting", late: "its car", from: car } : WAITING;
 			const v = waits(t, new Set([...from, t.key]));
@@ -379,8 +380,11 @@ export function question(items: readonly AskItem[], h: Pick<History, "asked" | "
 	return { text: [`sb: ${parts[0]}`, ...parts.slice(1), "A change is the answer: work that runs, a commit on the todo's branch, evidence or a new status (todo update), or such a wait. No reply is needed; sb asks again only after one."].join("\n"), details: { asked: Object.fromEntries(list.map((i) => [i.key, i.since])) } };
 }
 
-/** A place in a resource line (docs/specs/2026-12-23-baton.md) counts as work. No line is in this version, so nobody has one. */
-export const inLine = (_session: string): boolean => false;
+/** A place in a resource line (docs/specs/2026-12-23-baton.md), waiting or running: the session that took it, and the todo it is for. */
+export interface Place { session: string; todo?: string }
+/** What the lines say of a main's work: a place of its own counts for all of it, as a heavy command does; one a session that is no main took, such as its subagent, for the todo it names. Another main's says nothing. */
+export const inLine = (places: readonly Place[], mine: (session: string) => boolean, main: (session: string) => boolean): { busy: boolean; todos: ReadonlySet<string> } =>
+	({ busy: places.some((p) => mine(p.session)), todos: new Set(places.flatMap((p) => (p.todo !== undefined && !mine(p.session) && !main(p.session) ? [p.todo] : []))) });
 
 /** The claimed todos of a main nobody works on, for its lead: `#12 MP-1 (6 d)`, the first five; `lead` is one whose second named wait ran out (R6). */
 export const stillOf = (rows: readonly ClaimRow[] | undefined): ClaimRow[] => (rows ?? []).filter((r) => r.claimed && (r.state === "unworked" || r.state === "lead"));

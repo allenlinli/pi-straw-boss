@@ -9,6 +9,8 @@ import { writeCarry } from "../src/carry.ts";
 import { branchTip, type ClaimDeps, elsewhere } from "../src/claimlook.ts";
 import { CLAIMS, claimHistory, DAY, HOUR, recordOf } from "../src/claims.ts";
 import { writeHold } from "../src/hold.ts";
+import { end as endTurn, join as joinLine, start as startTurn, type Caller } from "../src/lineops.ts";
+import { lineOf } from "../src/lines.ts";
 import { ENTRY } from "../src/state.ts";
 import { type Agent, World } from "./fakes.ts";
 
@@ -311,4 +313,34 @@ test("F106: a server that does not answer is asked once at each judging, however
 	const n = machine(), q = await n.load({ entries: [n.list(n.now() - 5 * DAY, [row(1)])] });
 	n.server.reply = undefined; await q.look();
 	assert.deepEqual([n.asked.length, q.cap().claims![0]!.state], [1, "unknown"], "one that never answered");
+});
+
+test("R1: a todo or its main with a place in a resource line, waiting or running, is worked; a turn of another main is not; tested on the line's own files", async () => {
+	const m = machine(), dir = m.w.stateDir, old = [m.list(m.now() - 5 * DAY, [row(1), row(2)])], line = lineOf(dir, "box2", {}, m.now);
+	const by = (session: string): Caller => ({ session, pid: process.pid, name: session, owns: (h) => h === session });
+	const turn = { what: "suite", key: "suite", est: { low: 10 * MIN, high: 20 * MIN }, cap: 30 * MIN, tier: "normal" as const, head: "" };
+	const enter = (session: string, todo?: string) => line.change((t) => joinLine(t, "box2", { ...turn, key: session, session, ...(todo && { todo }) }, by(session), m.now()))!.done.id;
+	const begin = (session: string, id: string) => line.change((t) => startTurn(t, "box2", by(session), id, m.now())), leave = (session: string, id: string) => line.change((t) => endTurn(t, "box2", by(session), id, "done", m.now()));
+	const mine = await m.load({ entries: old }), other = await m.load({ id: "main-2", tab: 2, entries: [m.list(m.now(), [row(9)], "main-2")] }), states = () => mine.cap().claims!.map((c) => c.state);
+	await other.look();
+
+	const theirs = enter("main-2", uid(1));
+	begin("main-2", theirs);
+	assert.deepEqual([(await mine.look()).length, states()], [1, ["unworked", "unworked"]], "another main has the turn");
+	const place = enter("main-1");
+	assert.deepEqual([line.look().waiters.length, line.look().holders.length], [1, 1]);
+	m.advance(2 * MIN); await mine.look();
+	assert.deepEqual(states(), ["worked", "worked"], "it waits behind that turn");
+	leave("main-2", theirs); begin("main-1", place);
+	m.advance(2 * MIN); await mine.look();
+	assert.deepEqual([line.look().holders[0]!.entry!.state, states()], ["held", ["worked", "worked"]], "it has the turn");
+	leave("main-1", place);
+	m.advance(2 * MIN); await mine.look();
+	assert.deepEqual(states(), ["unworked", "unworked"]);
+	const child = enter("a-child", uid(2));
+	m.advance(2 * MIN); await mine.look();
+	assert.deepEqual(states(), ["unworked", "worked"], "a subagent's, for the todo it names");
+	begin("a-child", child); leave("a-child", child);
+	m.advance(2 * MIN); await mine.look();
+	assert.deepEqual(states(), ["unworked", "unworked"]);
 });

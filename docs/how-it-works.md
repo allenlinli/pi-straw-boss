@@ -905,6 +905,14 @@ A shared machine or database has a line: who is next starts when the one before 
 
 Put it in `MonitorCreate`: the process waits for its turn, runs the program, passes the turn on, and exits, so no START or END is sent and no agent turn is spent waiting.
 
+Work that is not one command (a UAT, a dev server, steps with a decision between them) joins the line itself:
+
+    cli.mjs turn join --line box2 --what "MP-1 UAT" --est 20-40m
+    cli.mjs turn start      # at its turn, when sb wakes the session
+    cli.mjs turn end        # passes the turn on
+
+The tower owns the lines and in the normal case does nothing. It changes an order, a pause, a width or a cap with `tower_line`, and sees every line with `board_read {only: "lines"}`.
+
 <details>
 <summary>Details</summary>
 
@@ -937,11 +945,41 @@ Put it in `MonitorCreate`: the process waits for its turn, runs the program, pas
 
 **Heavy programs.** `turn run` is never taken for a heavy command itself, so it holds no [heavy slot](#device-capacity) while it waits. Its program takes one inside the turn when it needs one, and the cap counts from the program's start. When every slot is taken and one is held by a command that waits for this same line, the program runs on that one, since the two would otherwise wait for each other. A `turn run` inside a turn on the same line runs at once, for as long as that turn stands.
 
+**A joined turn.** At its turn the session gets one message (`kind=line_notice`) from the sb server, which looks at the lines every 5 seconds (`src/server/linewatch.ts`). `turn start` takes the turn.
+
+- No start within 5 minutes: the next one that can use the turn gets it, and the entry stands right behind that one. After a second miss it leaves the line, and its session is told. A miss counts only when the server tried to tell the session, and an offer nobody else can use stays open.
+- `turn end` passes the turn on; `--failed` says how it went, and `--yield` goes back in line right behind the next one. Before `turn start`, `turn end` leaves the line.
+- `turn extend --by 10m` adds time once, up to half the cap. At the cap sb asks the session. Without `end` or `extend` in 5 minutes it wakes the tower, once, with the holder, the time over and who waits.
+- A started turn never passes by itself while its session lives, since two users of one database are worse than a wait. A session is alive while its pi process is.
+- `turn join` again with the same `--key` changes the range and the cap in place. Name the entry (`turn start 1a2b3c4d`) when a session has several on a line; `--line` is needed only when it has entries on several lines.
+
+**Whose entry it stays.** An entry belongs to its session id. After a `/reload` the pi process is the same, so nothing changes for a joined entry. When the pi ended, the entry and a started turn stand for 15 minutes; a revived session has them again as soon as the broker lists it with its new process, and so does the successor after a handover, which then gets the messages. Their next `turn join`, `start`, `end` or `extend` takes the entries over too, with or without a server. A subagent may join: the message goes to the subagent.
+
+**One run for several entries.** `turn attach <entry> --to <other>` lets another entry's run carry this one's work. The attached entry stands aside, and the carrier takes the best place of them all. When that run ends `done`, both are finished. When it fails, hits its cap or leaves the line, the attached entry is back in its old place for a run of its own, and its session is told. A waiting `turn run` can be attached as well: it exits 0 when the run that carried it ended `done`. sb shows the tower the pairs one run could serve: the same project and `--key`, or a branch, train, database, host or port that both name. The tower may suggest a join, and the sessions decide.
+
+**The tower's changes** (`tower_line {line, op}`, `src/linetool.ts`):
+
+| `op` | What it does |
+|---|---|
+| `order` | Puts `entry` directly before the entry `before`. It stops nobody. A project lead does the same for entries of its own project with `cli.mjs turn order <entry> --before <entry>`; across projects only the tower decides. |
+| `pause`, `resume` | No next turn starts, for `why` and until `until` (`45m`, `08:00`); the running one goes on. Without `until` the tower is asked again every 30 minutes. |
+| `width` | How many turns run at once, 1 unless set. |
+| `cap` | Another cap for `entry`, counted from its start. A running `turn run` follows it. |
+| `yield` | Asks the holder to stop at a safe point, for `why`. The holder decides. |
+| `suggest` | Proposes one run for `entries`, the first one carrying it, for `why`. |
+| `drop` | Takes `entry` off the line and tells its session why; a joined turn too, but never a running command. |
+
+The server wakes the tower for a joined holder over its cap that did not answer, a pause without an end, an entry that has waited twice the high end of its first forecast, and a request: `call_tower` `why: shared` whose first line is `line: box2`. Nothing else on a line wakes it, and it never wakes for progress. The tower of the entry's own workspace is told, or of the workspace that set the pause; without one, the head tower.
+
+**A heads-up on a line.** A `call_tower` `why: shared` that names a line is recorded as before and answered with the line as it stands and the command to join it, unless its sender is in the line already. The line's name then counts for no clash, so two heads-ups on `box2` wake no tower. Nothing is refused.
+
+**A closed todo.** When a todo is completed or deleted while an entry that names it waits, its session is asked once whether to drop the entry. Nothing writes to the todo.
+
 **Better estimates.** A line keeps the last 20 actual times of each key, of the 50 keys that ran last. When more than half of the last five missed the range you give, `turn run` says so (`you said 10–20 min; the last five took 22–31 min`). It changes no estimate.
 
 **`turn list [--line <name>] [--json]`** shows each line: who has the turn and the time it took against its range and cap, the waiters in order with their forecasts and why one is passed over, and the last three runs.
 
-**Files.** `<state dir>/locks/lines/<line>/` holds `<k>.lock` for a turn, `wait/<id>.json` for a waiter, `history.json`, and `line.json` with `width` (how many run at once, 1 without it) and `pause` (`{why, until?}`: the next turn waits, the running one does not); no command sets the last two yet. The files, heartbeats and the rule after a sleep are those of the heavy slots (`src/slotfiles.ts`), and no server is needed. Fields this version does not know are kept, and a lock it cannot read counts as held.
+**Files.** `<state dir>/locks/lines/<line>/` holds `<k>.lock` for a turn, `wait/<id>.json` for a waiter, `history.json`, and `line.json` with `width` (how many run at once, 1 without it) and `pause` (`{why, until?}`: the next turn waits, the running one does not), which `tower_line` writes. The files, heartbeats and the rule after a sleep are those of the heavy slots (`src/slotfiles.ts`), and the turn passes on without a server: a waiting `turn run` offers a joined entry its turn as well, and only the message to its session waits for the server. What was told is written into the entry, so a server that restarts tells nothing twice. Fields this version does not know are kept, and a lock it cannot read counts as held.
 
 </details>
 
@@ -4368,7 +4406,7 @@ Since 0.113.0 (boss 2026-11-28: 「塔台只要有辦法查帳就好」, [spec](
 | `call_tower` `milestone` from a main a tower opened (its pane's `sb_opened_by`, or the opener's ledger), or a `milestone` or `shared` from a session this tower asked (`expects.json`) | a `milestone` waits up to 30 s (the hold), then wakes | the same, and recorded as having woken it; since 0.135.0 a train's done `milestone` whose board ended is recorded quiet, and sb closes the train ([Trains as their own workers](#trains-as-their-own-workers)) |
 | any other `call_tower` `milestone` | waits up to 30 s, then wakes | recorded only; a sender that expects a reply is told none comes |
 | `call_tower` `shared` or `milestone` carrying a car slip (a `car:` line, or `car: <app> \| tickets:` inside a line) or a `train:` manifest | wakes (a `milestone` after the hold); a car slip that reads goes to the integrator by code ([Merge train](#merge-train)) | the same; a `train:` manifest (a `train:` block, or a `train:` line beside a `project:` or `code:`) is read before any slip in it, and one that does not read (no `project:` or `code:`, or a `code:` that is no train code) is refused with a resend, its slips with it, and nothing is recorded; since 0.135.0 a manifest from the project's integrator opens its train by code |
-| any other `call_tower` `shared` (a heads-up) | wakes at 1 s | recorded; wakes at 1 s with the clash and the call in one event, only when it overlaps an open heads-up of another session (any workspace) or the board line or open items of another main or train of the sender's workspace; else the sender is told "recorded, no clash seen" |
+| any other `call_tower` `shared` (a heads-up) | wakes at 1 s | recorded; wakes at 1 s with the clash and the call in one event, only when it overlaps an open heads-up of another session (any workspace) or the board line or open items of another main or train of the sender's workspace; else the sender is told "recorded, no clash seen". One that names a [resource line](#resource-lines) is answered with the line, and one whose first line is `line: <name>` asks for a change there and wakes at 1 s |
 | a `call_tower` with `waits-on=`, `ask=`, `relay=`, `in-reply-to=`, `fwd=`, `origin=`, `remote=`, or `handed-to=` (the notice sb writes for a main that handed over; an older Straw Boss's notice, which has no `handed-to=`, by its words and its sender's own session in them) | wakes as its `why` said; a `waits-on=` call goes to its device by code, and a `waits-cancel=yes` is recorded as a milestone that wakes nothing ([Waits between devices](#waits-between-devices)) | the same, never recorded |
 | any other intercom message (`tower_send`, a broadcast, a handoff, a header-less message), the boss's words, a server notice (capacity, `main_died`, a stall, a late tool failure, a returned wait, a link wait's router, the ledger sweep, a kept worker), a `wakeAfter` timer | wakes at 1 s | the same |
 | the head's parked notice | queued quiet: the next run takes it | the same |
@@ -4968,7 +5006,7 @@ Straw Boss gives agents a set of tools (`boss_*`, `tower_*`, `call_tower`, `boar
 
 | `tower_reply` | tower runs only (not the head's) | Answer one local session (a main or a chatter) by intercom name or session id, under the tower's header. `reply` says whether you wait for an answer; `basis` names what a blocked `call_tower` is answered from in auto mode; `forward` sends a car slip ([Merge train](#merge-train)) or a route call's work ([A main's topic](#a-mains-topic)) as it came, stamped with its sender. |
 | `tower_done` | tower runs only | End the run with a handoff note for the next one: one item per line, 1 to 1,200 characters. `wakeAfter` (5 to 240 minutes) asks for a follow-up run, local runs only. The run stays open while the boss is in it ([The boss in a run](#the-boss-in-a-run)). |
-| `board_read` | towers, mains; chatters get section `towers` alone | The work board: `list` gives one line per main and counts, `query` filters those lines, and `detail` opens one main's checklist. Select a section with `only`: open link waits, `towers` (each tab's main and kind, this workspace's tower, the head tower, the other towers; `boss_status` before 0.83.0), section `logbook` (the milestones and heads-ups sb recorded for the tower), and a main's review threads; `thread` reads one thread's posts; `only: "waits"` returns section `waits` alone and `wait: "L<n>"` one wait, as JSON (see [The work board](#the-work-board)). |
+| `board_read` | towers, mains; chatters get section `towers` alone | The work board: `list` gives one line per main and counts, `query` filters those lines, and `detail` opens one main's checklist. Select a section with `only`: open link waits, `towers` (each tab's main and kind, this workspace's tower, the head tower, the other towers; `boss_status` before 0.83.0), section `logbook` (the milestones and heads-ups sb recorded for the tower), `lines` (this computer's [resource lines](#resource-lines), not in a remote turn), and a main's review threads; `thread` reads one thread's posts; `only: "waits"` returns section `waits` alone and `wait: "L<n>"` one wait, as JSON (see [The work board](#the-work-board)). |
 | `boss_snooze` | joined sessions that are not towers (only a tab's main) | Snooze the stale reminder and, for the whole main, the long-run reminder: `why`, and `for` (`30m`) or `watch` (a `boss_watch` key, until its next change); `todo` snoozes one todo. It replaced `board_set` in 0.134.0; a main's board line is its todo list's. |
 | `link_request` | every session on an attended computer where Straw Link is set up (decided at the session start), and a local tower run | Ask for a Straw Link action (create, invite, invite-unattended, join, trust, leave, remove, role, rotate) with a reason. The boss approves each one in a dialog showing the action, every argument, the reason, and this session; nothing runs unasked. Refused on an unattended device and in a remote turn. |
 | `call_tower` | joined sessions and towers | Send a message to this workspace's tower, or another workspace's by id or exact label, under a header. Opens the tower tab when none runs. `why` (required in pi: `milestone`, `shared`, `blocked`, or `route` with `route`, the repository of work outside the main's topic) is written into the header. `reply` (default true) says whether the tower is expected to answer. `boss` (with `why: blocked`) is a decision only the boss can make, asked in a local main's pane (see [When a main calls the tower](#when-a-main-calls-the-tower)). sb records a `milestone` or `shared` call in the logbook and wakes the tower only as [The logbook](#the-logbook) says. |
@@ -4980,6 +5018,7 @@ Straw Boss gives agents a set of tools (`boss_*`, `tower_*`, `call_tower`, `boar
 | `thread_post`, `thread_wait` | a child its main paired (active from its first run; taken out in any other child) | Post on the review thread (`to`, `tag` review, fix, done, blocked, or note, `text`, `refs`), and wait for the posts that name you or its close (see [Review threads](#review-threads)). |
 | `tower_memory` | local tower runs only | Keep what outlives the run: a standing instruction or a decision as a verbatim quote of a boss message the run took (the server checks it), the same proof to retire one, and the tower's own waits (add, resolve, drop; a wait for the boss is a card with fields, see [Tower memory](#tower-memory)). Refused to an ally run. See [Tower memory](#tower-memory). |
 | `boss_topic` | a tab's main (active for a main only) | Show its topic, reword its name or scope, or narrow its repos; a repo it lacks is refused with the `call_tower` arguments (`why: blocked`, no `route`) that ask the tower, which alone widens one (see [A main's topic](#a-mains-topic)). |
+| `tower_line` | towers and local tower runs (not ally runs or the head tower) | Change a [resource line](#resource-lines): `line`, `op` (`order`, `pause`, `resume`, `width`, `cap`, `yield`, `suggest`, `drop`), and what the op needs (`entry`, `before`, `entries`, `why`, `until`, `width`, `cap`). The turns pass on without it. |
 | `tower_topic` | towers and local tower runs (not ally runs or the head tower) | Record a main's topic for a main of its workspace (`main`, `name`, `scope`, `repos`, `removeRepos`, `why`): confirm a provisional one, reword it, or widen it when it routes the main new work or the main asks. `repos` replaces the whole list. List each entry you intend to drop in `removeRepos`; put annotations in `scope`. A repo name also matches the last path segment of its `origin` URL without `.git`, ignoring case; absolute paths are unchanged (see [A main's topic](#a-mains-topic)). |
 
 | Command | Effect |

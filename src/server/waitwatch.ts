@@ -10,6 +10,7 @@ import { idOfFile } from '../stragglerscan.ts';
 import type { CarFile } from '../train/cars.ts';
 import { checkoutProject } from '../train/appsconfig.ts';
 import type { poolSent } from './poolsent.ts';
+import type { CarBook } from './carbook.ts';
 import { ticketProgress } from './waitresolve.ts';
 import { resolveWaiters, type Waiter } from './waiters.ts';
 import { canNudge, nudgeBook } from './waitnudge.ts';
@@ -23,6 +24,10 @@ export interface WaitDelivery {
 export interface WaitDeps {
 	stateDir: string; now(): number; waitCars?(): readonly CarFile[];
 	waitDelivery?(): Promise<WaitDelivery | undefined>;
+	/** Whether a session clears its waits on landed cars itself, and wakes when that lets a todo go on (cartodos.ts). */
+	settles?(session: string): boolean;
+	/** Where the car of a `car:` link is (carbook.ts). */
+	fate?(link: string): ReturnType<CarBook['fate']>;
 }
 const WEEK = 7 * 24 * 3_600_000;
 const taskKey = (w: { id: number; uid?: string }) => w.uid ?? `#${w.id}`;
@@ -141,6 +146,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					continue;
 				}
 				if (!w.session) continue;
+				if (!w.item && !w.inferred && f.state === 'landed' && l.startsWith('car:') && d.settles?.(target)) continue; // that session clears it itself (cartodo.ts)
 				const k = key(target, l, f.state), previous = last(l, f.state);
 				// The cap may outlive the claim. Remember the landing at claim time, not at the first look.
 				if (claim && f.state === 'landed' && beforeClaim(w, l)) {

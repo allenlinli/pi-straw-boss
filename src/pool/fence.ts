@@ -1,5 +1,6 @@
 import type { Kit } from "../state.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "../todoledger.ts";
+import { ridingLinks } from "../todo/handed.ts";
 import { holdsFor } from "./lineage.ts";
 import { type Item, nextDue, staleText } from "./rule.ts";
 import { finishItem, handItem, readItem, returnItem } from "./store.ts";
@@ -60,6 +61,7 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 					const to = t.moved.to;
 					handItem(guiDir, m.key, m.item, m.claim, to, now); // the record's holder moves with the claim (handOp, RV2-F001)
 				} else if (t.status === "deleted") returnItem(guiDir, m.key, m.item, { n: m.claim, now, why: "its holder deleted its copy", copy: t, ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
+				else if (ridingLinks(t).length) continue; // handed over with its car: what waits for the item waits until the landing, and a return opens the copy again
 				else if (t.status === "completed") finishItem(guiDir, m.key, m.item, { n: m.claim, now, ...((sha) => (sha ? { sha } : {}))(shaOf(t)), evidence: t.evidence });
 				else mirrorCopy(guiDir, m.key, it, { subject: it.task.subject, metadata: isObject(t.metadata) ? t.metadata : undefined }, now);
 			} catch { /* the server's lease look reads the journal */ }

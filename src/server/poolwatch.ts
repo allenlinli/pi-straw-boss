@@ -17,6 +17,7 @@ import { idOfFile } from "../stragglerscan.ts";
 import { fromJournal } from "../todo/journal.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
 import { poolSent } from './poolsent.ts';
+import { ridingLinks } from "../todo/handed.ts";
 import { createWaitWatch, type WaitDeps } from './waitwatch.ts';
 import { revertDue, reverted } from "../link/pool.ts";
 import { dispatchLook, type LookHost } from "./dispatch.ts";
@@ -95,6 +96,13 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		if (verdict === "held") return;
 		const copy = latestCopy(file, it.id, n);
 		if (verdict === "done") {
+			// Its holder is gone and its work rides in cars (docs/specs/2026-12-23-car-settle.md): the item is done with the last landing, and open again when one of them came back.
+			const fates = ridingLinks(copy).map((l) => d.fate?.(l)), back = fates.find((f) => typeof f === "object");
+			if (!back && fates.includes("rides")) return;
+			if (typeof back === "object") {
+				if (returnItem(d.stateDir, key, it.id, { n, now, why: `its car came back after its holder closed: ${back.back}`.slice(0, 300), ...(copy ? { copy } : {}) })) d.log("pool-returned", { item: it.id, why: "its car came back" });
+				return;
+			}
 			const sha = (Array.isArray(copy?.evidence) ? copy.evidence : []).filter((e: Json) => e?.result === "pass" && typeof e.sha === "string").map((e: Json) => e.sha as string).at(-1);
 			finishItem(d.stateDir, key, it.id, { n, now, ...(sha ? { sha } : {}), evidence: copy?.evidence });
 			return d.log("pool-done", { item: it.id, by: it.claim!.by.slice(0, 8) });

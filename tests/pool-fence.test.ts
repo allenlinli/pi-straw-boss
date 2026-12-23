@@ -132,6 +132,22 @@ test("a fork move of a claimed todo makes the fork's main the holder; completing
 	assert.equal(st.runs, 1);
 });
 
+test("a claimed todo handed over with its car keeps its item until the car lands: what waits for the item waits on; a return opens it again (docs/specs/2026-12-23-car-settle.md)", async () => {
+	const r = repos(), { m, ledger } = await mainAt("rider", r.sb), key = poolKey(r.sb).key, it = postItem(world.stateDir, { project: r.sb, task: { subject: "w" }, by: "boss", now: NOW() });
+	const got = claimItem(world.stateDir, key, it.id, { by: "rider", now: NOW() });
+	assert.ok(!("refusal" in got));
+	await m.call("todo", { action: "import", path: got.file, append: true });
+	const [copy] = ledger.state.tasks, car = `car:${"a".repeat(40)}`, handedOver = { to: car, receipt: "r", line: "train 1224ha, car MP-1", at: "2026-12-24T00:00:00Z" };
+	const state = () => readItem(world.stateDir, key, it.id)!.state;
+	ledger.commit([{ ...copy!, status: "completed", handedOver } as never]);
+	assert.equal(state(), "claimed");
+	ledger.commit([{ ...copy!, status: "in_progress" }]);
+	assert.equal(state(), "claimed");
+	ledger.commit([{ ...copy!, status: "completed", handedOver } as never]);
+	ledger.commit([{ ...copy!, status: "completed", handedOver, settled: [{ link: car, line: "landed", at: "2026-12-24T01:00:00Z" }] } as never]);
+	assert.equal(state(), "done");
+});
+
 test("F001: a handover's claim survives the old main's close: the claim moves to the successor before the role record goes", async () => {
 	const r = repos(), key = poolKey(r.sb).key, it = postItem(world.stateDir, { project: r.sb, task: { subject: "w" }, by: "boss", now: NOW() });
 	const a = world.agent({ id: "old-a", name: "main a", pane: "wa:p1", tab: "wa:t1" });

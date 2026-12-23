@@ -14,6 +14,8 @@ import { closeoutPath } from "../src/closeout.ts";
 import { recordPath } from "../src/roles.ts";
 import { claimItem, finishItem, homeOf, poolDir, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
 import { staleText } from "../src/pool/rule.ts";
+import { CarBook } from "../src/server/carbook.ts";
+import { emptyCar } from "../src/train/cars.ts";
 import { topicsDir } from "../src/topic.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
 
@@ -226,6 +228,27 @@ test("a dead holder's claim returns at 30 minutes with its journal's progress; a
 	const done = readItem(w.dir, w.key, it2.id)!;
 	assert.equal(done.state, "done");
 	assert.equal(done.last!.sha, "def");
+});
+
+for (const end of ["landed", "returned", "none"] as const) test(`a holder that wrapped while its car rides keeps the item off the pool until the car has its end: ${end}`, async () => {
+	const w = world(), head = "a".repeat(40), it = postItem(w.dir, { project: w.r.sb, task: { subject: "rides" }, by: "boss", now: w.now() });
+	claimItem(w.dir, w.key, it.id, { by: "gone-9", now: w.now() });
+	const file = journal(w, "gone-9", { id: 1, subject: "rides", status: "completed", handedOver: { to: `car:${head}`, receipt: "r", line: "l", at: "2026-12-24T00:00:00Z" }, metadata: { pool: { key: w.key, item: it.id, claim: 1 } } });
+	rmSync(recordPath(w.dir, file));
+	mkdirSync(join(w.dir, "closeouts"), { recursive: true });
+	writeFileSync(closeoutPath(w.dir, file), JSON.stringify({ v: 1, at: w.now(), step: "closed", main: { session: "gone-9", file, name: "gone", workspace: "w1" }, role: null, lineage: [file], runs: [] }));
+	const car = emptyCar({ project: "acme", app: "web", tickets: ["MP-1"], branch: "fix", head, coordinator: "gone-9" }), by = { session: "integ", name: "integ", role: "main" as const };
+	car.states.push({ state: "received", at: "2026-12-24T00:00:00Z", by, train: "2026-12-24-ha", departs: "next" });
+	const cars = [car];
+	w.deps.fate = CarBook.prototype.fate.bind({ waitCars: () => cars, unconfirmed: new Map() } as never);
+	const watch = createPoolWatch(w.deps), look = async () => { w.step(MIN); await watch.tick(w.facts, w.caps); return readItem(w.dir, w.key, it.id)!; };
+	assert.equal((await look()).state, "claimed", "the car rides");
+	if (end === "landed") car.states.push({ state: "landed", at: "2026-12-24T01:00:00Z", by, version: "1", commit: head });
+	else if (end === "returned") car.states.push({ state: "returned", at: "2026-12-24T01:00:00Z", by, reason: "gate red: api" });
+	else cars.length = 0;
+	const after = await look();
+	assert.equal(after.state, end === "returned" ? "open" : "done", "a car the server no longer knows ended long ago");
+	if (end === "returned") assert.match(after.history.at(-1)!.why!, /gate red: api/);
 });
 
 test("a closed-out holder's claim waits for taken or 24 h; a claim not imported is reminded at 10 and returned at 30; a script whose pid ended returns", async () => {

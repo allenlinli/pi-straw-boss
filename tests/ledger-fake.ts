@@ -11,7 +11,7 @@ import type { Agent } from "./fakes.ts";
 type Json = Record<string, unknown>;
 export interface Task { id: number; uid?: string; subject: string; status: "pending" | "in_progress" | "completed" | "deleted"; description?: string; anchor?: string; owner?: string; blockedBy?: number[]; metadata?: Json; origin?: { session: string; id?: number }; moved?: { moveId: string; from: string; to: string; at: string; status: Exclude<Task["status"], "deleted"> } }
 interface Guard { check(change: Json): unknown; imports: boolean; moves: boolean }
-export interface Ledger { state: { tasks: Task[]; nextId: number; receivedMoves: string[] }; guards: Map<string, Guard>; changes: Json[]; moves: string; files(): string[] }
+export interface Ledger { state: { tasks: Task[]; nextId: number; receivedMoves: string[] }; guards: Map<string, Guard>; changes: Json[]; moves: string; files(): string[]; /** A write of the ledger itself (its hand-over events), which asks no guard. */ commit(tasks: Task[]): void }
 
 const B32 = "abcdefghijklmnopqrstuvwxyz234567";
 const uid = () => `t_${Array.from({ length: 10 }, () => B32[Math.floor(Math.random() * 32)]).join("")}`;
@@ -154,5 +154,5 @@ export function attachLedger(agent: Agent, moves: string): Ledger {
 	}
 	agent.tools.set("todo", { name: "todo", label: "todo", description: "pi-todo-ledger (fake)", parameters: {} as never, execute: execute as never } as never);
 	const files = () => { try { return readdirSync(moves).filter((n) => n.endsWith(".json")); } catch { return []; } };
-	return { state, guards, changes, moves, files };
+	return { state, guards, changes, moves, files, commit };
 }

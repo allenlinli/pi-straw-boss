@@ -53,6 +53,15 @@ test('12/10: each landing of another coordinator’s car wakes #38 once, includi
 	assert.deepEqual(w.told.map(t => t.to), [waiter, successor]); assert.match(w.told[1]!.text, /car:a2e6a6c1e.*2 of 2.*clear waitsOn/);
 	await createPoolWatch(w.deps).tick([], [{ ...w.cap, session: successor }]); assert.equal(w.told.length, 2);
 });
+test('car settle: a session that clears its waits on landed cars itself is not told of a landing, but of a return as before', async () => {
+	const w = rig(), watch = createPoolWatch({ ...w.deps, settles: id => id === waiter });
+	w.end(0, 'landed'); w.end(1, 'returned');
+	await watch.tick([], [w.cap]);
+	assert.deepEqual(w.told.map(t => t.to), [waiter]);
+	assert.match(w.told[0]!.text, /car:a2e6a6c1e.*returned/);
+	await createPoolWatch(w.deps).tick([], [w.cap]);
+	assert.match(w.told.at(-1)!.text, /car:817d7ebf1.*landed/, 'and is told when it stops doing so');
+});
 test('train end, pool state, closed todo by id and uid are proofs; ticket, release and missing todos stay open', async () => {
 	const w = rig(), watch = createPoolWatch(w.deps), code = '2026-12-09-a';
 	writeEnd(w.dir, 'mp', code, { v: 1, outcome: 'none', reason: 'no cars', evidence: 'yard', at: '2026-12-10T12:00:00Z', by: other });

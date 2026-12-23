@@ -43,7 +43,8 @@ export function wholeGroups(targets: readonly Proc[], table: readonly Proc[], se
 	return [...new Set(targets.map((t) => t.pgid))].filter((g) => g > 1 && g !== self.pgid && want.has(g) && (members.get(g) ?? []).every((m) => want.has(m.pid) && m.pid !== self.pid));
 }
 
-const refuses = (target: number, self: { pid: number; pgid: number }) => {
+/** Throws for a target no signal may go to: number 1 and below, this process, and the group it is in. */
+export const refuses = (target: number, self: { pid: number; pgid: number }) => {
 	const id = Math.abs(target);
 	if (!Number.isSafeInteger(target) || id <= 1 || (target > 0 ? id === self.pid : id === self.pgid)) throw new Error(`refusing to signal ${target}`);
 };

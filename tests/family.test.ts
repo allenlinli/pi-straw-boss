@@ -89,6 +89,49 @@ test("without a process table only the program's own group is signalled, and it 
 	assert.deepEqual([w.sent, w.family.known()], [["SIGTERM 100", "SIGCONT 100", "SIGKILL 100"], [{ pid: 100, started: "start 100" }]]);
 });
 
+/** A program that ended and whose number leads a stranger's group by now, with a server of the program's in group 110; `ps` works till `broken`. */
+async function reused(on?: Parameters<typeof world>[2]) {
+	const state = { broken: false }, w: ReturnType<typeof world> = world([row(100, 50, 100), row(110, 100, 110)], { read: async () => { if (state.broken) throw new Error("no ps"); return [...w.rows]; } }, on);
+	await w.family.look();
+	w.held = false;
+	w.rows = [row(110, 1, 110), row(100, 1, 100, { started: "a stranger's" })];
+	assert.equal(await w.family.look(), true);
+	return { w, state };
+}
+
+test("when ps fails, the groups of the last good look are signalled, never the number the program had (review 2, F002)", async () => {
+	const { w, state } = await reused();
+	state.broken = true;
+	assert.equal(await w.family.end(300), true);
+	assert.deepEqual(w.sent, ["SIGTERM 110", "SIGCONT 110", "SIGKILL 110"]);
+});
+
+test("past the age limit of the last good look only the program's own number is signalled, and only while the child is still held (review 2, F002)", async () => {
+	for (const held of [true, false]) {
+		const state = { broken: false }, w: ReturnType<typeof world> = world([row(100, 50, 100), row(110, 100, 110)], { held: () => held, read: async () => { if (state.broken) throw new Error("no ps"); return [...w.rows]; } });
+		await w.family.look();
+		state.broken = true;
+		w.clock.advance(61_000);
+		await w.family.end(300);
+		assert.deepEqual(w.sent, held ? ["SIGTERM 100", "SIGCONT 100", "SIGKILL 100"] : [], `held: ${held}`);
+		assert.deepEqual(w.family.known().map((p) => p.pid), held ? [100, 110] : [110], "the guard is told that the program's number proves nothing");
+	}
+});
+
+test("a look that fails inside the freeze leaves no group stopped: each one stopped gets SIGTERM and SIGCONT, after a stand-still too (review 2, F002)", async () => {
+	for (const still of [0, 120_000]) {
+		const { w, state } = await reused((signal, _pgid, at) => { if (signal === "SIGSTOP") (state.broken = true, (at as ReturnType<typeof world>).clock.advance(still)); if (signal === "SIGCONT") at.rows = at.rows.filter((p) => p.pgid !== 110); });
+		assert.equal(await w.family.end(300), true);
+		assert.deepEqual(w.sent, ["SIGSTOP 110", "SIGTERM 110", "SIGCONT 110"], `${still} ms`);
+	}
+});
+
+test("no signal goes to group 1 or to the group this process is in, whatever the table says (review 2, F008)", async () => {
+	const w = world([row(100, 50, 100), row(110, 100, 1), row(120, 100, 140), row(130, 100, 130), row(process.pid, 50, 140)]);
+	assert.equal(await w.family.end(300), false);
+	assert.deepEqual([...new Set(w.sent.map((s) => s.split(" ")[1]))].sort(), ["100", "130"]);
+});
+
 test("a zombie nobody reaps does not run, and a program whose start time could not be read is known while it is this process's child", async () => {
 	const w = world([row(100, 50, 100, { zombie: true }), row(110, 100, 110)], { started: undefined });
 	await w.family.look();

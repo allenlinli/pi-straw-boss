@@ -21,13 +21,15 @@ export interface ProgramIo { cwd: string; env: NodeJS.ProcessEnv; platform?: Nod
 const SH = "/bin/sh"; // a literal absolute path: both run only where there are process groups
 const GATE = 'read -r go <&3 || exit 143; exec 3<&-; [ -e "$1" ] || { echo "$1 was not found" >&2; exit 127; }; exec "$@"'; // the sh of macOS says 126 for a file that is not there
 // The guard does in `sh` what family.ts does here, and says there why a group is the program's. It reads what the wrapper knew at its last look (`known <pid>@<start time> …`), and once the pipe closes with no `ended` it looks itself: `ps`,
-// and `awk` for the walk, whose answer is `=<groups that run, inner ones first>|<all that is known>`. Where they give none, or no start time was ever read, only the program's own group is ended.
+// and `awk` for the walk, whose answer is `=<groups that run, inner ones first>|<all that is known>`. A table counts only when `ps` ended well (`end`) and the guard itself is in it: a part of one would read as processes that are gone. Without a table it goes by the
+// groups of its last good look that still answer, and before the first by the program's own group, only while the program is among what the wrapper knew. It signals neither number 1 or below nor its own group.
 const WALK = `
 NR == 1 { for (i = 1; i <= NF; i++) was[$i] = 1; next }
 NR == 2 { for (i = 1; i <= NF; i++) held[$i] = 1; next }
+$1 == "end" { whole = 1; next }
 { n++; pid[n] = $1; up[n] = $2; grp[n] = $3; dead[n] = $4 ~ /^Z/; id[n] = $1 "@" $5 "_" $6 "_" $7 "_" $8 "_" $9; at[$1] = id[n] }
 END {
-	if (n < 2) exit 1
+	if (!whole || !(me in at)) exit 1
 	for (p in at) if (at[p] in was) mine[p] = 1
 	for (g in held) if (!(g in at) || (at[g] in was)) ours[g] = 1
 	do {
@@ -51,13 +53,16 @@ while read -r word rest; do [ "$word" = ended ] && exit 0; known=$rest; done
 proof=$known
 look() {
 	seen=
-	[ -n "$proof" ] && seen=$({ printf '%s\n%s\n' "$known" "$groups"; ps -A -o pid=,ppid=,pgid=,stat=,lstart=; } | awk "$walk")
+	[ -n "$proof" ] && seen=$({ printf '%s\n%s\n' "$known" "$groups"; ps -A -o pid=,ppid=,pgid=,stat=,lstart= && echo end; } | awk -v me=$$ "$walk")
 	case $seen in
 	=*) groups=\${seen%%|*} groups=\${groups#=} known=\${seen#*|} ;;
-	*) groups=; kill -s 0 -- "-$program" && groups=$program ;;
+	*)
+		last=$groups groups=
+		[ -z "$last" ] && case " $known" in *" $program@"*) last=$program ;; esac
+		for g in $last; do kill -s 0 -- "-$g" && groups="$groups $g"; done ;;
 	esac
 }
-send() { for g in $groups; do for s in "$@"; do kill -s "$s" -- "-$g"; done; done; }
+send() { for g in $groups; do [ "$g" -gt 1 ] && [ "$g" -ne $$ ] && for s in "$@"; do kill -s "$s" -- "-$g"; done; done; }
 freeze() { was=none n=0; look; while [ -n "$groups" ] && [ "$groups" != "$was" ] && [ $n -lt 20 ]; do was=$groups n=$((n + 1)); send STOP; look; done; }
 gone() { i=0; while [ $i -lt "$1" ]; do sleep "$2"; look; [ -z "$groups" ] && exit 0; i=$((i + 1)); done; }
 freeze; send TERM CONT; gone 8 0.5

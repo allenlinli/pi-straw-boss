@@ -88,7 +88,7 @@ export interface Turn {
 	/** Keeps facts of the running program in the turn, for the looks of others once this process is gone. */ note(facts: Pick<Entry, "groups" | "end" | "ran" | "behind" | "passBy">): "ok" | "lost" | undefined;
 	/** Passes the turn on, keeping the time it took and what the program left running. */ end(how: End, ms?: number, behind?: readonly Left[]): true | undefined;
 	/** Gives the turn up before its program started; the place is kept. */ back(): true | undefined;
-	/** Leaves the lock to what is left of the program: the next look frees the turn once that is gone. Until it is written, the turn would be kept as `dead`. `free`: nothing that is left holds it. */ leave(how: End, ms?: number, free?: boolean): true | undefined;
+	/** Leaves the lock to what is left of the program: the next look frees the turn once that is gone. Until it is written, the turn would be kept as `dead`. */ leave(how: End, ms?: number): true | undefined;
 }
 export interface Attempt { turn?: Turn; /** The entry waits here no longer: dropped (`end`), or attached to another's run. */ over?: Entry; /** 1 for the next; the kept and the unmet are not counted. */ place: number; waiting: number; look: LineLook; /** Another process was in the line's step: look again at once. */ busy?: true; /** The computer just woke: no turn passes yet. */ wake?: true }
 export interface Ticket { entry: Entry; /** Its earlier place was taken back. */ back: boolean; /** One look: takes the turn when it has come. */ try(): Attempt; /** Leaves the line; the place is kept. */ leave(): void }
@@ -377,9 +377,9 @@ export function openLine(d: LineDeps) {
 				log("turn-back", { id: first.id, slot: k });
 				return true;
 			},
-			leave(how, ms, free) {
+			leave(how, ms) {
 				stop();
-				if (!change({ end: how, ...(ms !== undefined ? { ran: Math.round(ms) } : {}), ...(free ? { passBy: now() } : {}) })) return undefined;
+				if (!change({ end: how, ...(ms !== undefined ? { ran: Math.round(ms) } : {}) })) return undefined;
 				log("turn-left", { id: first.id, slot: k, end: how });
 				return true;
 			},

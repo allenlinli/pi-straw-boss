@@ -143,7 +143,7 @@ function capClock(cap: () => number, now: () => number) {
 async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io: TurnIo, stop: Stop): Promise<number | "lost" | "back"> {
 	const now = io.now ?? Date.now;
 	const change = async (what: () => unknown) => { try { return await settle(what, PASS_MS) !== undefined; } catch { return false; } };
-	const pass = async (how: End, ms?: number, behind?: readonly Left[]) => { if (turn && !(await change(() => turn.end(how, ms, behind)))) await change(() => turn.leave(how, ms, true)); }; // a turn that cannot be passed on is freed as a dead one's is
+	const pass = async (how: End, ms?: number, behind?: readonly Left[]) => { if (turn && !(await change(() => turn.end(how, ms, behind)))) await change(() => turn.leave(how, ms)); }; // a turn that cannot be passed on is freed as a dead one's is
 	const back = async () => { if (turn) await change(() => turn.back()); return "back" as const; };
 	const slot = await slotFor(program, line, req, io, stop);
 	if (slot === "stopped") return back();

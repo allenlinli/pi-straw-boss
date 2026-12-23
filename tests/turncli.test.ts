@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { constants } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { heavyOf } from "../src/heavy.ts";
@@ -458,4 +459,14 @@ test("a turn run of a session that holds a joined turn on the line runs at once,
 	assert.deepEqual([w.has("smoke.txt"), w.has("other.txt"), w.line().look().holders.map((h) => h.entry!.what), w.line().past()], [true, false, ["UAT"], []], "it passes nothing on");
 	await call("end");
 	assert.equal(await other.code, 0);
+});
+
+test("a program that a signal of its own ended (an abort, a crash) ended by itself: what it left running is not stopped", { skip: SKIP }, async (t) => {
+	const w = world(t), run = w.turn("crash", `sh -c '${writes("left")}' & while [ ! -e left.pid ]; do sleep 0.05; done; kill -USR1 $$; sleep 5`, { io: { leftMs: 300 } });
+	assert.equal(await run.code, 128 + constants.signals.SIGUSR1);
+	const [pid] = pids(w.text("left.pid"));
+	w.ends.push(() => { try { process.kill(pid!, "SIGKILL"); } catch { /* it ended */ } });
+	assert.ok(alive(pid!));
+	assert.match(run.said.join(""), /still running, and not stopped/);
+	assert.deepEqual(w.line().past().map((r) => r.end), ["failed"]);
 });

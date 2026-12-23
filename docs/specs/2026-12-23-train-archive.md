@@ -124,7 +124,7 @@ An older sb beside the new one sees an archived train as one it has already dele
 
 ## Figures
 
-`node scripts/bench-trains.ts [--src <checkout>]` builds 800 ended trains and 10 open ones, 15 files and two cars each, and times one full round of each reader. Medians of 15 rounds on a GitHub runner (4 cores), 2026-12-24; file calls are the same in every run.
+A benchmark script, not kept in the repository, built 800 ended trains and 10 open ones, 15 files and two cars each, and timed one full round of each reader. Medians of 15 rounds on a GitHub runner (4 cores), 2026-12-24; file calls are the same in every run.
 
 | Reader | Before | After |
 |---|---|---|

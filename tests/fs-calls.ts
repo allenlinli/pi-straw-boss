@@ -2,7 +2,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 
-// Counts the file calls of a piece of work, by path: every function of node:fs and node:fs/promises that opens, lists, looks at, writes or removes a path. Used by the archive's test (train-archive-calls.test.ts) and by scripts/bench-trains.ts.
+// Counts the file calls of a piece of work, by path: every function of node:fs and node:fs/promises that opens, lists, looks at, writes or removes a path. Used by the archive's test (train-archive-calls.test.ts).
 
 const SYNC = ["openSync", "readFileSync", "readdirSync", "lstatSync", "statSync", "existsSync", "accessSync", "realpathSync", "writeFileSync", "appendFileSync", "renameSync", "rmSync", "unlinkSync", "mkdirSync", "rmdirSync", "opendirSync", "createReadStream"] as const;
 const ASYNC = ["open", "readFile", "readdir", "lstat", "stat", "access", "realpath", "writeFile", "appendFile", "rename", "rm", "unlink", "mkdir", "opendir"] as const;

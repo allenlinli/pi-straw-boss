@@ -137,8 +137,8 @@ test("no source file starts a program by a bare name: every child_process call i
 		"src/closing.ts": /^cmd$/, "src/hidden.ts": /^file$/, "src/server/acl.ts": /^file$/, "src/server/breakaway.ts": /^file$/, "src/server/client.ts": /^(spec: SpawnSpec|spec\.command)$/,
 		// src/host/herdr/herdr-cli.ts (sb's subagent host, 0.110.0): `bin`, from `herdrBin()`, exe.mjs `resolveExe` of HERDR_BIN_PATH or herdr.
 		"src/host/herdr/herdr-cli.ts": /^bin$/,
-		// src/server/heavycli.ts (heavy-job slots): `file`, the wrapped program through exe.mjs `resolveExe`.
-		"src/server/heavycli.ts": /^file$/,
+		// src/procs/program.ts (what `heavy run` and `turn run` wrap): `file`, the wrapped program through exe.mjs `resolveExe`.
+		"src/procs/program.ts": /^file$/,
 		// src/jobs/proc.ts (Straw Link A3, A4): `file`, process.execPath for a job's `job exec`, or an evidence target's program through exe.mjs `resolveExe`.
 		"src/jobs/proc.ts": /^file$/,
 		"src/server/lineage.ts": /^file$/, "src/server/traingate.ts": /^file$/, "src/server/winprep.ts": /^file$/, "src/startof.ts": /^file$/, "src/trust/settings.ts": /^node$/, "src/server/runchild.ts": /^(o\.pi\.node|file)$/,

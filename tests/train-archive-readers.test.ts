@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import fs, { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { Net } from "../src/net.ts";
 import { trainHits } from "../src/owner/trains.ts";
@@ -10,7 +11,7 @@ import { run } from "../src/server/cli.ts";
 import { rideTier } from "../src/server/carretake.ts";
 import { carStore } from "../src/server/carstore.ts";
 import type { Slot } from "../src/server/record.ts";
-import { archivedOpen, archivedOpens, putLedger, trainOpenOf } from "../src/server/towerstore.ts";
+import { archivedOpen, archivedOpens, putLedger, trainOpenOf, writeDurable } from "../src/server/towerstore.ts";
 import { sweepTrainboards } from "../src/server/trainsweep.ts";
 import { endedSlip, readYards } from "../src/server/trainyard.ts";
 import { waitResolver } from "../src/server/waitresolve.ts";
@@ -150,6 +151,33 @@ test("the row of a train's open leaves the opener's ledger with the train, is fo
 	w.keep("acme", A)();
 	assert.deepEqual(rows(), [entry]);
 	assert.deepEqual(trainOpenOf(slot, "acme", A, NOW), opened);
+});
+
+test("the opener's ledger is flushed off the main thread when rows leave it, and a row written meanwhile stays", async (t) => {
+	const dir = newState(), slot = slotAt(dir), ledger = join(dir, "tower", "w1", "opened.json"), keys = () => (JSON.parse(readFileSync(ledger, "utf8")) as { entries: LedgerRow[] }).entries.map((e) => e.key);
+	const entry = (key: string, at: number) => ({ key, sender: "s-integ", outcome: "opened", at, opened: { tab: "t", pane: "p", main: "m", sender: "s-integ", train: { project: "acme", code: B }, kept: { base: "develop", heads: [one], note: "x".repeat(2000) } } }) as unknown as LedgerRow;
+	const full = JSON.stringify({ entries: [...Array.from({ length: 577 }, (_, i) => entry(`old-${i}`, NOW - 3 * DAY)), entry("today", NOW - MIN)] }), opens = archivedOpens(slot, () => NOW);
+	mkdirSync(dirname(ledger), { recursive: true });
+	writeFileSync(ledger, full);
+	const flushes = t.mock.method(fs, "fsyncSync");
+	syncBuiltinESMExports();
+	t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+	let last = performance.now(), longest = 0, on = true;
+	const beat = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (on) setImmediate(beat); };
+	beat();
+	await opens.prune();
+	beat();
+	on = false;
+	assert.deepEqual([keys(), flushes.mock.callCount()], [["today"], 0]);
+	const flushed = performance.now();
+	writeDurable(join(dir, "same.json"), { entries: [entry("today", NOW - MIN)] });
+	t.diagnostic(`the main thread was held for ${longest.toFixed(1)} ms at most, for a ledger of ${Math.round(full.length / 1024)} KB; one flush of what stays takes ${(performance.now() - flushed).toFixed(1)} ms here`);
+
+	writeFileSync(ledger, full);
+	const pruned = opens.prune();
+	putLedger(slot, "w1", entry("meanwhile", NOW), NOW);
+	await pruned;
+	assert.deepEqual([keys(), readdirSync(dirname(ledger))], [["today", "meanwhile"], ["opened.json"]]);
 });
 
 test("the tier a car rode with is the one its yard row gives while it rides, else the car's own", () => {

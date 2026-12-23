@@ -17,7 +17,7 @@ import type { Reach } from "./reach.ts";
 import { noteLedger } from "./server/ledger.ts";
 import type { Control } from "./closemain.ts";
 import { dropWrapped, markWrapped } from "./roles.ts";
-import { ENTRY, type Kit } from "./state.ts";
+import { bossWrote, ENTRY, type Kit } from "./state.ts";
 import { createProbe, type ProbeDeps } from "./stillruns.ts";
 
 // Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md): a nudge is not permission to wrap. Only boss_wrap reports and closes.
@@ -97,7 +97,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		}
 	};
 
-	const towers = () => !!s.openedBy && !s.openedBy.startsWith("link:") && !s.branch().some((e) => (e as { type?: string; message?: { role?: string } }).type === "message" && (e as { message?: { role?: string } }).message?.role === "user");
+	const towers = () => !!s.openedBy && !s.openedBy.startsWith("link:") && !bossWrote(s);
 	const flow = wrapFlow(kit, { ...d, probe, name, refusal, finish, towers, approval: lead.approval, hold: (refused) => { nudge.clock.hold(); if (refused) lead.hold(); } });
 	let closer = false, wrapping = false;
 	const wrap = async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal) => {

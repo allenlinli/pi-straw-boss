@@ -59,6 +59,19 @@ test("a main's handover opens one successor tab in its workspace with its name a
 	assert.deepEqual(world.herdr.commands("tab", "focus"), [], "the boss's focus stays where it is");
 });
 
+test("F008 a successor knows that the boss wrote to the main before it, so its wrap asks him", async () => {
+	for (const typed of [false, true]) {
+		const { m, handoff } = await main();
+		if (typed) m.transcript.push({ type: "message", message: { role: "user", content: "mind the other box too" } } as never);
+		await m.tool("boss_handover", { handoff, reason: "rotate" });
+		const next = world.agents.find((a) => a.id === NEW.main)!;
+		assert.equal(next.entries.some((e) => (e.data as { bossWrote?: boolean }).bossWrote === true), typed);
+		assert.equal(world.herdr.pane(NEW.pane).tokens.sb_boss_wrote, undefined, "the token is spent with the claim");
+		await world.stopAll();
+		world = new World();
+	}
+});
+
 test("the successor imports the saved branch todos first, keeping completed evidence and surviving dependencies", async () => {
 	const { m, handoff } = await main();
 	const path = handoff.replace(/\.md$/, ".todos.json");

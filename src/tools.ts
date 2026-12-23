@@ -27,7 +27,7 @@ import { closedOutLines } from "./closeout.ts";
 import { leadAsk } from "./lead.ts";
 import type { Reach } from "./reach.ts";
 import type { ServerLook } from "./server-look.ts";
-import type { Kit } from "./state.ts";
+import { bossWrote, type Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { handoverSnapshot, owesList, writeHandoverTodos } from "./handovertodo.ts";
 import { manualWaits } from './transfer/waits.ts';
@@ -259,7 +259,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 						} catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
 						const next = await deliverHandoff({ pi, s, guiDir, me, cfg }, {
 							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next),
-						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) });
+						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), ...(bossWrote(s) && { bossWrote: true as const }) });
 						let unled = "";
 						const seat = s.lead;
 						try { mainDuty.passLead(next.main); } catch (error) { // the handover is committed: the rest of it goes on

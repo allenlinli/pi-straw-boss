@@ -126,7 +126,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		const mine = (await panes(run, s.at.workspaceId).catch(() => [])).find((p) => p.pane_id === s.at.paneId);
 		if (mine?.tokens?.sb_open_main !== "1") return false;
 		s.openedBy = mine.tokens.sb_opened_by;
-		pi.appendEntry(ENTRY, { openedBy: s.openedBy ?? null, openedPane: s.at.paneId }); // null, not undefined: a later claim overrides an earlier opener
+		if (mine.tokens.sb_boss_wrote === "1") s.saved.bossWrote = true;
+		pi.appendEntry(ENTRY, { openedBy: s.openedBy ?? null, openedPane: s.at.paneId, ...(s.saved.bossWrote && { bossWrote: true }) }); // null, not undefined: a later claim overrides an earlier opener
 		// The kind the tower opened it with (docs/specs/2026-11-09-agent-kinds.md §6) is consumed with the claim: the entry, `s.duty`, and, at the promotion below, the role record, which a restore before the first message reads.
 		const duty = mine.tokens.sb_open_duty;
 		if (isMainKind(duty) && s.duty !== duty && ((duty !== "integrator" && duty !== "releaser") || mainDuty.integrationOn()) && (duty !== "worker" || s.openedBy?.startsWith("link:") === true)) { // `integrator` only while integration is on, as the door (opener.ts) requires: a token written by anything else gets no hidden integrator entry (R0790-F003).
@@ -135,7 +136,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		}
 		const revived = revivedNow(mine.tokens), from = mine.tokens.sb_handover_from;
 		if (typeof from === "string" && from) (s.saved.handoverFrom = from, pi.appendEntry(ENTRY, { handoverFrom: from }), control.register());
-		await report(run, "pane", s.at.paneId, { sb_open_main: null, ...(from !== undefined ? { sb_handover_from: null } : {}), ...(mine.tokens.sb_open_duty !== undefined ? { sb_open_duty: null } : {}), ...(mine.tokens[REVIVE_TOKEN] !== undefined ? { [REVIVE_TOKEN]: null } : {}) }).catch(() => {});
+		await report(run, "pane", s.at.paneId, { sb_open_main: null, ...(from !== undefined ? { sb_handover_from: null } : {}), ...(mine.tokens.sb_boss_wrote !== undefined ? { sb_boss_wrote: null } : {}), ...(mine.tokens.sb_open_duty !== undefined ? { sb_open_duty: null } : {}), ...(mine.tokens[REVIVE_TOKEN] !== undefined ? { [REVIVE_TOKEN]: null } : {}) }).catch(() => {});
 		if (revived) startInherit();
 		return true;
 	};

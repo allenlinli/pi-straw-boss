@@ -468,3 +468,11 @@ test("F103: a blocker that is worked on, or not known, wins over a wait that end
 	assert.deepEqual(asks(of({ waitsOn: car }), { ...links("open"), ...busy }), [], "an old open link beside a blocker that is worked on");
 	assert.deepEqual(asks(of({ waitsOn: car }), links("open")).map((i) => i.kind), ["link"]);
 });
+
+test("F104: a todo that names its tickets in the short form is work on each of them", () => {
+	const named = (subject: string, metadata: object = {}) => new Branch().list(NOW - 5 * DAY, [row(1, { subject, metadata })]).history().tracks.get(uid(1))!.tickets;
+	for (const [subject, tickets] of [["MP-1/MP-2 rollout", ["mp-1", "mp-2"]], ["MP-1／2", ["mp-1", "mp-2"]], ["MP-1、2、13 上線", ["mp-1", "mp-2", "mp-13"]], ["MP-1,2 and AB-3", ["mp-1", "mp-2", "ab-3"]], ["MP-1, 3 files", ["mp-1"]], ["UTF-8/16 in MP-1", ["mp-1"]], ["MP-1/2026-12-24", ["mp-1"]], ["w-MP-1 and MP-2a", []]] as const) assert.deepEqual(named(subject), tickets, subject);
+	assert.deepEqual(named("x", { ticket: "owner/repo#4" }), ["owner/repo#4"]);
+	const claims = [{ ticket: "MP-2", at: NOW - 5 * DAY }];
+	for (const subject of ["MP-1/MP-2 rollout", "MP-1／2", "MP-1、2"]) assert.deepEqual(asks(new Branch().list(NOW - 5 * DAY, [row(1, { subject, owner: "w" })]), { claims, kids: [kid("w")] }), [], subject);
+});

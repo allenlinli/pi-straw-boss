@@ -1,4 +1,8 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
+import { launchQueueClear, queueDir } from "./capqueue.ts";
+import { engaged } from "./engaged.ts";
+import { pendingDecisions } from "./factorywork.ts";
 import type { FactoryChannel } from "./factorychannel.ts";
 import { coordinator, currentLead, holdWrap, projectMains, projectOf, wrapHeld } from "./factory.ts";
 import { leadSessions } from "./lead.ts";
@@ -41,8 +45,16 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 	pi.on("session_start", (_e, c) => { ctx = c; holding = grant = undefined; refused = false; });
 	pi.on("session_shutdown", invalidate);
 	pi.on("session_tree", invalidate);
-	pi.on("input", invalidate);
-	pi.events?.on(CHANGED_EVENT, invalidate);
+	const worked = () => {
+		grant = holding = undefined;
+		refused = false;
+		try { holdWrap(guiDir, me(), false); } catch { /* a refusal that cannot be cleared still stands */ }
+	};
+	pi.on("input", e => e.source === "interactive" || e.source === "rpc" ? worked() : invalidate());
+	pi.events?.on(CHANGED_EVENT, e => { if ((e as { sessionId?: string })?.sessionId === me()) worked(); else invalidate(); });
+	pi.on("tool_execution_start", e => {
+		if (!["call_peer", "call_tower", "intercom", "boss_wrap", "tower_send", "tower_reply", "boss_close_wrapped"].includes(e.toolName)) worked();
+	});
 	pi.on("message_start", ({ message: m }) => {
 		if (m.role === "user" || (m.role === "custom" && m.customType !== REQUEST)) invalidate();
 	});
@@ -50,11 +62,10 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 		ctx = c;
 		if (grant?.pending) { grant.pending = false; return; }
 		grant = holding = undefined;
-		refused = false;
-		try { holdWrap(guiDir, me(), false); } catch { /* a refusal that cannot be cleared still stands */ }
 	});
 	d.factory?.on("wrap-request", async from => {
 		if (await readLead() !== from || !local() || d.duty() !== "coordinator" || s.saved.wrapped) throw new Error("Only the current project lead may ask this local coordinator to wrap");
+		if (!engaged(kit)) throw new Error("This main has not entered sb's workflow");
 		if (veto()) throw new Error("The boss said not now");
 		if (!ctx?.isIdle() || ctx.hasPendingMessages()) throw new Error("This main has work in progress or queued");
 		grant = { from, session: me(), expires: cfg.now() + GRANT_MS, pending: true, todos: structuredClone(snapshotOfBranch(s.branch())) };
@@ -80,7 +91,7 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 		/** Called only once the ordinary nudge is due and there is no ready work. */
 		async nudge(waiting: boolean, due: number) {
 			if (d.duty() !== "coordinator") return !waiting;
-			const lead = await readLead().catch(() => undefined);
+			const lead = await readLead().catch(() => undefined) ?? (holding && leadSessions(guiDir).has(holding.from) ? holding.from : undefined);
 			if (!lead) return !!holding || !waiting;
 			if (veto()) return false;
 			if (holding?.from !== lead) holding = { from: lead, since: due };
@@ -109,6 +120,9 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 					const bound = (task.metadata as { boundBranch?: { repo?: string; ref?: string } } | undefined)?.boundBranch;
 					if (bound && !branches.some(b => b.id === task.id && b.repo === bound.repo && b.ref === bound.ref)) throw new Error(`unread branch for #${task.id}`);
 				}
+				if (!launchQueueClear(queueDir(join(guiDir, "capacity")), me())) throw new Error("launch queue has work or could not be read");
+				const pending = pendingDecisions(pi, me());
+				if (pending.length) throw new Error(`boss decision pending: ${pending.join("; ")}`);
 				checkObligations(kit, session);
 			};
 		},

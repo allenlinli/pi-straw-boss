@@ -29,14 +29,17 @@ function reservations(dir: string, from: string) {
 	}
 	return { tickets, items };
 }
+export function pendingDecisions(pi: Kit["pi"], session: string) {
+	const asks: { rows?: AskRowsAnswerV1 } = {};
+	pi.events.emit(ASK_ROWS_EVENT, asks);
+	return asks.rows?.session === session ? asks.rows.rows.filter(r => r.mine).map(r => `${r.id} ${r.subject}`) : [];
+}
 export function heldWork({ pi, s, me, cfg, guiDir }: Kit) {
 	const from = me(), branch = s.branch(), snapshot = snapshotOfBranch(branch);
 	const tasks = isSnapshotV1(snapshot) ? snapshot.tasks : [];
 	const open = tasks.filter(t => t.status !== "deleted" && t.status !== "completed");
 	const replies = owedOf(branch, from, cfg.now()), { tickets, items } = reservations(guiDir, from);
-	const asks: { rows?: AskRowsAnswerV1 } = {};
-	pi.events.emit(ASK_ROWS_EVENT, asks);
-	const decisions = asks.rows?.session === from ? asks.rows.rows.filter(r => r.mine).map(r => `${r.id} ${r.subject}`) : [];
+	const decisions = pendingDecisions(pi, from);
 	const held = [
 		...open.map(t => `#${t.id} ${t.subject}`),
 		...replies.map(r => `reply to ${r.from.id} (${r.id}): ${r.text}`),

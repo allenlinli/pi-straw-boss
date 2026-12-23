@@ -12,7 +12,7 @@ interface List { lead: string; sent?: number; members: Member[] }
 
 /** Deferral is a fact of every open row, including those past the capacity file's display cut. */
 function idleGroup(m: MainFacts | undefined, cap: MainCap | undefined, now: number): Group | undefined {
-	if (!m || !cap || m.state !== "idle" || ["working", "blocked"].includes(m.paneStatus ?? "") || m.workers.length || m.commanding || m.background || m.heavyWaiting || cap.pause || cap.background) return;
+	if (!m || !cap || cap.chat || m.state !== "idle" || ["working", "blocked"].includes(m.paneStatus ?? "") || m.workers.length || m.commanding || m.background || m.heavyWaiting || cap.pause || cap.background) return;
 	if (now - Math.max(m.worked ?? m.fileMtime ?? cap.updated, m.heavyEnded ?? 0) < HALF_HOUR) return;
 	if (!cap.open) return "done";
 	if (cap.todos?.every(t => (t.until ?? 0) > now) && (cap.open === cap.todos.length || (cap.rest ?? 0) > now)) return "waiting";

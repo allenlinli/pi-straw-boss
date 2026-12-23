@@ -22,10 +22,10 @@ export function engage({ pi, s, cfg }: Pick<Kit, "pi" | "s" | "cfg">): void {
 }
 
 /** Whether this session entered sb's workflow. */
-export function engaged({ s }: Pick<Kit, "s">): boolean {
+export function engaged({ s }: Pick<Kit, "s">, hasTasks?: boolean): boolean {
 	const saved = s.saved;
 	if (saved.engaged || s.openedBy || s.duty || saved.revived || saved.wrapped || "rotation" in saved || "handoverFrom" in saved) return true;
-	return (todosOf(snapshotOfBranch(s.branch())) ?? []).length > 0;
+	return hasTasks ?? (todosOf(snapshotOfBranch(s.branch())) ?? []).length > 0;
 }
 
 /** Marks the session at each engaging call that succeeded (pi's `tool_result`). */

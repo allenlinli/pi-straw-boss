@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { ASK_ROWS_EVENT } from "../src/asktypes.ts";
+import { createQueue, queueDir } from "../src/capqueue.ts";
 import { artifacts } from "../src/netdata.ts";
 import { postItem, poolKey, claimItem } from "../src/pool/store.ts";
 import { WRAP_MESSAGE } from "../src/wrapup.ts";
@@ -66,7 +68,7 @@ test("a pre-factory peer never gets a close request in place of a wrap request",
 	assert.ok(!w.broker.published.some(m => m.ns === "straw-boss/control"));
 	assert.ok(w.broker.sessions.has(main.id));
 });
-for (const how of ["time", "turn", "todo", "input", "seat"]) test(`a grant dies on ${how}`, async () => {
+for (const how of ["time", "turn", "todo", "input", "seat", "message", "work"]) test(`a grant dies on ${how}`, async () => {
 	const { main, lead } = await w.pair();
 	await request(lead);
 	await main.fire("agent_start");
@@ -75,6 +77,8 @@ for (const how of ["time", "turn", "todo", "input", "seat"]) test(`a grant dies 
 	if (how === "todo") main.emit("todo:changed", { sessionId: main.id, tasks: [] });
 	if (how === "input") await main.fire("input", { source: "interactive", text: "more" });
 	if (how === "seat") await duty(lead);
+	if (how === "message") await main.fire("message_start", { message: { role: "custom", customType: "intercom_message" } });
+	if (how === "work") await main.fire("tool_execution_start", { toolName: "bash" });
 	assert.match(await ask(main), /not now/);
 });
 test("not now vetoes another grant until work resumes; another project and other standing mains have no authority", async () => {
@@ -84,8 +88,37 @@ test("not now vetoes another grant until work resumes; another project and other
 	await assert.rejects(request(lead, other.id), /project/);
 	await ask(main);
 	await assert.rejects(request(lead), /not now/);
-	await main.fire("agent_start"); await main.fire("agent_settled");
+	await main.fire("agent_start");
+	await main.fire("message_start", { message: { role: "custom", customType: "intercom_message" } });
+	await main.fire("tool_execution_start", { toolName: "call_peer" });
+	await main.fire("agent_settled");
+	await assert.rejects(request(lead), /not now/);
+	await main.fire("input", { source: "interactive", text: "next job" });
 	assert.match(text(await request(lead)), /request/i);
+});
+for (const what of ["launch", "broken queue", "open question"]) test(`${what} still needs the boss`, async () => {
+	const { lead, main } = await w.pair();
+	const dir = queueDir(join(w.stateDir, "capacity"));
+	const { ticket } = createQueue(dir, () => w.now).add({ session: main.id, name: "worker-x", tier: "normal", points: 1 });
+	if (what === "broken queue") writeFileSync(join(dir, `${ticket.id}.json`), "{");
+	if (what === "open question") {
+		createQueue(dir).remove(ticket.id);
+		main.on(ASK_ROWS_EVENT, data => Object.assign(data as object, { rows: { session: main.id, rows: [{ id: "W1", mine: true, subject: "ship?" }] } }));
+	}
+	await request(lead); await main.fire("agent_start");
+	assert.match(await ask(main), what === "open question" ? /W1/ : /launch queue/);
+});
+test("a plain chat does not accept a request, even with a coordinator's role", async () => {
+	const { lead } = await w.pair();
+	const chat = await w.tab("chat", 3, "chat");
+	await assert.rejects(request(lead, chat.id), /workflow/);
+});
+test("one missing pane token cannot turn a held nudge into the solo fallback", async () => {
+	const { lead, main } = await w.pair();
+	await w.look(30);
+	const tokens = w.herdr.pane(lead.pane).tokens;
+	delete tokens.sb_duty; await w.look(1); tokens.sb_duty = "standing";
+	assert.equal(nudges(main), 0);
 });
 for (const state of ["unpushed", "pushed", "unread", "missing", "malformed", "foreign"]) test(`a ${state} ledger branch needs approval and says why`, async () => {
 	const { main, lead } = await w.pair();

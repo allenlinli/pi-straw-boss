@@ -54,11 +54,23 @@ test("a failed send retries; a throttled entry that resumes work drops out befor
 	w.now += 30 * MIN; await tick();
 	assert.equal(lines.length, 3); assert.match(lines[2]!, /\+"next"/); assert.doesNotMatch(lines[2]!, /\(busy\)/);
 });
-test("the boss's refusal survives the minute scan until a new turn", async () => {
+test("a chat is left out until it takes up work", async () => {
+	lines.length = 0;
+	await w.pair();
+	const chat = await w.tab("chat", 3, "chat");
+	await chat.fire("turn_start"); await chat.fire("turn_end");
+	w.now += 31 * MIN; await tick(); assert.equal(lines.length, 0);
+	await chat.fire("tool_result", { toolName: "call_tower", input: {} });
+	await chat.fire("turn_end");
+	w.now += 31 * MIN; await tick(); assert.match(lines[0]!, /done:.*chat/);
+});
+test("the boss's refusal survives an empty turn and ends only on work", async () => {
 	lines.length = 0;
 	const { main } = await w.pair(); cap(main.id);
 	const result = wrap(main); await until(() => !!confirm(main).length, "confirm"); confirm(main)[0]!.settle(false); await result;
 	w.now += 31 * MIN; await tick(); assert.equal(lines.length, 0);
 	await main.fire("agent_start"); await main.fire("agent_settled"); w.now += 31 * MIN; await tick();
+	assert.equal(lines.length, 0);
+	await main.fire("tool_execution_start", { toolName: "read" }); await tick();
 	assert.equal(lines.length, 1);
 });

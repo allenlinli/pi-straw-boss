@@ -6,6 +6,7 @@ import { todosOf } from "./items.ts";
 import { capDir, capOfTodos, capTasksOf, type Line, type MainCap, openOf, PAUSE_EVENT, type Pause, pauseOf, readCaps, removeCap, snoozeSaid, writeCap } from "./capacity.ts";
 import type { Ask } from "./host.ts";
 import { type Snooze, snoozeOf, withSnooze } from "./snooze.ts";
+import { engaged } from "./engaged.ts";
 import type { Kit } from "./state.ts";
 import { snapshotScan } from "./todo.ts";
 import { ledgerScan } from "./todo/replay.ts";
@@ -69,9 +70,10 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 				at.key = JSON.stringify(at.facts);
 			}
 			line = lineFor(id, at);
-			const facts = at.facts, key = `${at.key}${JSON.stringify([hadTurn, background, pause ?? null, snoozes, line ?? null])}`;
+			const chat = !engaged({ s: state }, list.length > 0);
+			const facts = at.facts, key = `${at.key}${JSON.stringify([chat, hadTurn, background, pause ?? null, snoozes, line ?? null])}`;
 			if (key === last && wrote === id) return;
-			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(hadTurn && { turnPid: process.pid }), ...(background && { background }), ...(pause ? { pause } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
+			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(chat && { chat: true }), ...(hadTurn && { turnPid: process.pid }), ...(background && { background }), ...(pause ? { pause } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
 			writeCap(dir, cap);
 			[last, wrote] = [key, id];
 		} catch (error) {

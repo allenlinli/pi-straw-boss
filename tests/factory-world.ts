@@ -18,7 +18,7 @@ export class Factory extends World {
 		mkdirSync(join(cwd, ".straw-boss"), { recursive: true });
 		writeFileSync(join(cwd, ".straw-boss", "apps.json"), JSON.stringify({ integration: { project } }));
 		if (n > 2) this.herdr.addTab(tab, id);
-		const a = this.agent({ id, name: id, pane, tab, ui: true, entries: [{ customType: "straw-boss", data: { duty: kind, dutyAt: 1, ...(id === "lead" && { lead: { at: 1, project } }) } }, entry(tasks)],
+		const a = this.agent({ id, name: id, pane, tab, ui: true, entries: kind === "chat" ? [] : [{ customType: "straw-boss", data: { duty: kind, dutyAt: 1, ...(id === "lead" && { lead: { at: 1, project } }) } }, entry(tasks)],
 			deps: { now: () => this.now, cwd: () => cwd, idleLook: fn => (this.looks.set(id, fn), () => {}), ask: async r => r.cmd === "watch-list" ? { ok: true, watches: [] } : { ok: false, error: "unavailable" } } });
 		a.cwd = cwd;
 		a.file = join(this.stateDir, `time_${id}.jsonl`);

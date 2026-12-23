@@ -85,3 +85,34 @@ for (const [minutes, places] of [[5, "its list"], [45, "the pool"]] as const) te
 	assert.deepEqual([m.task(id).status, m.task(id).settled?.length, own, pool, t.item(item).state], ["completed", 1, minutes === 5 ? 1 : 0, minutes === 5 ? 0 : 1, "done"]);
 	assert.match(m.msgs.join("\n"), /«use it» can go on: landed/);
 });
+
+for (const hours of [20, 30]) test(`settle5-F003 a received car nobody takes back, with a server start every ${hours} hours: the tower hears of it once`, async () => {
+	const { t, m, item, id } = await claimed();
+	m.send(A, { todo: `#${id}` });
+	await t.set("received", A); await settleDown(t, [m]);
+	m.wrap();
+	t.w.opens.set("acme/2026-11-07-a", { main: "sess-train-1", sender: "sess-integ-1" });
+	const heard: number[] = [];
+	for (let i = 0; i < 10; i++) {
+		await t.restart();
+		for (let at = 0; at < 12; at++) await t.tick(15 * SEC);
+		for (let h = 0; h < hours; h++) { await t.tick(HOUR); await t.look(); }
+		heard.push(toTower(t).length);
+	}
+	assert.deepEqual([heard[0], heard.at(-1), t.item(item).state], [hours === 20 ? 0 : 1, 1, "claimed"]);
+	assert.match(toTower(t)[0]!, /for a day/);
+});
+test("settle5-F003 a car taken back meanwhile gets its whole day when a later start leaves it unclaimed", async () => {
+	const { t, m, id } = await claimed();
+	m.send(A, { todo: `#${id}` });
+	await t.set("received", A); await settleDown(t, [m]);
+	m.wrap();
+	for (let i = 0; i < 4; i++) { await t.restart(); for (let h = 0; h < 10; h++) await t.tick(HOUR); }
+	assert.equal(t.lives().length, 1, "taken back each time");
+	t.w.opens.set("acme/2026-11-07-a", { main: "sess-train-1", sender: "sess-integ-1" });
+	await t.restart();
+	for (let h = 0; h < 23; h++) await t.tick(HOUR);
+	assert.deepEqual(toTower(t), []);
+	for (let h = 0; h < 2; h++) await t.tick(HOUR);
+	assert.equal(toTower(t).length, 1);
+});

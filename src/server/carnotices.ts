@@ -155,11 +155,11 @@ export class CarNotices {
 		if (!done.delivered && n >= SEND_TRIES) await this.unheard(item, `${n} sends were not delivered (last: ${done.attempt.answer ?? done.attempt.outcome})`);
 	}
 
-	/** A received car that a start could not take back, and that nobody sent again while its resend list was there: it may have landed or not, and only its end lets go of the work that rides in it. */
+	/** A received car that a start could not take back, and that nobody sent again for a day: it may have landed or not, and only its end lets go of the work that rides in it. */
 	private async lapsed(u: Unconfirmed): Promise<void> {
 		const { file } = u, { by, train } = file.states[0]!, intercom = this.d.intercom(), pooled = this.d.item?.(file);
 		if (!by.workspace || !intercom) return;
-		const to = this.d.tower(by.workspace), text = `${u.project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was received by ${by.session} for train ${String(train)}, and since the sb server started a day ago nobody took it back or gave it an end. sb cannot tell whether it landed. Have its slip sent again, so that the integrator receives it and sets its end.${pooled ? ` Until then its pool item ${pooled} stays claimed.` : ""}`;
+		const to = this.d.tower(by.workspace), text = `${u.project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was received by ${by.session} for train ${String(train)}, and for a day, since a start of the sb server, nobody has taken it back or given it an end. sb cannot tell whether it landed. Have its slip sent again, so that the integrator receives it and sets its end.${pooled ? ` Until then its pool item ${pooled} stays claimed.` : ""}`;
 		const sent = await intercom.send(to, { text: stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text), messageId: `${idStem({ project: u.project, file, entry: file.states[0]! })}-unclaimed` }).catch(() => undefined);
 		if (sent?.delivered === true) this.d.book.noteLapsed(u, to);
 	}

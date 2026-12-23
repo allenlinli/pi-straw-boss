@@ -44,6 +44,8 @@ import type { Loaded, SavedForward } from "./carstore.ts";
 // is gone, and the integrator's refusal says so (todo #154): for as long as such a forward would have been kept, it names the server's start and the way back, which is the fact again (the coordinator sends the slip, the tower forwards it).
 
 const KEEP_MS = FORWARD_KEEP_MS;
+/** A start has this long to take its cars back before one of them is called unclaimed. */
+const SETTLE_MS = 10 * 60_000;
 export { hostOf, safeUrl } from "./carlanding.ts";
 export { openingFacts } from "../train/opening.ts";
 export { reachClass, sshCommand } from "./carmirror.ts";
@@ -147,6 +149,7 @@ export class CarBook {
 			this.unconfirmed.set(`${life.project}\0${life.key}`, life);
 			if (life.endedAt) this.logRestart(life, "skipped", "car already ended");
 		}
+		for (const u of this.unclaimed()) if (!u.told?.todo?.done.left) this.note(u, "left", "start");
 		this.held = got.held;
 		this.kept = { kind: "restored" };
 		// One line, and nothing sent: the sessions the resend list names read it themselves (`restartFor`), and the tower's brief counts it (`restartHint`).
@@ -577,10 +580,11 @@ export class CarBook {
 	heldCars(): Unconfirmed[] { return this.unclaimed().filter((u) => !this.resendOnly.has(u)); }
 	/** The same with those left to their sender to send again: each may have landed, and nobody here knows. */
 	private unclaimed(): Unconfirmed[] { return [...this.unconfirmed.values()].filter((u) => !u.key.includes(PAST) && !u.endedAt && !endOf(u.file) && u.file.states[0]?.state === "received" && !this.viewOf(u.project, u.file.app, u.file.car.head)); }
-	/** The cars that nobody took back for as long as their resend list is there, and no tower was told of. */
-	lapsed(): Unconfirmed[] { return this.d.now() - this.since < RESTART_KEEP_MS ? [] : this.unclaimed().filter((u) => !u.told?.todo?.done.unclaimed); }
+	/** The cars that nobody took back for a day since a start first left them (kept with the car: the next start does not begin the day again), and no tower was told of. */
+	lapsed(): Unconfirmed[] { const now = this.d.now(); return now - this.since < SETTLE_MS ? [] : this.unclaimed().filter(({ told }) => ((done) => !done?.unclaimed && now - Date.parse(done?.left?.at ?? iso(this.since)) >= RESTART_KEEP_MS)(told?.todo?.done)); }
 	/** A tower has it; kept with the car, for the starts to come. */
-	noteLapsed(u: Unconfirmed, how: string): void { ((u.told ??= { v: 1, states: {} }).todo ??= { done: {} }).done.unclaimed = { at: iso(this.d.now()), how }; this.dirty(); }
+	noteLapsed(u: Unconfirmed, how: string): void { this.note(u, "unclaimed", how); this.dirty(); }
+	private note(u: Unconfirmed, step: "left" | "unclaimed", how: string): void { ((u.told ??= { v: 1, states: {} }).todo ??= { done: {} }).done[step] = { at: iso(this.d.now()), how }; }
 	private logRestart(u: Unconfirmed, outcome: "skipped" | "held", why: string): void {
 		this.d.log?.("cars-rehydrated", { project: u.project, car: (u.file.car.tickets[0] ?? u.key).slice(0, 40), outcome, why });
 	}
@@ -622,6 +626,7 @@ export class CarBook {
 		this.cars.set(project, forProject);
 		// The car is this book's again: the history a start took back of it is replaced (F001).
 		for (const [key, u] of this.unconfirmed) if (!u.delivery && u.project === project && u.file.app === next.app && u.file.car.head === next.car.head) { sameCargo(stored, u, this.d.now()); this.unconfirmed.delete(key); }
+		if (stored.notice?.todo) for (const step of ["left", "unclaimed"] as const) delete stored.notice.todo.done[step];
 		this.writeCar(project, name, stored);
 		this.dirty();
 		this.d.log?.("cars-set", { project, state: next.states.at(-1)!.state, car: label.slice(0, 40) });

@@ -815,6 +815,7 @@ export function createLinkWaits(d: WaitsDeps) {
 			const text = message?.trim() || `${who.name} on ${d.selfLabel()} ${state === "done" ? "marked it done" : "declined it"}.`;
 			let queued = false;
 			if (w.kind !== "reply" && w.kind !== "notice" && (w.kind !== "incident" || message?.trim())) {
+			if ((w.kind === "reply" || w.kind === "notice") && message?.trim()) throw new Error(`L${w.n} is a ${w.kind}: nothing goes back for it, so your message would be lost. L${w.n} stays open. Send the message with call_tower standing {device}, then close L${w.n} with an empty message`);
 				const sent = await answer(ws, w, state, text, from);
 				queued = sent.queued === true;
 				if (!sent.ok) throw new Error(`L${w.n} stays open: the answer to ${restrictLabel(w.label)} was not sent (${sent.error ?? "no reason"})`);

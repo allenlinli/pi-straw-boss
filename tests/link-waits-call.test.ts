@@ -47,6 +47,12 @@ test("waitsOn cancel goes with why milestone and withdraws the open wait; linkWa
 	assert.deepEqual(r.calls.at(-1)!.extra, { wait: "L3" });
 });
 
+test("an empty message closes a wait and sends the tower no empty word", async () => {
+	const r = rig({ "wait-act": () => ({ ok: true, text: "L3 is closed; the device expects nothing back." }) });
+	assert.equal((await r.call({ message: "", why: "milestone", linkWait: { id: "L3", state: "done" } })).text, "L3 is closed; the device expects nothing back.");
+	assert.deepEqual([r.ops, r.calls], [[{ op: "wait-act", id: "L3", state: "done", message: "" }], []]);
+});
+
 test("a failed local tower heads-up cannot turn an accepted wait answer into a failed call", async () => {
 	let call!: Body;
 	callTowerTool(((_n: string, _d: string, _p: unknown, body: Body) => { call = body; }) as never, false, async () => { throw new Error("the tower isn't live"); }, { waitOp: async () => ({ ok: true, text: "L3 answer queued" }) });

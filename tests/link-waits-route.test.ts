@@ -648,6 +648,20 @@ test("D13: a question for the standing main: a wake that says it asks you with n
 	assert.match(cards()[0]!.card!.happened, /^waydosoft \(teammate device\) asks this computer's standing main: «merge !13»\./);
 });
 
+test("a message on a notice or a reply is refused before anything changes, as nothing goes back for one; without a message it closes", async () => {
+	for (const kind of ["notice", "reply"] as const) for (const state of ["done", "declined"]) {
+		const w = world({ mains: [{ id: "s-work", name: "work-on", standing: true }] });
+		assert.equal(await (kind === "notice" ? w.router.take(item({ kind }, { replyExpected: false }), "w15X") : w.router.orphan(item({}, { wait: undefined, reply: { ask: ASK, main: "gone", mainName: "former", tower: "t" } }), "former", "w15X")), true);
+		const before = ledger();
+		assert.equal(before[0]!.kind, kind);
+		await assert.rejects(w.router.act("s-work", "L1", state, "Yes, merge it."), (e: Error) => e.message === `L1 is a ${kind}: nothing goes back for it, so your message would be lost. L1 stays open. Send the message with call_tower standing {device}, then close L1 with an empty message`);
+		assert.deepEqual([ledger(), w.sends], [before, []], `${kind} ${state}: still open, and nothing sent`);
+		assert.match(await w.router.act("s-work", "L1", state, " \n"), /^L1 is closed; the device expects nothing back\.$/);
+		assert.deepEqual([ledger()[0]!.state, w.sends], [state, []]);
+		rmSync(join(root, "state"), { recursive: true, force: true });
+	}
+});
+
 test("D13: a notice for the standing main is information only: a wake with no peer text, nothing back (no told, no answer), no card even with no main, and its ask is dropped", async () => {
 	const w = world({ mains: [{ id: "s-work", name: "work-on", standing: true }] });
 	assert.equal(await w.router.take(item({ kind: "notice", what: "box train 1121 landed" }, { replyExpected: false }), "w15X"), true);

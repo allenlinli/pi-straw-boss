@@ -113,6 +113,10 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 			return STOPPED;
 		}
 		const code = await inTurn(turn, asked, io, stop);
+		if (code === "back") {
+			io.err(`sb: stopped before the program started; the place on ${asked.line} stands 15 minutes for the same session and key\n`);
+			return STOPPED;
+		}
 		if (code !== "lost") return code;
 		io.err(`sb: this process stood still and its turn on ${asked.line} went on; the program did not start and waits again\n`);
 	}
@@ -168,12 +172,15 @@ function capClock(cap: number, now: () => number) {
 	return { reached, count, stop: () => clearTimeout(timer) };
 }
 
-/** Runs the program inside its turn: its heavy slot when it needs one, its cap, the end of its group, and the turn passed on. `lost`: the turn went on while this process stood still, and nothing ran. No `turn`: the program runs inside an outer one. */
-async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io: TurnIo, stop: Stop): Promise<number | "lost"> {
+/** Runs the program inside its turn: its heavy slot when it needs one, its cap, the end of its group, and the turn passed on. `lost`: the turn went on while this process stood still, and nothing ran; `back`: this process was
+ * told to end before the program started, and the place is kept. No `turn`: the program runs inside an outer one. */
+async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io: TurnIo, stop: Stop): Promise<number | "lost" | "back"> {
 	const now = io.now ?? Date.now, graceMs = heldTurns(io.env).length ? GRACE_MS / 2 : GRACE_MS; // inside another turn this ends its program before that turn ends this process
-	const pass = async (how: End, ms?: number) => { try { if (turn && !(await settle(() => turn.end(how, ms), PASS_MS))) turn.leave(how); } catch { turn?.leave(how); } }; // a turn that cannot be passed on is freed as a dead one's is
+	const change = async (what: () => unknown) => { try { return await settle(what, PASS_MS) !== undefined; } catch { return false; } };
+	const pass = async (how: End, ms?: number) => { if (turn && !(await change(() => turn.end(how, ms)))) await change(() => turn.leave(how, ms)); }; // a turn that cannot be passed on is freed as a dead one's is
+	const back = async () => { if (turn) await change(() => turn.back()); return "back" as const; };
 	const slot = await slotFor(program, line, req, io, stop);
-	if (slot === "stopped") return (await pass("stopped"), STOPPED);
+	if (slot === "stopped") return back();
 	const { held, lent, caps } = slot, k = held ?? lent;
 	try {
 		const p = await startProgram(program, {
@@ -191,7 +198,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 				if (begun !== "ok") {
 					await drop();
 					held?.release();
-					return begun === "lost" ? "lost" : (await pass("stopped"), STOPPED);
+					return begun === "lost" ? "lost" : back();
 				}
 			}
 			const unguard = p.group ? guardGroup(p.pid) : () => {}, clock = capClock(req.cap, now);
@@ -222,7 +229,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 			const gone = !p.group || (await groupEnds(p.pid, 500));
 			held?.release();
 			if (gone) (unguard(), await pass(first, ms));
-			else (turn?.leave(first), io.err(`sb: part of «${req.what}» does not end; ${line} passes on once it does\n`)); // the guard tries again when this process ends
+			else (turn && (await change(() => turn.leave(first, ms))), io.err(`sb: part of «${req.what}» does not end; ${line} passes on once it does\n`)); // the guard tries again when this process ends
 			return first === "cap" ? CAPPED : STOPPED;
 		} finally {
 			over = true;

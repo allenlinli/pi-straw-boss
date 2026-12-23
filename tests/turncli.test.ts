@@ -215,6 +215,22 @@ test("no deadlock: a turn's program that needs a slot runs on the one a heavy jo
 	x.release();
 });
 
+test("stopped while it waits for a heavy slot inside its turn (a /reload): the turn passes on, and the place is kept and taken back (review F006)", { skip: SKIP }, async (t) => {
+	const w = world(t), x = w.table.ticket(slotReq("x")).try().held!, job = heavyJob(w, "a", "echo > ran\n");
+	const a = w.turn("heavy", "", job);
+	await until(() => a.progress().some((m) => m.startsWith("waiting for a heavy slot")), "the wait for a slot");
+	const { id, queuedAt } = w.line().look().holders[0]!.entry!;
+	a.stop();
+	assert.equal(await a.code, 143);
+	assert.match(a.said.join(""), /the place on box2 stands 15 minutes/);
+	assert.deepEqual([w.line().look().holders, w.line().look().waiters.map((y) => [y.entry.id, y.entry.queuedAt, y.kept]), w.line().past()], [[], [[id, queuedAt, true]], []]);
+	x.release();
+	const again = w.turn("heavy", "", job);
+	assert.equal(await again.code, 0);
+	assert.match(again.said.join(""), /back in its earlier place/);
+	assert.deepEqual([w.has("ran"), w.line().past().map((r) => r.id)], [true, [id]]);
+});
+
 test("a turn run inside a turn on the same line runs at once, and only while that turn stands: a session started in it does not skip the line later", { skip: SKIP }, async (t) => {
 	const w = world(t), waits = (go: string) => `echo "$SB_TURN_HELD" > held.${go}; while [ ! -e ${go} ]; do sleep 0.1; done`, outer = w.turn("outer", waits("go1"), { env: { SB_TURN_HELD: "db1:00000001 box2:00000002" } });
 	await until(() => w.has("held.go1") && w.text("held.go1"), "the outer program");

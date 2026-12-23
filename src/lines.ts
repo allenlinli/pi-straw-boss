@@ -16,7 +16,8 @@ import { startOf as realStartOf } from "./startof.ts";
 // - Every change of the line (a take, a hand-over, freeing the dead, taking a kept place back) is one step under the line's own lock (`step.lock`, trainlock.ts), so no look acts on what another has just changed.
 // - A dead wrapper frees its turn only once the process group of its program is gone. A holder is judged dead as a heavy slot's is (its pid is gone, or its file is over 3 minutes old outside a wake); a holder
 //   wrongly judged so (it stood still) either still has its program, which keeps the turn, or has not started it, and `starts` then refuses it.
-// A waiter whose process is gone keeps its place for 15 minutes, is passed over meanwhile, and the same session's next `turn run` with the same key takes it back. An entry names its todo and never touches it.
+// An entry whose process is gone before its program started (it waited in line, or for a heavy slot inside its turn) keeps its place for 15 minutes, is passed over meanwhile, and the same session's next `turn run`
+// with the same key takes it back. An entry names its todo and never touches it.
 // Fields this version does not know are kept when an entry moves on, and a lock it cannot read as an entry counts as held: a newer sb may share the folder.
 
 /** The aging step of a line, in minutes (heavy slots: 10): turns run 10 to 45 minutes, so a `high` entry stands 30 minutes before a `normal` one that came at the same time, and `normal` 30 before `low`. */
@@ -39,7 +40,7 @@ export interface TurnRequest {
 export interface Entry extends TurnRequest {
 	v: 1; id: string; line: string; kind: "command"; state: "waiting" | "held"; pid: number; queuedAt: number;
 	/** When its process left the line; the place is kept for 15 minutes. */ left?: number;
-	takenAt?: number; program?: Leader; /** When the program started: elapsed time and the cap count from it. */ startedAt?: number; /** How a turn ended whose program would not end with it. */ end?: End;
+	takenAt?: number; program?: Leader; /** When the program started: elapsed time and the cap count from it. */ startedAt?: number; /** How the program ended, and after how long, while something it started still holds the turn. */ end?: End; ran?: number;
 }
 /** `gone`: its wrapper is dead and the program still runs. No `entry`: a lock this version cannot read. */
 export interface Holder { k: number; entry?: Entry; gone?: true }
@@ -53,9 +54,11 @@ export interface Past { id: string; key: string; what: string; session: string; 
 export interface Turn {
 	id: string; k: number; waitedMs: number;
 	/** Refreshes the lock; the timer runs it every 30 s. */ beat(): void;
-	/** Writes the program into the turn before it may start. `lost`: the turn went to another while this process stood still. Undefined: another process is in the line's step. */ starts(program: Leader): "ok" | "lost" | undefined;
-	/** Passes the turn on, keeping the time it took. Undefined: another process is in the line's step. */ end(how: End, ms?: number): true | undefined;
-	/** Leaves the lock to what is left of the program: the next look frees the turn once that is gone. */ leave(how: End): void;
+	/** Writes the program into the turn before it may start. `lost`: the turn went to another while this process stood still. Undefined, here and below: another process is in the line's step. */ starts(program: Leader): "ok" | "lost" | undefined;
+	/** Keeps facts of the running program in the turn, for the looks of others once this process is gone. */ note(facts: Pick<Entry, "end" | "ran">): "ok" | "lost" | undefined;
+	/** Passes the turn on, keeping the time it took. */ end(how: End, ms?: number): true | undefined;
+	/** Gives the turn up before its program started; the place is kept. */ back(): true | undefined;
+	/** Leaves the lock to what is left of the program: the next look frees the turn once that is gone. Until it is written, the turn would be kept as `dead`. */ leave(how: End, ms?: number): true | undefined;
 }
 export interface Attempt { turn?: Turn; /** 1 for the next; the kept and the unmet are not counted. */ place: number; waiting: number; look: LineLook; /** Another process was in the line's step: look again at once. */ busy?: true; /** The computer just woke: no turn passes yet. */ wake?: true }
 export interface Ticket { entry: Entry; /** Its earlier place was taken back. */ back: boolean; /** One look: takes the turn when it has come. */ try(): Attempt; /** Leaves the line; the place is kept. */ leave(): void }
@@ -87,6 +90,8 @@ const isPast = (b: unknown): b is Past => object(b) && str(b.id) && str(b.key) &
 const condition = (e: Entry) => e.after as { at?: unknown; entry?: unknown } | undefined;
 /** The entry this one waits for. */
 const prerequisite = (e: Entry) => { const other = condition(e)?.entry; return str(other) ? other : undefined; };
+/** An entry as it waits: what only a turn has is gone. */
+const waiting = ({ takenAt: _t, program: _p, startedAt: _s, end: _e, ran: _r, ...e }: Entry, left: number): Entry => ({ ...e, state: "waiting", left });
 /** The tier an entry stands at: a reason given with `--urgent` and the boss's own turn go to the front as an urgent todo does, by arrival among themselves. */
 export const lineTier = (e: Pick<Entry, "tier" | "urgent" | "boss">): Tier => (e.urgent || e.boss ? "urgent" : e.tier);
 
@@ -187,10 +192,19 @@ export function openLine(d: LineDeps) {
 			publish(pastFile, dir, "history", { v: 1, ran: rows });
 		} catch { /* a time that cannot be kept holds no turn */ }
 	}
+	const waitFile = (id: string) => join(waitDir, `${id}.json`);
+	/** Puts an entry back in its place, kept from now. Its waiter's file is there before its lock goes, so no look misses it in both. */
+	const putBack = (e: Entry) => { mkdirSync(waitDir, { recursive: true, mode: 0o700 }); publish(waitFile(e.id), waitDir, e.id, waiting(e, now())); };
+	/** Puts the entries back whose process is gone (not one that stood still: it comes back by itself) and whose program never started. Only inside the step. */
+	function unstarted(dead: readonly Dead[]) {
+		for (const { k, entry: e } of dead) if (e && !e.program && !alive(e.pid)) try { putBack(e); remove(join(dir, `${k}.lock`)); log("turn-back", { id: e.id, slot: k, pid: e.pid, why: "gone" }); } catch { /* it is freed below, or at the next look */ }
+	}
 	/** Frees the dead turns and the places kept long enough, and clears a crashed writer's leftovers. Only inside the step, outside a wake. */
 	function clear(s: ReturnType<typeof scan>) {
+		unstarted(s.dead);
 		for (const { k, entry: e, at } of s.dead) {
-			if (e?.startedAt !== undefined) keep(e, e.end ?? "dead", at - e.startedAt); // to its last heartbeat
+			if (!existsNow(join(dir, `${k}.lock`))) continue;
+			if (e?.startedAt !== undefined) keep(e, e.end ?? "dead", e.ran ?? at - e.startedAt); // to its last heartbeat
 			remove(join(dir, `${k}.lock`));
 			log("turn-freed", { id: e?.id, slot: k, pid: e?.pid, end: e?.end ?? "dead", why: !e ? "unreadable" : alive(e.pid) ? "stale" : "gone" });
 		}
@@ -213,19 +227,22 @@ export function openLine(d: LineDeps) {
 		const timer = setInterval(() => { try { beat(); } catch { /* the next beat tries again */ } }, every);
 		timer.unref?.();
 		const stop = () => { over = true; clearInterval(timer); };
+		/** Rewrites the turn's file with `over`, inside the step: by then another may have it, and its file is never touched. */
+		const change = (over: Partial<Entry>) => step((): "ok" | "lost" => {
+			const e = current();
+			if (!e) return "lost";
+			publish(file, dir, first.id, (body = { ...e, ...over }));
+			return "ok";
+		})?.done;
 		log("turn-taken", { id: first.id, slot: k, tier: lineTier(first), waitedMs: took - first.queuedAt, awakeMs: Math.round(waitedAwake) });
 		return {
 			id: first.id, k, waitedMs: took - first.queuedAt, beat,
 			starts(program) {
-				const s = step((): "ok" | "lost" => {
-					const e = current();
-					if (!e) return "lost";
-					publish(file, dir, first.id, (body = { ...e, program, startedAt: now() }));
-					return "ok";
-				});
-				if (s?.done === "lost") (stop(), log("turn-lost", { id: first.id, slot: k }));
-				return s?.done;
+				const done = change({ program, startedAt: now() });
+				if (done === "lost") (stop(), log("turn-lost", { id: first.id, slot: k }));
+				return done;
 			},
+			note: change,
 			end(how, ms) {
 				const s = step(() => {
 					if (ms !== undefined) keep(body, how, ms);
@@ -236,11 +253,22 @@ export function openLine(d: LineDeps) {
 				log("turn-ended", { id: first.id, slot: k, end: how, ...(ms !== undefined ? { ranMs: Math.round(ms), lowMs: body.est.low, highMs: body.est.high, capMs: body.cap } : {}) });
 				return true;
 			},
-			leave(how) {
+			back() {
+				const s = step(() => {
+					const e = current();
+					putBack(e ?? body);
+					if (e) remove(file);
+				});
+				if (!s) return undefined;
 				stop();
-				const e = current();
-				if (e) try { publish(file, dir, first.id, { ...e, end: how }); } catch { /* it is freed as dead then */ }
+				log("turn-back", { id: first.id, slot: k });
+				return true;
+			},
+			leave(how, ms) {
+				stop();
+				if (!change({ end: how, ...(ms !== undefined ? { ran: Math.round(ms) } : {}) })) return undefined;
 				log("turn-left", { id: first.id, slot: k, end: how });
+				return true;
 			},
 		};
 	}
@@ -249,15 +277,16 @@ export function openLine(d: LineDeps) {
 	function enter(req: TurnRequest): Ticket | undefined {
 		mkdirSync(waitDir, { recursive: true, mode: 0o700 });
 		const entered = step(() => {
+			unstarted(scan(dir).dead);
 			// Only a place whose process is gone: one that merely stood still comes back by itself.
 			const old = scan(dir).waiters.filter(({ entry: e }) => e.session === req.session && e.key === req.key && (e.left !== undefined || !alive(e.pid))).sort((a, b) => a.entry.queuedAt - b.entry.queuedAt)[0]?.entry;
 			const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, ...place } = old ?? ({} as Partial<Entry>);
 			const entry: Entry = { ...place, v: 1, id: old?.id ?? hex(4), line: d.line, kind: "command", ...req, state: "waiting", pid, queuedAt: old?.queuedAt ?? now() };
-			publish(join(waitDir, `${entry.id}.json`), waitDir, entry.id, entry);
+			publish(waitFile(entry.id), waitDir, entry.id, entry);
 			return { entry, back: Boolean(old) };
 		})?.done;
 		if (!entered) return undefined;
-		const { entry, back } = entered, { id } = entry, file = join(waitDir, `${id}.json`), looks = lookWatch(wakes, id);
+		const { entry, back } = entered, { id } = entry, file = waitFile(id), looks = lookWatch(wakes, id);
 		log(back ? "turn-back" : "turn-joined", { id, tier: lineTier(entry), key: entry.key, lowMs: entry.est.low, highMs: entry.est.high, capMs: entry.cap });
 		return {
 			entry, back,

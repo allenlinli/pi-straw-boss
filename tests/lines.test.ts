@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { type Entry, HISTORY_RUNS, KEEP_MS, LINE_STEP_MIN, type Line, openLine, type Ticket, trimPast, type Turn, type TurnRequest } from "../src/lines.ts";
 import { forecast, lineText, missText, parseAfter, parseRange, parseSpan, rangeText } from "../src/linetext.ts";
+import { takeLock } from "../src/server/trainlock.ts";
 import { STALE_MS } from "../src/slotfiles.ts";
 import { fakeClock } from "./fake-clock.ts";
 
@@ -146,6 +147,42 @@ test("a dead wrapper's turn passes on only once its program is gone; one that ne
 	w.gone.add(b.pid); // before its program started
 	assert.ok(c.ticket.try().turn);
 	assert.equal(c.line.past().length, 1, "no time of a run that did not run");
+	assert.deepEqual(c.line.look().waiters.map((x) => [x.entry.id, x.kept]), [[b.ticket.entry.id, true]], "and its place is kept, as a waiter's is (review F006)");
+	const again = w.join("b");
+	assert.deepEqual([again.ticket.back, again.ticket.entry.id, again.ticket.entry.takenAt, again.ticket.entry.state], [true, b.ticket.entry.id, undefined, "waiting"]);
+});
+
+test("a turn is given up before its program: the place is kept with its age, and the next one passes (review F006)", () => {
+	const w = world(), a = w.join("a", { session: "s1", key: "gate" }), turn = a.ticket.try().turn!, b = w.join("b");
+	assert.equal(turn.back(), true);
+	assert.deepEqual(b.line.look().waiters.map((x) => [x.entry.id, x.kept ?? false]), [[a.ticket.entry.id, true], [b.ticket.entry.id, false]]);
+	assert.ok(b.ticket.try().turn);
+	const again = w.join("a", { session: "s1", key: "gate" });
+	assert.deepEqual([again.ticket.back, again.ticket.entry.queuedAt, again.line.past()], [true, a.ticket.entry.queuedAt, []]);
+	// Killed before it could say so, with nobody looking since: joining again takes the place back too.
+	const w2 = world(), dead = w2.join("a");
+	assert.ok(dead.ticket.try().turn);
+	w2.gone.add(dead.pid);
+	const back = w2.join("a");
+	assert.deepEqual([back.ticket.back, back.ticket.entry.id, w2.locks()], [true, dead.ticket.entry.id, []]);
+});
+
+test("a turn's file is rewritten only inside the line's step: leaving it waits for another process's change, and never touches a turn that went to another (review F010)", () => {
+	const w = world(), a = w.join("a"), b = w.join("b"), turn = a.ticket.try().turn!;
+	turn.starts({ pid: 7 });
+	const other = takeLock(w.dir, "step", { train: "box2", step: 0, pid: process.pid, started: "start" }, { startOf: () => "start" });
+	assert.ok(other.ok);
+	assert.deepEqual([turn.leave("cap", 5 * MIN), turn.note({ end: "done" }), w.body().end], [undefined, undefined, undefined]);
+	other.release();
+	assert.deepEqual([turn.leave("cap", 5 * MIN), w.body().end], [true, "cap"]);
+	w.gone.add(a.pid);
+	const next = b.ticket.try().turn!;
+	assert.deepEqual(b.line.past().map((r) => [r.what, r.end, r.ms]), [["a", "cap", 5 * MIN]]);
+	const before = readFileSync(join(w.dir, "1.lock"), "utf8");
+	turn.leave("stopped");
+	assert.equal(turn.note({ end: "done" }), "lost");
+	assert.equal(readFileSync(join(w.dir, "1.lock"), "utf8"), before);
+	assert.equal(next.end("done"), true);
 });
 
 test("a holder that stood still for over 3 minutes: with its program running it keeps the turn; before its program it loses it, and `starts` says so", () => {

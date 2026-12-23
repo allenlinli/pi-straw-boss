@@ -380,6 +380,8 @@ test("a tree move resends the whole role prompt; each session start renders the 
 		const pinned = await section(a);
 		assert.match(pinned, /^You are the standing main of Herdr tab [\s\S]*## Kind: standing/, `after a session start (${reason})`); // standing.md alone (docs/specs/2026-11-26-standing-prompt.md)
 		assert.doesNotMatch(pinned, /## Graph:/);
+		for (const name of ["call_peer", "boss_topic", "sb_ward", "boss_close_wrapped"]) assert.ok(a.active?.includes(name), `${name} on the first turn after ${reason}`);
+		assert.ok(!a.active?.includes("boss_promote"), `already main after ${reason}`);
 	}
 });
 

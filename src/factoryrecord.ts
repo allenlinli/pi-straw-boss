@@ -22,11 +22,12 @@ function* packets(dir: string) {
 	for (const name of names) {
 		if (!/^[a-f0-9-]{36}\.json$/.test(name)) continue;
 		const key = name.slice(0, -5), file = packetFile(dir, key);
-		try { yield { key, file, p: readPacket(file) }; }
-		catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+		let p: Packet;
+		try { p = readPacket(file); } catch { continue; } // a damaged record cannot block every project
+		if (p && typeof p.from === "string" && Array.isArray(p.tasks) && Array.isArray(p.ids) && Array.isArray(p.replies)) yield { key, file, p };
 	}
 }
-/** A crash may have left an unacknowledged move or its receipt. Either pins the retry to the original recipient. */
+/** A crash may leave an unfinished move or a receipt the sender still needs to acknowledge. */
 export function interruptedExit(dir: string, from: string, project: string, seatAt?: number) {
 	for (const row of packets(dir)) if (row.p.to && row.p.from === from && row.p.project === project && row.p.seatAt === seatAt) return row;
 }

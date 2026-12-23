@@ -29,12 +29,12 @@ function connect(a: Agent, tasks: Task[]) {
 	Object.assign(ledger.state, { tasks, nextId: tasks.length + 1 });
 	return ledger;
 }
-function source(lead: Agent, main: Agent, tasks: Task[], afterMove?: () => unknown) {
+function source(lead: Agent, tasks: Task[], afterMove?: () => unknown) {
 	const moved: string[] = [];
 	connect(lead, tasks);
 	lead.on("todo:move", data => {
 		const r = data as { sessionId: string; to: string; ids: number[]; expected: unknown; out?: unknown };
-		assert.equal(r.to, main.id); assert.equal(r.sessionId, lead.id); assert.deepEqual(r.expected, todos(lead));
+		assert.equal(r.sessionId, lead.id); assert.deepEqual(r.expected, todos(lead));
 		r.out = lead.tool("todo", { action: "move", ids: r.ids, to: r.to }).then(async reply => {
 			const { error, movePath } = reply.details as { error?: string; movePath: string };
 			if (error) return { ok: false, refusal: error };
@@ -43,7 +43,7 @@ function source(lead: Agent, main: Agent, tasks: Task[], afterMove?: () => unkno
 	});
 	return moved;
 }
-function ledger(lead: Agent, main: Agent, afterMove?: () => unknown) {
+function receiver(main: Agent) {
 	const target = connect(main, todos(main) as Task[]);
 	main.on("todo:import", data => {
 		const r = data as { sessionId: string; path: string; append: boolean; out?: unknown };
@@ -53,7 +53,10 @@ function ledger(lead: Agent, main: Agent, afterMove?: () => unknown) {
 			return error ? { ok: false, refusal: error } : { ok: true, ids: target.state.tasks.map(t => t.id) };
 		});
 	});
-	return source(lead, main, todos(lead) as Task[], afterMove);
+}
+function ledger(lead: Agent, main: Agent, afterMove?: () => unknown) {
+	receiver(main);
+	return source(lead, todos(lead) as Task[], afterMove);
 }
 test("the move carries both ends of dependency edges but not unrelated completed tasks", async () => {
 	const tasks = [{ ...ready, status: "completed" }, { ...ready, id: 2, blockedBy: [1] }, { ...ready, id: 3, status: "completed", blockedBy: [2] }, { ...ready, id: 4, status: "completed" }];
@@ -74,7 +77,7 @@ for (const tamper of [false, true]) test(`urgent work needs the exact factory mo
 	assert.match(result, tamper ? /priority|invalid move/i : /Handed to main/);
 	assert.equal(todos(main).length, tamper ? 0 : 1);
 });
-test("a restarted lead recovers its committed move only to the original receiver", async () => {
+async function interrupted() {
 	const { lead, main } = await w.pair([], [ready]);
 	const moved = ledger(lead, main, () => new Promise(() => {}));
 	void duty(lead, { to: main.id }).catch(() => {});
@@ -83,15 +86,46 @@ test("a restarted lead recovers its committed move only to the original receiver
 	await lead.stop("reload");
 	const again = w.agent({ id: lead.id, name: lead.id, pane: lead.pane, ui: true, entries: lead.entries, deps: { now: () => w.now, cwd: () => lead.cwd!, idleLook: () => () => {} } });
 	again.cwd = lead.cwd; again.file = lead.file;
-	const retried = source(again, main, tasks);
+	const retried = source(again, tasks);
+	return { again, main, retried, moved };
+}
+test("an unaccepted move pins a restart's retry to the original receiver", async () => {
+	const { again, main, retried, moved } = await interrupted();
+	const channel = main.regs.get("straw-boss/factory")!;
+	main.regs.delete("straw-boss/factory");
 	await again.start(); await again.promote(); await settle();
 	assert.deepEqual(seat(), [again.id]);
 	await w.tab("other", 3);
 	await assert.rejects(duty(again, { to: "other" }), /only.*main/i);
+	main.regs.set("straw-boss/factory", channel);
 	assert.match(text(await duty(again, { to: main.id })), /Handed to main/);
 	assert.deepEqual(retried, moved); assert.deepEqual(todos(main).map(t => t.subject), ["one"]);
 	assert.equal(main.sent.filter(m => m.customType === "straw-boss-factory").length, 1);
 	assert.deepEqual(packets(), []);
+});
+for (const destination of ["other", "tower"]) test(`recovered work cannot pin a later exit to a vanished receiver: ${destination}`, async () => {
+	const { again, main, retried, moved } = await interrupted();
+	await again.start(); await again.promote(); await settle();
+	await until(() => again.notices.some(n => /Interrupted handoff: Handed/.test(n.text)), "receipt");
+	assert.deepEqual(retried, moved); assert.deepEqual(todos(main).map(t => t.subject), ["one"]);
+	assert.deepEqual(packets(), []); assert.deepEqual(seat(), [again.id]);
+	await main.stop("quit");
+	await again.tool("todo", { action: "create", subject: "new work" });
+	const other = await w.tab("other", 3); receiver(other);
+	if (destination === "other") {
+		assert.match(text(await duty(again, { to: other.id })), /Handed to other/);
+		assert.deepEqual(todos(other).map(t => t.subject), ["new work"]);
+	} else {
+		assert.match(text(await duty(again)), /Tower notified.*new work/);
+		assert.equal(packets()[0]?.to, undefined);
+	}
+	assert.deepEqual(seat(), []);
+});
+test("a torn packet from another session does not prevent stepping down", async () => {
+	const { lead, main } = await w.pair([], [ready]); ledger(lead, main);
+	const dir = join(w.stateDir, "factory-exits"); mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.json"), "{");
+	assert.match(text(await duty(lead, { to: main.id })), /Handed to main/);
 });
 test("/boss releaser also reports the seat's remaining work to the tower", async () => {
 	const { lead } = await w.pair([], [ready]);

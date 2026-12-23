@@ -65,8 +65,18 @@ export function factoryExit(kit: Kit, reach: Reach, channel: FactoryChannel, rem
 		receiving = true;
 		try { await receive(from, key, true); } finally { receiving = false; }
 	});
+	const acknowledge = (p: Packet, key: string, file: string) => {
+		if (p.replies.length && !s.branch().some(e => (e as { data?: { factory?: string } })?.data?.factory === key)) pi.appendEntry(FORK_OWED_ENTRY, { factory: key, owed: p.replies.map(r => r.id) });
+		try { rmSync(file, { force: true }); } catch { /* the saved receipt prevents a second delivery */ }
+	};
 	const exit = async (project: string, why: string, target?: string, restoring = false): Promise<string> => {
-		const from = me(), seatAt = s.saved.lead?.at, prior = interruptedExit(guiDir, from, project, seatAt);
+		const from = me(), seatAt = s.saved.lead?.at;
+		let prior = interruptedExit(guiDir, from, project, seatAt);
+		if (prior?.p.accepted) {
+			// The receiver committed before this session stopped. Its receipt settles that batch alone.
+			acknowledge(prior.p, prior.key, prior.file);
+			prior = undefined;
+		}
 		if (restoring && !prior) return "";
 		const key = prior?.key ?? randomUUID(), file = packetFile(guiDir, key);
 		const current = heldWork(kit), selected = new Set(current.ids);
@@ -94,34 +104,28 @@ export function factoryExit(kit: Kit, reach: Reach, channel: FactoryChannel, rem
 			try {
 				if (!prior) save();
 				if (!to) throw new Error("No destination named");
-				if (!p.accepted) {
-					await channel.ask(to, "factory-ready", key);
-					verify();
-					if (p.ids.length) {
-						// The ledger republishes the same move for the original ids and to, with today's full snapshot (including tombstones).
-						if (prior) checkRetry(p, current);
-						const req = { v: 1, sessionId: from, ids: p.ids, to, expected: current.tasks, out: undefined as Promise<{ ok: boolean; movePath?: string; refusal?: string }> | undefined };
-						pi.events.emit("todo:move", req);
-						const result = await req.out;
-						if (!result?.ok || !result.movePath) throw new Error(result?.refusal || "No ledger move receipt; check tombstones before retrying");
-						p.move = result.movePath;
-						p.moveId = JSON.parse(readFileSync(p.move, "utf8"))?.moveId;
-						save();
-						verify();
-					}
-					passReservations(guiDir, p, to, cfg.now());
-					await channel.ask(to, "factory-take", key);
+				await channel.ask(to, "factory-ready", key);
+				verify();
+				if (p.ids.length) {
+					// The ledger republishes the same move for the original ids and to, with today's full snapshot (including tombstones).
+					if (prior) checkRetry(p, current);
+					const req = { v: 1, sessionId: from, ids: p.ids, to, expected: current.tasks, out: undefined as Promise<{ ok: boolean; movePath?: string; refusal?: string }> | undefined };
+					pi.events.emit("todo:move", req);
+					const result = await req.out;
+					if (!result?.ok || !result.movePath) throw new Error(result?.refusal || "No ledger move receipt; check tombstones before retrying");
+					p.move = result.movePath;
+					p.moveId = JSON.parse(readFileSync(p.move, "utf8"))?.moveId;
+					save();
 					verify();
 				}
-				if (p.replies.length && !s.branch().some(e => (e as { data?: { factory?: string } })?.data?.factory === key)) pi.appendEntry(FORK_OWED_ENTRY, { factory: key, owed: p.replies.map(r => r.id) });
+				passReservations(guiDir, p, to, cfg.now());
+				await channel.ask(to, "factory-take", key);
+				verify();
+				acknowledge(p, key, file);
 				receiver = to;
 				const left = heldWork(kit);
 				outcome = `Handed to ${to}. Still held: ${detail(left)}.`;
-				if (!restoring) {
-					rmSync(file, { force: true });
-					// A revived lead may have taken on more work since it recovered the interrupted batch.
-					if (prior && left.held.some(line => !p.held.includes(line))) return exit(project, why, to);
-				}
+				if (!restoring && prior && left.held.some(line => !p.held.includes(line))) return exit(project, why, target);
 			} catch (error) {
 				const recovery = `Recover from ${file}${p.move ? ` and move ${p.move}` : ""}. ${to ? `Check ${to}'s receipt first; recover only to ${to}. If its topic blocks the import, ask the tower to widen that topic first.` : "Give the work to one coordinator of this project; open one if needed."} ${reason(error)}.`;
 				const sent = await reach.callTower(`${note}\n${recovery}`, undefined, false, "blocked").then(() => true, () => false);

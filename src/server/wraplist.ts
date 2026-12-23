@@ -11,7 +11,8 @@ const STILL = "claimed, not worked", IDLE = ["done", "waiting", "left open"] as 
 type Group = (typeof IDLE)[number] | typeof STILL;
 /** `todos`, of the fourth group (docs/specs/2026-12-24-claims.md): the claimed todos the lead was told of. */
 interface Member { id: string; name: string; group: Group; pending: boolean; todos?: string[] }
-interface List { lead: string; sent?: number; members: Member[] }
+/** `dark`: per main, what the lead was told of and nobody can tell now, or that the main's file does not say: no news when it is known again. */
+interface List { lead: string; sent?: number; members: Member[]; dark?: Record<string, string[]> }
 
 /** Deferral is a fact of every open row, including those past the capacity file's display cut. */
 function idleGroup(m: MainFacts | undefined, cap: MainCap | undefined, now: number): Group | undefined {
@@ -33,11 +34,15 @@ export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], 
 		if (!leads.has(lead) || currentLead(dir, project, net) !== lead) continue;
 		const file = join(dir, "leads", project, "wrap-list.json"), raw = readJson(file);
 		const prior = raw.lead === lead && Array.isArray(raw.members) ? raw.members as Member[] : [];
-		const told = new Set(prior.flatMap(r => Array.isArray(r?.todos) ? r.todos : [])), still = new Map<Member, ClaimRow[]>();
+		const was = raw.lead === lead && typeof raw.dark === "object" && raw.dark !== null ? raw.dark as Record<string, string[]> : {}, dark: Record<string, string[]> = {};
+		const marks = (id?: string) => [...prior.flatMap(r => (id === undefined || r?.id === id) && Array.isArray(r?.todos) ? r.todos : []), ...Object.entries(was).flatMap(([k, l]) => (id === undefined || k === id) && Array.isArray(l) ? l : [])];
+		const told = new Set(marks()), still = new Map<Member, ClaimRow[]>();
 		const next: List = { lead, ...(typeof raw.sent === "number" && { sent: raw.sent }), members: [] };
 		for (const m of mains) {
 			if (m.project !== project || m.id === lead) continue;
-			const rows = m.left ? [] : stillOf(caps.get(m.id)?.claims);
+			const claims = caps.get(m.id)?.claims, rows = m.left ? [] : stillOf(claims);
+			const kept = m.left ? [] : claims ? claims.filter(r => r.state === "unknown").flatMap(r => [markOf(m.id, r), markOf(m.id, { ...r, state: "lead" })]).filter(k => told.has(k)) : marks(m.id);
+			if (kept.length) dark[m.id] = kept;
 			if (rows.length) {
 				const keys = rows.map(r => markOf(m.id, r)), known = keys.filter(k => told.has(k)), member: Member = { id: m.id, name: m.name, group: STILL, pending: known.length < keys.length, todos: known };
 				next.members.push(member); still.set(member, rows);
@@ -61,6 +66,7 @@ export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], 
 				for (const [m, r] of still) m.todos = r.map(x => markOf(m.id, x));
 			}
 		}
+		if (Object.keys(dark).length) next.dark = dark;
 		if (JSON.stringify(raw) !== JSON.stringify(next)) writeJson(file, next);
 	}
 }
@@ -73,7 +79,7 @@ export async function waitedOut(dir: string, net: LocalNet, facts: MainFacts[], 
 		const claims = caps.get(m.session)?.claims, project = projects.get(m.session), lead = project && currentLead(dir, project, net);
 		if (!claims || m.role !== "main") continue; // a file that says nothing forgets nothing
 		const rows = stillOf(claims).filter(r => r.state === "lead");
-		for (const r of claims) if (r.state !== "lead") delete told[markOf(m.session, { ...r, state: "lead" })];
+		for (const r of claims) if (r.state !== "lead" && r.state !== "unknown") delete told[markOf(m.session, { ...r, state: "lead" })];
 		const news = rows.filter(r => told[markOf(m.session, r)] === undefined);
 		if (!news.length || (lead && lead !== m.session)) continue;
 		const text = `sb: claimed work of main ${JSON.stringify(m.name)} (session ${m.session}) waited twice on a name and both waits ran out, with no change between: ${stillText(news, now, "")}. sb asks it no more. Decide who goes on with it: that main, another, or the boss.`;

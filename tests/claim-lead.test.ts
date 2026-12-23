@@ -79,3 +79,19 @@ test("R6: without a lead, the workspace's tower hears once of a second wait that
 	cap(main.id, undefined); await tick(); cap(main.id, [row(2, "lead", 3 * DAY)]); await tick();
 	assert.equal(tower.length, 4, "a file that says nothing for a while forgets nothing");
 });
+
+test("what is not known for a while, or not written, is no news when it is known again, for the lead and for the tower; what was worked on between is", async () => {
+	const { main, lead: seat } = await w.pair(), box = await w.tab("box", 3), rows = (state: ClaimRow["state"]) => [row(1, state, 3 * DAY), row(3, "unworked", 3 * DAY)];
+	cap(main.id, rows("unworked")); cap(box.id, [row(6, "lead", 3 * DAY)]); cap(seat.id, [row(9, "lead", 4 * DAY)]);
+	await tick();
+	for (let i = 0; i < 6; i++) {
+		w.now += 31 * MIN;
+		if (i % 2) (cap(main.id, rows("unworked")), cap(box.id, [row(6, "lead", 3 * DAY)]), cap(seat.id, [row(9, "lead", 4 * DAY)]));
+		else (cap(main.id, i === 2 ? undefined : rows("unknown")), cap(box.id, [row(6, "unknown", 3 * DAY)]), cap(seat.id, [row(9, "unknown", 4 * DAY)]));
+		await tick(i !== 2); if (i === 2) await tick(false);
+	}
+	assert.deepEqual([lead.length, tower.length], [1, 1]);
+	cap(main.id, rows("worked")); w.now += 31 * MIN; await tick();
+	cap(main.id, rows("unworked")); w.now += 31 * MIN; await tick();
+	assert.equal(lead.length, 2, "it was worked on between");
+});

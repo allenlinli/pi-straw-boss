@@ -7,6 +7,7 @@ import { panes, workspaces } from "../herdr.ts";
 import { liveIntegrator } from "../integrator.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { trainFromToken } from "../trainrole.ts";
+import { SENDER_KEYS } from "../train/accept.ts";
 import { receiptAcceptance } from "../train/acceptfile.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
 import { waitDelivery } from './waitdelivery.ts';
@@ -79,16 +80,16 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 		case "cars-rows":
 			if (typeof request.session !== "string" || !/^[\w.:-]{1,128}$/.test(request.session)) return Promise.resolve({ ok: false, error: "sb: cars-rows needs a session id" });
 			if (request.slip !== undefined) return Promise.resolve({ ok: true, ended: cars.ended?.(request.session, request.slip) ?? null });
-			// A session that moves its own todos asks for the moves with the rows; an older one gets the rows alone, and its notices as before.
-			if (request.todos === true && cars.todos) return cars.todos.ask(request.session, request.links).then((due) => ({ ok: true, cars: cars.rows?.(String(request.session)) ?? [], ...due }), reply);
-			return Promise.resolve({ ok: true, cars: cars.rows?.(request.session) ?? [] });
+			// A session that moves its own todos asks for the moves with the rows; an older one gets the rows alone, and its notices as before. `takes`: the sender's own slip keys this server reads (sliptodo.ts); 0.186.0 names none and refuses them.
+			if (request.todos === true && cars.todos) return cars.todos.ask(request.session, request.links).then((due) => ({ ok: true, takes: SENDER_KEYS, cars: cars.rows?.(String(request.session)) ?? [], ...due }), reply);
+			return Promise.resolve({ ok: true, takes: SENDER_KEYS, cars: cars.rows?.(request.session) ?? [] });
 		case "cars-moved":
 			if (typeof request.session !== "string" || !cars.todos || !isObject(request.said)) return Promise.resolve({ ok: false, error: "sb: cars-moved needs a session id, the move and what came of it" });
 			return cars.todos.moved(request.session, request.move, request.said as MoveReport).then((taken) => ({ ok: true, taken }), reply);
 		// With no project, the read is the session's own resend list of the slips the server held before its restart (todo #189), and nothing else.
 		case "cars-read":
 			if (request.project === undefined) return cars.book.restartFor(request.secret).then((restart) => ({ ok: true, cars: [], ...(restart ? { restart } : {}) }), reply);
-			return cars.book.readFor({ secret: request.secret, project: request.project }).then((list) => ({ ok: true, cars: list }), reply);
+			return cars.book.readFor({ secret: request.secret, project: request.project, recorded: request.recorded }).then((list) => ({ ok: true, cars: list }), reply);
 		default:
 			return Promise.resolve({ ok: false, error: `unknown command ${request.cmd}` });
 	}

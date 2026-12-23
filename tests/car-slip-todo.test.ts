@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { callTowerTool } from "../src/link/waitcall.ts";
-import { slipTodos, type SlipTodo } from "../src/sliptodo.ts";
+import { slipsOf, slipTodos, type SlipTodo } from "../src/sliptodo.ts";
 import { runTrain } from "../src/server/traincmds.ts";
 import { checkSlip, parseSlip, slipBlocks } from "../src/train/accept.ts";
 import { emptyCar, slipFacts, slipsInText, validateCarFile } from "../src/train/cars.ts";
@@ -92,7 +92,7 @@ test("call_tower sends the slip with its todo and says which one; any other mess
 	const sent: string[] = [];
 	let body!: (p: Record<string, unknown>) => Promise<{ text: string }>;
 	callTowerTool(((_n: string, _d: string, _p: unknown, b: typeof body) => void (body = b)) as never, false, (async (message: string) => (sent.push(message), { text: "Sent." })) as never, { waitOp: async () => ({}) } as never, undefined,
-		(message) => slipTodos(message, [row(3, T1)], ME));
+		slipsOf({ takes: async () => true, todos: () => [row(3, T1)], me: () => ME }));
 	const done = await body({ message: slip(), why: "shared" });
 	assert.equal(slipsInText(sent[0]!)[0]!.todo, T1);
 	assert.match(done.text, /Car T-15 carries todo #3 "todo 3"/);

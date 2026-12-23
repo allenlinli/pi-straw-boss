@@ -1,4 +1,4 @@
-import { carFileName, type CarFile, endOf, type NoticeRecord, type RestartEntry, validateCarFile, validateNoticeRecord } from "../train/cars.ts";
+import { carFileName, type CarFile, endOf, type NoticeRecord, plainCar, type RestartEntry, validateCarFile, validateNoticeRecord, wholeCar } from "../train/cars.ts";
 import { isName, isObject, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE } from "../train/spec.ts";
 import type { ForwardRecord } from "./carbook.ts";
 import type { SavedBook, SavedForward, SavedLife, SavedSlip } from "./carstore.ts";
@@ -77,7 +77,7 @@ function savedCars(k: Keep, now: number) {
 		keys.add(`${project}\0${key}`);
 		cars.push({ project, key, file, ...(notice ? { notice } : {}), ...(slip ? { slip } : {}), ...(delivery ? { terminalNotice: true } : {}) });
 	}
-	return cars.map(life => ({ life, at: life.file.states.at(-1)?.at ?? "" }));
+	return cars.map(life => ({ life: { ...life, ...plainCar(life.file) }, at: life.file.states.at(-1)?.at ?? "" }));
 }
 const forwardKey = (f: SavedForward) => `${f.fwd}\0${f.from}\0${f.to.join(",")}\0${f.at}\0${f.slips.map((s) => s.head).join(",")}`;
 /** What one record adds to the copy: its JSON inside the copy's sealed string, which folds it once more. */
@@ -138,9 +138,9 @@ function forwardFrom(x: unknown, now: number): SavedForward | string {
 /** A saved life as history: its states cut before a `dropped` or `landed` (F003), its notices pending (F002); or why it is not taken. */
 function lifeFrom(x: unknown, now: number): { life: Unconfirmed; end?: ReturnType<typeof endOf>; noticeWrong?: string } | string {
 	if (!isObject(x) || !isName(x.project) || typeof x.key !== "string") return "it is no car of the book";
-	const bad = validateCarFile(x.file);
+	const whole = wholeCar(x.file, x.later), bad = validateCarFile(whole);
 	if (bad.length) return bad.slice(0, 3).join("; ");
-	const file = structuredClone(x.file) as unknown as CarFile, project = x.project;
+	const file = structuredClone(whole) as CarFile, project = x.project;
 	if (file.project !== project) return `its project is ${file.project}, not ${project}`;
 	if (file.states.some((st) => Date.parse(st.at) > now + SKEW_MS)) return "a state of it is set after the load";
 	const name = carFileName(file.app, file.car.head);

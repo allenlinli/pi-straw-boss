@@ -4,6 +4,7 @@ import { localeOf, type Locale } from "./locale.ts";
 import type { Kit } from "./state.ts";
 import { todosOf } from "./items.ts";
 import { snapshotScan } from "./todo.ts";
+import { SENDER_KEYS } from "./train/accept.ts";
 import type { CarFact } from "./train/carfacts.ts";
 import { slipsInText } from "./train/cars.ts";
 import { createCarTodos, type SessionCarTodos } from "./cartodo.ts";
@@ -109,6 +110,11 @@ export function registerCarRows(d: CarRowsDeps) {
 		/** `/boss cars`: asks the server first, so the text is the newest. */
 		async text(): Promise<string> { await refresh(); return carsText(rows(), todos(), d.me(), d.lang(), d.now()); },
 		answered: () => answered,
+		/** Whether the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
+		async takesSlips(): Promise<boolean> {
+			const reply = d.me() ? await d.call({ cmd: "cars-rows", session: d.me() }).catch(() => undefined) : undefined, takes = reply?.ok ? reply.takes : undefined;
+			return Array.isArray(takes) && SENDER_KEYS.every((k) => takes.includes(k));
+		},
 	};
 }
 export type CarRows = ReturnType<typeof registerCarRows>;

@@ -76,7 +76,7 @@ export function createCarClient(d: CarClientDeps) {
 	async function readCars(what: { project?: string }): Promise<Reply> {
 		for (let attempt = 0; ; attempt++) {
 			const secret = await ensure();
-			const reply = await d.call({ cmd: "cars-read", ...what, secret });
+			const reply = await d.call({ cmd: "cars-read", ...what, recorded: true, secret });
 			if (reply?.ok && Array.isArray(reply.cars)) return reply;
 			if (attempt === 0 && reply && /not from a registered session/.test(String(reply.error))) { drop(secret); continue; }
 			throw failure(reply, "reading the cars");

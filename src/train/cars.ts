@@ -84,6 +84,22 @@ export function emptyCar(car: { project: string; app: string; tickets: string[];
 	return { v: 1, project: car.project, app: car.app, car: { tickets: [...car.tickets], branch: car.branch, head: car.head }, coordinator: car.coordinator, ...(car.todo ? { todo: car.todo } : {}), ...(car.then ? { then: [...car.then] } : {}), ...(car.sent ? { sent: car.sent } : {}), states: [] };
 }
 
+/** What sb 0.186.0 does not know of a car file: it refuses a file that has one of these, and so lost the car after a rollback. They are kept beside the file wherever that version reads one (the saved copy, carkeep.ts) and left out of the journal. */
+const LATER = ["todo", "then", "sent", "bumped"] as const;
+export type LaterFields = Partial<Pick<CarFile, (typeof LATER)[number]>> & { /** The targets of the landing (`landed.verified`). */ verified?: unknown };
+/** A car file as 0.186.0 reads it, and what it does not know of it. */
+export function plainCar(file: CarFile): { file: CarFile; later?: LaterFields } {
+	const { todo, then, sent, bumped, ...plain } = file, verified = endOf(file)?.verified;
+	const later = Object.fromEntries(Object.entries({ todo, then, sent, bumped, verified }).filter(([, v]) => v !== undefined)) as LaterFields;
+	return { file: verified === undefined ? plain : { ...plain, states: plain.states.map(({ verified: _v, ...s }) => s as StateEntry) }, ...(Object.keys(later).length ? { later } : {}) };
+}
+/** A car file with what was kept beside it, unchecked: `validateCarFile` reads the whole. */
+export function wholeCar(file: unknown, later: unknown): unknown {
+	if (!isObject(file) || !isObject(later)) return file;
+	const { verified } = later, states = verified !== undefined && Array.isArray(file.states) ? file.states.map((s) => (isObject(s) && s.state === "landed" ? { ...s, verified } : s)) : file.states;
+	return { ...file, ...Object.fromEntries(LATER.filter((k) => later[k] !== undefined).map((k) => [k, later[k]])), states };
+}
+
 /** `<app>-<first 12 hex of the head>.json`: a car that comes back reworked has a new head and so a new file; one sent again with the same head starts a new life in the same file (the book keeps the earlier life, carbook.ts). */
 export function carFileName(app: string, head: string): string {
 	if (!isName(app)) throw new Error(`sb: app "${app}" is not a path-safe name`);

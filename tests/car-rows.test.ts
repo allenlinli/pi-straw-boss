@@ -184,7 +184,7 @@ test("/boss cars prints the rows with their times under their todos, Other cars 
 test("the server's cars-rows takes a session id and answers the rows of that session alone", async () => {
 	const rows = (session: string) => [fact(), fact({ id: "o", coordinator: "other", integrator: "x" })].filter((c) => c.coordinator === session || c.integrator === session);
 	const cars = { book: {} as never, notices: {} as never, rows };
-	assert.deepEqual(await carsReply(cars, { cmd: "cars-rows", session: ME }), { ok: true, cars: [fact()] });
+	assert.deepEqual(await carsReply(cars, { cmd: "cars-rows", session: ME }), { ok: true, takes: ["then", "todo"], cars: [fact()] });
 	assert.deepEqual(await carsReply(cars, { cmd: "cars-rows", session: 42 } as never), { ok: false, error: "sb: cars-rows needs a session id" });
 });
 

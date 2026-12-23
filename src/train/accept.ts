@@ -136,16 +136,27 @@ function slipParts(text: string): { slip: boolean; lines: string[] }[] {
 	}
 	return parts;
 }
-/** A message with the `todo:` of each slip set to what `of` answers for it: the line is added under the slip that has none, and a slip it gives nothing for stays as it was written. */
-export function withSlipTodos(text: string, of: (slip: ParsedSlip) => string | undefined): string {
-	const parts = slipParts(slipLines(text)).map(({ slip, lines }) => {
-		const block = lines.join("\n"), parsed = slip ? parseSlip(block) : undefined, todo = parsed && of(parsed);
-		if (!parsed || todo === undefined || todo === parsed.fields.todo) return block;
-		return parsed.fields.todo === undefined ? `${block}\ntodo: ${todo}` : block.replace(/(^|[\n|])(\s*todo:[ \t]*)[^\n|]*?(?=\s*(?:$|\n|\|))/i, `$1$2${todo}`);
-	});
-	const out = parts.join("\n");
+/** A message with each of its slips as `of` rewrites it; the words around them stay, and so does a message it changes nothing in. */
+function mapSlips(text: string, of: (block: string) => string): string {
+	const out = slipParts(slipLines(text)).map(({ slip, lines }) => (slip ? of(lines.join("\n")) : lines.join("\n"))).join("\n");
 	return out === slipLines(text) ? text : out;
 }
+/** A message with the `todo:` of each slip set to what `of` answers for it: the line is added under the slip that has none, and a slip it gives nothing for stays as it was written. */
+export function withSlipTodos(text: string, of: (slip: ParsedSlip) => string | undefined): string {
+	return mapSlips(text, (block) => {
+		const parsed = parseSlip(block), todo = of(parsed);
+		if (todo === undefined || todo === parsed.fields.todo) return block;
+		return parsed.fields.todo === undefined ? `${block}\ntodo: ${todo}` : block.replace(/(^|[\n|])(\s*todo:[ \t]*)[^\n|]*?(?=\s*(?:$|\n|\|))/i, `$1$2${todo}`);
+	});
+}
+/** The keys of a slip that only its sender and the sb server read. sb 0.186.0 refuses a slip that has one, so a slip goes without them to whoever has not shown that it takes them. */
+export const SENDER_KEYS = ["then", "todo"] as const;
+const SENDERS = new RegExp(`^\\s*(?:${SENDER_KEYS.join("|")}):`, "i");
+/** A message whose slips leave out the keys of `SENDER_KEYS`. */
+export const withoutSenderKeys = (text: string): string => mapSlips(text, (block) => block.split("\n").flatMap((line) => {
+	const parts = /^\s*(?:risk|then):/i.test(line) ? [line] : segments(line).parts, kept = parts.filter((p) => !SENDERS.test(p));
+	return kept.length === parts.length ? [line] : kept.length ? [kept.join(" | ")] : [];
+}).join("\n"));
 
 /** Check every block before forwarding, even one whose missing head means it has no car identity yet. */
 export const missingReceiptFields = (body: string) => slipBlocks(slipLines(body)).blocks.flatMap(block => missingSlipFields(parseSlip(block).fields));

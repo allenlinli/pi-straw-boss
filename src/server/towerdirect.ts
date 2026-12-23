@@ -4,7 +4,7 @@ import type { Pane, Session } from "../herdr.ts";
 import { ForwardAsBefore, INTEGRATOR } from "../integrator.ts";
 import type { Opened, OpenRequest } from "../opener.ts";
 import type { Reach } from "../reach.ts";
-import { missingReceiptFields } from "../train/accept.ts";
+import { missingReceiptFields, withoutSenderKeys } from "../train/accept.ts";
 import { slipsInText } from "../train/cars.ts";
 import { slipRefusals } from "../train/slipcheck.ts";
 import { clean } from "../board.ts";
@@ -66,15 +66,15 @@ export function askOpener(host: SlipDoor, { project, event }: { project?: string
 
 /**
  * The project's one integrator found or opened as the tower's own main, and the slip forwarded to it as its sender wrote it, under the stamp a forward carries (`fwd`, `fwd-from`), so the car book and the integrator's guard know
- * its coordinator. Nothing of the forwarded text is the caller's: a run that a peer's words reach cannot change a slip's `auth`. Throws when the door refuses, or the integrator did not take the slip.
+ * its coordinator. It goes without the lines only its sender and the book read (`body` has them, for the book). Nothing of the forwarded text is the caller's: a run that a peer's words reach cannot change a slip's `auth`. Throws when the door refuses, or the integrator did not take the slip.
  */
 export async function deliverSlip(host: SlipDoor, slip: { project?: string; event: SlipEvent }, ally: boolean): Promise<{ opened: Opened; named: string; body: string; stamped: { fwd: string; fwdFrom: string } }> {
 	const { project, event } = slip;
-	const body = bodyOf(event.text), stamped = { fwd: event.fwd, fwdFrom: event.from.id };
+	const body = bodyOf(event.text), sent = withoutSenderKeys(body), stamped = { fwd: event.fwd, fwdFrom: event.from.id };
 	const opened = await askOpener(host, slip, ally), named = opened.integrator ?? project ?? "";
 	// The route tables are the second witness that the main found is no device's (the first is its pane token, integrator.ts): a peer's main takes no project's slips, whatever name and kind it carries, in whichever workspace it was opened.
 	if ((host.openedAnywhere ?? host.openedFor)?.(opened.main) !== undefined) throw new Error(`The main that answers as the integrator of project ${named} (session ${opened.main}) was opened for a teammate's device, so no slip goes to it; a project's integrator is this computer's own. The boss closes it or renames it.`);
-	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.device ? `remote:${host.device}` : undefined, undefined, { ...stamped, dlv: deliveryId(event.dlv ?? stamped.fwd, sendOf("tower_reply", opened.main, body, { reply: false })) }, true);
+	const result = await host.reach.post(opened.main, sent, "tower_reply", "session", false, ally && host.device ? `remote:${host.device}` : undefined, undefined, { ...stamped, dlv: deliveryId(event.dlv ?? stamped.fwd, sendOf("tower_reply", opened.main, sent, { reply: false })) }, true);
 	if (result.status !== "sent") throw new Error(`The integrator of project ${named} (session ${opened.main}) ${opened.repeated ? "runs" : "was opened"} but did not take the slip: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 	return { opened, named, body, stamped };
 }

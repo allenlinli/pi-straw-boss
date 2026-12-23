@@ -13,9 +13,9 @@ import { type Fate, fateOf } from "./carfate.ts";
 import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
-import { addState, type CarFile, carFileName, type CarState, type CarTodo, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
+import { addState, type CarFile, carFileName, type CarState, type CarTodo, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, plainCar, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
-import { slipBlocks, slipLines } from "../train/accept.ts";
+import { slipBlocks, slipLines, withoutSenderKeys } from "../train/accept.ts";
 import { openHeads } from "../train/takeback.ts";
 import { requiredTargets, withReceipt, type DeploymentReceipt } from "../train/targets.ts";
 import { readCar, writePrivate } from "../trainboard.ts";
@@ -50,7 +50,7 @@ export { reachClass, sshCommand } from "./carmirror.ts";
 
 export { type BookDeps, type Look, type PaneFacts, type TrainRecord, refusal } from "./carcontext.ts";
 
-/** A forward the tower's code stamped (runtools.ts): the event it came in, the session that sent it there, the sessions it went to, and the slips it carries as the server read them; `blocks` each slip's own words by its head (todo #256). */
+/** A forward the tower's code stamped (runtools.ts): the event it came in, the session that sent it there, the sessions it went to, and the slips it carries as the server read them; `blocks` each slip's own words by its head (todo #256), without the lines only its sender reads, which an older server or integrator refuses. */
 export interface ForwardRecord { inherited?: string; fwd: string; from: string; to: string[]; slips: SlipFacts[]; at: number; blocks?: Record<string, string> }
 
 /** What a caller says of a car. For the integrator only the head (and the project) count: the rest is read from the forward, and a claim that differs from it is refused. */
@@ -115,8 +115,8 @@ export class CarBook {
 			if (noticeOnly) {
 				if (![root, join(root, project), dir].every(path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory())) return;
 				const current = readCar(this.d.stateDir, project, name);
-				if (!current.ok || !isDeepStrictEqual(current.file, held.file)) return;
-			} else writePrivate(join(dir, name), `${JSON.stringify(held.file)}\n`, root);
+				if (!current.ok || !isDeepStrictEqual(current.file, plainCar(held.file).file)) return;
+			} else writePrivate(join(dir, name), `${JSON.stringify(plainCar(held.file).file)}\n`, root);
 			if (held.notice) writePrivate(join(dir, noticeName(name)), `${JSON.stringify(held.notice)}\n`, root);
 		} catch (error) { this.d.log?.("cars-journal", { error: (error as Error).message.slice(0, 200) }); }
 	}
@@ -236,7 +236,7 @@ export class CarBook {
 
 	/** A forward the tower's code stamped. Called by the tower tools of the server, never by a session. Only a text that carries slips is kept. */
 	noteForward(f: { fwd: string; from: string; to: string[]; text: string }): void {
-		const slips = slipsInText(f.text, "receipt"), blocks = Object.fromEntries(slipBlocks(slipLines(f.text)).blocks.flatMap((b) => ((head) => (head && b.length <= MAX_SLIP_CHARS ? [[head, b]] : []))(slipFacts(b)?.head)));
+		const slips = slipsInText(f.text, "receipt"), blocks = Object.fromEntries(slipBlocks(slipLines(withoutSenderKeys(f.text))).blocks.flatMap((b) => ((head) => (head && b.length <= MAX_SLIP_CHARS ? [[head, b]] : []))(slipFacts(b)?.head)));
 		if (!slips.length) return;
 		this.forwards = [...this.forwards.filter((x) => this.d.now() - x.at < KEEP_MS), { fwd: f.fwd, from: f.from, to: f.to.slice(0, 20), slips, at: this.d.now(), blocks }].slice(-MAX_FORWARDS);
 		this.dirty();
@@ -317,10 +317,12 @@ export class CarBook {
 	 * The cars a registered session may see (`cars-read`): a train sees, in its own project, the cars of its manifest, each in the life it acts on (`lifeFor`); the integrator sees the cars a tower forwarded to it and the ones it set, every life of each,
 	 * the newest `MAX_FILES` of them. The guard asks for nothing else.
 	 */
-	async readFor(req: { secret: unknown; project: unknown }): Promise<CarView[]> {
+	async readFor(req: { secret: unknown; project: unknown; /** The reader knows a notice that was recorded because it needs nobody. */ recorded?: unknown }): Promise<CarView[]> {
 		const { setter, train } = await this.registration.who(req.secret);
 		if (!isName(req.project)) throw refusal("sb: cars-read needs a project (a path-safe name)");
-		const project = req.project, view = (h: Held): CarView => ({ file: structuredClone(h.file), ...(h.notice ? { notice: structuredClone(h.notice) } : {}), ...(h.handover?.session === setter.session && !endOf(h.file) ? { inherited: structuredClone(h.handover.forward) } : {}) });
+		// An integrator or a train of 0.186.0 waits for the word of a receipt or landing that was recorded: it reads one that settled without the sender as escalated.
+		const noticeOf = (n: NoticeRecord) => { const out = structuredClone(n); if (req.recorded !== true) for (const s of [out.states.received, out.states.landed]) if (s && !s.escalatedAt && (s.recordedAt ?? s.waivedAt)) s.escalatedAt = s.recordedAt ?? s.waivedAt; return out; };
+		const project = req.project, view = (h: Held): CarView => ({ file: structuredClone(h.file), ...(h.notice ? { notice: noticeOf(h.notice) } : {}), ...(h.handover?.session === setter.session && !endOf(h.file) ? { inherited: structuredClone(h.handover.forward) } : {}) });
 		if (setter.role === "train") {
 			if (project !== train!.project) throw refusal(`sb: this train works for project ${train!.project}, not ${project}`);
 			const heads = [...new Set(this.trainOf(project, train!.code)?.heads ?? [])], code = train!.code;

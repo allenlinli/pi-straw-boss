@@ -443,7 +443,7 @@ function bossIntegrator(id: string, name: string, pane: string, cwd?: string) {
 
 test("a project that already runs integrators of its own, one per app (integ FE2 and integ v3 in the checkout moldplan-center): the door opens nothing, names both and the slip's event id, and tower_reply with that forward stamps the slip and reaches the one the run picks", async () => {
 	const s = await started();
-	const repo = mpCenter(), slipFE = slip({ car: "moldplan-frontend-2", coordinator: "main-1", accept: "none" });
+	const repo = mpCenter(), bare = slip({ car: "moldplan-frontend-2", coordinator: "main-1", accept: "none" }), slipFE = `${bare}\nthen: close T-15\ntodo: t_k7wrx2jzfq`;
 	world.sessions = [{ ...COORD1, herdrLocation: loc("wA:p1") as never }];
 	// One works in a folder outside the checkout (a train's worktree, say), the other in its app's own repository below it; both are in the tower's workspace, which is what places them in the project.
 	mkdirSync(join(repo, "apps", "rest-api-v3", ".git"), { recursive: true });
@@ -474,7 +474,7 @@ test("a project that already runs integrators of its own, one per app (integ FE2
 	assert.equal(forwarded.ok, true, JSON.stringify(forwarded));
 	const f = fieldsOf(sentTo("integ-fe2").at(-1)!)!;
 	assert.deepEqual([f.kind, f.role, f.id, f.fwd, f["fwd-from"], f.origin], ["tower_reply", "tower", "sb-tower-wa", run.ids[0], "main-1", undefined]);
-	assert.equal(bodyOf(sentTo("integ-fe2").at(-1)!), slipFE);
+	assert.equal(bodyOf(sentTo("integ-fe2").at(-1)!), bare, "the sender's own lines are for the car book, which gets the slip as it came");
 	assert.deepEqual(noted.map((n) => [n.fwd, n.from, n.to, n.text]), [[run.ids[0], "main-1", ["integ-fe2"], slipFE]]);
 	assert.deepEqual(sentTo("integ-v3"), []);
 	// Called again, the door still opens nothing: the boss's integrators count against no limit and are never taken for two of one project.

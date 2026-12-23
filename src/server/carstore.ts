@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
-import type { CarFile, NoticeRecord } from "../train/cars.ts";
+import type { CarFile, LaterFields, NoticeRecord } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
 import { writePrivate } from "../trainboard.ts";
 
@@ -15,7 +15,7 @@ export interface SavedSlip { app: string; tickets: string[]; head: string; branc
 /** A forward as it is saved: the stamp's two fields (the event and the session that sent it to the tower), the sessions it went to, when, and its slips. */
 export interface SavedForward { fwd: string; from: string; to: string[]; at: number; slips: SavedSlip[] }
 /** One life of a car: its key in the book (`<file name>` or `<file name>#<n>`), its car file and its notice record. */
-export interface SavedLife { project: string; key: string; file: CarFile; notice?: NoticeRecord; /** Only new, explicitly tracked terminal notices may resume after a restart. */ terminalNotice?: true; /** The slip block it was received from (todo #256); copies through 0.138.0 keep none. */ slip?: string }
+export interface SavedLife { project: string; key: string; /** As 0.186.0 reads it; `later` is the rest (train/cars.ts `plainCar`). */ file: CarFile; later?: LaterFields; notice?: NoticeRecord; /** Only new, explicitly tracked terminal notices may resume after a restart. */ terminalNotice?: true; /** The slip block it was received from (todo #256); copies through 0.138.0 keep none. */ slip?: string }
 export interface SavedBook { v: 3; savedAt: string; forwards: SavedForward[]; cars: SavedLife[] }
 /** What the load found: the content under a matching seal, or why the file is refused; neither when there is no file. */
 export interface Loaded { book?: unknown; refused?: string }

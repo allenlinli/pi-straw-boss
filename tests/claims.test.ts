@@ -205,7 +205,7 @@ test("causes 2 and 3: a main with 60 ticket todos, an hourly loop and \"Nothing 
 	for (let at = began + HOUR; at <= NOW; at += HOUR) {
 		b.loop(at, tasks.map((t) => t.uid as string)).say(at + 1, "Nothing changed.");
 		const h = b.history(at + 2), q = question(judge(h, world({ now: at + 2, armed: new Set([loop]) })).items, h, at + 2);
-		if (q) { sent.push({ at, keys: q.keys }); b.add(at + 3, { type: "custom_message", customType: CLAIMS, content: q.text, details: { keys: q.keys } }); }
+		if (q) { sent.push({ at, keys: Object.keys(q.details.asked) }); b.add(at + 3, { type: "custom_message", customType: CLAIMS, content: q.text, details: q.details }); }
 	}
 	assert.deepEqual(sent.map((s) => [Math.round((s.at - began) / HOUR), s.keys.length]), [[24, 60]]);
 });
@@ -220,15 +220,15 @@ test("the question: one a day with the whole list, only when something on it is 
 		"Your link waits, taken there with no answer for a day: L4 (box, 3 d). Ask there, or withdraw it: call_tower why: milestone, waitsOn: {device, cancel: true, wait: \"L<n>\"}.",
 		"The change is the answer; no reply is needed. sb asks once.",
 	].join("\n"));
-	const was = (hours: number, keys: string[]) => new Branch().list(NOW - 6 * DAY, [row(12), row(15)]).add(NOW - hours * HOUR, { type: "custom_message", customType: CLAIMS, details: { keys } }).history();
+	const was = (hours: number, of: typeof items) => new Branch().list(NOW - 6 * DAY, [row(12), row(15)]).add(NOW - hours * HOUR, { type: "custom_message", customType: CLAIMS, details: { asked: Object.fromEntries(of.map((i) => [i.key, i.since])) } }).history();
 	assert.equal(question(items, was(3, []), NOW), undefined, "one a day");
-	assert.equal(question(items, was(30, items.map((i) => i.key)), NOW), undefined, "all of it was asked and nothing changed since");
-	assert.equal(question(items, was(30, [uid(12)]), NOW)?.keys.length, 5, "one new thing: the whole list");
+	assert.equal(question(items, was(30, items), NOW), undefined, "all of it was asked and nothing changed since");
+	assert.equal(question(items, was(30, items.slice(0, 1)), NOW)?.text.includes("#12"), false, "one asked before: the others alone");
 	assert.equal(question([], h, NOW), undefined);
 });
 
 test("asked again after a change; a restart and a fork keep what was asked, for they keep the branch", () => {
-	const ask = (b: Branch, at: number) => b.add(at, { type: "custom_message", customType: CLAIMS, details: { keys: [uid(1)] } }), b = ask(old({}, {}, 9 * DAY), NOW - 6 * DAY);
+	const ask = (b: Branch, at: number) => b.add(at, { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(1)]: NOW - 9 * DAY } } }), b = ask(old({}, {}, 9 * DAY), NOW - 6 * DAY);
 	const again = (x: Branch) => ((h) => question(judge(h, world()).items, h, NOW))(x.history());
 	assert.equal(again(b), undefined);
 	assert.equal(judge(b.history(), world()).rows[0]!.asked, NOW - 6 * DAY, "what R5 needs: asked about, and when");
@@ -237,7 +237,7 @@ test("asked again after a change; a restart and a fork keep what was asked, for 
 });
 
 test("a rotation: the successor's imported list keeps its ages, its waits, and what was asked", () => {
-	const before = new Branch().list(NOW - 9 * DAY, [row(1), row(2)]).delta(NOW - 8 * DAY, row(1, { metadata: { waitsOn: "Molly", until: new Date(NOW - 6 * DAY).toISOString() } })).add(NOW - 5 * DAY, { type: "custom_message", customType: CLAIMS, details: { keys: [uid(1), uid(2)] } }).history(NOW - 2 * DAY);
+	const before = new Branch().list(NOW - 9 * DAY, [row(1), row(2)]).delta(NOW - 8 * DAY, row(1, { metadata: { waitsOn: "Molly", until: new Date(NOW - 6 * DAY).toISOString() } })).add(NOW - 5 * DAY, { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(1)]: NOW - 8 * DAY, [uid(2)]: NOW - 9 * DAY } } }).history(NOW - 2 * DAY);
 	const mark = { type: "custom", customType: CLAIMS, data: { carried: { from: "old", last: before.last, rows: keptOf(before) } } }, list = [row(1, { metadata: { waitsOn: "Molly", until: new Date(NOW - 6 * DAY).toISOString() } }), row(2)];
 	for (const b of [new Branch().add(NOW - HOUR, mark).list(NOW - HOUR + 1, list), new Branch().list(NOW - HOUR, list).add(NOW - HOUR + 1, mark)]) {
 		const h = b.history(), { rows, items } = judge(h, world());
@@ -261,7 +261,7 @@ test("a todo that moves to another main starts there with its own clock and is n
 test("a todo the stale reminder named within the day is not asked about yet; one it did not name is", () => {
 	const list = () => new Branch().list(NOW - 26 * HOUR, [1, 2, 3, 4, 5, 6].map((n) => row(n, n === 5 ? { metadata: { waitsOn: "the boss" } } : {})));
 	const told = (b: Branch, at: number, text: string) => b.add(at, { type: "custom_message", customType: "intercom_message", content: "x", details: { from: { id: "srv" }, message: { content: { text } } } });
-	const asked = (b: Branch) => { const h = b.history(); return question(judge(h, world()).items, h, NOW)?.keys; };
+	const asked = (b: Branch) => { const h = b.history(); const q = question(judge(h, world()).items, h, NOW); return q && Object.keys(q.details.asked); };
 	const head = "[straw net from=sb kind=capacity_notice] capacity stale · main \"x\" · ";
 	assert.deepEqual(asked(told(list(), NOW - 3 * HOUR, `${head}1 open todo unanswered: #1 "MP-1 work" · idle`)), [2, 3, 4, 5, 6].map(uid));
 	assert.deepEqual(asked(told(list(), NOW - 3 * HOUR, `${head}5 open todos unanswered: #1 "a", #2 "b", #3 "c", +2 more · idle`)), [uid(5)], "the rest it counted too, but not the one that waited");
@@ -314,4 +314,39 @@ test("a child, a car and a claim are matched by every ticket a todo names, and b
 	assert.deepEqual(asks(both(), { claims, kids: [kid("w-mp1")] }), [], "MP-2 has an open todo: the one that names both");
 	assert.equal(stateOf(both(), { cars: [{ tickets: ["MP-2"] }] }), "waiting", "a car of the second");
 	assert.deepEqual(asks(both({ status: "pending" }), { claims }).map((i) => i.kind), ["todo"], "a pending one whose second ticket is held is claimed work");
+});
+
+/** A look each hour for `days` days, each question put into the branch as pi does; `then` changes the branch or the facts at an hour. It answers the hours of the questions. */
+function hourly(b: Branch, days: number, facts: (at: number) => Partial<World>, then: Record<number, (at: number) => void> = {}): number[] {
+	const began = NOW - 60 * DAY, out: number[] = [];
+	for (let h = 1; h <= days * 24; h++) {
+		const at = began + h * HOUR;
+		then[h]?.(at);
+		const known = b.history(at), q = question(judge(known, world({ now: at, ...facts(at) })).items, known, at);
+		if (q) { out.push(h); b.add(at, { type: "custom_message", customType: CLAIMS, content: q.text, details: q.details }); }
+	}
+	return out;
+}
+const long = (md: object = {}) => new Branch().list(NOW - 60 * DAY, [row(1, { metadata: md })]), T0 = NOW - 60 * DAY;
+
+test("one question per stretch: a commit, a word in a link wait, another todo of the ticket or another link gives one more, not one a day", () => {
+	assert.deepEqual(hourly(long(), 14, () => ({})), [24], "nothing changes");
+	assert.deepEqual(hourly(long(), 14, (at) => ({ commit: () => (at > T0 + 3 * DAY ? T0 + 3 * DAY : null) })), [24, 96], "one commit on day 3");
+	const taken = (at: number) => ({ taken: [{ id: "L3", key: "w3", side: "holder" as const, label: "box", at: at >= T0 + 3 * DAY ? T0 + 3 * DAY : T0 }] });
+	assert.deepEqual(hourly(new Branch(), 14, taken), [24, 96], "a link wait noted on day 3");
+	const b = new Branch().list(T0, [row(1, { status: "completed" })]), claims = [{ ticket: "MP-1", at: T0 }];
+	assert.deepEqual(hourly(b, 14, () => ({ claims }), { 72: (at) => b.delta(at, row(2, { subject: "MP-1 again" })), 80: (at) => b.delta(at, row(2, { subject: "MP-1 again", status: "completed" })) }), [24, 104], "a second todo opened and closed");
+	const c = long({ waitsOn: `car:${"a".repeat(40)}` });
+	assert.deepEqual(hourly(c, 30, () => links("open"), { [9 * 24]: (at) => c.delta(at, row(1, { metadata: { waitsOn: `car:${"b".repeat(40)}` } })) }), [7 * 24, 16 * 24], "an open link for another on day 9");
+});
+
+test("a wait answers the question, so its end is a new stretch: the same todo is asked about once more", () => {
+	const car = { metadata: { waitsOn: `car:${"a".repeat(40)}` } }, b = long();
+	assert.deepEqual(hourly(b, 14, (at) => (at < T0 + 4 * DAY ? links("open") : links("ended", T0 + 4 * DAY)), { 48: (at) => b.delta(at, row(1, car)) }), [24, 120], "the link ended on day 4, with a day to take it up");
+	const c = long(); // its wait is taken off on day 3
+	assert.deepEqual(hourly(c, 14, () => links("open"), { 48: (at) => c.delta(at, row(1, car)), 72: (at) => c.delta(at, row(1, { metadata: {} })) }), [24, 96], "a day after it was taken off");
+	const d = long();
+	assert.deepEqual(hourly(d, 14, () => ({}), { 48: (at) => d.delta(at, row(1, { metadata: { waitsOn: "Molly" } })), 96: (at) => d.delta(at, row(1, { metadata: { waitsOn: "Molly again" } })) }), [24], "words alone are no answer");
+	const e = long(), until = (h: number) => ({ metadata: { waitsOn: "Molly", until: new Date(T0 + h * HOUR).toISOString() } });
+	assert.deepEqual(hourly(e, 14, () => ({}), { 48: (at) => e.delta(at, row(1, until(80))), 110: (at) => e.delta(at, row(1, until(130))) }), [24, 80], "a first time that ran out; after the second the lead decides");
 });

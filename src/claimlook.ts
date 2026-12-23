@@ -176,7 +176,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		if (!q || !free()) return false;
 		sent = now;
 		d.ownWake();
-		pi.sendMessage({ customType: CLAIMS, content: q.text, display: true, details: { keys: q.keys } }, { triggerTurn: true });
+		pi.sendMessage({ customType: CLAIMS, content: q.text, display: true, details: q.details }, { triggerTurn: true });
 		return true;
 	};
 	// The minute's other looks wait on this one: a file that does not read is "not known", and stops none of them.

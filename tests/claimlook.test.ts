@@ -122,7 +122,7 @@ test("a restart, a reload and a successor repeat no question and lose none", asy
 	assert.deepEqual(await next.look(), []);
 	assert.deepEqual(next.cap().claims!.map((c) => [c.id, c.state, c.asked !== undefined]), [[1, "unworked", true], [2, "unworked", true], [3, "worked", false]], "their age and their question came along");
 	m.advance(25 * HOUR);
-	assert.match((await next.look())[0]!, /#1 MP-1 \(6 d\), #2 MP-2 \(6 d\), #3 MP-3 \(1 d\)/, "a new one: the whole list");
+	assert.match((await next.look())[0]!, /: #3 MP-3 \(1 d\)\./, "a new one alone");
 	assert.equal(next.a.entries.filter((e) => e.customType === CLAIMS).length, 1, "taken over once");
 });
 

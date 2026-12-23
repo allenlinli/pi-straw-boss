@@ -6,6 +6,7 @@ import { forecast, spanText } from "../linetext.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { nameOf } from "../reach.ts";
 import { pidAlive } from "../slotfiles.ts";
+import { startedLater } from "../startof.ts";
 import type { Told } from "./boardpanel.ts";
 import { stallTarget } from "./stallops.ts";
 import type { Towers } from "./towertypes.ts";
@@ -16,7 +17,7 @@ import { cliCommand } from "./version.ts";
 // - asks a joined holder at its cap, and never takes its turn.
 // - wakes the tower in three of its four cases: a holder over its cap that did not answer in 5 minutes, a pause without an end every 30 minutes, an entry that has waited twice its forecast. The fourth, a request to change the order, is a call to
 //   the tower (towergate.ts).
-// - gives the entries of a session that came back in another process, or handed over, to the process that has them now.
+// - gives the entries of a session that came back in another process, or handed over, to the process that has them now, and finds the session gone whose pi went on to another one or whose pid another process has.
 // What was told is written into the table, so a restarted server tells nothing twice. Its reading serves everything that shows the lines (lineboard.ts).
 
 /** A session of the broker: its process, and the workspace whose tower hears of it. */
@@ -28,7 +29,7 @@ export interface LineWatchDeps {
 	/** Who holds now what `session` entered: itself, or the last of those it handed over to. */ head(session: string): string;
 	tell(session: string, text: string): Promise<boolean>;
 	/** An event in the queue of the tower of `workspace`, else of the head tower; a key that still waits there is not queued twice. */ tellTower(workspace: string | undefined, text: string, key: string): Promise<boolean>;
-	alive?(pid: number): boolean;
+	alive?(pid: number): boolean; /** When a process started, undefined when that cannot be told. */ startOf(pid: number): Promise<string | undefined>;
 }
 /** How long until a word that could not be delivered is tried again; how long a pause without an end stands before the tower is asked again; the least first forecast that a late entry is measured by. */
 const RETRY_MS = 30_000, PAUSE_MS = 30 * 60_000, LATE_FLOOR_MS = 5 * 60_000;
@@ -57,10 +58,28 @@ export function createLineWatch(d: LineWatchDeps) {
 		/** Writes into an entry that is still there. */
 		const mark = (id: string, over: (e: Entry) => Entry) => changed(line, (t) => { const at = t.find(id); if (at) t.put(over(at.entry), at.k); });
 		const again = async (work: () => Promise<unknown>) => { await work(); s = line.see(); };
+		// The hours the computer slept are no time in line, no time of a turn, and no time to answer.
+		if (slept) await again(() => changed(line, (t) => {
+			const at = d.now(), look = t.look();
+			for (const { id } of [...look.holders.flatMap((h) => h.entry ?? []), ...look.waiters.map((w) => w.entry)]) {
+				const { entry, k } = t.find(id)!, moved = { ...entry, ...(entry.lateAt === undefined ? {} : { lateAt: entry.lateAt + slept }) };
+				for (const f of ["startedAt", "offeredAt", "told", "asked"] as const) if (entry[f] !== undefined) moved[f] = Math.min(at, entry[f] + slept);
+				t.put(moved, k);
+			}
+		}));
+		// A pi that lives and has another session now, or a pid that is another process's: its session is gone.
+		const list = () => sessions().catch((): LiveSession[] => []);
+		for (const e of [...s.look.holders.flatMap((h) => (h.entry && !h.gone ? [h.entry] : [])), ...s.look.waiters.map((w) => w.entry)]) if (e.kind === "join" && e.left === undefined) {
+			const there = (await list()).filter((x) => x.pid === e.pid), started = there.length || !e.started ? undefined : await d.startOf(e.pid);
+			if (there.length ? !there.some((x) => x.id === (e.to ?? e.session)) && !there.some((x) => x.id === reachOf(e)) : started !== undefined && started !== e.started)
+				await again(() => mark(e.id, (x) => ({ ...x, left: d.now() }))), d.log("line-session-gone", { line: line.name, id: e.id, pid: e.pid });
+		}
 		// The entries whose pi is gone: the session is back in another process, or the one it handed over to has them now.
 		const gone = [...s.look.holders.flatMap((h) => (h.gone && h.entry ? [h.entry] : [])), ...s.look.waiters.flatMap((w) => (w.kept ? [w.entry] : []))].filter((e) => e.kind === "join");
-		if (gone.length) for (const x of await sessions()) for (const e of gone) if (x.pid !== undefined && x.id === reachOf(e) && alive(x.pid))
-			await again(() => mark(e.id, (now) => adopted(now, { session: e.to === undefined ? x.id : e.session, pid: x.pid!, ...(e.to === undefined ? {} : { to: x.id }), ...(x.name ? { name: x.name } : {}) }))), d.log("line-adopted", { line: line.name, id: e.id, session: x.id });
+		for (const e of gone) {
+			const all = await list(), to = reachOf(e), x = all.find((x) => x.id === to && x.pid !== undefined && alive(x.pid)), started = x && await d.startOf(x.pid!);
+			if (x) await again(() => mark(e.id, (now) => adopted(now, { session: e.to === undefined ? x.id : e.session, pid: x.pid!, ...(started ? { started } : {}), ...(e.to === undefined ? {} : { to: x.id }), ...(x.name ? { name: x.name } : {}) }))), d.log("line-adopted", { line: line.name, id: e.id, session: x.id });
+		}
 		if (s.due) await again(() => changed(line, () => {}));
 
 		for (const e of s.over) if (e.news !== undefined && !(e.kind === "command" && alive(e.pid)) && (await send(`over:${e.id}`, () => tell(e, e.news!)))) await changed(line, (t) => t.out({ ...e, news: undefined } as Entry)); // a waiting command says it itself
@@ -73,14 +92,14 @@ export function createLineWatch(d: LineWatchDeps) {
 			else if (ok === false && offered && !e.unread) await mark(e.id, (x) => (x.state === "offered" ? { ...x, unread: true } : x));
 		}
 
-		const workspaceOf = async (e: Entry) => (await sessions().catch(() => [])).find((x) => x.id === reachOf(e))?.workspace;
+		const workspaceOf = async (e: Entry) => { const to = reachOf(e); return (await list()).find((x) => x.id === to)?.workspace; };
 		const tower = (key: string, workspace: () => Promise<string | undefined>, text: string) => send(key, async () => d.tellTower(await workspace(), text, key));
 		for (const e of l.holders.flatMap((h) => (h.entry?.kind === "join" && h.entry.state === "held" && !h.gone ? [h.entry] : []))) {
 			const ms = ran(e) ?? 0;
 			if (ms < e.cap) continue;
-			if (e.asked === undefined) { await tell(e, capText(e, ms)).catch(() => false); await mark(e.id, (x) => ({ ...x, asked: now })); }
-			else if (e.raised === undefined && now - e.asked >= ANSWER_MS && (await tower(`line-cap:${line.name}:${e.id}:${e.asked}`, () => workspaceOf(e),
-				`Resource line ${line.name}: ${named(e)} has had its turn for ${spanText(ms)}, ${spanText(ms - e.cap)} over its cap, and did not answer sb's question ${spanText(now - e.asked)} ago. ${waitingText(l)} sb never takes a turn from a session that lives: ask it, raise its cap, or drop it once you know that it stopped (tower_line).`))) await mark(e.id, (x) => ({ ...x, raised: now }));
+			if (e.asked === undefined && (await send(`cap:${e.id}`, () => tell(e, capText(e, ms))))) { await mark(e.id, (x) => ({ ...x, asked: now })); continue; }
+			if (e.raised === undefined && now - (e.asked ?? now - (ms - e.cap)) >= ANSWER_MS && (await tower(`line-cap:${line.name}:${e.id}:${e.asked ?? "unreached"}`, () => workspaceOf(e),
+				`Resource line ${line.name}: ${named(e)} has had its turn for ${spanText(ms)}, ${spanText(ms - e.cap)} over its cap, and ${e.asked === undefined ? "sb cannot reach its session" : `did not answer sb's question ${spanText(now - e.asked)} ago`}. ${waitingText(l)} sb never takes a turn from a session that lives: ask it, raise its cap, or drop it once you know that it stopped (tower_line).`))) await mark(e.id, (x) => ({ ...x, raised: now }));
 		}
 
 		const p = l.pause;
@@ -90,13 +109,12 @@ export function createLineWatch(d: LineWatchDeps) {
 			else if (now - since >= PAUSE_MS && (await tower(`line-pause:${line.name}:${since}`, async () => p.by, `Resource line ${line.name} is paused without an end${p.at === undefined ? "" : ` for ${spanText(now - p.at)}`}: ${p.why || "no reason given"}. ${waitingText(l)} Resume it, or pause it again with an until (tower_line).`))) await told();
 		}
 
-		// An entry's first forecast says when it has waited twice as long; the hours a computer slept do not count.
-		const times = forecast(l, now, ran), fresh = l.waiters.filter((w) => !w.kept && !w.carried && w.entry.lateAt === undefined && times.has(w.entry.id)), waits = l.waiters.filter((w) => w.entry.lateAt !== undefined);
-		if (fresh.length || (slept && waits.length)) await changed(line, (t) => {
-			for (const w of fresh) { const at = t.find(w.entry.id); if (at) t.put({ ...at.entry, lateAt: now + 2 * Math.max(LATE_FLOOR_MS, times.get(w.entry.id)!.high) }, at.k); }
-			if (slept) for (const w of waits) { const at = t.find(w.entry.id); if (at) t.put({ ...at.entry, lateAt: w.entry.lateAt! + slept }, at.k); }
+		// An entry's first forecast says when it has waited twice as long. A pause does not count: the entry is measured by a new forecast after it.
+		const times = forecast(l, now, ran), fresh = l.waiters.filter((w) => (p ? w.entry.lateAt !== undefined : !w.kept && !w.carried && w.entry.lateAt === undefined && times.has(w.entry.id)));
+		if (fresh.length) await changed(line, (t) => {
+			for (const w of fresh) { const at = t.find(w.entry.id); if (at) t.put({ ...at.entry, lateAt: p ? undefined : now + 2 * Math.max(LATE_FLOOR_MS, times.get(w.entry.id)!.high) }, at.k); }
 		});
-		const late = slept || p ? [] : l.waiters.filter((w) => able(w) && !w.entry.misses && w.entry.late === undefined && now > (w.entry.lateAt ?? Infinity)).map((w) => w.entry);
+		const late = p ? [] : l.waiters.filter((w) => able(w) && !w.entry.misses && w.entry.late === undefined && now > (w.entry.lateAt ?? Infinity)).map((w) => w.entry);
 		if (late.length && (await tower(`line-late:${line.name}:${late.map((e) => e.id).join(",")}`, () => workspaceOf(late[0]!), `Resource line ${line.name}: ${late.map((e) => `${named(e)} has waited ${spanText(now - e.queuedAt)}`).join(", ")}, over twice the forecast. Now: ${l.holders.map((h) => (h.entry ? named(h.entry) : "a turn this sb cannot read")).join(", ") || "nobody"}. The order, the width and the caps are yours (tower_line, board_read {only:"lines"}); nothing is wrong when the line is just long.`)))
 			await changed(line, (t) => { for (const e of late) { const at = t.find(e.id); if (at) t.put({ ...at.entry, late: now }, at.k); } });
 		return { look: line.look(), past: line.past };
@@ -126,7 +144,7 @@ export function createLineWatch(d: LineWatchDeps) {
 export interface StartLines { stateDir: string; env: NodeJS.ProcessEnv; now(): number; log: LineWatchDeps["log"]; run: HerdrRun; sessions(): Promise<Session[]>; towers(): Pick<Towers, "status" | "head" | "runs"> | undefined; tell(session: string, text: string): Promise<Told> }
 /** The watch of this server, on the lines, sessions and towers of its computer. */
 export const startLines = (o: StartLines) => createLineWatch({
-	names: () => lineNames(o.stateDir), open: (line) => lineOf(o.stateDir, line, o.env, o.now), now: o.now, log: o.log, cli: cliCommand(), head: (session) => lineageHead(o.stateDir, session),
+	names: () => lineNames(o.stateDir), open: (line) => lineOf(o.stateDir, line, o.env, o.now), now: o.now, log: o.log, cli: cliCommand(), startOf: (pid) => startedLater(pid, { hold: false }), head: (session) => lineageHead(o.stateDir, session),
 	sessions: async () => (await o.sessions()).map((s): LiveSession => {
 		const { pid } = s as { pid?: unknown }; // pi-intercom's list has each session's pid; herdr.ts names only the fields the net reads
 		return { id: s.id, name: nameOf(s), ...(typeof pid === "number" && Number.isSafeInteger(pid) && pid > 1 ? { pid } : {}), ...(s.herdrLocation?.workspace?.id ? { workspace: s.herdrLocation.workspace.id } : {}) };

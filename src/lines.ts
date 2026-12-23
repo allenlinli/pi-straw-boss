@@ -19,7 +19,7 @@ import { startOf as realStartOf } from "./startof.ts";
 // - A dead wrapper frees its turn only once its program is gone: the program's process group, the groups of what it started (`groups`, procs/family.ts), and the guard that ends them all. A holder is judged dead as a
 //   heavy slot's is (its pid is gone, or its file is over 3 minutes old outside a wake); a holder wrongly judged so (it stood still) either still has its program, which keeps the turn, or has not started it, and
 //   `starts` then refuses it.
-// Work that is not one command joins with `turn join` (`kind: "join"`, lineops.ts). Its entry has no process of its own: `pid` is the pi of its session, and it lives as long as that does, whatever its file's age.
+// Work that is not one command joins with `turn join` (`kind: "join"`, lineops.ts). Its entry has no process of its own: `pid` is the pi of its session, and it lives as long as that does and holds the same session (the sb server sets `left` when it does not), whatever its file's age.
 // - When its turn comes, whoever looks at the line first writes the offer (`tend`), which holds the turn like a running one. It lapses after 5 minutes, but only for somebody who can use the turn: the entry then stands
 //   behind that one, and after a second miss it leaves the line. A miss counts only when the sb server tried to tell the session, so nobody loses a place while the server is down, and the turn still passes.
 // - A turn taken with `turn start` never passes by itself while its session lives. A session that is gone keeps it for 15 minutes, for a revival or a successor to take it back (`adopt`).
@@ -51,10 +51,10 @@ export interface TurnRequest {
 /** Put directly before or behind another entry, for as long as that one waits. */
 export interface Pin { at: number; before?: string; behind?: string }
 export interface Entry extends TurnRequest {
-	v: 1; id: string; line: string; kind: "command" | "join"; state: "waiting" | "offered" | "held"; pid: number; queuedAt: number;
-	/** When its process left the line, or was told to by `turn attach`; the place is kept for 15 minutes. */ left?: number;
+	v: 1; id: string; line: string; kind: "command" | "join"; state: "waiting" | "offered" | "held"; pid: number; /** When a joined entry's pi started: another process may have its pid later. */ started?: string; queuedAt: number;
+	/** When its process left the line, or was told to by `turn attach`, or when a joined entry's session was found gone; the place is kept for 15 minutes. */ left?: number;
 	takenAt?: number; program?: Leader; /** The process that ends the program when the wrapper dies. */ guard?: Leader; /** The groups that what the program started leads, where they are not the program's own. */ groups?: Leader[];
-	/** When the program started: elapsed time and the cap count from it. */ startedAt?: number; /** How the program ended, and after how long, while something it started still runs. */ end?: End; ran?: number;
+	/** When the program or the joined turn started: elapsed time and the cap count from it. The server moves it on by the hours the computer slept. */ startedAt?: number; /** How the program ended, and after how long, while something it started still runs. */ end?: End; ran?: number;
 	/** What that is, and when the turn passes on whether it runs or not (server/turncli.ts). */ behind?: Left[]; passBy?: number;
 	pin?: Pin; /** The entry whose run is to carry this one's work too: it stands aside until that ended, a command's without its process, and is back in its old place unless that ended `done` and `carries` it. */ with?: string;
 	/** A joined entry's offer, and how many it missed. */ offeredAt?: number; misses?: number;
@@ -100,17 +100,19 @@ export interface Table {
 	look(): LineLook; past(): Past[]; /** An entry that waits, or has the turn `k`. */ find(id: string): { entry: Entry; k?: number } | undefined;
 	/** Rewrites an entry where it is. */ put(entry: Entry, k?: number): void; /** Puts the holder of `k` back into the line. */ back(entry: Entry, k: number, over?: Partial<Entry>): void;
 	/** Takes an entry off the line: its word, when it has one, stays for the server to send. */ out(entry: Entry, k?: number): void;
-	/** Enters, or takes the session's own place for this key back. */ place(req: TurnRequest, kind: Entry["kind"], pid: number): { entry: Entry; back: boolean };
+	/** Enters, or takes the session's own place for this key back. */ place(req: TurnRequest, kind: Entry["kind"], by: Pick<Entry, "pid" | "started">): { entry: Entry; back: boolean };
 	/** Keeps the time a turn took. */ keep(entry: Entry, end: End, ms: number): void; configure(over: { width?: number; pause?: Pause | undefined }): void;
 }
 export type Line = ReturnType<typeof openLine>;
 
 /** The folder of the lines in the folder of the named locks. */
 export const linesDirOf = (lockDir: string) => join(lockDir, "lines");
+/** Whether what the session `holder` entered is `session`'s now: its own, or a predecessor's that handed over to it. */
+export const ownsIn = (stateDir: string) => (holder: string, session: string): boolean => holder === session || lineageHead(stateDir, holder) === session;
 /** A line of a state folder, with the machine's clocks and processes. */
 export const lineOf = (stateDir: string, line: string, env: NodeJS.ProcessEnv, now: () => number = Date.now): Line => {
 	const log = heavyLog(stateDir, env);
-	return openLine({ root: linesDirOf(lockDirOf(stateDir)), line, now, owns: (holder, session) => holder === session || lineageHead(stateDir, holder) === session, rowAt: () => readDevice(capDir(join(stateDir, "board")), now(), WAKE_ROW_MS)?.at, writer: () => serverLives(stateDir), log });
+	return openLine({ root: linesDirOf(lockDirOf(stateDir)), line, now, owns: ownsIn(stateDir), rowAt: () => readDevice(capDir(join(stateDir, "board")), now(), WAKE_ROW_MS)?.at, writer: () => serverLives(stateDir), log });
 };
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -192,7 +194,7 @@ export function openLine(d: LineDeps) {
 			const k = Number(m[1]), entry = parse(read(file));
 			if (!isEntry(entry)) (entry !== undefined || now() - at <= KEEP_MS ? holders : dead).push({ k, at }); // a newer version's turn is held for as long as its file is there
 			else if (entry.kind === "join") {
-				const here = alive(entry.pid);
+				const here = entry.left === undefined && alive(entry.pid);
 				if (entry.state === "offered") holders.push({ k, entry, ...(!wake && (!here || now() >= Math.max(entry.offeredAt ?? 0, entry.told ?? 0) + ANSWER_MS) ? { lapsed: true } : {}) });
 				else if (here || wake || entry.left === undefined || now() - entry.left <= KEEP_MS) { holders.push({ k, entry, ...(here ? {} : { gone: true }) }); if (!here && entry.left === undefined) away.push({ entry, k }); }
 				else dead.push({ k, entry, at });
@@ -243,7 +245,7 @@ export function openLine(d: LineDeps) {
 	const carrying = (look: LineLook, id: string) => look.holders.some((h) => h.entry?.id === id) || look.waiters.some((w) => w.entry.id === id && !(w.kept && free(look) > 0));
 	/** Whether `tend` has something to do: a dead turn or an old place to clear, a session just found gone, a carried entry whose run is over, a joined entry to offer to, an offer to withdraw. */
 	const due = (s: ReturnType<typeof scan>, look: LineLook) => s.away.length > 0 || s.dead.length > 0 || s.expired.length > 0 || look.waiters.some((w) => w.entry.with !== undefined && !carrying(look, w.entry.with)) || look.waiters.filter(able).slice(0, free(look)).some((w) => w.entry.kind === "join")
-		|| look.holders.some((h) => h.entry?.state === "offered" && (look.pause || (h.lapsed && (!alive(h.entry.pid) || look.waiters.some(able)))));
+		|| look.holders.some((h) => h.entry?.state === "offered" && (look.pause || (h.lapsed && (h.entry.left !== undefined || !alive(h.entry.pid) || look.waiters.some(able)))));
 
 	const past = (): Past[] => ((h) => (object(h) && Array.isArray(h.ran) ? h.ran.filter(isPast) : []))(parse(read(pastFile)));
 	/** Keeps a run's time; a run already there (its turn was freed as dead while it stood still) gets its own word. Only inside the step. */
@@ -302,7 +304,7 @@ export function openLine(d: LineDeps) {
 		}
 		look = lookOf(scan(dir));
 		for (const h of look.holders) if (h.entry?.state === "offered") {
-			const e = h.entry, next = look.waiters.find(able), here = alive(e.pid);
+			const e = h.entry, next = look.waiters.find(able), here = e.left === undefined && alive(e.pid);
 			if (look.pause || !here) { back(e, h.k, here ? {} : { left: now() }); continue; }
 			if (!h.lapsed || !next) continue;
 			const misses = (e.misses ?? 0) + (e.told !== undefined || e.unread ? 1 : 0);
@@ -379,11 +381,11 @@ export function openLine(d: LineDeps) {
 
 	/** Enters the line, taking back the place the session (or the one it took over from) has for the same key: a command's once its process is gone, since one that merely stood still comes back by itself, and a joined entry's at any
 	 * time, with the new estimate and cap. Whoever joins again runs its own work, so nobody carries it any more. Only inside the step. */
-	function place(req: TurnRequest, kind: Entry["kind"], from: number): { entry: Entry; back: boolean } {
+	function place(req: TurnRequest, kind: Entry["kind"], by: Pick<Entry, "pid" | "started">): { entry: Entry; back: boolean } {
 		unstarted(scan(dir).dead);
 		const old = scan(dir).waiters.filter(({ entry: e }) => (d.owns ?? ((a, b) => a === b))(e.session, req.session) && e.key === req.key && (e.left !== undefined || !alive(e.pid) || (kind === "join" && e.kind === "join"))).sort((a, b) => a.entry.queuedAt - b.entry.queuedAt)[0]?.entry;
-		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, carries: _c, ...kept } = old ?? ({} as Partial<Entry>);
-		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...req, kind, state: "waiting", pid: from, queuedAt: old?.queuedAt ?? now() };
+		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, carries: _c, started: _st, ...kept } = old ?? ({} as Partial<Entry>);
+		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...req, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), queuedAt: old?.queuedAt ?? now() };
 		put(entry);
 		log(old ? "turn-back" : "turn-joined", { id: entry.id, kind, tier: lineTier(entry), key: entry.key, lowMs: entry.est.low, highMs: entry.est.high, capMs: entry.cap });
 		return { entry, back: Boolean(old) };
@@ -391,7 +393,7 @@ export function openLine(d: LineDeps) {
 	/** Enters a command. Undefined: another process is in the line's step. */
 	function enter(req: TurnRequest): Ticket | undefined {
 		mkdirSync(waitDir, { recursive: true, mode: 0o700 });
-		const entered = step(() => place(req, "command", pid))?.done;
+		const entered = step(() => place(req, "command", { pid }))?.done;
 		if (!entered) return undefined;
 		const { entry, back } = entered, { id } = entry, file = waitFile(id), looks = lookWatch(wakes, id);
 		return {

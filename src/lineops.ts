@@ -7,7 +7,7 @@ import { ordinal } from "./slotfiles.ts";
 // `cli.mjs turn …` in these texts stands for the whole command: `withCli` puts it in where a text leaves for an agent.
 
 /** Who calls: the session, the pi process it lives in, where it is reached, and whether what another session entered is its own now (a predecessor's). */
-export interface Caller { session: string; pid: number; to?: string; name?: string; owns(holder: string): boolean }
+export interface Caller { session: string; pid: number; started?: string; to?: string; name?: string; owns(holder: string): boolean }
 export const withCli = (text: string, cli: string) => text.replaceAll("cli.mjs turn ", `${cli} turn `);
 const quoted = (e: Pick<Entry, "what">) => `«${e.what}»`;
 const add = (e: Entry, news: string): Entry => ({ ...e, news: e.news === undefined ? news : `${e.news}\n${news}` });
@@ -15,8 +15,8 @@ const entriesOf = (look: LineLook) => [...look.holders.flatMap((h) => h.entry ??
 
 /** An entry in its session's hands as it is now: the pi it lives in after a revival, or the successor after a handover. */
 export function adopted(e: Entry, by: Omit<Caller, "owns">): Entry {
-	const { left: _l, to: _t, ...rest } = e;
-	return { ...rest, session: by.session, pid: by.pid, ...(by.to ? { to: by.to } : {}), ...(by.name ? { name: by.name } : {}) };
+	const { left: _l, to: _t, started: _s, ...rest } = e;
+	return { ...rest, session: by.session, pid: by.pid, ...(by.started ? { started: by.started } : {}), ...(by.to ? { to: by.to } : {}), ...(by.name ? { name: by.name } : {}) };
 }
 /** How long a change waits for other processes to leave the line's step, which lasts a few file calls. */
 const STEP_MS = 3000;
@@ -76,7 +76,7 @@ export function join(t: Table, line: string, req: TurnRequest, by: Caller, now: 
 		t.put({ ...rest, est: req.est, cap: req.cap, ...(req.carries ? { carries: req.carries } : {}) }, t.find(has.id)!.k);
 		return { id: has.id, back: true, text: `${has.state === "held" ? `${quoted(has)} has the turn on ${line}: ${rangeText(req.est)}, cap ${spanText(req.cap)}` : `your turn on ${line} is here: ${startHint(has)}`}${too}` };
 	}
-	const { entry, back } = t.place(req, "join", by.pid);
+	const { entry, back } = t.place(req, "join", by);
 	return { id: entry.id, back, text: `${quoted(entry)} ${back ? "is back in its place" : "joined"} on ${line} as ${entry.id}: ${placeText(t.look(), entry.id, now)}${too}` };
 }
 

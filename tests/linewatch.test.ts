@@ -8,16 +8,16 @@ import { HOUR, LINE, MIN, taker, world } from "./line-world.ts";
 // What the sb server says about the lines, to whom, and when it says nothing (src/server/linewatch.ts), on the clock of line-world.ts.
 
 function server(over: { unreachable?: Set<string>; noTower?: { on: boolean } } = {}) {
-	const w = world(), said: string[] = [], tower: string[] = [], live = new Map<string, LiveSession>();
+	const w = world(), said: string[] = [], tower: string[] = [], heads: string[] = [], live = new Map<string, LiveSession>();
 	const make = () => createLineWatch({
-		names: () => [LINE], open: () => w.line, now: w.wall.now, log: () => {}, cli: "node sb.mjs", sessions: async () => [...live.values()], head: (s) => w.heirs.get(s) ?? s, alive: (p) => !w.gone.has(p),
+		names: () => [LINE], open: () => w.line, now: w.wall.now, log: () => {}, cli: "node sb.mjs", sessions: async () => [...live.values()], head: (s) => (heads.push(s), w.heirs.get(s) ?? s), startOf: async (p) => w.startOf(p), alive: (p) => !w.gone.has(p),
 		tell: async (to, text) => (over.unreachable?.has(to) ? false : (said.push(`${to}: ${text}`), true)),
 		tellTower: async (ws, text) => (over.noTower?.on ? false : (tower.push(`${ws}: ${text}`), true)),
 	});
 	let watch = make();
 	const take = (list: string[]) => list.splice(0);
 	return {
-		...w, live, take: () => take(said), tower: () => take(tower), reading: () => watch.reading(), restart: () => { watch = make(); },
+		...w, live, heads, take: () => take(said), tower: () => take(tower), reading: () => watch.reading(), restart: () => { watch = make(); },
 		here: (name: string) => { const s = w.session(name); live.set(name, { id: name, pid: s.pid, name, workspace: `w-${name}` }); return s; },
 		/** Time as the server and the waiting commands see it: a look every 5 s, or as often as given. */
 		async run(ms: number, looks: (() => unknown)[] = [], every = 5000) { for (let left = ms; left > 0; left -= every) { w.wall.advance(Math.min(left, every)); for (const look of looks) look(); await watch.tick(); } },
@@ -178,6 +178,113 @@ test("the session of an attached turn run hears how the carrying run ended, thou
 	assert.deepEqual(said.map((x) => x.slice(0, 5)).sort(), ["s-one", "s-two"]);
 	assert.match(said.join("\n"), /s-one: sb: «gate b» ended done on box2, and its run carried your «one» too/);
 	assert.match(said.join("\n"), /s-two: sb: The run of «gate b», [^]* never said that it did your work too: «two» is back in its old place[^]*same --key within 15 minutes/);
+});
+
+test("the hours a computer slept count for no joined turn: not against its cap, not as its actual time, not as a missed offer", async () => {
+	const w = server(), a = w.here("A"), b = w.here("B");
+	a.join("uat");
+	a.start();
+	await w.run(5 * MIN);
+	w.take();
+	w.wall.advance(8 * HOUR);
+	await w.run(24 * MIN);
+	assert.deepEqual([w.take(), w.tower()], [[], []]);
+	await w.run(MIN + 5000);
+	assert.match(w.take().join("\n"), /^A: sb: «uat» has had the turn on box2 for 30 min/);
+	await w.run(MIN);
+	w.wall.advance(8 * HOUR);
+	await w.run(3 * MIN);
+	assert.deepEqual(w.tower(), [], "asked 4 minutes ago, awake");
+	const next = b.join("smoke"), other = taker(w.command("other").ticket);
+	assert.match(a.end(), /^box2 passed on after 34 min/);
+	await w.run(MIN, [other.look]);
+	assert.equal(w.take().length, 1);
+	w.wall.advance(8 * HOUR);
+	await w.run(2 * MIN, [other.look]);
+	assert.deepEqual([w.seen(), w.entry(next)!.misses], [["offered smoke", "other"], undefined]);
+	assert.equal(b.start(), true);
+});
+
+test("a cap question that could not be delivered is asked again; after 5 minutes of that the tower hears that the session cannot be reached, not that it did not answer", async () => {
+	const unreachable = new Set<string>(), w = server({ unreachable }), a = w.here("A");
+	a.join("uat");
+	a.start();
+	await w.run(29 * MIN);
+	unreachable.add("A");
+	await w.run(2 * MIN);
+	unreachable.clear();
+	await w.run(MIN);
+	assert.match(w.take().join("\n"), /^A: sb: «uat» has had the turn on box2 for 3[12] min[^\n]*$/);
+	await w.run(4 * MIN - 30_000);
+	assert.deepEqual(w.tower(), []);
+	a.extend(15 * MIN);
+	unreachable.add("A");
+	await w.run(14 * MIN);
+	assert.deepEqual([w.take(), w.tower()], [[], []]);
+	await w.run(HOUR);
+	assert.match(w.tower().join("\n"), /^w-A: Resource line box2: «uat» [^\n]* over its cap, and sb cannot reach its session\. [^\n]*$/);
+	unreachable.clear();
+	await w.run(HOUR);
+	assert.deepEqual([w.take().length, w.tower()], [1, []], "asked when it can be, and the tower knows already");
+});
+
+test("a joined entry whose pi is gone is looked up once a look, however many sessions live; so is one the tower hears of", async () => {
+	const w = server(), a = w.here("A");
+	for (let i = 0; i < 40; i++) w.here(`x${i}`);
+	a.join("uat");
+	a.start();
+	w.gone.add(a.pid);
+	await w.run(5000);
+	w.heads.length = 0;
+	await w.run(5000);
+	assert.deepEqual(w.heads, ["A"]);
+});
+
+test("a holder whose pi went on to another session, or whose pid is another process's now, has its turn for 15 minutes more, as after a session that is gone; coming back in time keeps it", async () => {
+	for (const how of ["/new", "reused"] as const) {
+		const w = server(), a = w.here("A"), next = taker(w.command("next").ticket);
+		next.got.turn = undefined;
+		next.look();
+		next.got.turn!.end("done");
+		const id = a.join("uat"), after = taker(w.command("after").ticket);
+		a.start();
+		await w.run(HOUR, [after.look]);
+		assert.deepEqual(w.seen(), ["held uat", "after"], how);
+		if (how === "/new") { w.live.delete("A"); w.live.set("A9", { id: "A9", pid: a.pid }); }
+		else { w.live.delete("A"); w.starts.set(a.pid, "later"); }
+		await w.run(10 * MIN, [after.look]);
+		if (how === "/new") {
+			w.live.clear();
+			w.live.set("A", { id: "A", pid: a.pid }); // resumed in the same pi
+			await w.run(HOUR, [after.look]);
+			assert.deepEqual(w.seen(), ["held uat", "after"]);
+			w.live.delete("A");
+			w.live.set("A9", { id: "A9", pid: a.pid });
+			await w.run(10 * MIN, [after.look]);
+		}
+		assert.equal(after.got.turn, undefined);
+		await w.run(6 * MIN, [after.look]);
+		assert.ok(after.got.turn, how);
+		assert.equal(w.entry(id), undefined);
+	}
+});
+
+test("a pause does not count as waiting: the tower is not woken for an entry when its own long pause ends, nor for one that missed its turn", async () => {
+	const w = server(), a = w.here("A"), hold = taker(w.command("hold").ticket), late = taker(w.command("late").ticket), looks = [hold.look, late.look];
+	hold.look();
+	hold.got.turn!.starts({ pid: 7 });
+	await w.run(5 * MIN, looks);
+	w.change((t) => pause(t, LINE, { why: "x", at: w.wall.now(), until: w.wall.now() + 2 * HOUR }));
+	await w.run(2 * HOUR + 10 * MIN, looks);
+	assert.deepEqual(w.tower(), []);
+	await w.run(2 * HOUR, looks);
+	assert.equal(w.tower().length, 1, "but for one that waits on after it");
+	const m = server(), id = m.here("A").join("uat"), other = taker(m.command("other").ticket);
+	await m.run(ANSWER_MS + MIN, [other.look]);
+	assert.equal(m.entry(id)!.misses, 1);
+	await m.run(HOUR, [other.look]);
+	assert.deepEqual(m.tower(), [], "it was offered its turn");
+	void a;
 });
 
 test("a waiting turn run hears of its end itself; its session is told only when that process is gone", async () => {

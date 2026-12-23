@@ -2,11 +2,11 @@ import { basename } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
 import { leadProject } from "../lead.ts";
 import type { Caller } from "../lineops.ts";
-import type { TurnRequest } from "../lines.ts";
+import { ownsIn, type TurnRequest } from "../lines.ts";
 import { parseAfter, parseRange, parseSpan, rangeText, spanText } from "../linetext.ts";
-import { lineageHead } from "../pool/lineage.ts";
 import { tierOf } from "../priority.ts";
 import { pidAlive } from "../slotfiles.ts";
+import { startOf } from "../startof.ts";
 import { SESSION_PID, TURN_BOSS, todoMark } from "../turnmark.ts";
 import { LOCK_NAME } from "./trainlock.ts";
 
@@ -114,6 +114,6 @@ export function callerPid(env: NodeJS.ProcessEnv, from: number = process.ppid): 
 }
 /** Who calls `turn start` and the like. */
 export function callerOf(stateDir: string, env: NodeJS.ProcessEnv): Caller {
-	const { session, to } = sessionOf(env), name = oneLine(env.PI_SUBAGENT_NAME ?? "", 80);
-	return { session, pid: callerPid(env), ...(to ? { to } : {}), ...(name ? { name } : {}), owns: (holder) => holder === session || lineageHead(stateDir, holder) === session };
+	const { session, to } = sessionOf(env), name = oneLine(env.PI_SUBAGENT_NAME ?? "", 80), pid = callerPid(env), started = startOf(pid);
+	return { session, pid, ...(started ? { started } : {}), ...(to ? { to } : {}), ...(name ? { name } : {}), owns: (holder) => ownsIn(stateDir)(holder, session) };
 }

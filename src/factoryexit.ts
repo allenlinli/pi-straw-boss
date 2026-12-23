@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { Control } from "./closemain.ts";
+import type { FactoryChannel } from "./factorychannel.ts";
 import { coordinator, currentLead, projectMains, projectOf, type ProjectMain } from "./factory.ts";
 import { heldWork, passReservations, type HeldWork } from "./factorywork.ts";
 import { FORK_OWED_ENTRY } from "./owed.ts";
@@ -18,7 +18,7 @@ const notice = (project: string, receiver: string | undefined, held: boolean) =>
 const reason = (e: unknown) => e instanceof Error ? e.message : String(e);
 
 /** The only two writers are the lead (before delivery) and its one receiver (the receipt). A timeout never redirects a move to a second main. */
-export function factoryExit(kit: Kit, reach: Reach, control: Control, remote: () => boolean) {
+export function factoryExit(kit: Kit, reach: Reach, channel: FactoryChannel, remote: () => boolean) {
 	const { pi, s, cfg, guiDir, me, role } = kit;
 	let receiving = false, leaving: Promise<string> | undefined;
 	const checkHere = (to: string, project: string) => {
@@ -42,14 +42,14 @@ export function factoryExit(kit: Kit, reach: Reach, control: Control, remote: ()
 		writeJson(file, { ...p, accepted: true });
 	};
 	// pi-intercom's session outbox has no quiet delivery. A local custom message wakes nobody.
-	control.onFactory("factory-note", async (from, project) => {
+	channel.on("factory-note", async (from, project) => {
 		if (projectOf(cfg.cwd()) !== project || role() !== "main" || (s.duty !== "integrator" && s.duty !== "releaser") || remote()) throw new Error("Not a local integration peer");
 		const exit = JSON.parse(readFileSync(join(guiDir, "leads", project, "exit.json"), "utf8")) as { from: string; receiver?: string; held: boolean };
 		if (exit.from !== from) throw new Error("Not this departure");
 		pi.sendMessage({ customType: "straw-boss-factory", content: notice(project, exit.receiver, exit.held), display: true }, { triggerTurn: false });
 	});
-	control.onFactory("factory-ready", (from, key) => receive(from, key, false));
-	control.onFactory("factory-take", async (from, key) => {
+	channel.on("factory-ready", (from, key) => receive(from, key, false));
+	channel.on("factory-take", async (from, key) => {
 		if (receiving) throw new Error("Another handoff is in flight");
 		receiving = true;
 		try { await receive(from, key, true); } finally { receiving = false; }
@@ -80,7 +80,7 @@ export function factoryExit(kit: Kit, reach: Reach, control: Control, remote: ()
 			try {
 				save();
 				if (!to) throw new Error("No destination named");
-				await control.factory(to, "factory-ready", key);
+				await channel.ask(to, "factory-ready", key);
 				verify();
 				if (work.ids.length) {
 					const req = { v: 1, sessionId: from, ids: work.ids, to, expected: work.tasks, out: undefined as Promise<{ ok: boolean; movePath?: string; refusal?: string }> | undefined };
@@ -92,7 +92,7 @@ export function factoryExit(kit: Kit, reach: Reach, control: Control, remote: ()
 					verify();
 				}
 				passReservations(guiDir, work, to, cfg.now());
-				await control.factory(to, "factory-take", key);
+				await channel.ask(to, "factory-take", key);
 				verify();
 				if (work.replies.length) pi.appendEntry(FORK_OWED_ENTRY, { factory: key, owed: work.replies.map(r => r.id) });
 				receiver = to;
@@ -107,7 +107,7 @@ export function factoryExit(kit: Kit, reach: Reach, control: Control, remote: ()
 		const held = work.held.length > 0;
 		try { writeJson(join(guiDir, "leads", project, "exit.json"), { from, receiver, held, at: cfg.now() }); }
 		catch (error) { outcome += ` Could not save the recipient: ${reason(error)}.`; }
-		await Promise.all(mains.filter(m => !m.left && ["integrator", "releaser"].includes(m.duty)).map(m => control.factory(m.id, "factory-note", project).catch(() => reach.send(m.id, notice(project, receiver, held), true, false, true).catch(() => undefined))));
+		await Promise.all(mains.filter(m => !m.left && ["integrator", "releaser"].includes(m.duty)).map(m => channel.ask(m.id, "factory-note", project).catch(() => reach.send(m.id, notice(project, receiver, held), true, false, true).catch(() => undefined))));
 		return `${outcome} ${options}`;
 	};
 	return (why: string, to?: string) => {

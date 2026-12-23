@@ -37,7 +37,8 @@ export interface WrapDeps extends ProbeDeps {
 	/** Whether a person sits at this device (link/runtime.ts `attended`); an unattended device has no boss to ask, so boss_wrap approves without a dialog (boss 2026-12-02). */
 	attended?(): boolean;
 	/** The close-main channel (closemain.ts): `register` so this main's tower or the device's standing main may close it after its milestone, and `closeMain` for boss_close_wrapped. */
-	control?: Pick<Control, "register" | "closeMain" | "onFactory" | "factory">;
+	control?: Pick<Control, "register" | "closeMain">;
+	factory?: import("./factorychannel.ts").FactoryChannel;
 	/** Looked at first each minute (rotclose.ts): true when this session is an old main that handed over, which gets no nudge. */
 	first?(ctx: ExtensionContext): Promise<boolean>;
 }

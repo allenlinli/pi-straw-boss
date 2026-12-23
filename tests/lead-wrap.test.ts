@@ -59,6 +59,13 @@ test("request never closes; only this main's own clean wrap can skip the confirm
 	assert.equal(confirm(main).length, 0);
 	assert.ok(w.broker.delivered.some(m => m.to === "tower-wA" && /lead.*clean/i.test(m.message)));
 });
+test("a pre-factory peer never gets a close request in place of a wrap request", async () => {
+	const { lead, main } = await w.pair();
+	main.regs.delete("straw-boss/factory");
+	await assert.rejects(request(lead), /older sb.*call_peer/);
+	assert.ok(!w.broker.published.some(m => m.ns === "straw-boss/control"));
+	assert.ok(w.broker.sessions.has(main.id));
+});
 for (const how of ["time", "turn", "todo", "input", "seat"]) test(`a grant dies on ${how}`, async () => {
 	const { main, lead } = await w.pair();
 	await request(lead);

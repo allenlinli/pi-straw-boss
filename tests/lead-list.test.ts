@@ -12,10 +12,10 @@ beforeEach(() => { w = new Factory(); });
 afterEach(() => w.stopAll());
 const cap = (session: string, p: Partial<MainCap> = {}) => writeCap(join(w.stateDir, "capacity"), { session, v: 1, updated: w.now, doing: [], ready: [], open: 0, todos: [], ...p });
 const lines: string[] = [];
-async function tick() {
+async function tick(delivery: "delivered" | false = "delivered") {
 	let done = false;
 	const stop = startCap({ stateDir: w.stateDir, now: () => w.now, log: () => {}, run: w.herdr.runFor("wA:p1"), sessions: async () => await w.broker.sessionList() as never, towers: () => undefined, unattended: () => false, monitorPanes: () => new Set(), watches: () => [], allies: () => [],
-		tellSession: async (id, line) => { if (id === "lead" && line.includes("wrap")) lines.push(line); return "delivered"; }, over: { pool: async () => { done = true; } } });
+		tellSession: async (id, line) => { if (id === "lead" && line.includes("wrap")) lines.push(line); return delivery; }, over: { pool: async () => { done = true; } } });
 	try { await until(() => done, "capacity tick"); } finally { stop?.(); }
 }
 test("server batches entries, forgets exits, and does not repeat a list across restart", async () => {
@@ -38,6 +38,21 @@ test("server batches entries, forgets exits, and does not repeat a list across r
 	markWrapped(w.stateDir, late.file!, undefined); await tick();
 	cap(main.id, { updated: w.now - 35 * MIN }); w.now += 30 * MIN; await tick();
 	assert.equal(lines.length, 4); assert.doesNotMatch(lines[3]!, /left open:.*late/);
+});
+test("a failed send retries; a throttled entry that resumes work drops out before delivery", async () => {
+	lines.length = 0;
+	const { main } = await w.pair();
+	const next = await w.tab("next", 3), busy = await w.tab("busy", 4);
+	cap(main.id); cap(next.id); cap(busy.id);
+	next.status = busy.status = "busy";
+	w.now += 30 * MIN;
+	await tick(false); await tick();
+	assert.equal(lines.length, 2); assert.equal(lines[0], lines[1]);
+	assert.doesNotMatch(lines[0]!, /\(busy\)|\(next\)/);
+	busy.status = "idle"; await tick();
+	busy.status = "busy"; next.status = "idle"; await tick();
+	w.now += 30 * MIN; await tick();
+	assert.equal(lines.length, 3); assert.match(lines[2]!, /\+"next"/); assert.doesNotMatch(lines[2]!, /\(busy\)/);
 });
 test("the boss's refusal survives the minute scan until a new turn", async () => {
 	lines.length = 0;

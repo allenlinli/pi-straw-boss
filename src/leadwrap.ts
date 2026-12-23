@@ -1,5 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { Control } from "./closemain.ts";
+import type { FactoryChannel } from "./factorychannel.ts";
 import { coordinator, currentLead, holdWrap, projectMains, projectOf, wrapHeld } from "./factory.ts";
 import { leadSessions } from "./lead.ts";
 import { checkObligations } from "./pool/wrapobligations.ts";
@@ -15,7 +15,7 @@ import { CHANGED_EVENT } from "./todoledger.ts";
 const GRANT_MS = 30 * 60_000, HOLD_MS = 2 * 3600_000;
 const REQUEST = "straw-boss-wrap-request";
 interface Grant { from: string; session: string; expires: number; pending: boolean; todos: unknown }
-interface Deps { duty(): string; remote(): boolean; reach: Pick<Reach, "read">; control?: Pick<Control, "onFactory" | "factory" | "register"> }
+interface Deps { duty(): string; remote(): boolean; reach: Pick<Reach, "read">; factory?: FactoryChannel }
 
 function wrote(entries: readonly unknown[], id: string, since: number) {
 	return entries.some(entry => {
@@ -53,7 +53,7 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 		refused = false;
 		try { holdWrap(guiDir, me(), false); } catch { /* a refusal that cannot be cleared still stands */ }
 	});
-	d.control?.onFactory("wrap-request", async from => {
+	d.factory?.on("wrap-request", async from => {
 		if (await readLead() !== from || !local() || d.duty() !== "coordinator" || s.saved.wrapped) throw new Error("Only the current project lead may ask this local coordinator to wrap");
 		if (veto()) throw new Error("The boss said not now");
 		if (!ctx?.isIdle() || ctx.hasPendingMessages()) throw new Error("This main has work in progress or queued");
@@ -64,13 +64,12 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 	});
 	return {
 		async request(query: string) {
-			if (!s.lead || !local() || !d.control) throw new Error("Only the local project lead may request a wrap");
+			if (!s.lead || !local() || !d.factory) throw new Error("Only the local project lead may request a wrap");
 			const net = await d.reach.read();
 			if (!s.lead || currentLead(guiDir, s.lead, net) !== me() || !local()) throw new Error("The project lead changed");
 			const found = projectMains(guiDir, net).filter(m => m.project === s.lead && coordinator(m) && (m.id === query || m.name === query));
 			if (found.length !== 1) throw new Error("Name one live coordinator of your project by session ID");
-			d.control.register();
-			await d.control.factory(found[0]!.id, "wrap-request");
+			await d.factory.ask(found[0]!.id, "wrap-request");
 			return found[0]!.id;
 		},
 		hold() {

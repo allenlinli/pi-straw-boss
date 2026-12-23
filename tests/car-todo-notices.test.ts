@@ -172,6 +172,34 @@ for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a la
 	}
 });
 
+test("F006 a car whose todo sb could not find, or whose todo is on no list: its sender is told so at the receipt, and woken by the landing", async () => {
+	for (const o of [{ todo: "", said: { none: true } }, { todo: "", said: { none: true }, then: ["check ws01"] }, { said: { final: "unknown" } }]) {
+		const t = await world(o), say = async () => { for (const m of (await t.ask()).moves) await t.w.call({ cmd: "cars-moved", session: COORD, move: m.id, said: m.event === "todo:follow-up" ? { ok: true, id: 9 } : o.said }); };
+		await t.ask();
+		await t.set("received"); await t.tick();
+		assert.match(t.sent[0]!.text, o.todo === "" ? /If one open todo of yours waits on this car, sb hands it over to the train; otherwise keep the one it finishes open, or send the slip again with todo: #<n>\.$/ : /sb hands its todo over/);
+		await say();
+		t.sent.length = 0;
+		await t.set("landed"); await say(); await t.tick();
+		assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), [[COORD, undefined]], JSON.stringify(o));
+		assert.match(t.sent[0]!.text, /No todo went with the car: complete the one it lands, if one is still open\.$/);
+		if (o.then) assert.match(t.sent[0]!.text, /What you still do is todo #9\./);
+	}
+	const late = await world({ todo: "" });
+	await late.set("received");
+	await late.w.call({ cmd: "cars-moved", session: COORD, move: (await late.ask()).moves[0]!.id, said: { none: true } });
+	late.sent.length = 0;
+	await late.tick();
+	assert.match(late.sent[0]!.text, /sb found no todo of yours that is this car's: send the slip again with todo: #<n> to hand one over, or keep it open until the landing, which you are told of\.$/);
+	// The sender said that none goes with it, and it does not have to hear of the landing.
+	const none = await world({ todo: "none" });
+	await none.set("received"); await none.work(); await none.tick();
+	assert.match(none.sent[0]!.text, /No todo went with it, as its slip says\./);
+	none.sent.length = 0;
+	await none.set("landed"); await none.tick();
+	assert.deepEqual(none.sent, []);
+});
+
 test("F005 the slip sent again with todo: after the receipt gives the car its right todo and the wrong one back, also over a restart and from a successor", async () => {
 	for (const from of [COORD, SUCC, "sess-other-1"]) {
 		const t = await world({ successor: { [COORD]: from === SUCC ? SUCC : COORD } });

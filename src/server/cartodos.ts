@@ -112,6 +112,22 @@ export interface TodosDeps {
 	kick?(): void;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 }
+/** The ledger's answers to a receipt that leave the car without a todo. */
+const LOST: readonly string[] = ["none", "unknown", "invalid", "refused"];
+/** What went with a car: its todo; nothing, as the sender said (`none`); nothing that sb knows of, though a todo of the sender may still be open for it (`lost`); or not asked yet. */
+function cargo(life: TodoLife | undefined): "todo" | "none" | "lost" | undefined {
+	const uid = life && uidOf(life), how = life && recordOf(life).done.received?.how;
+	if (!life || (uid !== "none" && how === undefined)) return undefined;
+	if (uid === "none") return life.file.todo === "none" || recordOf(life).since ? "none" : "lost";
+	return LOST.includes(how!) ? "lost" : "todo";
+}
+const RECEIVED: Record<"todo" | "none" | "lost" | "asked", string> = {
+	todo: "sb hands its todo over to the train once each of its cars is received; a return opens it again. If nothing else is left, call boss_wrap.",
+	none: "No todo went with it, as its slip says.",
+	lost: "sb found no todo of yours that is this car's: send the slip again with todo: #<n> to hand one over, or keep it open until the landing, which you are told of.",
+	asked: "If one open todo of yours waits on this car, sb hands it over to the train; otherwise keep the one it finishes open, or send the slip again with todo: #<n>.",
+};
+const NO_TODO = "No todo went with the car: complete the one it lands, if one is still open.";
 /** What the sender of a car that came back does when a later slip of its own took the car's place. */
 export const replacedWord = (head: string) => `Your later slip for this branch (head ${head.slice(0, 12)}) takes its place: there is nothing to rework.`;
 /** How a notice goes to a session that moves its own todos: not yet, not at all, as a note for its next turn, or as a wake; with what follows the notice's own line. */
@@ -232,17 +248,17 @@ export class CarTodos {
 	/** How a state is told to a session that moves its own todos (the table of docs/specs/2026-12-23-car-settle.md). */
 	voice(file: CarFile, entry: StateEntry): Voice {
 		const life = this.d.book.todoRead().lives.find((l) => l.file.states.includes(entry)), rest = life && left(life), step: Step = entry.state === "landed" && (file.then?.length || rest !== undefined) ? "then" : entry.state;
-		const record: CarTodo = life ? recordOf(life) : { done: {} }, uid = life && uidOf(life);
-		if (entry.state === "landed" && step !== "then" && uid) return { quiet: true };
+		const record: CarTodo = life ? recordOf(life) : { done: {} }, went = cargo(life), hold = this.d.now() - Math.max(time(entry.at), this.since) < HOLD_MS;
+		if (entry.state === "landed" && step !== "then" && (went === "todo" || went === "none")) return { quiet: true };
 		// The train's departure waits for this word, and nobody has to act on it: it is said at once, ahead of the todo.
-		if (entry.state === "received") return { note: true, next: uid === "none" ? "No todo went with it: complete the one this car finishes, if it has no other step." : "sb hands its todo over to the train once each of its cars is received; a return opens it again. If nothing else is left, call boss_wrap." };
-		if (this.d.now() - Math.max(time(entry.at), this.since) < HOLD_MS && this.due().some((x) => x.step === step && x.lives.some((l) => l.file.states.includes(entry)))) return { wait: true };
+		if (entry.state === "received") return { note: true, next: RECEIVED[went ?? (life && uidOf(life) ? "todo" : "asked")] };
+		if (hold && this.due().some((x) => (x.step === step || (entry.state === "landed" && x.step === "received")) && x.lives.some((l) => l.file.states.includes(entry)))) return { wait: true };
 		const by = this.replaced(entry), id = record.done[step]?.id, todo = id === undefined ? undefined : `todo #${id}`;
 		switch (entry.state) {
 			case "returned": case "dropped": return by ? { note: true, next: replacedWord(by.head) } : { note: false, next: `Rework the car, then send a new car slip.${todo ? ` ${cap(todo)} is open again.` : ""}` };
 			case "landed":
-				if (step === "then") return { note: false, next: todo ? `What you still do is ${todo}.` : `You still do: ${rest ? restName(rest) : file.then!.join("; ")}` };
-				return { note: true, next: "Complete a todo of yours that this lands, if one is still open." };
+				if (step === "then") return { note: false, next: `${todo ? `What you still do is ${todo}.` : `You still do: ${rest ? restName(rest) : file.then!.join("; ")}`}${went === "lost" ? `${todo ? "" : "."} ${NO_TODO}` : ""}` };
+				return { note: false, next: NO_TODO };
 		}
 	}
 }

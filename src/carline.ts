@@ -85,6 +85,10 @@ export function factLine(f: CarFact, lang: Locale, now: number): { line: string;
 
 /** Whether a subject names one of the tickets, as a word of its own. */
 export const namesTicket = (subject: string, tickets: readonly string[]): boolean => tickets.some((k) => new RegExp(`(?<![A-Za-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`, "i").test(subject));
+/** Whether it names a ticket that is not one of them: the text is about other work, or about more. */
+export const namesOther = (subject: string, tickets: readonly string[]): boolean => (subject.match(/(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?![A-Za-z0-9])|#\d+(?![A-Za-z0-9])/g) ?? []).some((word) => !tickets.some((k) => (word.startsWith("#") ? k.endsWith(word) : k.toUpperCase() === word)));
+/** Whether a todo is the work of a car with these tickets and of nothing else, by its own ticket or by its subject. A wrong yes closes the todo with another's car. */
+export const isWorkOf = (t: { subject: string; ticket?: string }, tickets: readonly string[]): boolean => (t.ticket !== undefined ? tickets.includes(t.ticket) : !namesOther(t.subject, tickets) && (namesTicket(t.subject, tickets) || tickets.some((k) => /#\d+$/.test(k) && namesTicket(t.subject, [k.slice(k.lastIndexOf("#"))]))));
 /** The open todo a car goes under: the open todos whose subject names one of its tickets as a word; the first in progress, else the first by id. */
 export function itemOf(tickets: readonly string[], todos: readonly TodoRef[], me: string): string | undefined {
 	const named = todos.filter((t) => (t.status === "pending" || t.status === "in_progress") && namesTicket(t.subject, tickets)).sort((a, b) => a.id - b.id);

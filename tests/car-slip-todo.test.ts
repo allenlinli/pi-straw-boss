@@ -60,6 +60,27 @@ test("sb names the car's todo on the slip: the one the sender wrote, else the on
 	assert.deepEqual(facts(named({}, []).message), [undefined], "without a list the slip goes out as it was written");
 });
 
+test("F005 a wrong match is worse than none: a todo about other work, or about more than this car, is never taken", () => {
+	const todoOf = (over: Record<string, string | undefined>, todos: SlipTodo[], rides?: ReadonlySet<string>) => slipFacts(slipTodos(slip(over), todos, ME, rides).message)!.todo;
+	for (const subject of ["MP-200 coordinate the release", "MP-200 coordinate T-15 and T-16", "#80 save a table"]) {
+		assert.equal(todoOf({}, [row(3, T1, { subject })]), undefined, subject);
+		assert.match(slipTodos(slip(), [row(3, T1, { subject })], ME).note!, /could not tell which one is its own/);
+	}
+	assert.equal(todoOf({}, [row(3, T1, { subject: "wait for T-15", ticket: "MP-200" })]), undefined, "the todo's own ticket says whose it is");
+	assert.equal(todoOf({}, [row(3, T1, { subject: "coordinate" }), row(4, T2, { subject: "T-15 the fix", status: "pending" })]), undefined, "another open todo names the car");
+	assert.equal(todoOf({}, [row(3, T1, { subject: "T-15 the fix (MP-200)", ticket: "T-15" })]), T1);
+	assert.equal(todoOf({ tickets: "acme/site#80" }, [row(3, T1, { subject: "#80 save a table" })]), T1, "the same ticket in its short form");
+});
+
+test("F005 a todo that rides is still the car's: a newer head of it goes with it, and the same head sent again is no new guess", () => {
+	const todos = [row(3, T1, { subject: "the login", status: "completed", riding: true, handed: "train 1224ha, car T-15 (aaaaaaaaa)" }), row(4, T2, { subject: "write the docs" })];
+	const todoOf = (over: Record<string, string | undefined>, rides?: ReadonlySet<string>) => slipFacts(slipTodos(slip(over), todos, ME, rides).message)!.todo;
+	assert.deepEqual([todoOf({ head: SHA_B }), todoOf({ head: SHA_B, todo: "#3" })], [T1, T1], "not the only one in progress");
+	assert.equal(todoOf({}, new Set([SHA_A])), undefined, "its todo is known: only a todo: of the sender changes it");
+	assert.equal(todoOf({ todo: "#4" }, new Set([SHA_A])), T2);
+	assert.equal(slipTodos(slip(), todos, ME, new Set([SHA_A])).note, undefined);
+});
+
 test("each slip of a message gets its own line, under its own block, and the words around it stay", () => {
 	const text = `Two cars.\n\n${slip({ tickets: "T-1" })}\n\n${slip({ tickets: "T-2", head: SHA_B })}\nPlease keep them together.`;
 	const out = slipTodos(text, [row(3, T1, { subject: "T-1 fix" }), row(4, T2, { subject: "T-2 fix" })], ME).message;
@@ -92,7 +113,7 @@ test("call_tower sends the slip with its todo and says which one; any other mess
 	const sent: string[] = [];
 	let body!: (p: Record<string, unknown>) => Promise<{ text: string }>;
 	callTowerTool(((_n: string, _d: string, _p: unknown, b: typeof body) => void (body = b)) as never, false, (async (message: string) => (sent.push(message), { text: "Sent." })) as never, { waitOp: async () => ({}) } as never, undefined,
-		slipsOf({ takes: async () => true, todos: () => [row(3, T1)], me: () => ME }));
+		slipsOf({ rides: async () => new Set(), todos: () => [row(3, T1)], me: () => ME }));
 	const done = await body({ message: slip(), why: "shared" });
 	assert.equal(slipsInText(sent[0]!)[0]!.todo, T1);
 	assert.match(done.text, /Car T-15 carries todo #3 "todo 3"/);

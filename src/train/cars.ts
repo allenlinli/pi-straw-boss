@@ -209,7 +209,7 @@ export interface StateNotice { id?: string; attempts: Attempt[]; deliveredAt?: s
 /** `<car file>.notice.json`: per state, what the server sent and what the broker answered (the server is its one writer). */
 export interface NoticeRecord { v: 1; states: Partial<Record<CarState, StateNotice>>; /** Where the sender's todo stands. */ todo?: CarTodo }
 /** What the session that holds the car's todo has made of each state (server/cartodos.ts): the todo it found when the slip named none (`none` when it found none), the session it is with now when it moved, and each move that is done; `releaser`: the project's releaser has the landing (server/landingword.ts). */
-export interface CarTodo { uid?: string; holder?: string; /** The todo's own words, when the slip said nothing of it. */ text?: string; done: Partial<Record<CarState | "then" | "releaser", { at: string; how: string; id?: number }>> }
+export interface CarTodo { uid?: string; holder?: string; /** The todo's own words, when the slip said nothing of it. */ text?: string; /** When the sender named another todo for a car that rode already, and the todos it went with until then, each to be given back. */ since?: string; was?: { uid: string; at: string; holder: string }[]; done: Partial<Record<CarState | "then" | "releaser", { at: string; how: string; id?: number }>> }
 const MAX_ATTEMPTS = 64, MAX_ANSWER = 600;
 function attemptRefusals(value: unknown, path: string): string[] {
 	if (!isObject(value)) return [`${path} must be an object`];
@@ -225,7 +225,7 @@ export function validateNoticeRecord(value: unknown): string[] {
 	if (value.v !== 1) return ["notice record v must be 1"];
 	if (!isObject(value.states)) return ["notice record states must be an object"];
 	const out: string[] = [], todo = value.todo;
-	if (todo !== undefined && !(isObject(todo) && isObject(todo.done) && (todo.uid === undefined || isCarTodo(todo.uid)) && (todo.holder === undefined || text(todo.holder, 128)) && (todo.text === undefined || typeof todo.text === "string") && Object.values(todo.done).every((d) => isObject(d) && isoTime(d.at)))) out.push("todo must say which todo and what was done of it");
+	if (todo !== undefined && !(isObject(todo) && isObject(todo.done) && (todo.uid === undefined || isCarTodo(todo.uid)) && (todo.holder === undefined || text(todo.holder, 128)) && (todo.text === undefined || typeof todo.text === "string") && (todo.since === undefined || isoTime(todo.since)) && (todo.was === undefined || (Array.isArray(todo.was) && todo.was.every((w) => isObject(w) && isCarTodo(w.uid) && isoTime(w.at) && text(w.holder, 128)))) && Object.values(todo.done).every((d) => isObject(d) && isoTime(d.at)))) out.push("todo must say which todo and what was done of it");
 	for (const [state, entry] of Object.entries(value.states)) {
 		const path = `states.${state}`;
 		if (!(CAR_STATES as readonly string[]).includes(state)) out.push(`${path} is not a car state`);

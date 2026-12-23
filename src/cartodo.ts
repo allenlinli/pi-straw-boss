@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { namesTicket } from "./carline.ts";
+import { isWorkOf, namesOther } from "./carline.ts";
 import type { Move, MoveReport } from "./server/cartodos.ts";
 import type { ServerCall } from "./server-call.ts";
 import { linksIn, ridingLinks, sameLink } from "./todo/handed.ts";
@@ -45,8 +45,8 @@ const linksOf = (t: Task) => (isOpen(t) ? t.waitsOn : t.rides);
 /** The todo a car went with when its slip named none: the open one that waits on the car; of several, or of one that has not begun, only the one that names a ticket of the car, since other work may wait for the same landing. */
 export function waitingOn(tasks: readonly Task[], link: string, tickets: readonly string[]): Task | undefined {
 	const waiting = tasks.filter((t) => isOpen(t) && t.uid && t.waitsOn.some((l) => sameLink(l, link)));
-	const named = waiting.filter((t) => (t.ticket !== undefined && tickets.includes(t.ticket)) || namesTicket(t.subject, tickets));
-	return named.length === 1 ? named[0] : waiting.length === 1 && waiting[0]!.status === "in_progress" ? waiting[0] : undefined;
+	const named = waiting.filter((t) => isWorkOf(t, tickets)), [only, ...more] = waiting;
+	return named.length === 1 ? named[0] : only && !more.length && only.status === "in_progress" && only.ticket === undefined && !namesOther(only.subject, tickets) ? only : undefined;
 }
 
 export function createCarTodos(d: CarTodosDeps) {

@@ -20,7 +20,7 @@ const doing = [{ id: 3, uid: T1, subject: "T-15 fix", status: "in_progress" as c
 /** The slip as a session sends it while `answer` is the sb server's handler. */
 async function sent(answer: (request: never) => Promise<unknown> | undefined) {
 	const rows = registerCarRows({ pi: { on() {}, events: { on() {}, emit() {} }, sendMessage() {} } as never, me: () => COORD, enabled: () => true, call: (async (r: never) => await answer(r)) as never, branch: () => [], lang: () => "en", now: () => 0, every: 0, held: new Map() });
-	return slipsOf({ takes: rows.takesSlips, todos: () => doing, me: () => COORD })(NEW_SLIP);
+	return slipsOf({ rides: rows.rides, todos: () => doing, me: () => COORD })(NEW_SLIP);
 }
 
 test(`F002 a slip of this sb passes the door of an sb ${OLD} server, and its sender is told what stays its own`, { skip }, async () => {

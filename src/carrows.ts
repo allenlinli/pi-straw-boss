@@ -110,10 +110,11 @@ export function registerCarRows(d: CarRowsDeps) {
 		/** `/boss cars`: asks the server first, so the text is the newest. */
 		async text(): Promise<string> { await refresh(); return carsText(rows(), todos(), d.me(), d.lang(), d.now()); },
 		answered: () => answered,
-		/** Whether the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
-		async takesSlips(): Promise<boolean> {
+		/** The heads of this session's cars that ride or landed, when the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
+		async rides(): Promise<ReadonlySet<string> | undefined> {
 			const reply = d.me() ? await d.call({ cmd: "cars-rows", session: d.me() }).catch(() => undefined) : undefined, takes = reply?.ok ? reply.takes : undefined;
-			return Array.isArray(takes) && SENDER_KEYS.every((k) => takes.includes(k));
+			if (!Array.isArray(takes) || !SENDER_KEYS.every((k) => takes.includes(k))) return undefined;
+			return new Set((Array.isArray(reply!.cars) ? (reply!.cars as CarFact[]) : []).filter((f) => f.phase !== "returned" && f.phase !== "dropped").map((f) => f.head));
 		},
 	};
 }

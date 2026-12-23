@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { type CarFile, type CarState, type CarTodo, endOf, type NoticeRecord, noticeStatus, type StateEntry } from "../train/cars.ts";
 import { isCode, shortCode } from "../train/spec.ts";
 import type { CarBook, ForwardRecord } from "./carbook.ts";
-import { cameBack, replacedBy, slipWaits, uidOf } from "./carplace.ts";
+import { cameBack, replacedBy, sentAt, slipWaits, uidOf } from "./carplace.ts";
 import { iso } from "./phrase.ts";
 import { landedLine, type LinkEnd } from "./linkends.ts";
 
@@ -19,8 +19,9 @@ type Step = CarState | "then";
 /** A train that was opened: its integrator's `train` todo ends there, since the train's session holds the train from then on. `at` is when its present session was opened. */
 export interface Departure { project: string; code: string; session: string; integrator: string; at: string }
 const departed = (t: Departure): Move => ({ id: createHash("sha256").update(JSON.stringify([t.project, t.code, t.session])).digest("hex").slice(0, 24), event: "todo:hand-over", find: { project: t.project, train: t.code }, fields: { to: `train:${t.code}`, receipt: `opened as session ${t.session}`, line: `train ${shortCode(t.code)}, session ${t.session.slice(0, 8)}`, at: t.at } });
-/** `over`: cars that came back after a later slip took their place, which the move ends too. */
-interface Due { move: Move; holder: string; step: Step; lives: TodoLife[]; over?: TodoLife[] }
+/** A car a todo went with and goes with no more, which a move ends too: it came back after a later slip took its place, or it carries another todo (`was`, by its time). */
+interface Over { life: TodoLife; at: string; was?: string }
+interface Due { move: Move; holder: string; step: Step; lives: TodoLife[]; over?: Over[] }
 
 /** How long a notice waits for the todo to move first, so that its words can name it. */
 export const HOLD_MS = 30_000;
@@ -40,14 +41,14 @@ const nameOf = (file: CarFile) => `car ${file.car.tickets[0] ?? "?"} (${file.car
 /** Every move that is due and not done, in the order a todo goes through them. */
 export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardRecord[]): Due[] {
 	const out: Due[] = [], groups = new Map<string, TodoLife[]>();
-	const add = (step: Step, event: MoveEvent, of: TodoLife[], fields: Record<string, unknown>, o: { item?: string; holder?: string; over?: TodoLife[] } = {}) => {
+	const add = (step: Step, event: MoveEvent, of: TodoLife[], fields: Record<string, unknown>, o: { item?: string; holder?: string; over?: Over[] } = {}) => {
 		const life = of.at(-1)!, { file, notice } = life, told = step !== "then" && of.some((l) => noticeStatus(l.notice, step).kind !== "pending");
-		const id = createHash("sha256").update(JSON.stringify([event, o.item ?? "", ...[...of, ...(o.over ?? [])].map((l) => [l.project, l.key, l.file.states.map((s) => s.at)])])).digest("hex").slice(0, 24);
+		const id = createHash("sha256").update(JSON.stringify([event, o.item ?? "", ...[...of, ...(o.over ?? []).map((x) => x.life)].map((l) => [l.project, l.key, recordOf(l).since, l.file.states.map((s) => s.at)])])).digest("hex").slice(0, 24);
 		out.push({ step, lives: of, ...(o.over?.length ? { over: o.over } : {}), holder: o.holder ?? notice?.todo?.holder ?? file.coordinator, move: { id, event, ...(o.item ? { item: o.item } : step === "then" ? {} : { find: { link: carLinkOf(file), tickets: file.car.tickets } }), ...(told ? { late: true as const } : {}), fields } });
 	};
-	const handOver = (of: TodoLife[], item?: string, over: TodoLife[] = []) => {
+	const handOver = (of: TodoLife[], item?: string, over: Over[] = []) => {
 		const last = of.reduce((a, b) => (time(received(b)!.at) > time(received(a)!.at) ? b : a)), entry = received(last)!, trains = [...new Set(of.map((l) => trainOf(l.file)))];
-		add("received", "todo:hand-over", of, { to: of.map((l) => carLinkOf(l.file)).join(" "), receipt: `received by ${entry.by.name} (${entry.by.session})`, line: `train ${trains.join(", ")}, ${of.map((l) => nameOf(l.file)).join(", ")}`, at: iso(Math.max(time(entry.at), ...over.map((l) => time(cameBack(l)!.at)))) }, { ...(item ? { item } : {}), over });
+		add("received", "todo:hand-over", of, { to: of.map((l) => carLinkOf(l.file)).join(" "), receipt: `received by ${entry.by.name} (${entry.by.session})`, line: `train ${trains.join(", ")}, ${of.map((l) => nameOf(l.file)).join(", ")}`, at: iso(Math.max(time(entry.at), ...of.map((l) => time(recordOf(l).since ?? entry.at)), ...over.map((x) => time(x.at)))) }, { ...(item ? { item } : {}), over });
 	};
 	const reopen = (life: TodoLife, end: StateEntry, item?: string) => add(end.state, "todo:reopen", [life], { link: carLinkOf(life.file), reason: `${end.state}: ${String(end.reason)}`, at: end.at }, item ? { item } : {});
 
@@ -57,16 +58,19 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 		else if (!uid && back && !done[back.state]) reopen(life, back);
 		else if (!uid && !end && received(life) && !done.received) handOver([life]);
 	}
+	const wrong = lives.flatMap((life) => (recordOf(life).was ?? []).map((w) => ({ ...w, over: { life, at: w.at, was: w.at } })));
+	for (const { uid } of wrong) if (!groups.has(uid)) groups.set(uid, []);
 	for (const [uid, all] of groups) {
 		const riding = all.filter((l) => received(l) && !cameBack(l)), returns = all.filter(cameBack), replaced = returns.filter((l) => replacedBy(l, lives, forwards)), backs = returns.filter((l) => !replaced.includes(l)).map((life) => ({ life, back: cameBack(life)! }));
 		// One return for each trip of a car, whatever is said of it later, and none for a car whose place a later slip has taken.
 		for (const { life, back } of backs) if (!recordOf(life).done[back.state]) reopen(life, back, uid);
 		// The todo goes when the last of its cars is in, and after a return only with a car that was sent since. It goes again, without it, when a replaced car it went with came back: that one lands no more, so nothing may wait for it.
-		const lastBack = Math.max(-Infinity, ...backs.map(({ back }) => time(back.at))), over = replaced.filter((l) => recordOf(l).done.received && !recordOf(l).done[cameBack(l)!.state]), waits = forwards.some((f) => f.slips.some((s) => s.todo === uid && slipWaits(f, s, lives, forwards)));
-		if ((over.length || riding.some((l) => !recordOf(l).done.received)) && riding.some((l) => time(l.file.sent ?? received(l)!.at) > lastBack) && !waits) handOver(riding, uid, over);
+		const lastBack = Math.max(-Infinity, ...backs.map(({ back }) => time(back.at))), mine = wrong.filter((w) => w.uid === uid), over: Over[] = [...replaced.filter((l) => recordOf(l).done.received && !recordOf(l).done[cameBack(l)!.state]).map((life) => ({ life, at: cameBack(life)!.at })), ...mine.map((w) => w.over)], waits = forwards.some((f) => f.slips.some((s) => s.todo === uid && slipWaits(f, s, lives, forwards)));
+		if ((over.length || riding.some((l) => !recordOf(l).done.received)) && riding.some((l) => sentAt(l) > lastBack) && !waits) handOver(riding, uid, over);
+		else for (const { over: x, holder } of mine) out.push({ step: "returned", lives: [], over: [x], holder, move: { id: createHash("sha256").update(JSON.stringify(["wrong", uid, x.life.project, x.life.key, x.at])).digest("hex").slice(0, 24), event: "todo:reopen", item: uid, late: true, fields: { link: carLinkOf(x.life.file), reason: `${nameOf(x.life.file)} carries another todo`, at: x.at } } });
 		for (const life of riding) {
 			const end = endOf(life.file);
-			if (end && !recordOf(life).done.landed) add("landed", "todo:settle", [life], { link: carLinkOf(life.file), line: landedLine(end), at: end.at }, { item: uid });
+			if (end && !recordOf(life).done.landed) add("landed", "todo:settle", [life], { link: carLinkOf(life.file), line: landedLine(end), at: iso(Math.max(time(end.at), time(recordOf(life).since ?? end.at))) }, { item: uid });
 		}
 	}
 	for (const life of lives) {
@@ -79,8 +83,8 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 /** The todo of a car whose slip was written before a slip had `then:` and `todo:`: nobody was asked what comes after the landing, and only the todo's own text says it. */
 interface Rest { id: number; text?: string }
 const left = (life: TodoLife): Rest | undefined => {
-	const { done: { received: over }, text } = recordOf(life);
-	return life.file.then || life.file.todo || over?.id === undefined ? undefined : { id: over.id, ...(text ? { text } : {}) };
+	const { done: { received: over }, text, since } = recordOf(life);
+	return life.file.then || life.file.todo || since || over?.id === undefined ? undefined : { id: over.id, ...(text ? { text } : {}) };
 };
 const restName = ({ id, text }: Rest) => (text ? `what is left of «${text.split("\n")[0]!.slice(0, 120)}»` : `what todo #${id} still names`);
 export interface Steps { subject: string; lines: string[] }
@@ -144,6 +148,7 @@ export class CarTodos {
 		const now = this.d.now();
 		this.asked.set(session, now);
 		for (const [id, at] of this.asked) if (now - at > ASKED_MS) this.asked.delete(id);
+		await this.correct();
 		const moves: Move[] = [];
 		for (const { holder, move } of this.due()) if (holder === session || (await this.heir(holder)) === session) moves.push(holder === session ? { ...move, own: true } : move);
 		for (const { move, train } of this.departures()) if (train.integrator === session || (await this.heir(train.integrator)) === session) moves.push(train.integrator === session ? { ...move, own: true } : move);
@@ -157,6 +162,23 @@ export class CarTodos {
 		}
 		return { moves, landed };
 	}
+	/** A slip sent again for a car that rides or landed changes nothing of the car, but its `todo:` says which todo the car carries: the one it went with until then is given back. Only the sender's word counts, or its successor's. */
+	private async correct(): Promise<void> {
+		const { lives, forwards } = this.d.book.todoRead();
+		for (const life of lives) {
+			const { app, car, coordinator } = life.file, named = forwards.flatMap((f) => f.slips.flatMap((s) => (s.app === app && s.head === car.head && s.todo ? [{ from: f.from, at: f.at, todo: s.todo }] : []))).at(-1);
+			if (!named || !received(life) || cameBack(life) || named.at <= sentAt(life) || named.todo === uidOf(life)) continue;
+			const holder = recordOf(life).holder ?? coordinator;
+			if (named.from !== holder && named.from !== coordinator && named.from !== (await this.heir(holder))) continue;
+			const at = iso(this.d.now()), uid = uidOf(life);
+			this.change([life], (r) => {
+				const was = [...(r.was ?? []).filter((w) => w.uid !== named.todo), ...(uid && uid !== "none" ? [{ uid, at, holder }] : [])];
+				Object.assign(r, { uid: named.todo, holder: named.from, since: at, done: r.done.then ? { then: r.done.then } : {} });
+				if (was.length) r.was = was; else delete r.was;
+			});
+			this.d.log?.("cars-todo", { session: named.from.slice(0, 8), event: "corrected", how: named.todo });
+		}
+	}
 	/**
 	 * What came of one move. It takes a session's word without its secret, like the read it answers: the word can only end the offer of a move of a car this session (or the one it took over from) sent, and no notice of a return rests on it.
 	 */
@@ -167,7 +189,10 @@ export class CarTodos {
 		if (!due || (due.holder !== session && (await this.heir(due.holder)) !== session)) return false;
 		const to = word(said.moved), uid = word(said.uid);
 		// Another session's list has it now, and is asked there. A todo in the pool has no list.
-		if (to && to !== "pool" && to !== due.holder) this.change(due.lives, (r) => { r.holder = to; });
+		if (to && to !== "pool" && to !== due.holder) {
+			this.change(due.lives, (r) => { r.holder = to; });
+			if (!due.lives.length) for (const x of due.over ?? []) this.change([x.life], (r) => { for (const w of r.was ?? []) if (w.at === x.was) w.holder = to; });
+		}
 		else {
 			const at = iso(this.d.now()), how = said.none ? "none" : said.ok ? "moved" : (word(said.final, 40) ?? to ?? "ended");
 			this.change(due.lives, (r) => {
@@ -175,7 +200,10 @@ export class CarTodos {
 				if (due.move.find && typeof said.text === "string" && said.text.trim()) r.text = said.text.trim().slice(0, MAX_TODO_TEXT);
 				r.done[due.step] = { at, how, ...(Number.isSafeInteger(said.id) ? { id: said.id! } : {}) };
 			});
-			for (const l of due.over ?? []) this.change([l], (r) => { r.done[cameBack(l)!.state] = { at, how }; });
+			for (const x of due.over ?? []) this.change([x.life], (r) => {
+				if (!x.was) r.done[cameBack(x.life)!.state] = { at, how };
+				else if (r.was) (r.was = r.was.filter((w) => w.at !== x.was)).length || delete r.was;
+			});
 		}
 		this.d.log?.("cars-todo", { session: session.slice(0, 8), event: due.move.event, how: to ? `moved to ${to.slice(0, 8)}` : said.none ? "none" : said.ok ? "done" : String(said.final ?? "ended").slice(0, 40) });
 		this.d.kick?.();

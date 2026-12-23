@@ -15,7 +15,7 @@ import { SHA_A, SHA_B } from "./train-fixtures.ts";
 // The table of docs/specs/2026-12-23-car-settle.md over the real car book, its commands and its notice sender: what the sender of a car hears of each state, and what becomes of its todo.
 
 const OLD_TODO = "T-15 land the fix\nCheck ws01 with the boss's account.\nThen close T-15.";
-const T = "t_k7wrx2jzfq", SECOND = 1000, SUCC = "sess-succ-1";
+const T = "t_k7wrx2jzfq", T2 = "t_abcdefgh23", SECOND = 1000, SUCC = "sess-succ-1";
 const worlds: CarWorld[] = [];
 afterEach(() => worlds.splice(0).forEach((w) => w.done()));
 type Sent = { to: string; text: string; noWake?: boolean };
@@ -170,6 +170,36 @@ for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a la
 		assert.match(back.sent[0]!.text, /gate red/);
 		assert.match(back.sent[0]!.text, pooled ? new RegExp(`${it.id} opens again with the reason: place that one, no second copy`) : /Route rework to the main/, "one place hands the work out again");
 	}
+});
+
+test("F005 the slip sent again with todo: after the receipt gives the car its right todo and the wrong one back, also over a restart and from a successor", async () => {
+	for (const from of [COORD, SUCC, "sess-other-1"]) {
+		const t = await world({ successor: { [COORD]: from === SUCC ? SUCC : COORD } });
+		await t.set("received"); await t.work(); await t.tick(SECOND);
+		const again = (todo: string) => t.w.cars.book.noteForward({ fwd: "f".repeat(16), from, to: [INTEG], text: `${slipBlock({ head: SHA_A })}\ntodo: ${todo}` });
+		again(T);
+		assert.deepEqual((await t.ask(from)).moves, [], "the same one changes nothing");
+		again(T2);
+		const { moves } = await t.ask(from);
+		if (from === "sess-other-1") { assert.deepEqual([moves, (await t.ask()).moves], [[], []], "nobody else's word counts"); continue; }
+		assert.deepEqual(moves.map((m) => [m.event, m.item, m.fields.link ?? m.fields.to]), [["todo:hand-over", T2, `car:${SHA_A}`], ["todo:reopen", T, `car:${SHA_A}`]]);
+		if (from === SUCC) {
+			const book = await t.start(), [u] = book.ownerRead().unconfirmed;
+			assert.ok(book.adopt(u!, { file: u!.file, notice: u!.told!, slip: u!.slip! }), "taken back as carrehydrate.ts does");
+		}
+		assert.deepEqual((await t.ask(from)).moves.map((m) => m.id), moves.map((m) => m.id), "the server keeps what is still to do");
+		assert.deepEqual(await t.work(from, 4), ["todo:hand-over", "todo:reopen"]);
+		assert.deepEqual((await t.ask(from)).moves, []);
+		if (from === SUCC) continue;
+		await t.set("landed");
+		assert.deepEqual((await t.ask(from)).moves.map((m) => [m.event, m.item]), [["todo:settle", T2]]);
+	}
+	const none = await world();
+	await none.set("received"); await none.work(); await none.tick(SECOND);
+	none.w.cars.book.noteForward({ fwd: "f".repeat(16), from: COORD, to: [INTEG], text: `${slipBlock({ head: SHA_A })}\ntodo: none` });
+	assert.deepEqual(await none.work(), ["todo:reopen"]);
+	await none.set("landed");
+	assert.deepEqual(await none.work(), []);
 });
 
 test("F004 a return whose place a later slip has taken tells nobody to rework it: a live sender hears it in a note; of a wrapped one the tower hears only that the later slip waits for its answer", async () => {

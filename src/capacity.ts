@@ -8,7 +8,7 @@ import { isTier, type Tier } from "./priority.ts";
 import { type LaunchTier, readLaunchTiers } from "./queue/tiers.ts";
 import { todoDeadlines } from "./todoledger.ts";
 import type { Todo } from "./items.ts";
-import { ridingLinks } from "./todo/handed.ts";
+import { handedLine, ridingLinks } from "./todo/handed.ts";
 import { type PoolFacts, poolCap } from "./pool/cap.ts";
 import { readWaitIndex, type WaitIndex } from './pool/waitindex.ts';
 import type { Item, Links } from "./pool/rule.ts";
@@ -55,7 +55,7 @@ function priorityFacts(tier: unknown, ticket: unknown, labels: unknown): Priorit
 const job = (t: CapTask): Job => ({ ...priorityFacts(t.tier, t.ticket, t.labels), ...(t.owner ? { owner: t.owner } : {}), points: t.points ?? DEFAULT_POINTS, ...(t.uid ? { uid: t.uid } : {}) });
 
 /** A ledger record as capacity counts it. */
-export type CapTask = PriorityFacts & Pick<Todo, "id" | "subject" | "status" | "owner" | "blockedBy" | "points" | "uid" | "riding">;
+export type CapTask = PriorityFacts & Pick<Todo, "id" | "subject" | "status" | "owner" | "blockedBy" | "points" | "uid" | "riding" | "handed">;
 const TASK_STATUSES = new Set(["pending", "in_progress", "completed"]);
 /** Every record of a todo snapshot as capacity counts it (review r2-F001): the whole ledger, apart from the board's display parser (items.ts `todosOf`) and its 200 rows. */
 export function capTasksOf(snapshot: unknown): CapTask[] {
@@ -63,7 +63,7 @@ export function capTasksOf(snapshot: unknown): CapTask[] {
 	return (Array.isArray(tasks) ? tasks : []).flatMap((t: Record<string, unknown> | null): CapTask[] => {
 		if (!(typeof t?.id === "number" && typeof t.subject === "string" && TASK_STATUSES.has(t.status as string))) return [];
 		const md = (typeof t.metadata === "object" && t.metadata !== null ? t.metadata : {}) as Record<string, unknown>, owner = typeof t.owner === "string" ? t.owner.trim().slice(0, 64) : "", points = num(md.points, 0, 10) ?? num(t.points, 0, 10);
-		return [{ ...priorityFacts(md.priority, md.ticket, md.labels), id: t.id, subject: t.subject, status: t.status as Todo["status"], ...(owner ? { owner } : {}), ...(typeof t.uid === "string" && /^t_[a-z2-7]{10}$/.test(t.uid) ? { uid: t.uid } : {}), ...(Array.isArray(t.blockedBy) ? { blockedBy: t.blockedBy.filter(Number.isSafeInteger) } : {}), ...(points !== undefined ? { points } : {}), ...(ridingLinks(t).length ? { riding: true as const } : {}) }];
+		return [{ ...priorityFacts(md.priority, md.ticket, md.labels), id: t.id, subject: t.subject, status: t.status as Todo["status"], ...(owner ? { owner } : {}), ...(typeof t.uid === "string" && /^t_[a-z2-7]{10}$/.test(t.uid) ? { uid: t.uid } : {}), ...(Array.isArray(t.blockedBy) ? { blockedBy: t.blockedBy.filter(Number.isSafeInteger) } : {}), ...(points !== undefined ? { points } : {}), ...(ridingLinks(t).length ? { riding: true as const, handed: handedLine(t) } : {}) }];
 	});
 }
 

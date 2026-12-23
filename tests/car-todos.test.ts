@@ -115,6 +115,8 @@ test("a slip without a todo: the session is asked which one waited on the car", 
 	assert.equal(found([task(1, {}), task(2, {})]), undefined);
 	assert.equal(found([task(1, { status: "pending", subject: "use it" })]), undefined, "work that waits for the landing to begin is another todo");
 	assert.equal(found([task(1, { status: "completed" })]), undefined);
+	for (const subject of ["MP-200 coordinate", "MP-200 coordinate MP-1"]) assert.equal(found([task(1, { subject })]), undefined, "F005 a todo about other work only waits");
+	assert.equal(found([task(1, { subject: "wait for MP-1", ticket: "MP-200" })]), undefined);
 });
 
 // ---- the server: who is asked, and what a session's word changes
@@ -138,6 +140,17 @@ test("only the session that holds the todo, or the one that took over from it, i
 	assert.equal(await s.todos.moved(NEXT, mine!.id, { ok: true, id: 3, uid: T }), true);
 	assert.deepEqual([(await s.todos.ask(ME, [])).moves, s.lives[0]!.notice!.todo!.done.received!.id], [[], 3]);
 	assert.equal(await s.todos.moved(NEXT, mine!.id, { ok: true }), false, "a second word changes nothing");
+});
+
+test("F005 a slip sent again with another todo: the first one is open again, or rides without the car, and the second goes with it", () => {
+	const wrong = (over: Partial<CarTodo> = {}): CarTodo => ({ uid: T2, since: at(20), was: [{ uid: T, at: at(20), holder: ME }], done: {}, ...over });
+	const one = life(A, [["received", 14]], { record: wrong() });
+	assert.deepEqual(due([one]).map(([e, item, f]) => [e, item, f.at]), [["todo:hand-over", T2, at(20)], ["todo:reopen", T, at(20)]], "each after what its list knows");
+	assert.match(String(due([one])[1]![2].reason), /^car MP-1 \(aaaaaaaaa\) carries another todo$/);
+	const other = life(B, [["received", 10]], { branch: "fix-api", record: done("received") });
+	assert.deepEqual(due([one, other]).map(([e, item, f]) => [e, item, f.to, f.at]), [["todo:hand-over", T2, `car:${A}`, at(20)], ["todo:hand-over", T, `car:${B}`, at(20)]], "another car of the first one rides on");
+	assert.deepEqual(due([life(A, [["received", 14], ["landed", 60]], { record: wrong({ since: at(70), was: undefined }) })]).map(([e, item, f]) => [e, item, f.at]), [["todo:hand-over", T2, at(70)], ["todo:settle", T2, at(70)]], "a landed car too");
+	assert.deepEqual(events([life(A, [["received", 14], ["landed", 60]], { todo: undefined, record: wrong({ was: undefined, done: { received: { at: at(20), how: "moved", id: 4 }, landed: { at: at(60), how: "moved" } } }) })]), [], "the sender was asked, so nothing is left unsaid");
 });
 
 test("a todo that moved to another session is asked for there; stale, closed and unknown are the end of it", async () => {

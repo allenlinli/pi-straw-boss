@@ -188,6 +188,14 @@ test("the server's cars-rows takes a session id and answers the rows of that ses
 	assert.deepEqual(await carsReply(cars, { cmd: "cars-rows", session: 42 } as never), { ok: false, error: "sb: cars-rows needs a session id" });
 });
 
+test("a slip asks which of the session's cars ride or landed, and gets none from a server that does not take the sender's own lines", async () => {
+	const cars = [fact(), fact({ id: "b", head: "b".repeat(40), phase: "landed" }), fact({ id: "c", head: "c".repeat(40), phase: "returned" })];
+	let reply: Record<string, unknown> | undefined = { ok: true, takes: ["then", "todo"], cars };
+	const rows = registerCarRows({ pi: { on() {}, events: { on() {}, emit() {} }, sendMessage() {} } as never, me: () => ME, enabled: () => true, call: (async () => reply) as never, branch: () => [], lang: () => "en", now: () => 0, every: 0, held: new Map() });
+	assert.deepEqual([...(await rows.rides())!], [fact().head, "b".repeat(40)]);
+	for (reply of [{ ok: true, cars }, { ok: true, takes: ["then"], cars }, { ok: false, error: "x" }, undefined]) assert.equal(await rows.rides(), undefined);
+});
+
 test("the probe reads no branch while the session has no car and no slip, and reads the todo list again only when the branch changed (carrows-review-F004)", async () => {
 	let cars: CarFact[] = [];
 	const w = world(() => cars);

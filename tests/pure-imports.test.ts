@@ -127,6 +127,15 @@ function reachable(entry: string): Set<string> {
 	visit(entry);
 	return seen;
 }
+test("a pi session loads no GUI or server watches; a child also skips the parent and run factories", () => {
+	const session = reachable("src/index.ts"), child = reachable("src/panesession.ts");
+	for (const file of ["src/gui.ts", "src/server/capops.ts", "src/server/towergate.ts"]) assert.ok(!session.has(file), file);
+	for (const file of ["src/session.ts", "src/tools.ts", "src/runmode.ts", "src/tower.ts"]) {
+		assert.ok(session.has(file), file);
+		assert.ok(!child.has(file), file);
+	}
+});
+
 for (const entry of ["src/server/guihost.ts", "src/server/main.ts", "src/server/cli.ts", "src/link/guiport.ts"]) {
 	test(`${entry} loads none of tools.ts, pairing.ts, and trust/ask.ts`, () => {
 		const found = reachable(entry);

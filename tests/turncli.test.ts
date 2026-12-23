@@ -447,3 +447,15 @@ test("a waiting turn run that is attached to another run ends with a code of its
 	const again = w.turn("gate a", "echo > a.txt");
 	assert.deepEqual([await again.code, w.has("a.txt")], [0, true]);
 });
+
+test("a turn run of a session that holds a joined turn on the line runs at once, inside it; another session's waits", { skip: SKIP }, async (t) => {
+	const w = world(t), as = (session: string) => ({ ...w.env, PI_SESSION_ID: session, [SESSION_PID]: String(process.pid) }), call = (...argv: string[]) => runTurn(argv, { stateDir: w.state, env: as("holder"), cwd: w.base, out: () => {}, err: () => {} });
+	await call("join", "--line", "box2", "--what", "UAT", "--est", "10-20m");
+	assert.equal(await call("start"), 0);
+	const other = w.turn("other", "echo > other.txt"), mine = w.turn("smoke", "echo > smoke.txt; exit 4", { env: as("holder") });
+	assert.equal(await mine.code, 4);
+	assert.match(mine.said[0]!, /already runs inside a turn on box2, so it starts at once/);
+	assert.deepEqual([w.has("smoke.txt"), w.has("other.txt"), w.line().look().holders.map((h) => h.entry!.what), w.line().past()], [true, false, ["UAT"], []], "it passes nothing on");
+	await call("end");
+	assert.equal(await other.code, 0);
+});

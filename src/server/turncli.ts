@@ -3,7 +3,7 @@ import { resolveExe } from "../exe.mjs";
 import { heavyOf } from "../heavy.ts";
 import type { Holder as SlotHolder } from "../heavyslots.ts";
 import { JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
-import { able, type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
+import { able, type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, ownsIn, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
 import { afterText, forecast, forecastText, holderText, lineText, leftText, missText, pauseText, rangeText, spanText } from "../linetext.ts";
 import { type Left, openFamily } from "../procs/family.ts";
 import { endGroup } from "../procs/group.ts";
@@ -20,7 +20,7 @@ import { type Asked, parseTurn, TURN_USAGE } from "./turnargs.ts";
 // `cli.mjs turn run` and `turn list` (joincli.ts has the others, turnargs.ts their words; docs/specs/2026-12-23-baton.md): the process waits for its turn on a line (lines.ts), runs the program in a group of its own, stops it at its cap, and passes the turn on
 // once all the program started is gone (procs/family.ts). What a program that ended by itself left running is waited for a minute at most (LEFT_MS), not at all when it is in a session of its own, and never killed. It exits with the program's code, 124 at the cap, 125 when another run is to carry its work, 2 on a usage error, 127 for a program that is not found, 143 when it was stopped: a program that did not run never exits 0. What it says goes to stderr, so the
 // program's stdout stays the program's; MonitorCreate reads its progress lines from both. A line that cannot be read or written runs nothing: a turn is the promise that nobody else runs.
-// `SB_TURN_HELD` names the turns a program runs in (`box2:<entry>`): a `turn run` for one of those lines inside it runs at once, since it would wait for itself. It counts only while that turn stands: a server or
+// `SB_TURN_HELD` names the turns a program runs in (`box2:<entry>`): a `turn run` for one of those lines inside it runs at once, since it would wait for itself, and so does one of the session that holds a joined turn there. The name counts only while that turn stands: a server or
 // a session started inside a turn carries the name on after it.
 
 export const CAPPED = 124, /** The program did not run: the entry was attached to another run. */ ATTACHED = 125;
@@ -51,7 +51,7 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	let ticket: Ticket, line: Line;
 	try {
 		line = open(asked.line);
-		if (outer && line.look().holders.some((h) => h.entry?.id === outer)) {
+		if (line.look().holders.some(({ entry: e }) => e && (e.id === outer || (e.kind === "join" && e.state === "held" && ownsIn(io.stateDir)(e.session, req.session))))) {
 			io.err(`sb: this already runs inside a turn on ${asked.line}, so it starts at once\n`);
 			return await inTurn(undefined, asked, io, stop) as number;
 		}

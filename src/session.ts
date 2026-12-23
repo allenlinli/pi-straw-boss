@@ -9,6 +9,7 @@ import { isHead, isSub, type Place, panes, place, report, tabs, TOWER_LABEL, wai
 import type { createHost } from "./host.ts";
 import type { IntegrationWatch } from "./integration.ts";
 import type { Membership } from "./membership.ts";
+import { promotionOffer } from "./chatter.ts";
 import { dutyOfAgent, isLongLived, isMainKind, type MainKind } from "./duty.ts";
 import type { MainDuty } from "./mainduty.ts";
 import { orphans } from "./orphan.ts";
@@ -336,12 +337,14 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		await begin(event, ctx);
 	});
 
+	const offerPromotion = promotionOffer(kit);
 	// The tower's run starts with what happened in its workspace since its last run, and the digest is cleared as it is read.
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (runMode.active()) return;
 		const sections = event.systemPromptOptions.sections;
 		mainDuty.migrate(pi.getSessionName()); // a main's signs: its name and its train todos, read before the prompt is built
 		briefing.begin(sections, () => ctx.sessionManager.getBranch());
+		if (s.joined) await offerPromotion();
 		if (!s.holdsTower || !sections[ENTRY]) return;
 		const lines = await digest.take(s.at.workspaceId).catch(() => []);
 		if (lines.length) return { message: { customType: ENTRY, content: `Since your last run:\n${lines.map((line) => `- ${line}`).join("\n")}`, display: false } };

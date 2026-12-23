@@ -1,4 +1,4 @@
-import { HEAD_LABEL, type HerdrRun, panes, TOWER_LABEL } from "./herdr.ts";
+import { HEAD_LABEL, type HerdrRun, type Pane, panes, TOWER_LABEL } from "./herdr.ts";
 import { isCode, isName, shortCode } from "./train/spec.ts";
 
 // The role `train` in Straw Boss's own records (docs/specs/2026-11-07-train-workers.md §3.3). A train is opened by the tower on an integrator's manifest, runs in a tab of its own, and is
@@ -59,7 +59,11 @@ export const appFromRequest = (request: string): string | undefined => /^\s*app:
 
 /** The live train of a tab, from its pane's tokens (`sb_role=train`, `sb_train`): the pi that runs in it, if any. A pane list that cannot be had is no answer, and throws. */
 export async function trainInTab(run: HerdrRun, workspaceId: string, tabId: string): Promise<TrainId | undefined> {
-	for (const p of await panes(run, workspaceId)) {
+	return tabTrain(await panes(run, workspaceId), tabId);
+}
+
+export function tabTrain(ps: Pane[], tabId: string): TrainId | undefined {
+	for (const p of ps) {
 		if (p.tab_id !== tabId || p.tokens?.sb_role !== TRAIN) continue;
 		const id = trainFromToken(p.tokens.sb_train);
 		if (id) return id;

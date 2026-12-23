@@ -80,6 +80,15 @@ export function olderRows(base: string, cutoff: number): string[] | undefined {
 	if (held.size > before) return [...held];
 }
 
+export function quarantineCount(base: string): number {
+	let count = 0;
+	for (const snapshot of archives(base)) {
+		const folder = join(base, ARCHIVE, snapshot);
+		if (directory(folder) && !stat(join(folder, "restore.json"))) count += journal(join(folder, "quarantine.json"))?.rows.length ?? 0;
+	}
+	return count;
+}
+
 /** Sender retries must not recreate a held message, even when a crash lost its ordinary receipt. */
 export function* heldMessages(base: string, kind: "intercom" | "notice" = "intercom"): Generator<QueuedEvent> {
 	const active = pending(base), busy = new Set(active?.rows.map(entryName));

@@ -16,7 +16,8 @@ import { dropParked, HEAD_KEY, type QueuedEvent, QueueFull, readQueue, readTold,
 import { NoticeHeld, planNotice } from "./queueadmission.ts";
 import type { RunWho } from "./rungate.ts";
 import { readRecovery, retryText } from "./crashretry.ts";
-import { blockQueue, recoverQueue, verifiedHistory } from "./crashhold.ts";
+import { poolRetry } from './poolretry.ts';
+import { blockQueue, recoverQueue, showQuarantine, verifiedHistory } from "./crashhold.ts";
 import { validRun } from "./queuehold.ts";
 import { type RunHub, createRunCore, onDisk, mayAppear } from "./runcore.ts";
 import { createRunConv } from "./runconv.ts";
@@ -53,6 +54,7 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 		const svc: Svc = { ref, recovery, holdReported: !!recovery, state: due === undefined ? "standing" : "held", crashes: [], notices: [], allies: new Map(), allyCrashes: new Map(), allyBackoffs: new Map() };
 		if (due !== undefined) noticeOf(svc, { id: "loop", level: "error", kind: "loop", text: retryText(due), retryAt: due });
 		services.set(ref.workspace, svc);
+		showQuarantine(c, svc);
 		const ws = ref.workspace, live = new Set<string>(), records = withCovers(slot, ws, listRuns(slot, ws));
 		if (invalid || !verifiedHistory(c, svc, records)) blockQueue(c, svc);
 		for (const rec of records.filter((r) => !r.outcome)) {
@@ -255,6 +257,8 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 		notice(workspace: string, text: string, key: string): boolean {
 			const svc = services.get(workspace);
 			if (c.n.stopped || !svc) return false; // a server that is stopping queues nothing (RV5-F002)
+			const retry = poolRetry(towerDir(slot, workspace), key, text, now());
+			if (retry?.delayed) return false;
 			const event = { kind: "notice" as const, text, at: iso(now()), messageId: key };
 			try {
 				const plan = planNotice(towerDir(slot, workspace), event, svc.queueBlocked ? undefined : { seq: svc.ref.record().seq, offered: svc.run?.offered });
@@ -266,6 +270,7 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 			} catch (cause) {
 				if (!(cause instanceof QueueFull || cause instanceof NoticeHeld)) throw cause;
 				log.line("queue-notice", { workspace, outcome: cause instanceof QueueFull ? "full" : "held" });
+				if (cause instanceof NoticeHeld) retry?.hold();
 				error("queue", `${workspace}: ${cause.message}`);
 				return false;
 			}
@@ -399,7 +404,7 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 				allyRuns: [...svc.allies.values()].filter((a) => !a.ended).map((a) => ({ id: a.rec.id, device: a.rec.device ?? "?", label: a.rec.deviceLabel ?? a.rec.deviceShort ?? (a.rec.device ?? "?").slice(0, 6), startedAt: a.rec.startedAt })),
 				...(svc.lastRun ? { lastRun: svc.lastRun } : {}),
 				...(recent ? { crashes: recent } : {}),
-				notices: svc.notices,
+				notices: svc.quarantine ? [...svc.notices, svc.quarantine] : svc.notices,
 				parked: svc.queueBlocked ? [] : readQueue(slot, workspace, true).map((e) => ({ id: e.id, kind: e.kind, ...(e.from?.name ?? e.from?.id ? { from: e.from?.name ?? e.from?.id } : {}), first: phrase(e.text.split("\n").find((l) => l.trim()) ?? "", 120) })),
 			};
 		},

@@ -17,7 +17,8 @@ function rig(t: TestContext, max = 10) {
 	const world = new ServerWorld(), { slot } = world;
 	const service = { workspace: ws, id: towerId(slot, ws), created: at, name: "tower", pane: "wA:p1", tab: "wA:t1", label: "A", seq: 0 };
 	writeService(slot, service);
-	const base = towerDir(slot, ws), rows = () => readQueue(slot, ws), now = () => Date.parse(at);
+	let elapsed = 0;
+	const base = towerDir(slot, ws), rows = () => readQueue(slot, ws), now = () => Date.parse(at) + elapsed;
 	const start = () => {
 		const record = readService(slot, ws)!;
 		const runs = createRuns({ slot, now, enabled: () => false, log: world.ctx().log, max: () => 1, model: () => undefined,
@@ -29,7 +30,7 @@ function rig(t: TestContext, max = 10) {
 	let runs = start();
 	t.after(async () => { await runs.stop(); await world.close(); });
 	const request = (messageId: string) => appendEvent(slot, service, { kind: "intercom", from: { id: "sender" }, messageId, text, note: "guidance", dlv: "original", at }, max);
-	return { slot, base, rows, request, service, restart: async () => { await runs.stop(); runs = start(); }, send: (k: string, body = text) => runs.notice(ws, body, k), log: () => readFileSync(fileOf(slot, "log"), "utf8") };
+	return { slot, base, rows, request, service, advance: (ms: number) => elapsed += ms, status: () => runs.status(ws), restart: async () => { await runs.stop(); runs = start(); }, send: (k: string, body = text) => runs.notice(ws, body, k), log: () => readFileSync(fileOf(slot, "log"), "utf8") };
 }
 
 test("a notice flood leaves request capacity at both limits, logs refusal without text and never spends the reserved sequence", t => {
@@ -114,6 +115,21 @@ test("interruption before aggregate rename preserves the old bytes; retry after 
 	await r.restart();
 	assert.ok(r.send(key(2)));
 	assert.deepEqual(readFileSync(path), published);
+});
+
+test("a held pool notice backs off for two hours across restarts and the tower shows the count", async t => {
+	const r = rig(t), k = 'pool_waits:p_123';
+	r.send(k); r.send('another');
+	const snapshot = queueHold(r.slot, ws, { kind: 'preview' }, Date.parse(at))!.snapshot!;
+	queueHold(r.slot, ws, { kind: 'quarantine', snapshot }, Date.parse(at));
+	await r.restart();
+	const attempts = () => r.log().match(/outcome=held/g)?.length;
+	assert.equal(r.send(k), false);
+	await r.restart(); r.advance(7_199_999);
+	assert.equal(r.send(k), false); assert.equal(attempts(), 1);
+	r.advance(1); assert.equal(r.send(k), false); assert.equal(attempts(), 2);
+	assert.match(r.status()!.notices.map(n => n.text).join(), /2 quarantined events await review/);
+	assert.deepEqual(r.rows(), []);
 });
 
 test("a quarantined or parked sample retry cannot recreate work, even under an alias", async t => {

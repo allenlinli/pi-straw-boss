@@ -68,14 +68,17 @@ test("status says gone with no server, and never prints the secret or the socket
 	assert.ok(!live.out.includes(world.record()!.secret) && !live.out.includes(world.record()!.socket) && !live.out.includes("secret"));
 });
 
-test("status carries the GUI's url from the record; a GUI stopped on purpose is gui-stopped while the server runs, and up starts it again on the same port under the same token and it answers 200", async () => {
+test("status carries the GUI's url from the record when it is asked for by name, and else no token; a GUI stopped on purpose is gui-stopped while the server runs, and up starts it again on the same port under the same token and it answers 200", async () => {
 	const s = await world.start();
 	await s.handle.ready;
 	const gui = world.record()!.gui!, url = `http://127.0.0.1:${gui.port}/${gui.token}/`;
-	assert.equal((await cli(["status"])).json?.url, url);
+	assert.equal((await cli(["status", "--url"])).json?.url, url);
+	const plain = await cli(["status"]);
+	assert.ok(!plain.out.includes(gui.token), "an agent may print it");
+	assert.deepEqual([plain.json?.url, (plain.json?.gui as { port?: number })?.port], [undefined, gui.port]);
 	const record = world.record()!;
 	assert.equal((await callControl(record.socket, record.secret, { cmd: "gui-stop" })).reply?.ok, true);
-	const stopped = await cli(["status"]);
+	const stopped = await cli(["status", "--url"]);
 	assert.deepEqual([stopped.json?.state, stopped.json?.url], ["gui-stopped", url]);
 	await assert.rejects(fetch(url), "the page is down");
 	const up = await cli(["up"]);

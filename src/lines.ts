@@ -420,7 +420,7 @@ export function openLine(d: LineDeps) {
 		return {
 			entry, back,
 			try(): Attempt {
-				const wake = looks.waking(stamp(), d.rowAt?.()), theirs = table.find(id)?.entry;
+				const wake = looks.waking(stamp(), d.rowAt?.()), waits = parse(read(file)), theirs = isEntry(waits) ? waits : table.find(id)?.entry;
 				if (theirs && theirs.pid !== pid) { const look = lookOf(scan(dir, wake)); return { ...judge(look, id), look, over: theirs }; } // attached, and started again before this look
 				try { touch(file); } catch { (mkdirSync(waitDir, { recursive: true, mode: 0o700 }), publish(file, waitDir, id, entry)); } // removed, or this turn was lost: its place stands
 				const s = scan(dir, wake), look = lookOf(s), { come, ...at } = judge(look, id), over = s.over.find((e) => e.id === id), aside = s.waiters.find((w) => w.entry.id === id && w.entry.pid === pid && w.entry.left !== undefined)?.entry;
@@ -430,8 +430,9 @@ export function openLine(d: LineDeps) {
 				const took = step((): Turn | undefined => {
 					tend();
 					const sure = lookOf(scan(dir));
-					if (!judge(sure, id).come || table.find(id)!.entry.pid !== pid) return undefined;
-					const disk = parse(read(file)), { news: _n, ...rest } = isEntry(disk) && disk.id === id ? disk : entry, body: Entry = { ...rest, state: "held", pid, takenAt: now() }, k = take(body, sure.width); // a word to one that waits asks nothing of a program that runs
+					const disk = parse(read(file));
+					if (!judge(sure, id).come || (isEntry(disk) && disk.pid !== pid)) return undefined;
+					const { news: _n, ...rest } = isEntry(disk) && disk.id === id ? disk : entry, body: Entry = { ...rest, state: "held", pid, takenAt: now() }, k = take(body, sure.width); // a word to one that waits asks nothing of a program that runs
 					return k === undefined ? undefined : hold(k, body, looks.awake());
 				});
 				return { ...at, look, ...(!took ? { busy: true as const } : took.done ? { turn: took.done } : {}) };

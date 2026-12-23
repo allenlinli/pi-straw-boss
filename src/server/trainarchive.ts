@@ -133,6 +133,7 @@ export function trainArchiver(d: ArchiverDeps) {
 
 	/** One ended train: moved (true), or left where it is. */
 	async function move(project: string, code: string, ended: Ended): Promise<boolean> {
+		if (!there(liveFolder(stateDir, project, code))) return false; // another server moved it
 		const snap = snapshot(project, code);
 		if (!snap) return false;
 		if ("refusal" in snap) return hold(project, code, "unreadable", snap.refusal);
@@ -147,7 +148,10 @@ export function trainArchiver(d: ArchiverDeps) {
 		const endedAt = boardEnd(board, read.end)?.at ?? board.updated, cars = settledCars(board, { ...kept?.cars, ...snap.cars }, others), missing = trainSettled(cars, now);
 		if (missing.length && now - Date.parse(endedAt) < LONGEST_WAIT_MS) return false;
 		if ((before && cameBack(project, code, now)) || (missing.length && now - lastWord(cars) < BACK_MS)) return hold(project, code, "back", missing.join("; "));
+		const first = !lock;
 		if (!(await locked())) return hold(project, code, "lock", "`train archive --off` or another server is at work on the archive");
+		// What was read before the lock may be another server's move by now: it is all read again under it.
+		if (first) return move(project, code, ended);
 		await breathe();
 		const open = d.opens?.of(project, code) ?? kept?.open;
 		const train: ArchivedTrain = {

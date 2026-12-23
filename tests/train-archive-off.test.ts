@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs, { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ import { takeLock } from "../src/server/trainlock.ts";
 import { archivePath, leavingDir, liveFolder, offMarker } from "../src/train/archive.ts";
 import { carsDir, trainboardDir, writeBoard } from "../src/train/board.ts";
 import { carFileName } from "../src/train/cars.ts";
-import { ago, archiver, boardOf, cleanStates, filesOf, HOUR, liveCodes, MIN, newState, plantCar, plantTrain, sha } from "./train-archive-rig.ts";
+import { ago, archiver, boardOf, cleanStates, filesOf, HOUR, liveCodes, MIN, newState, NOW, plantCar, plantTrain, sha } from "./train-archive-rig.ts";
 
 // `train archive --off` beside a server that moves trains (docs/specs/2026-12-23-train-archive.md, "The way back"): whichever comes first, each train is whole in one place, and a train's archive file goes only when the train is whole in the live folder.
 
@@ -31,9 +32,9 @@ async function off(dir: string, waitMs?: number): Promise<{ exit: number } & Sai
 test("the switch turned at a train's last look keeps the train live", async () => {
 	const { dir, before } = ended();
 	let looks = 0;
-	const w = archiver(dir, { alive: () => (++looks === 2 && writeFileSync(offMarker(dir), ""), false) });
+	const w = archiver(dir, { alive: () => (++looks === 3 && writeFileSync(offMarker(dir), ""), false) });
 	assert.equal(await w.look(), 0);
-	assert.equal(looks, 2, "the switch was turned at the last look");
+	assert.equal(looks, 3, "once before the lock, once under it, and the last look, at which the switch was turned");
 	assert.deepEqual([filesOf(trainboardDir(dir)), existsSync(join(leavingDir(dir, "acme"), A)), archivedCodes(dir)], [before, false, []]);
 });
 
@@ -46,6 +47,16 @@ for (const at of ["written", "listed", "out", "departure", "cars"] as const) tes
 	assert.ok(first.exit === 0 || first.busy, "it put everything back, or says that a server is at work");
 	if (first.exit) assert.equal((await off(dir)).exit, 0);
 	assert.deepEqual([filesOf(trainboardDir(dir)), archivedCodes(dir), w.events().filter((e) => e === "train-archive-error")], [before, [], []]);
+});
+
+test("a train that a second server moved while this one was about to ask for the lock stays whole in the archive", async () => {
+	const { dir, before } = ended(), url = new URL("../src/server/trainarchive.ts", import.meta.url).href;
+	const other = `const { trainArchiver } = await import(${JSON.stringify(url)}); console.log(await trainArchiver({ stateDir: ${JSON.stringify(dir)}, now: () => ${NOW}, log() {}, alive: () => false, pause: async () => {} }).look());`;
+	const moved: string[] = [], lifeOn = () => void (moved.length || moved.push(execFileSync(process.execPath, ["--input-type=module", "-e", other], { encoding: "utf8" }).trim()));
+	const w = archiver(dir, { book: { lifeOn, viewOf: () => undefined } });
+	assert.equal(await w.look(), 0);
+	assert.deepEqual([moved, archivedCodes(dir), w.logs], [["1"], [{ project: "acme", codes: [A] }], []]);
+	assert.deepEqual([(await off(dir)).back, filesOf(trainboardDir(dir))], [1, before]);
 });
 
 test("--off touches nothing while a server stays at work on the archive, and a server moves nothing while --off is at work", async () => {

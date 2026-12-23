@@ -40,7 +40,7 @@ A train that has not ended, or whose board does not read, never goes.
 
 ## The move
 
-The server takes the archive's lock for the first train of a look that goes, and holds it until the look ends.
+The server takes the archive's lock for the first train of a look that goes, reads that train again under it, and holds it until the look ends.
 
 1. Write `<code>.json` under a temporary name, flush it, rename it.
 2. Add its line to `index.jsonl`.

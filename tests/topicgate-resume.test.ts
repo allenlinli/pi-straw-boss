@@ -7,7 +7,7 @@ import { TOPIC_GATE_EVENT, type TopicGateQuery } from "../src/topicgate.ts";
 import { World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
 
-test("a refused resume distinguishes the legacy repo/folder entry from the submodule checkout the tower may have meant", async (t) => {
+test("a resume notice distinguishes the legacy repo/folder entry from the submodule checkout the tower may have meant", async (t) => {
 	const world = new World();
 	t.after(() => world.stopAll());
 	const r = repos(), legacy = "apps/editor", checkout = join(r.sb, legacy), common = join(r.sb, ".git/modules", legacy);
@@ -25,12 +25,14 @@ test("a refused resume distinguishes the legacy repo/folder entry from the submo
 	writeTopic(topicsDir(world.stateDir), topic);
 	const resume = (cwd: string) => {
 		const q: TopicGateQuery = { v: 1, resumed: true, home: r.sb, cwd };
+		const before = a.sent.length;
 		a.emit(TOPIC_GATE_EVENT, q);
-		return q.refusal;
+		assert.equal(q.refusal, undefined);
+		return a.sent.length > before ? String(a.sent.at(-1)!.content) : undefined;
 	};
 	const cwd = join(dir, "src"), refusal = resume(cwd) ?? "passed";
 	assert.match(refusal, /^sb: outside this main's topic\..*resumed subagent/);
-	assert.equal(resume(cwd), refusal, "an identical retry is not an override");
+	assert.equal(resume(cwd), undefined, "an identical retry is quiet");
 	const calls = refusal.split("\n").filter(line => line.startsWith("call_tower ")).map(line => JSON.parse(line.slice("call_tower ".length)) as { why: string; route?: string; message: string });
 	assert.equal(calls.find(call => call.why === "route")?.route, cwd, "the handoff keeps the requested folder");
 	const correction = calls.find(call => call.why === "blocked")?.message ?? "";
@@ -40,7 +42,7 @@ test("a refused resume distinguishes the legacy repo/folder entry from the submo
 	assert.match(unrelated, /outside this main's topic/);
 	assert.doesNotMatch(unrelated, /legacy|replace/i, "an unrelated repository gets no correction hint");
 	writeTopic(topicsDir(world.stateDir), { ...topic, repos: ["libraries/ttt"] });
-	assert.match(resume(r.ttt) ?? "passed", /replace/i, "a standalone checkout with the matching basename is also only a suggestion");
+	assert.match(resume(join(r.ttt, 'src')) ?? "passed", /replace/i, "a standalone checkout with the matching basename is also only a suggestion");
 	writeTopic(topicsDir(world.stateDir), { ...topic, repos: [r.sb, checkout] });
 	assert.equal(resume(cwd), undefined, "only the explicitly corrected topic covers this worktree");
 });

@@ -3,7 +3,8 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { lex } from "./procs/guard.ts";
 import { topicRequest, handOffWork } from "./topiccalls.ts";
-import { type Topic, placeOf, repoAt, targetName, taskTargets, topicCovers, topicsDir, topicView } from "./topic.ts";
+import { nameOf, netMembers } from './reach.ts';
+import { type Topic, holdsTopic, readTopic, placeOf, repoAt, targetName, taskTargets, topicCovers, topicsDir, topicView } from "./topic.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
@@ -11,14 +12,14 @@ import { panes, workspaces } from "./herdr.ts";
 import { recordTopicInput } from "./topicinput.ts";
 
 // The topic gate (docs/specs/2026-11-30-topic-mains.md, The gate): a main's writing subagent, a worktree or branch it creates, and a todo it creates whose anchor or cwd is in a repository outside its topic are
-// refused, with the call_tower args that hand the work to the tower. Read-only work passes; so does a call that quotes the boss's own words in its override field, which sb logs. Towers, trains, integrators and
+// allowed, with call_tower args for an optional handoff. A verified quote is still logged. Towers, trains, integrators and
 // members are never gated. The subagent's check comes from sb's host over the event bus (host/surface.ts), the worktree's at bash's tool_call, the todo's as pi-todo-ledger's change guard `sb-topic` (or at
 // rpiv-todo's tool_call): sb has no worktree helper of its own, and the ledger package keeps no rule of sb's.
 
-/** The host's question (v1): a launch's role, folder and override; the main's extension sets `refusal` synchronously when it refuses. */
+/** The host's question (v1): a launch's role, folder and override; `refusal` is for compatibility with older listeners. */
 export const TOPIC_GATE_EVENT = "straw-boss:topic-gate";
 /** `cwd` is the child's folder, `home` the launching session's own (where a main with no topic yet has its topic derived from). */
-export interface TopicGateQuery { v: 1; agent?: string; cwd: string; home?: string; override?: string; refusal?: string; /** A `subagent_resume`: the child of an ended run, judged again under the topic of now. */ resumed?: true; /** The tool call's id, which a notice of the pass is appended to the result of. */ callId?: string }
+export interface TopicGateQuery { v: 1; agent?: string; cwd: string; home?: string; override?: string; quoteWarning?: string; refusal?: string; /** A `subagent_resume`: the child of an ended run, judged again under the topic of now. */ resumed?: true; /** The tool call's id, which a notice of the pass is appended to the result of. */ callId?: string }
 export const LEDGER_TOPIC_GUARD = "sb-topic";
 export const BASH_OVERRIDE = /#\s*sb-topic-override:\s*(.+)$/m;
 /** The roles that only read (and report): a launch of one passes wherever it reads. */
@@ -131,12 +132,12 @@ export function todoTargets(params: Json, cwd: string, change?: Pick<LedgerChang
 	return [];
 }
 
-export interface Judged { refusal?: string; passed?: { repo: string; quote: string }; /** The targets outside a provisional topic, one per repository, which pass (F001). */ provisional?: string[] }
+export interface Judged { outside?: string[]; quoteWarning?: string; passed?: { repo: string; quote: string }; /** The targets outside a provisional topic, one per repository, which pass (F001). */ provisional?: string[] }
 const FIELD = { subagent: "topicOverride", todo: "metadata.topicOverride", bash: "a comment `# sb-topic-override: <his words>` at the end of the command" } as const;
 export type GateTool = keyof typeof FIELD;
 
-/** The refusal of work in `target`, outside `topic`: the topic, the place, and the call_tower args that hand it on. */
-export function refusalText(topic: Topic, what: string, target: string, tool: GateTool): string {
+/** Preserve the app path in both the notice and the optional handoff. */
+export function outsideText(topic: Topic, what: string, target: string): string {
 	// The place keeps its folder inside the repository (an app's), so the tower matches the main whose topic covers that folder, not the whole repository.
 	const repo = targetName(target), view = topicView(topic);
 	const relative = topic.repos.filter(e => !isAbsolute(e) && e.includes("/"));
@@ -144,10 +145,10 @@ export function refusalText(topic: Topic, what: string, target: string, tool: Ga
 	const legacy = checkout ? relative.filter(e => basename(e).toLowerCase() === basename(checkout).toLowerCase()) : [];
 	const request = legacy.length ? `If ${legacy.map(e => JSON.stringify(e)).join(" or ")} was meant to cover this whole repository, replace the intended legacy entry with the absolute checkout path ${JSON.stringify(checkout)}: <why>` : `widen my topic to take ${repo}: <why>`;
 	return [
-		`sb: outside this main's topic. Topic «${topic.name}» covers ${view.repos.join(", ")}; this ${what} works in ${repo} (${target}), so sb refused it.`,
-		"Hand it to the tower, which routes it to the main of that topic or opens one:",
+		`sb: outside this main's topic. Topic «${topic.name}» covers ${view.repos.join(", ")}; this ${what} works in ${repo} (${target}). The topic does not block this work.`,
+		`To hand it off, call the tower${topic.tower ? ` (${topic.tower})` : ''} with why: route:`,
 		handOffWork(placeOf(target)),
-		`To take this work yourself instead, ask the tower to ${legacy.length ? "check the legacy entry (repo/folder means a folder inside that repo)" : "widen your topic"}:\n${topicRequest(request)}\nIf the boss said to do it here, repeat the call with ${tool === "bash" ? FIELD.bash : `${FIELD[tool]} holding his words verbatim`}.`,
+		`Only the tower can ${legacy.length ? "correct the legacy entry (repo/folder means a folder inside that repo)" : "widen your topic"}:\n${topicRequest(request)}`,
 	].join("\n");
 }
 
@@ -155,7 +156,7 @@ export function refusalText(topic: Topic, what: string, target: string, tool: Ga
 export function provisionalText(topic: Topic, what: string, target: string): string {
 	const repo = targetName(target), view = topicView(topic);
 	return [
-		`sb: this ${what} works in ${repo} (${target}), outside this main's provisional topic «${topic.name}» (${view.repos.join(", ")}; ${view.provisional === "proposed" ? "proposed, not yet recorded by the tower" : "derived by sb"}). sb let it through: it refuses only against a topic the tower recorded.`,
+		`sb: this ${what} works in ${repo} (${target}), outside this main's provisional topic «${topic.name}» (${view.repos.join(", ")}; ${view.provisional === "proposed" ? "proposed, not yet recorded by the tower" : "derived by sb"}). sb let it through.`,
 		`To keep the work, ask the tower to confirm your topic:\n${topicRequest(`confirm my topic with ${repo}: <why>`)}`,
 		`To hand off the work instead:\n${handOffWork(placeOf(target))}`,
 		`sb tells you this once for ${repo}.`,
@@ -163,8 +164,7 @@ export function provisionalText(topic: Topic, what: string, target: string): str
 }
 
 /**
- * The judgment: the first target outside the topic refuses when the tower recorded the topic (a successor's inherited record too), unless the override quotes the boss; outside a provisional topic it passes with
- * `provisional` (the place), since a derivation or a proposal is a guess. A path in no git checkout is not judged.
+ * Recorded topics give a notice per target. Only authenticated quotes go in the audit log; a quote never grants authority.
  */
 export function judge(o: { topic: Topic | undefined; what: string; targets: readonly string[]; override?: string; tool: GateTool; boss: () => readonly string[] }): Judged {
 	if (!o.topic) return {};
@@ -175,10 +175,11 @@ export function judge(o: { topic: Topic | undefined; what: string; targets: read
 		const seen = new Set<string>(), all = o.targets.filter((t) => ((at) => at !== undefined && !topicCovers(o.topic!, t) && !seen.has(at.repo) && (seen.add(at.repo), true))(repoAt(t)));
 		return { provisional: all };
 	}
-	if (o.override === undefined) return { refusal: refusalText(o.topic, o.what, outside, o.tool) };
+	const targets = o.targets.filter(t => repoAt(t) && !topicCovers(o.topic!, t));
+	if (o.override === undefined) return { outside: targets };
 	const quote = fold(o.override);
-	if (quote.length < 4 || !o.boss().some((w) => fold(w).includes(quote))) return { refusal: `sb: the ${o.tool === "bash" ? "sb-topic-override" : FIELD[o.tool]} words are not in any of the boss's messages in this session; quote him verbatim, or route the work with call_tower (why route).\n\n${refusalText(o.topic, o.what, outside, o.tool)}` };
-	return { passed: { repo: repoAt(outside)!.repo, quote } };
+	if (quote.length < 4 || !o.boss().some((w) => fold(w).includes(quote))) return { outside: targets, quoteWarning: `sb: the ${o.tool === "bash" ? "sb-topic-override" : FIELD[o.tool]} words are not in any of the boss's messages in this session; quote him verbatim for the audit log.` };
+	return { outside: targets, passed: { repo: repoAt(outside)!.repo, quote } };
 }
 
 export interface GateDeps {
@@ -202,6 +203,7 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 	};
 	// A pass outside a provisional topic: logged each time, and told to the model once per repository, appended to the result of the very call that passed (review F001: by its id). A call the gate cannot tie
 	// to one id (a ledger change no running call matches) gets its notice as a message of its own instead, never on the result of a later call.
+	const ownerTargets = new Map<string, Map<string, string>>();
 	const told = new Set<string>(), notices = new Map<string, string[]>(), running = new Map<string, { tool: string; input: string }>();
 	const tell1 = (key: string | undefined, text: string) => {
 		if (key !== undefined && running.has(key)) return void notices.set(key, [...(notices.get(key) ?? []), text]);
@@ -223,29 +225,53 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 		return same.length === 1 ? same[0]![0] : mine.length === 1 ? mine[0]![0] : undefined;
 	};
 	/** `home`: the session's own folder (never a call's target: a main with no topic yet derives it from where it works); `key`: the id of the call that is judged. */
-	const decide = (tool: GateTool, what: string, targets: readonly string[], override: string | undefined, home: string | undefined, key: string | undefined): string | undefined => {
+	const decide = (tool: GateTool, what: string, targets: readonly string[], override: string | undefined, home: string | undefined, key: string | undefined, query?: TopicGateQuery): undefined => {
 		const topic = d.topic(home), out = judge({ topic, what, targets, ...(override !== undefined ? { override } : {}), tool, boss });
 		if (out.passed && topic) log(tool, topic, out.passed);
 		if (out.provisional && topic) provisional(tool, topic, what, out.provisional, key);
-		return out.refusal;
+		if (query && out.quoteWarning) query.quoteWarning = out.quoteWarning;
+		if (topic) for (const target of out.outside ?? []) {
+			const place = placeOf(target), identity = JSON.stringify([me(), place]);
+			if (told.has(identity)) continue;
+			told.add(identity);
+			const text = outsideText(topic, what, target);
+			if (key && running.has(key)) {
+				const items = ownerTargets.get(key) ?? new Map<string, string>();
+				ownerTargets.set(key, items.set(text, place));
+			}
+			tell1(key, text);
+		}
+		return undefined;
 	};
-	pi.on("tool_result", (event) => {
+	pi.on("tool_result", async (event) => {
 		running.delete(event.toolCallId);
 		const texts = notices.get(event.toolCallId);
 		if (!texts) return undefined;
 		notices.delete(event.toolCallId);
+		const targets = ownerTargets.get(event.toolCallId);
+		ownerTargets.delete(event.toolCallId);
+		if (targets && s.c) try {
+			const [sessions, ps] = await Promise.all([s.c.listSessions(), panes(cfg.run)]);
+			const mains = netMembers(sessions, ps).filter(m => m.role === 'main' && holdsTopic(m) && m.s.id !== me());
+			for (const [text, place] of targets) {
+				const owners = mains.filter(m => {
+					const t = readTopic(topicsDir(guiDir), m.s.id);
+					return t?.by === 'tower' && topicCovers(t, place);
+				});
+				if (owners.length) texts[texts.indexOf(text)] += `\nLive mains covering this target: ${owners.map(m => `${nameOf(m.s)} (${m.s.id})`).join(', ')}.`;
+			}
+		} catch { /* A missing net cannot stop the tool or its notice. */ }
 		return { content: [...event.content, ...texts.map((text) => ({ type: "text" as const, text }))] };
 	});
-	const judgeLaunch = (q: TopicGateQuery) => (readOnlyRole(q.agent) ? undefined : decide("subagent", q.resumed ? "resumed subagent" : `${q.agent ?? "bare"} subagent`, [q.cwd], q.override, q.home, q.callId ?? callOf([q.resumed ? "subagent_resume" : "subagent"])));
+	const judgeLaunch = (q: TopicGateQuery) => (readOnlyRole(q.agent) ? undefined : decide("subagent", q.resumed ? "resumed subagent" : `${q.agent ?? "bare"} subagent`, [q.cwd], q.override, q.home, q.callId ?? callOf([q.resumed ? "subagent_resume" : "subagent"]), q));
 	pi.events?.on(TOPIC_GATE_EVENT, (data) => {
 		const q = data as TopicGateQuery;
 		if (!isObject(q) || q.v !== 1 || typeof q.cwd !== "string" || (q.home !== undefined && typeof q.home !== "string") || (q.resumed !== undefined && q.resumed !== true) || (q.callId !== undefined && typeof q.callId !== "string")) return;
-		const refusal = judgeLaunch(q);
-		if (refusal) q.refusal = refusal;
+		judgeLaunch(q);
 	});
 	// pi-todo-ledger's change guard, registered from sb's side on its own event (as the train guard is, trainguard.ts); beside rpiv-todo the tool_call below judges the call, until the ledger is known. A move passes: it gives no todo a new target (docs/specs/2026-11-30-boss-fork.md).
 	let ledger = false;
-	// Each todo on its own, with its own override: the first one refused is the answer (F008).
+	// Each todo has its own targets and optional audit quote.
 	const todoRefusal = (params: Json, cwd: string, change?: LedgerChange, id?: string) => {
 		const snap = change ? undefined : snapshotOfBranch(s.branch()), known = isObject(snap) && Array.isArray(snap.tasks) ? snap.tasks : [];
 		for (const t of todoTargets(params, cwd, change, known)) {
@@ -280,8 +306,13 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 		if (event.toolName === "bash" && typeof input.command === "string") {
 			const found = await Promise.all(createTargets(input.command, cwd).map(async (m) => (m.workspace === undefined ? m : ((repo) => (repo ? { ...m, repo } : { ...m, unknown: true }))(await workspaceRepo(m.workspace)))));
 			const made = found.filter((m) => !("unknown" in m)), unknown = found.find((m) => "unknown" in m);
-			// A worktree whose repository sb cannot tell (Herdr names no one workspace) is refused under the tower's topic, asking for the folder; a provisional topic lets it through as it lets all through.
-			if (unknown && d.topic(cwd)?.by === "tower") return { block: true, reason: `sb: cannot tell which repository this herdr worktree create makes its worktree in (${unknown.workspace ? `workspace ${unknown.workspace} has no checkout sb can see` : "Herdr has no one selected workspace"}). Repeat it with --cwd <the repository's folder>, so the topic gate can judge it.` };
+			if (unknown && d.topic(cwd)?.by === 'tower') {
+				const identity = `workspace:${unknown.workspace}`;
+				if (!told.has(identity)) {
+					told.add(identity);
+					tell1(event.toolCallId, `sb: cannot tell which repository this herdr worktree create makes its worktree in (${unknown.workspace ? `workspace ${unknown.workspace} has no checkout sb can see` : 'Herdr has no one selected workspace'}). Use --cwd to identify it.`);
+				}
+			}
 			if (made.length) reason = decide("bash", made.some((m) => m.what === "worktree") ? "worktree" : "branch", made.map((m) => m.repo), BASH_OVERRIDE.exec(input.command)?.[1], cwd, event.toolCallId);
 		} else if (event.toolName === "todo" && !ledger) reason = todoRefusal(input, cwd, undefined, event.toolCallId);
 		return reason ? { block: true, reason } : undefined;

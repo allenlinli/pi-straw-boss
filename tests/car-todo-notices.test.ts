@@ -8,6 +8,7 @@ import { CarNotices, type Intercom } from "../src/server/carnotices.ts";
 import { postSteps, ridingItem } from "../src/server/carsteps.ts";
 import { CarTodos, type Move } from "../src/server/cartodos.ts";
 import { readBook } from "../src/server/logbook.ts";
+import { trainSettled } from "../src/server/trainsettled.ts";
 import { slipBlock } from "./train-guard-rig.ts";
 import { type CarWorld, carWorld, COORD, INTEG, repo } from "./train-car-rig.ts";
 import { SHA_A, SHA_B } from "./train-fixtures.ts";
@@ -273,6 +274,8 @@ test("a server restart loses no move and repeats none", async () => {
 	await t.set("received"); await t.work(); await t.tick();
 	await t.set("landed");
 	const settled = (await t.ask()).moves.find((m) => m.event === "todo:settle")!;
+		const { file, notice } = w.cars.book.read("acme").find((c) => c.file.car.head === SHA_A)!;
+		assert.deepEqual(trainSettled([{ ticket: "T-15", life: { file, notice } }], w.now()), [], "and no train waits for it");
 	await t.w.call({ cmd: "cars-moved", session: COORD, move: settled.id, said: { ok: true, id: 3, uid: T } });
 	await t.start();
 	assert.deepEqual((await t.ask()).moves.map((m) => m.event), ["todo:follow-up"], "what was done is kept with the car, what was not is offered again");

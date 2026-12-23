@@ -243,13 +243,13 @@ export function validateNoticeRecord(value: unknown): string[] {
 }
 export type NoticeStatus = { kind: "pending"; attempts: number; last?: string } | { kind: "delivered" | "escalated" | "recorded"; attempts: number; at: string };
 
-/** A notice settles on socket delivery, tower escalation, or a receipt or landing recorded because it needs nobody; queued, failed and unknown attempts are not enough. */
+/** A notice settles on socket delivery, tower escalation, or once it is recorded because it needs nobody; queued, failed and unknown attempts are not enough. */
 export function noticeStatus(record: NoticeRecord | undefined, state: CarState): NoticeStatus {
 	const entry = record?.states[state], attempts = entry?.attempts ?? [];
 	if (entry && isoTime(entry.deliveredAt)) return { kind: "delivered", attempts: attempts.length, at: entry.deliveredAt };
 	if (entry && isoTime(entry.escalatedAt)) return { kind: "escalated", attempts: attempts.length, at: entry.escalatedAt };
 	const settled = entry?.recordedAt ?? entry?.waivedAt;
-	if ((state === "landed" || state === "received") && isoTime(settled)) return { kind: "recorded", attempts: attempts.length, at: settled };
+	if (isoTime(settled)) return { kind: "recorded", attempts: attempts.length, at: settled };
 	const last = attempts.at(-1);
 	return last ? { kind: "pending", attempts: attempts.length, last: last.answer ?? last.outcome } : { kind: "pending", attempts: 0 };
 }

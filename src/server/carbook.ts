@@ -323,8 +323,8 @@ export class CarBook {
 	async readFor(req: { secret: unknown; project: unknown; /** The reader knows a notice that was recorded because it needs nobody. */ recorded?: unknown }): Promise<CarView[]> {
 		const { setter, train } = await this.registration.who(req.secret);
 		if (!isName(req.project)) throw refusal("sb: cars-read needs a project (a path-safe name)");
-		// An integrator or a train of 0.186.0 waits for the word of a receipt or landing that was recorded: it reads one that settled without the sender as escalated.
-		const noticeOf = (n: NoticeRecord) => { const out = structuredClone(n); if (req.recorded !== true) for (const s of [out.states.received, out.states.landed]) if (s && !s.escalatedAt && (s.recordedAt ?? s.waivedAt)) s.escalatedAt = s.recordedAt ?? s.waivedAt; return out; };
+		// An integrator or a train of 0.186.0 waits for the word of a state that was recorded: it reads one that settled without the sender as escalated.
+		const noticeOf = (n: NoticeRecord) => { const out = structuredClone(n); if (req.recorded !== true) for (const s of Object.values(out.states)) if (!s.escalatedAt && (s.recordedAt ?? s.waivedAt)) s.escalatedAt = s.recordedAt ?? s.waivedAt; return out; };
 		const project = req.project, view = (h: Held): CarView => ({ file: structuredClone(h.file), ...(h.notice ? { notice: noticeOf(h.notice) } : {}), ...(h.handover?.session === setter.session && !endOf(h.file) ? { inherited: structuredClone(h.handover.forward) } : {}) });
 		if (setter.role === "train") {
 			if (project !== train!.project) throw refusal(`sb: this train works for project ${train!.project}, not ${project}`);

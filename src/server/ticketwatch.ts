@@ -54,7 +54,7 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 		if (live && !claim.dead && claim.uid && items.some(it => it.id === claim.uid && it.state === "claimed")) continue;
 		const change = (next?: TicketClaim) => changeTicket(d.stateDir, key, claim, next);
 		const uid = claim.uid ?? (snapshot ??= store.list()).records.find(r => inProject(r, claim))?.uid;
-		const mine = (d.waitCars?.() ?? []).filter((c: CarFile) => c.car.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase()) && lineageOf(d.stateDir, c.coordinator, memo).at(-1) === head);
+		const mine = (d.sentCars?.() ?? []).filter((c: CarFile) => c.car.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase()) && lineageOf(d.stateDir, c.coordinator, memo).at(-1) === head);
 		const last = mine.flatMap(c => endOf(c) ?? []).filter(e => Date.parse(e.at) >= claim.at).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1), closed = !memo.records.some(x => idOfFile(x.record.file) === head) && !memo.closeouts.some(x => x.record.main.session === head);
 		let notice: Notice | undefined, found = false;
 		if (uid) store.transact(uid, "pool", r => {

@@ -75,6 +75,8 @@ export class CarBook {
 	onState(fn: () => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 	/** Only confirmed current lives; archived rides and unconfirmed restart history are not board facts. */
 	waitCars(): CarFile[] { return [...this.cars.values()].flatMap(held => [...held].flatMap(([k, h]) => k.includes(PAST) ? [] : [h.file])); }
+	/** The cars a sender has out or had an answer for, those that ended before the last start too (`waitCars` leaves them out). */
+	sentCars(): CarFile[] { return this.todoRead().lives.map(({ file }) => file); }
 	/** Where the car of a `car:` link is, a car the start took back too: still riding, home with the reason, or landed; undefined for one this book does not know (any more), or whose end a start cut: the files answer then (carfate.ts). */
 	fate(link: string): Fate {
 		const head = link.replace(/^car:/, ""), known = [...this.waitCars().map((file) => ({ file, endedAt: undefined })), ...[...this.unconfirmed.values()].map((u) => ({ file: u.delivery?.file ?? u.file, endedAt: u.endedAt }))].filter(({ file }) => file.car.head.startsWith(head));

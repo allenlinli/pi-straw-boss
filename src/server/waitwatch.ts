@@ -26,6 +26,8 @@ export interface WaitDeps {
 	waitDelivery?(): Promise<WaitDelivery | undefined>;
 	/** Whether a session clears its waits on landed cars and ended trains itself, and wakes when that lets a todo go on (cartodos.ts). */
 	settles?(session: string): boolean;
+	/** Every car the book holds with its sender, also one that ended before the last start. */
+	sentCars?(): readonly CarFile[];
 	/** Where the car of a `car:` link is (carbook.ts). */
 	fate?(link: string): ReturnType<CarBook['fate']>;
 	/** Where the work of a todo handed over with its cars is, and whose list has it. */

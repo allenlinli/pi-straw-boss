@@ -224,7 +224,7 @@ test("a ticket whose holder wrapped once its car rode stays claimed until the ca
 		const w = rig(t), uid = w.record(); w.start(w.first); w.claim(uid);
 		const at = () => new Date(w.clock.now()).toISOString(), cars: CarFile[] = [emptyCar({ project: "mp", app: "web", tickets: ["mp-1"], branch: "b", head: "a".repeat(40), coordinator: w.first.id })];
 		cars[0]!.states.push({ state: "received", at: at(), by: { ...by, role: "main" }, train: "2026-12-24-ha" });
-		w.deps.waitCars = () => cars;
+		w.deps.sentCars = () => cars;
 		w.live.delete(w.first.id);
 		await w.tick(); w.clock.advance(3 * DEAD_HOLD_MS); await w.tick();
 		assert.deepEqual([existsSync(w.file), w.towers], [true, []], "the work rides in the car: nobody picks it up again");
@@ -241,7 +241,7 @@ test("a ticket whose holder wrapped once its car rode stays claimed until the ca
 		const w = rig(t); w.claim((w.start(w.first), w.record()));
 		const car = emptyCar({ project: "mp", app: "web", tickets: ["MP-1"], branch: "b", head: "a".repeat(40), coordinator: old ? w.first.id : w.second.id });
 		if (old) car.states.push({ state: "returned", at: new Date(w.clock.now() - MIN).toISOString(), by, reason: "gate red" });
-		w.deps.waitCars = () => [car];
+		w.deps.sentCars = () => [car];
 		w.live.delete(w.first.id); await w.tick(); w.clock.advance(DEAD_HOLD_MS + 1); await w.tick();
 		assert.match(w.towers[0]!.text, /team_work pickup MP-1/);
 	}

@@ -223,6 +223,15 @@ async function twoApps() {
 	assert.deepEqual(await t.work(), []);
 	return { ...t, web, api: lives().find((l) => l.file.app === "rest-api")! };
 }
+test("the book names a sender's cars with their ends over a restart, for who asks what became of them", async () => {
+	for (const end of ["landed", "returned"] as const) {
+		const t = await world();
+		await t.set("received"); await t.work(); await t.set(end);
+		const book = await t.start();
+		assert.deepEqual([book.waitCars(), book.sentCars().map((f) => [f.car.tickets, f.coordinator, f.states.at(-1)!.state])], [[], [[["T-15"], COORD, end]]]);
+	}
+});
+
 test("F007 the first landing of a head in two apps holds up no train, and tells its sender nothing yet", async () => {
 	const { w, sent, tick, ask, web } = await twoApps(), missing = () => noticeSatisfied(w.cars.book.read("acme"), ["T-15"], "landed", { app: "web" });
 	sent.length = 0;

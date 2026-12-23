@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { measureBudgets, pageAssets } from "../scripts/budgets.mjs";
-import strawBoss, { createStrawBoss } from "../src/index.ts";
+import strawBoss from "../src/index.ts";
+import { createStrawBoss } from "../src/panefull.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 

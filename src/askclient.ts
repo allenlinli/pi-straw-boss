@@ -1,6 +1,6 @@
 import type { Got } from "./bossrelay.ts";
 import type { BossQuestion } from "./bossask.ts";
-import type { ServerCall } from "./traincar.ts";
+import type { ServerCall } from "./server-call.ts";
 
 // The asker's side of a blocking Ask (docs/specs/2026-11-28-boss-asks.md, `call_tower` boss questions): the sb server's commands as bossask.ts uses them, and an answer turned between the store's replies and the dialog's result.
 

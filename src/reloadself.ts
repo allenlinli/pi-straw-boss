@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { panes } from "./herdr.ts";
 import { subagents } from "./netdata.ts";
-import { armedLoop } from "./server/capops.ts";
+import { armedLoop } from "./armedloop.ts";
 import { ENTRY, type Kit } from "./state.ts";
 
 // A session's own part of the reload pass (docs/specs/2026-12-09-command-center.md §5, How a session is reloaded): the sb server asks through the session's bridge (bridge.ts `reload`); this sb checks the

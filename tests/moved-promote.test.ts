@@ -24,6 +24,27 @@ const move = (agent: Agent, tab: string, pane = agent.pane) => {
 	agent.pane = pane;
 };
 
+test("only a chatter on a vacant tab sees boss_promote, from its first prompt and after a move", async () => {
+	const lead = await start("lead", "wA:p1");
+	const visible = async (agent: Agent) => {
+		await agent.run();
+		assert.ok(agent.tools.has("boss_promote"), "registration stays in place across role changes");
+		return agent.active?.includes("boss_promote");
+	};
+	assert.equal(await visible(lead), true);
+	await lead.promote();
+	assert.equal(await visible(lead), false, "already main");
+	const chatter = await start("helper", "wA:p2");
+	assert.equal(await visible(chatter), false, "beside another main");
+	move(chatter, "wA:t2", "wA:p20");
+	assert.equal(await visible(chatter), true, "the new tab has no main");
+	move(chatter, "wA:t1");
+	assert.equal(await visible(chatter), false, "back beside the main");
+	await lead.stop();
+	await world.quiet();
+	assert.equal(await visible(chatter), true, "the main has left");
+});
+
 test("a chatter refused beside a main can promote on its new tab; the old main and its record stay put", async () => {
 	const lead = await start("lead", "wA:p1");
 	await lead.promote();

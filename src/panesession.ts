@@ -1,0 +1,88 @@
+import { fileURLToPath } from "node:url";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { retryTurns } from "./retryturn.ts";
+import { startBridge } from "./bridge.ts";
+import { registerProgress } from "./activity/progress.ts";
+import { interceptUi } from "./intercept.ts";
+import { registerDeclined } from "./declined.ts";
+import { createAuto } from "./auto.ts";
+import { serverAsk } from "./autoask.ts";
+import { registerChildKind } from "./childkind.ts";
+import { afterExit } from "./closing.ts";
+import { adoptedSource } from "./closeout.ts";
+import { GUARD_MS, RESTORE_WAIT_MS } from "./guard.ts";
+import { openBrowser } from "./openbrowser.ts";
+import { VERSION } from "./server/version.ts";
+import { copyText } from "./pairing.ts";
+import type { Ask } from "./host.ts";
+import { herdrApi, herdrCall, herdrRun, herdrWorld, socketRun, worldOf } from "./herdr.ts";
+import { slotOf } from "./server/record.ts";
+import { herdrEvents, herdrWatch } from "./server-watch.ts";
+import { registerDelegated } from "./workercap.ts";
+import { type Config, createKit, type Deps, type Kit } from "./state.ts";
+import { registerTrust } from "./trust/ask.ts";
+import { registerThreadTools } from "./threadtools.ts";
+import { registerDoctor } from "./doctorlive.ts";
+import { handedTasks } from "./carry.ts";
+import { recordTopicInput } from "./topicinput.ts";
+import { registerPriority } from "./todoledger.ts";
+import { registerLinkGuard } from "./pool/linkguard.ts";
+import { registerChildPool } from "./pool/waittool.ts";
+import { registerChildPoolGuard } from "./pool/fence.ts";
+import { registerTicketClaims } from "./pool/teamwork.ts";
+import { registerHeavy } from "./heavyguard.ts";
+import { registerHookGuard } from "./hookgrants.ts";
+import { linkSetUp, registerJobTool, viaServer } from "./link/jobtool.ts";
+
+const NUDGE_MS = 15_000;
+const DETECT_MS = 1_000;
+const ADOPT_MS = 2_000;
+const INTEGRATION_MS = 20_000;
+const JOIN_RETRY_MS = [1_000, 2_000, 5_000, 15_000];
+
+export function sessionConfig({ rotation, run: given, world: reading, api = herdrApi(), call = herdrCall(), copy = copyText, env = process.env, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), promptDir = fileURLToPath(new URL("../prompts", import.meta.url)), openUrl = openBrowser, watch = herdrWatch(), stateDir, autoTower = true, nudgeMs = NUDGE_MS, version = VERSION, guardMs = GUARD_MS, couple = true, events = herdrEvents(), detectMs = DETECT_MS, now = Date.now, later = afterExit, adoptMs = ADOPT_MS, restoreMs = RESTORE_WAIT_MS, integrationMs = INTEGRATION_MS, joinRetryMs = JOIN_RETRY_MS, link, server = given ? null : {}, ask, startRead, runSide, face, cwd = () => process.cwd(), idleLook, leadAskMs }: Deps = {}): Config {
+	// A run that is not injected is the real CLI, with its listings over the socket; an injected one answers everything itself, listings included.
+	const run = given ?? socketRun(herdrRun, call), world = reading ?? (given ? worldOf(given) : herdrWorld(call));
+	return { rotation, run, world, api, call, copy, env, sleep, promptDir, openUrl, watch, stateDir, autoTower, nudgeMs, version, guardMs, couple, events, detectMs, now, later, adoptMs, restoreMs, integrationMs, joinRetryMs, link, server, ask, startRead, runSide, face, cwd, idleLook, leadAskMs };
+}
+
+type Parent = Pick<Parameters<typeof startBridge>[1], "close" | "park" | "reload"> & { silent(): boolean; ask: Ask };
+
+/** Common to every pane. The parent's train sign and rotation fence must precede even the bridge. */
+export function registerPane(kit: Kit, parent?: Parent) {
+	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
+	const retry = retryTurns();
+	const bridge = startBridge(pi, {
+		todoChanged: () => progress.changed(), verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined,
+		close: parent?.close ?? (() => "A subagent is closed by the session that launched it."), park: parent?.park, reload: parent?.reload,
+	});
+	const progress = registerProgress(kit);
+	const declined = registerDeclined(pi);
+	const auto = createAuto(kit, { declined, bridge, silent: parent?.silent ?? (() => false), ask: cfg.ask ?? parent?.ask ?? serverAsk(kit) });
+	s.autoOn = auto.on;
+	registerTrust(pi, kit, undefined, auto.trust);
+	interceptUi(pi, auto);
+	const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, env.HERDR_PANE_ID, "turn-only").takeSubmit : undefined;
+	const priorityProof = registerPriority(pi, { childSubmit, handed: c => handedTasks(guiDir, c, (file, to) => adoptedSource(guiDir, file, to)) });
+	return { retry, bridge, auto, priorityProof };
+}
+
+/** A child never joins a tab's net. Even without a pane it serves threads and the pool. */
+export function registerChild(pi: ExtensionAPI, cfg: Config) {
+	const { env } = cfg, id = env.PI_SUBAGENT_ID;
+	if (!id) throw new Error("A child needs PI_SUBAGENT_ID");
+	const kit = createKit(pi, cfg), { guiDir } = kit;
+	if (env.HERDR_PANE_ID || !env.STRAW_BOSS_RUN_NONCE) registerLinkGuard(pi.events);
+	registerThreadTools(pi, env);
+	if (!env.STRAW_BOSS_RUN_NONCE) { registerChildPool(kit); registerTicketClaims(kit); }
+	if (!env.HERDR_PANE_ID) return;
+	const { auto, priorityProof } = registerPane(kit);
+	if (linkSetUp(cfg.stateDir ?? guiDir, env)) registerJobTool({ pi, env, remote: () => false, ask: viaServer(serverAsk(kit), kit.me) });
+	registerDoctor(pi, { env, role: () => "child", tell: kit.tell });
+	registerChildKind(pi, env);
+	registerChildPoolGuard(pi);
+	registerDelegated(pi, guiDir, id, env.SB_TIER);
+	auto.attach();
+	registerHookGuard(kit);
+	registerHeavy(kit, priorityProof);
+}

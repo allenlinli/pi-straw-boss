@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach } from "node:test";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
-import { createStrawBoss } from "../src/index.ts";
+import { createStrawBoss } from "../src/panefull.ts";
 import { HOST_STATE_KEY, hostState, setHostState } from "../src/host/state.ts";
 import { type Agent, World } from "./fakes.ts";
 import { type Hosted, startHosted } from "./gui-world.ts";
 
-// A review thread end to end (docs/specs/2026-11-23-lite-b2-d-e-f.md §2, §2.7 test 2): a main pairs a worker and a reviewer with `boss_pair`; each child's own module (src/threadtools.ts, loaded as pi loads it, through src/index.ts) asks
+// A review thread end to end (docs/specs/2026-11-23-lite-b2-d-e-f.md §2, §2.7 test 2): a main pairs a worker and a reviewer with `boss_pair`; each child's own module (src/threadtools.ts, loaded as pi loads it, through src/panefull.ts) asks
 // the running sb server over its real control socket (`callServer`: the record, the hello secret), which ties the child to its dispatcher by pi-herdr-agents' files laid out here.
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "psb-thread-")));

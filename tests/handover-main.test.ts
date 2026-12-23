@@ -45,6 +45,9 @@ test("a main's handover opens one successor tab in its workspace with its name a
 	const successor = world.agents.find((a) => a.id === NEW.main)!;
 	assert.equal(successor.tokens.sb_role, "main");
 	assert.equal(world.herdr.pane(NEW.pane).tokens.sb_duty, "standing");
+	await successor.run();
+	for (const name of ["call_peer", "boss_topic", "sb_ward", "boss_close_wrapped"]) assert.ok(successor.active?.includes(name), name);
+	assert.ok(!successor.active?.includes("boss_promote"));
 	const prompt = world.broker.delivered.filter((d) => d.to === NEW.main);
 	assert.equal(prompt.length, 1);
 	assert.doesNotMatch(prompt[0]!.message, /"action":"import"|drop completed todos/);

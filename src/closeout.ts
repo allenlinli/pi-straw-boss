@@ -117,7 +117,7 @@ export function createCloseout(d: CloseoutDeps) {
 	return { run };
 }
 
-/** The close-out of this session as index.ts wires it into its close (closing.ts): only a main under sb's own host has one. */
+/** The close-out of this session as panefull.ts wires it into its close (closing.ts): only a main under sb's own host has one. */
 export function mainCloseout(kit: Kit, sessions: () => Promise<Session[]>): () => Promise<unknown> {
 	const { pi, cfg, s, guiDir } = kit;
 	let close: ReturnType<typeof createCloseout> | undefined;

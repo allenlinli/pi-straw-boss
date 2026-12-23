@@ -45,6 +45,10 @@ test("boss_promote is refused in a train's tab, by the train and by anyone else 
 	assert.match(await train.promote(), /A train runs in this tab/);
 	const other = world.agent({ id: "other", pane: "wA:p50", tab: pane.tab_id });
 	await other.start();
+	for (const agent of [train, other]) {
+		await agent.run();
+		assert.ok(!agent.active?.includes("boss_promote"), `${agent.id} has no promotion in a train's tab`);
+	}
 	assert.match(await other.promote(), /A train \(train 1106m\) runs in this tab/);
 	await other.command("main");
 	await world.quiet();

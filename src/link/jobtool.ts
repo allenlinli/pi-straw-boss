@@ -13,12 +13,12 @@ import { LinkStore } from "./store.ts";
 // control socket as its parent would); refused in every remote turn (hooks.ts) and absent from ally and tower runs. The sb server checks the caller again (server/jobops.ts) and runs nothing itself here.
 
 export const JOB_TOOL = "link_job";
-export const JOB_DESCRIPTION = "Straw Link jobs, no model involved. run: a gate a linked unattended box declares (device, job, ref), its one-line result and log come back. evidence: a query on the device that serves evidence (target, query or queryFile), approved there, its result file comes back. list: what a device serves. status: your requests and jobs served here. cancel: your request. approve, decline: standing main of the provider. why is shown to the approver and grants nothing; dispute a refusal with call_tower why=blocked.";
+export const JOB_DESCRIPTION = "Straw Link, no model. run(device,job,ref): unattended box's declared gate; returns line and log. evidence(target,query or queryFile): approved there; returns file. list(device): offerings. status: your requests and local jobs. cancel: your request. Provider's standing main approves or declines. Approver sees why (one line); it grants nothing. Dispute via call_tower why=blocked.";
 export const jobParameters = () => Type.Object({
-	action: Type.Union(["run", "evidence", "list", "status", "cancel", "approve", "decline"].map((a) => Type.Literal(a))),
-	device: Type.Optional(Type.String()), job: Type.Optional(Type.String()), ref: Type.Optional(Type.String({ description: "run: a branch on origin or a 40-hex sha." })),
+	action: Type.String({ enum: ["run", "evidence", "list", "status", "cancel", "approve", "decline"] }),
+	device: Type.Optional(Type.String()), job: Type.Optional(Type.String()), ref: Type.Optional(Type.String({ description: "Branch on origin or 40-hex SHA" })),
 	target: Type.Optional(Type.String()), query: Type.Optional(Type.String()), queryFile: Type.Optional(Type.String()),
-	why: Type.Optional(Type.String({ description: "One line." })), ticket: Type.Optional(Type.String()), id: Type.Optional(Type.String({ description: "J<n>, E<n>, or the provider's request id." })),
+	why: Type.Optional(Type.String()), ticket: Type.Optional(Type.String()), id: Type.Optional(Type.String({ description: "J<n>, E<n> or provider request ID" })),
 });
 
 /** Whether Straw Link is set up on this computer, as a session's link module reads it (runtime.ts `inUse`), for a subagent that loads no link module. */

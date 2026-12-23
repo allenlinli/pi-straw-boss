@@ -39,7 +39,7 @@ export interface Topics {
 }
 
 /**
- * `holds`: whether this session holds a topic now (index.ts, with topic.ts `holdsTopic`): a tab's main that is no integrator, no train, no tower, and not a tower run. `settle` runs first at a turn's start: the
+ * `holds`: whether this session holds a topic now (panefull.ts, with topic.ts `holdsTopic`): a tab's main that is no integrator, no train, no tower, and not a tower run. `settle` runs first at a turn's start: the
  * kind's migration by name (mainduty.ts), so an `integ <project>` main is an integrator before anything is derived for it.
  */
 export function createTopics(kit: Kit, holds: () => boolean, settle: () => void = () => {}): Topics {

@@ -1,7 +1,6 @@
 import { basename } from "node:path";
 import { lex } from "./procs/guard.ts";
-import { isManifest } from "./server/towergate.ts";
-import { trainFromRequest } from "./trainrole.ts";
+import { isManifest, trainFromRequest } from "./trainrole.ts";
 
 // Catch direct deployments and shell wrappers, not arbitrary programs or shell expansion.
 function production(command: string, depth = 0): boolean {

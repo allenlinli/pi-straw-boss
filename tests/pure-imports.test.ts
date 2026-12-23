@@ -127,6 +127,15 @@ function reachable(entry: string): Set<string> {
 	visit(entry);
 	return seen;
 }
+test("a pi session loads no GUI or server watches; a child also skips the parent and run factories", () => {
+	const session = reachable("src/panefull.ts"), child = reachable("src/panesession.ts");
+	for (const file of ["src/gui.ts", "src/server/capops.ts", "src/server/towergate.ts"]) assert.ok(!session.has(file), file);
+	for (const file of ["src/session.ts", "src/tools.ts", "src/runmode.ts", "src/tower.ts", "src/traincar.ts", "src/trainguard.ts"]) {
+		assert.ok(session.has(file), file);
+		assert.ok(!child.has(file), file);
+	}
+});
+
 for (const entry of ["src/server/guihost.ts", "src/server/main.ts", "src/server/cli.ts", "src/link/guiport.ts"]) {
 	test(`${entry} loads none of tools.ts, pairing.ts, and trust/ask.ts`, () => {
 		const found = reachable(entry);
@@ -140,7 +149,7 @@ test("src/server/main.ts reaches no value import of pi's packages, and none of t
 	const reached = new Set<string>();
 	assert.deepEqual(bannedFrom("src/server/main.ts", undefined, reached), []);
 	assert.ok(reached.has("src/link/service.ts") && reached.has("src/link/holder.ts") && reached.has("src/link/election.ts"), "the link holder is in the server's graph");
-	for (const piSide of ["src/tools.ts", "src/pairing.ts", "src/trust/ask.ts", "src/link/runtime.ts", "src/link/hooks.ts", "src/link/approval.ts", "src/index.ts"]) assert.ok(!reached.has(piSide), `${piSide} is loaded by the server`);
+	for (const piSide of ["src/tools.ts", "src/pairing.ts", "src/trust/ask.ts", "src/link/runtime.ts", "src/link/hooks.ts", "src/link/approval.ts", "src/index.ts", "src/panefull.ts", "src/panesession.ts"]) assert.ok(!reached.has(piSide), `${piSide} is loaded by the server`);
 });
 
 // The page loads its modules in the browser: `vite build` shakes an unused `node:` import away, but `vite gui` (gui:dev) loads each module

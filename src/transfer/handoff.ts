@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { clearHeir, readCarry, writeCarry, writeHeir } from '../carry.ts';
 import { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest } from '../reviver.ts';
 import { markHandedOver } from '../roles.ts';
-import { armedLoop } from '../server/capops.ts';
+import { armedLoop } from '../armedloop.ts';
 import { ENTRY, type Kit, type PendingHandoff } from '../state.ts';
 import { trustDir } from '../trust/files.ts';
 import { monitorSource } from './monitor.ts';

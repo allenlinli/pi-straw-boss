@@ -65,6 +65,12 @@ test("after a Herdr restore the tower is the tower again and a main is the main 
 	await until(() => tokens("wA:p1").sb_role === "main", "the main is main again");
 	assert.equal(tokens("wA:p2").sb_role, "member");
 	assert.deepEqual([tower.tokens, main.tokens, member.tokens].map((t) => t.sb_role), ["tower", "main", "member"]);
+	for (const a of [tower, main, member]) {
+		await a.run();
+		assert.ok(!a.active?.includes("boss_promote"), `no vacancy for ${a.id}`);
+	}
+	assert.ok(tower.tools.has("boss_open_main"));
+	for (const name of ["call_peer", "boss_topic", "sb_ward"]) assert.ok(main.active?.includes(name), name);
 	assert.equal(await main.promote(), "You are already the main agent of tab work.");
 	assert.match(await member.promote(), /already has a main agent/, "the tab has its main, so the member stays a member");
 	assert.equal(world.herdr.commands("tab", "create").length + world.herdr.commands("agent", "start").length, 0, "no second tower opens for the restored main");

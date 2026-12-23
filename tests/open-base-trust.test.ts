@@ -223,7 +223,7 @@ async function hosted() {
 	const hold = (work: Promise<unknown>) => void (asking = work.catch((error) => void failures.push(error)).finally(() => (asking = undefined)));
 	return { h, hold, failures };
 }
-/** The trust handler a pi in `pane` registers at its load (index.ts: `registerTrust`), over the session's own way to the server; the GUI is not asked (its start time is not the recorded one), so a question that is asked as usual is pi's own: `undecided`. */
+/** The trust handler a pi in `pane` registers at its load (panesession.ts: `registerTrust`), over the session's own way to the server; the GUI is not asked (its start time is not the recorded one), so a question that is asked as usual is pi's own: `undecided`. */
 function piIn(h: Hosted, pane: string, notes: string[] = []) {
 	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 	const pi = { on: (type: string, handler: (event: unknown, ctx: unknown) => unknown) => void handlers.set(type, handler) } as never;

@@ -1,7 +1,8 @@
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { availableParallelism, homedir, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
-import { safeSession } from "../board.ts";
+import { armedLoop } from "../armedloop.ts";
+export { armedLoop };
 import { lineEntries } from "../boardline.ts";
 import { capDir, type MainFacts, readBudget, readStale } from "../capacity.ts";
 import { readAdjust } from "../capadjust.ts";
@@ -29,15 +30,6 @@ export { workerPointsOf } from "./workerwire.ts";
 
 // The server's side of the capacity watch (capwatch.ts): what it reads of this machine (pi-intercom's list, Herdr's panes, the board and capacity files, the load, `capacity.budget`), and whom it tells:
 // the tower of the main's workspace (as the stall watch finds it), this device's standing main, and for `under` and `stale` the main itself. Kept out of main.ts.
-
-/** pi-loop-monitor persists loops-<pi-session-id>.json. No mutating store import; consume only the active flag and expiry. */
-export function armedLoop(dir: string, session: string, now: number): boolean {
-	if (!safeSession(session)) return false;
-	try {
-		const { loops } = JSON.parse(readFileSync(join(dir, `loops-${session}.json`), "utf8"));
-		return Array.isArray(loops) && loops.some((l) => l?.status === "active" && typeof l.expiresAt === "number" && l.expiresAt > now);
-	} catch { return false; }
-}
 
 /** The live mains and trains of one reading, with every running subagent of each main's pane (no dashboard limit), when its session file last moved (and its own last move there, `worked`), and when its board entry was written. */
 export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof herdrPanes>>, boardDir: string, now: number, mtime: (file: string) => number | undefined, background?: (session: string, pane: string | undefined) => boolean, selfPoints?: ReadonlyMap<string, number>, watches?: (session: string) => WatchFact[], worked?: (file: string, mtime: number) => number | null | undefined): MainFacts[] {

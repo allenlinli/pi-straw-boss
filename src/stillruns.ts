@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { panes } from "./herdr.ts";
 import type { Ask } from "./host.ts";
 import { subagents } from "./netdata.ts";
-import { armedLoop } from "./server/capops.ts";
+import { armedLoop } from "./armedloop.ts";
 import type { Kit } from "./state.ts";
 
 // What still runs for this session, the one probe the idle nudge, the standing main's wake (docs/specs/2026-11-26-standing-prompt.md), boss_wrap, and the close of an old main that handed over (rotclose.ts) ask:

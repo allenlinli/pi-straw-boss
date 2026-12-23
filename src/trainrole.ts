@@ -1,4 +1,4 @@
-import { HEAD_LABEL, type HerdrRun, panes, TOWER_LABEL } from "./herdr.ts";
+import { HEAD_LABEL, type HerdrRun, type Pane, panes, TOWER_LABEL } from "./herdr.ts";
 import { isCode, isName, shortCode } from "./train/spec.ts";
 
 // The role `train` in Straw Boss's own records (docs/specs/2026-11-07-train-workers.md §3.3). A train is opened by the tower on an integrator's manifest, runs in a tab of its own, and is
@@ -37,6 +37,13 @@ export const trainLabel = (code: string): string => `train ${shortCode(code)}`;
  */
 export const isRoleLabel = (label: string): boolean => label === TOWER_LABEL || label === HEAD_LABEL || /^train \d{4}[a-z]{1,2}$/.test(label);
 
+/**
+ * A train manifest, the integrator's request to open a train (integrator.md, "one `train:` block"): a `train:` line that opens a block (nothing after it but a `{`), or a `train:` line beside a `project:` or
+ * `code:` key. A `train:` line with words after it and no such key is a train's own heads-up (`train: 2026-11-28-a deploying box-01`), not a manifest.
+ */
+const TRAIN_LINE = /^[ \t>*-]*["']?train["']?[ \t]*:/im, TRAIN_BLOCK = /^[ \t>*-]*["']?train["']?[ \t]*:[ \t]*(?:\{.*)?$/im, MANIFEST_KEY = /^[ \t>*-]*["']?(?:project|code)["']?[ \t]*[:=]/im;
+export const isManifest = (body: string) => TRAIN_BLOCK.test(body) || (TRAIN_LINE.test(body) && MANIFEST_KEY.test(body));
+
 /** The first `project:` and `code:` of the manifest the tower passes verbatim as the open's request (§5.3): `key: value` lines or JSON members, the manifest's own header first. */
 export function trainFromRequest(request: string): TrainId | { refusal: string } {
 	const find = (key: string) => new RegExp(`(?:^|[{,])[ \\t>*-]*["']?${key}["']?[ \\t]*[:=][ \\t]*["']?([^\\s"',}]+)`, "im").exec(request)?.[1];
@@ -52,7 +59,11 @@ export const appFromRequest = (request: string): string | undefined => /^\s*app:
 
 /** The live train of a tab, from its pane's tokens (`sb_role=train`, `sb_train`): the pi that runs in it, if any. A pane list that cannot be had is no answer, and throws. */
 export async function trainInTab(run: HerdrRun, workspaceId: string, tabId: string): Promise<TrainId | undefined> {
-	for (const p of await panes(run, workspaceId)) {
+	return tabTrain(await panes(run, workspaceId), tabId);
+}
+
+export function tabTrain(ps: Pane[], tabId: string): TrainId | undefined {
+	for (const p of ps) {
 		if (p.tab_id !== tabId || p.tokens?.sb_role !== TRAIN) continue;
 		const id = trainFromToken(p.tokens.sb_train);
 		if (id) return id;

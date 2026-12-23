@@ -82,3 +82,13 @@ test("a todo corrected just after a server start, before the car is taken back, 
 	await settleDown(t, [m]);
 	assert.deepEqual(status(m), ["#1 in_progress", "#2 completed"]);
 });
+
+test("a slip nobody answers for a day holds its todo no longer, with nothing else going on", async () => {
+	const { t, m } = await world("T-15 the fix");
+	m.send(A, { todo: "#1", branch: "one" }); m.send(B, { todo: "#1", branch: "two" });
+	await t.set("received", A); await settleDown(t, [m]);
+	assert.deepEqual(status(m), ["#1 in_progress"], "the second car is not in");
+	t.w.tick(DAY);
+	await settleDown(t, [m]);
+	assert.deepEqual(status(m), ["#1 completed"]);
+});

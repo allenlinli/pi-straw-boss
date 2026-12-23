@@ -383,13 +383,13 @@ export class CarBook {
 	}
 
 	/**
-	 * Every life with its notices, the ended ones a start took back too, and the forwards: what the sender's todos are moved by (cartodos.ts). A received car that a start has not taken back or returned yet counts as a slip without its answer:
+	 * Every life with its notices, the ended ones a start took back too, and the forwards of the last day: what the sender's todos are moved by (cartodos.ts). A received car that a start has not taken back or returned yet counts as a slip without its answer:
 	 * it may still land, so nothing goes on without it. No copy: read only.
 	 */
 	todoRead(): { lives: TodoLife[]; forwards: readonly ForwardRecord[] } {
 		const own = [...this.cars].flatMap(([project, held]) => [...held].map(([key, h]) => ({ project, key, file: h.file, ...(h.notice ? { notice: h.notice } : {}) })));
 		const back = this.unclaimed().map(({ file, told }): ForwardRecord => { const todo = told?.todo?.uid ?? file.todo; return { fwd: "", from: file.coordinator, to: [], at: Date.parse(told?.todo?.since ?? file.sent ?? file.states[0]!.at), slips: [{ app: file.app, ...file.car, ...(todo ? { todo } : {}) }] }; });
-		return { forwards: [...this.forwards, ...back], lives: [...own, ...[...this.unconfirmed.values()].flatMap((u) => (u.delivery ? [{ project: u.project, key: u.key, ...u.delivery }] : []))] };
+		return { forwards: [...this.forwards.filter((f) => liveForward(f, this.d.now())), ...back], lives: [...own, ...[...this.unconfirmed.values()].flatMap((u) => (u.delivery ? [{ project: u.project, key: u.key, ...u.delivery }] : []))] };
 	}
 	/** Changes what is kept of the sender's todo on the life `entry` was set in. */
 	updateTodo(project: string, key: string, entry: StateEntry, change: (todo: CarTodo) => void): void {

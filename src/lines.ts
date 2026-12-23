@@ -2,6 +2,7 @@ import { mkdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { capDir, readDevice } from "./capacity.ts";
 import { heavyLog, serverLives } from "./heavyslots.ts";
+import { ANSWER_MS, able } from "./lineforecast.ts";
 import { lineageHead } from "./pool/lineage.ts";
 import { compareRank, type Edge, isTier, orderKey, type Tier } from "./priority.ts";
 import type { Left } from "./procs/family.ts";
@@ -10,6 +11,7 @@ import type { Stamp } from "./server/awake.ts";
 import { LOCK_NAME, lockDirOf, takeLock } from "./server/trainlock.ts";
 import { beatWatch, HEARTBEAT_MS, hex, lookInWake, lookWatch, mtimeOf, pidAlive, type SlotLog, slotFiles, WAKE_ROW_MS } from "./slotfiles.ts";
 import { startOf as realStartOf } from "./startof.ts";
+export { ANSWER_MS, able } from "./lineforecast.ts";
 
 // Resource lines (docs/specs/2026-12-23-baton.md): who uses a shared machine or database next. One folder per line, `<state dir>/locks/lines/<line>/`, beside the heavy-job slots and with their file steps,
 // heartbeats and wake rule (slotfiles.ts): `<k>.lock` is a turn, `wait/<id>.json` a waiter, `line.json` the tower's width and pause, `history.json` the actual times. Unlike a heavy slot a turn is a promise
@@ -30,8 +32,6 @@ import { startOf as realStartOf } from "./startof.ts";
 /** The aging step of a line, in minutes (heavy slots: 10): turns run 10 to 45 minutes, so a `high` entry stands 30 minutes before a `normal` one that came at the same time, and `normal` 30 before `low`. */
 export const LINE_STEP_MIN = 30;
 export const KEEP_MS = 15 * 60_000, HISTORY_RUNS = 20, HISTORY_KEYS = 50;
-/** How long a joined entry has to start its turn, and a holder to answer at its cap. */
-export const ANSWER_MS = 5 * 60_000;
 /** How long an entry whose process is gone, or a word that one left the line, stays for a word its session could not be told yet. */
 export const WORD_MS = 24 * 3600_000;
 const LOCK = /^([1-9]\d{0,3})\.lock$/, WAIT = /^[0-9a-f]{8,32}\.json$/, ID = /^[0-9a-f]{8,32}$/;
@@ -51,7 +51,7 @@ export interface TurnRequest {
 	/** The attached entries whose work its session says this run does too: only for these does its `done` count. */ carries?: string[];
 }
 /** Put directly before or behind another entry, for as long as that one waits. */
-export interface Pin { at: number; before?: string; behind?: string }
+export interface Pin { at: number; before?: string; behind?: string; /** The boss did, from the roster. */ by?: "boss" }
 export interface Entry extends TurnRequest {
 	v: 1; id: string; line: string; kind: "command" | "join"; state: "waiting" | "offered" | "held"; pid: number; /** When a joined entry's pi started: another process may have its pid later. */ started?: string; queuedAt: number;
 	/** When its process left the line, or was told to by `turn attach`, or when a joined entry's session was found gone; the place is kept for 15 minutes. */ left?: number;
@@ -61,7 +61,7 @@ export interface Entry extends TurnRequest {
 	pin?: Pin; /** The entry whose run is to carry this one's work too: it stands aside until that ended, a command's without its process, and is back in its old place unless that ended `done` and `carries` it. */ with?: string;
 	/** A joined entry's offer, and how many it missed. */ offeredAt?: number; misses?: number;
 	/** A word for its session, sent by the sb server (server/linewatch.ts): `told` when it went out last, `unread` when it could not be delivered. */ news?: string; told?: number; unread?: true;
-	/** The tower asked the holder to stop at a safe point. */ yield?: { at: number; why: string }; /** How much `turn extend` added. */ extended?: number;
+	/** The tower asked the holder to stop at a safe point. */ yield?: { at: number; why: string }; /** How much `turn extend` added. */ extended?: number; /** When the boss stopped its turn: `turn run` ends its program within a second. */ stop?: number;
 	/** A joined holder at its cap: when it was asked, and when the tower was told. */ asked?: number; raised?: number; /** When its wait is twice the high end of its first forecast, and when the tower was told so. */ lateAt?: number; late?: number;
 	/** Its session was asked whether to drop it, since its todo is closed. */ closed?: true;
 }
@@ -69,10 +69,8 @@ export interface Entry extends TurnRequest {
 export interface Holder { k: number; entry?: Entry; gone?: true; lapsed?: true }
 /** `kept`: its process is gone and its place stands. `unmet`: its `after` does not hold yet. `carried`: it stands aside for the entry in `with`. All three let others pass. */
 export interface Waiter { entry: Entry; kept?: true; unmet?: true; carried?: true }
-/** `at`, `by`: when it was set, and the workspace of the tower that did. `told`: when the tower was last asked about a pause without an end. */
-export interface Pause { why: string; until?: number; at: number; by?: string; told?: number }
-/** Whether a waiter may take a turn when it is the first. */
-export const able = (w: Waiter) => !w.kept && !w.unmet && !w.carried;
+/** `at`, `by`: when it was set, and the workspace of the tower that did; `boss`: he did, from the roster, and no tower is asked about it. `told`: when the tower was last asked about a pause without an end. */
+export interface Pause { why: string; until?: number; at: number; by?: string; boss?: true; told?: number }
 /** Whether the entry `id` waits for `other`: by its `after`, behind the run it counts on, or through an entry in between. */
 export function waitsFor(look: LineLook, id: string, other: string): boolean {
 	const by = new Map(look.waiters.map((w) => [w.entry.id, w.entry])), seen = new Set([id]);
@@ -85,7 +83,7 @@ export interface Past { id: string; key: string; what: string; session: string; 
 
 export interface Turn {
 	id: string; k: number; waitedMs: number;
-	/** Refreshes the lock; the timer runs it every 30 s. */ beat(): void; /** The cap as it stands: the tower may move it. */ cap(): number;
+	/** Refreshes the lock; the timer runs it every 30 s. */ beat(): void; /** The cap as it stands: the tower may move it. */ cap(): number; /** Whether the boss stopped it. */ stopped(): boolean;
 	/** Writes the program and its guard into the turn before it may start. `lost`: the turn went to another while this process stood still. Undefined, here and below: another process is in the line's step. */ starts(program: Leader, guard?: Leader): "ok" | "lost" | undefined;
 	/** Keeps facts of the running program in the turn, for the looks of others once this process is gone. */ note(facts: Pick<Entry, "groups" | "end" | "ran" | "behind" | "passBy">): "ok" | "lost" | undefined;
 	/** Passes the turn on, keeping the time it took and what the program left running. */ end(how: End, ms?: number, behind?: readonly Left[]): true | undefined;
@@ -232,7 +230,7 @@ export function openLine(d: LineDeps) {
 		const c = parse(read(join(dir, "line.json"))), p = object(c) && object(c.pause) ? c.pause : undefined;
 		const width = object(c) && Number.isSafeInteger(c.width) && (c.width as number) >= 1 && (c.width as number) <= 64 ? (c.width as number) : 1;
 		const until = typeof p?.until === "string" ? Date.parse(p.until) : p?.until, ends = num(until) ? until : undefined;
-		return { width, ...(p && !(ends !== undefined && ends <= now()) ? { pause: { why: str(p.why) ? p.why : "", ...(ends !== undefined ? { until: ends } : {}), at: num(p.at) ? p.at : now(), ...(str(p.by) ? { by: p.by } : {}), ...(num(p.told) ? { told: p.told } : {}) } } : {}) };
+		return { width, ...(p && !(ends !== undefined && ends <= now()) ? { pause: { why: str(p.why) ? p.why : "", ...(ends !== undefined ? { until: ends } : {}), at: num(p.at) ? p.at : now(), ...(str(p.by) ? { by: p.by } : {}), ...(p.boss === true ? { boss: true as const } : {}), ...(num(p.told) ? { told: p.told } : {}) } } : {}) };
 	}
 	/** The waiters in the line's order, with who is passed over. A prerequisite takes the place of what waits on it (`orderKey`'s inheritance), and so does an entry that carries others. */
 	function ordered(waiters: Waiter[]): Waiter[] {
@@ -360,7 +358,7 @@ export function openLine(d: LineDeps) {
 		})?.done;
 		log("turn-taken", { id: first.id, slot: k, tier: lineTier(first), waitedMs: took - first.queuedAt, awakeMs: Math.round(waitedAwake) });
 		return {
-			id: first.id, k, waitedMs: took - first.queuedAt, beat, cap: () => current()?.cap ?? body.cap,
+			id: first.id, k, waitedMs: took - first.queuedAt, beat, cap: () => current()?.cap ?? body.cap, stopped: () => current()?.stop !== undefined,
 			starts(program, guard) {
 				const done = change({ program, ...(guard ? { guard } : {}), startedAt: now() });
 				if (done === "lost") (stop(), log("turn-lost", { id: first.id, slot: k }));
@@ -369,8 +367,8 @@ export function openLine(d: LineDeps) {
 			note: change,
 			end(how, ms, behind) {
 				const s = step(() => {
-					const e = current(), next = e?.yield && how === "stopped" ? lookOf(scan(dir)).waiters.find(able) : undefined;
-					if (e?.yield && how === "stopped") return back(e, k, next ? { pin: { at: now(), behind: next.entry.id } } : {}); // it made way: its place stands
+					const e = current(), yields = e?.yield && e.stop === undefined && how === "stopped", next = yields ? lookOf(scan(dir)).waiters.find(able) : undefined;
+					if (yields) return back(e, k, next ? { pin: { at: now(), behind: next.entry.id } } : {}); // it made way: its place stands
 					if (ms !== undefined) keep(body, how, ms, behind);
 					if (e) remove(file);
 				});

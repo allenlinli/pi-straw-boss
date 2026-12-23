@@ -251,5 +251,7 @@ export function heavyLines(l: Look, now: number, use?: ReadonlyMap<string, SlotU
 	const parts = l.holders.map((h) => ((u) => `${h.label} (${h.name ? `${h.name}, ` : ""}${u ? useText(u) : `${min(h.since)} min`})`)(use?.get(h.id)));
 	return [`heavy ${l.holders.length}/${l.count.inForce}: ${[...parts, ...(l.waiters.length ? [`${l.waiters.length} waiting`] : [])].join(" · ")}`];
 }
-/** The heavy line of a state folder's table, read only (`/boss board`). */
-export const boardHeavy = (stateDir: string, now: number) => heavyLines(openTable({ dir: heavyDirOf(lockDirOf(stateDir)), now: () => now, slots: () => slotCountOf(stateDir, now) }).look(), now, readSlotUse(stateDir, now));
+/** A look at a state folder's table, read only. */
+export const heavyLook = (stateDir: string, now: number): Look => openTable({ dir: heavyDirOf(lockDirOf(stateDir)), now: () => now, slots: () => slotCountOf(stateDir, now) }).look();
+/** The heavy line of that table (`/boss board`). */
+export const boardHeavy = (stateDir: string, now: number) => heavyLines(heavyLook(stateDir, now), now, readSlotUse(stateDir, now));

@@ -19,6 +19,7 @@ import { allyPort } from "./allyport.ts";
 import { placeOf, poolSink } from "./poolwire.ts";
 import { createPoolBox, NoTowerYet } from "./poolbox.ts";
 import { createAsks } from "./asks.ts";
+import { startSign } from "./linesign.ts";
 import { startLines } from "./linewatch.ts";
 import { startLinkWaits, type WaitsHub } from "./linkwaitsops.ts";
 import { cliBeside, createGuiHost, spawnRestart } from "./guihost.ts";
@@ -666,6 +667,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	const autoSafely = (work: () => void) => { try { work(); } catch (error) { recordError("auto", (error as Error).message); } };
 	autoSafely(() => auto?.start());
 	timers.push(setInterval(() => meter.run("auto-tick", () => autoSafely(() => (auto ?? follower)?.tick())), 2000));
+	let lines: ReturnType<typeof startLines> | undefined;
 	guiHost = createGuiHost({
 		meter,
 		...(auto ? { auto: autoPanel(auto, unattended) } : {}),
@@ -680,7 +682,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		restart: gui.restart ?? ((reason) => spawnRestart(cliBeside(), reason, "the GUI", serverEnv(env), slot.dir, undefined, true)),
 		failed: (code, text) => recordError(code, text), tailscale: gui.tailscale, bundle: gui.bundle, bindWaitMs: gui.bindWaitMs, ...(gui.lan ? { lan: gui.lan } : {}), ...(gui.trainyard ? { trainyard: gui.trainyard } : {}),
 		// The page's tower units: the service's state and queue in the net, the composer as a boss event, and the notices' buttons (towers is built below, after the GUI host, and may be absent).
-		tower: towerPanel(() => towers, cfg.run), head: headSeam(slot, now), trainCars: () => cars?.book, asks: () => bossAsks,
+		tower: towerPanel(() => towers, cfg.run), head: headSeam(slot, now), trainCars: () => cars?.book, asks: () => bossAsks, ...(slot.primary ? { lines: () => lines } : {}),
 		...(slot.primary ? { operateHost: makeOperateHost } : {}),
 	});
 	// The tower service (behind `towerRuns.enabled`): it stands in for each workspace's tower, and finds the tabs again when a new Herdr server takes over.
@@ -727,7 +729,8 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), stops });
 	waitsHub = startLinkWaits({ slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, client: () => client, serverId: serverId(slot), owners: () => procs, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });
 	// The resource lines (linewatch.ts, docs/specs/2026-12-23-baton.md): one look at the table on Herdr's 5 s tick below, whose reading the towers get too; the primary server's, as the lines are the computer's.
-	const lines = slot.primary ? startLines({ stateDir: slot.stateDir, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, tell: tellVia(() => client, serverId(slot), "line_notice") }) : undefined;
+	const listed = () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected")));
+	lines = slot.primary ? startLines({ stateDir: slot.stateDir, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: listed, towers: () => towers, tell: tellVia(() => client, serverId(slot), "line_notice") }) : undefined;
 	towers = createTowers({
 		meter, ...(lines ? { lines: lines.reading } : {}),
 		ally: allyPort(() => link), allows, asks, cars: cars.book, waits: waitsHub.router,
@@ -755,7 +758,8 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	procs = startProcs({ meter, readProcesses, dir: slot.dir, stateDir: slot.stateDir, env, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, events: cfg.events, ...(stall ? { watch: (table) => stall.sample(table) } : {}), primary: slot.primary, ...(o.procs ? { over: o.procs } : {}), stops, leaving: () => Boolean(leaving) || phase === "stopping" || phase === "restarting" });
 	let downSince: number | undefined;
 	const herdrUp = o.herdrUp ?? (() => herdrListens({ slot, platform }));
-	const lineLook = () => { if (lines && phase === "ready") void meter.run("lines", () => lines.tick()).catch((error: Error) => log.line("error", { code: "lines", text: phrase(error.message, 200) })); };
+	const lineSign = startSign({ stateDir: slot.stateDir, env, now, run: cfg.run, world: () => cfg.world(), sessions: listed, unitPane: (key) => guiHost!.watchNet().lookup(key)?.pane });
+	const lineLook = () => { const watch = lines; if (watch && phase === "ready") void meter.run("lines", async () => { await watch.tick(); await lineSign(watch.reading() ?? []); }).catch((error: Error) => log.line("error", { code: "lines", text: phrase(error.message, 200) })); };
 	timers.push(setInterval(() => (lineLook(), void meter.run("herdr-poll", herdrUp).then((up) => {
 		if (up) return void (downSince = undefined);
 		downSince ??= now();

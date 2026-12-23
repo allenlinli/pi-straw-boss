@@ -139,15 +139,24 @@ function capClock(cap: () => number, now: () => number) {
 	return { reached, count, stop: () => clearTimeout(timer) };
 }
 
+/** `stop`, or `other` once it holds, looked at every second until `done`. */
+function either(stop: Stop, other: () => boolean): Stop & { done(): void } {
+	let came = false, timer: NodeJS.Timeout | undefined;
+	const asked = Promise.race([stop.asked, new Promise<void>((yes) => (timer = setInterval(() => { if (other()) (came = true, clearInterval(timer), yes()); }, TICK_MS).unref()))]);
+	return { asked, came: () => came || stop.came(), done: () => clearInterval(timer) };
+}
+
 /** Runs the program inside its turn: its heavy slot when it needs one, its cap, the end of all it started, and the turn passed on. `lost`: the turn went on while this process stood still, and nothing ran; `back`: this process was
  * told to end before the program started, and the place is kept. No `turn`: the program runs inside an outer one. */
 async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io: TurnIo, stop: Stop): Promise<number | "lost" | "back"> {
 	const now = io.now ?? Date.now;
+	const quit = turn ? either(stop, () => turn.stopped()) : { ...stop, done() {} }, bossed = () => Boolean(turn?.stopped()); // the boss's stop, from the roster, is one as a signal is
 	const change = async (what: () => unknown) => { try { return await settle(what, PASS_MS) !== undefined; } catch { return false; } };
 	const pass = async (how: End, ms?: number, behind?: readonly Left[]) => { if (turn && !(await change(() => turn.end(how, ms, behind)))) await change(() => turn.leave(how, ms)); }; // a turn that cannot be passed on is freed as a dead one's is
-	const back = async () => { if (turn) await change(() => turn.back()); return "back" as const; };
-	const slot = await slotFor(program, line, req, io, stop);
-	if (slot === "stopped") return back();
+	const back = async () => { if (bossed()) return (await pass("stopped"), bossSaid(), STOPPED); if (turn) await change(() => turn.back()); return "back" as const; };
+	const bossSaid = () => io.err(`sb: the boss stopped «${req.what}» on ${line}; ask him before you run it again\n`);
+	const slot = await slotFor(program, line, req, io, quit);
+	if (slot === "stopped") return back().finally(quit.done);
 	const { held, lent, caps } = slot, k = held ?? lent;
 	const noted = new Set<number>();
 	try {
@@ -176,7 +185,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 		try {
 			if (turn) {
 				let begun: "ok" | "lost" | undefined;
-				try { begun = await settle(() => turn.starts(leader, guard?.pid === undefined ? undefined : leaderOf(guard.pid)), Infinity, stop); } catch (error) { return (await drop(), held?.release(), await pass("failed"), broken(io, line, error)); }
+				try { begun = await settle(() => turn.starts(leader, guard?.pid === undefined ? undefined : leaderOf(guard.pid)), Infinity, quit); } catch (error) { return (await drop(), held?.release(), await pass("failed"), broken(io, line, error)); }
 				if (begun !== "ok") {
 					await drop();
 					held?.release();
@@ -214,10 +223,11 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 			}
 			// What it starts in groups of its own is seen while the process that started it still runs.
 			void (async () => { for (let ms = FIRST_LOOK_MS; family && !own; ms = Math.min(ms * 2, LOOK_MS)) { await Promise.race([new Promise<void>((done) => setTimeout(done, ms).unref()), ended]); if (over || own) return; await family.look(); } })();
-			const first = await Promise.race([ended, stop.asked.then(() => "stopped" as const), clock.reached.then(() => "cap" as const)]), ms = clock.count(), done = own;
+			const first = await Promise.race([ended, quit.asked.then(() => "stopped" as const), clock.reached.then(() => "cap" as const)]), ms = clock.count(), done = own;
 			over = true;
 			clock.stop();
 			let gone = true;
+			if (first === "stopped" && bossed()) bossSaid();
 			if (first !== "ended" && !(first === "cap" && done?.passBy !== undefined)) { // a program that ended by itself before its cap keeps what it left
 				if (first === "cap") io.err(`sb: «${req.what}» reached its cap of ${spanText(cap())} and is stopped\n`);
 				if (first === "killed") io.err(`sb: the program was ended by ${done!.exit.signal}, so what it left running is stopped: ${leftText(family!.left())}\n`);
@@ -240,6 +250,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 			for (const pid of noted) forgetOwned(pid);
 		}
 	} finally {
+		quit.done();
 		held?.release();
 	}
 }

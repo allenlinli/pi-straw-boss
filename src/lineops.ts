@@ -1,5 +1,5 @@
 import { able, type Entry, type Line, type LineLook, type Pause, type Table, type TurnRequest, unasked, waitsFor } from "./lines.ts";
-import { agreed, forecast, forecastText, rangeText, ranOf, spanText } from "./linetext.ts";
+import { agreed, forecast, forecastText, pauseText, rangeText, ranOf, spanText } from "./linetext.ts";
 import { ordinal } from "./slotfiles.ts";
 
 // What a session does with its joined entries (`cli.mjs turn join`, `start`, `end`, `extend`, `attach`) and what the tower does with a line (`tower_line`, linetool.ts; `turn order` for a project lead), as changes of one line's table inside
@@ -62,7 +62,7 @@ export function placeText(look: LineLook, id: string, now: number): string {
 	const list = look.waiters.filter(able), at = list.findIndex((w) => w.entry.id === id), me = look.waiters.find((w) => w.entry.id === id);
 	if (me?.carried) return `it stands aside for ${me.entry.with}, whose session ${agreed(look, me.entry) ? "agreed" : "was asked"} to carry it`;
 	const times = forecastText(forecast(look, now, ranOf(now)).get(id));
-	return `${at < 0 ? "waiting for its --after; others pass meanwhile" : `${ordinal(at + 1)} in line`}, ${times}${look.pause ? `; the line is paused: ${look.pause.why}` : ""}`;
+	return `${at < 0 ? "waiting for its --after; others pass meanwhile" : `${ordinal(at + 1)} in line`}, ${times}${look.pause ? `; the line is ${pauseText(look, now)}` : ""}`;
 }
 
 /** What an entry's `--carries` comes to: which ids count, which are not attached to it, and which attached entries it leaves out. */
@@ -166,13 +166,13 @@ const waiterOf = (t: Table, line: string, id: string): Entry => {
 	return found.entry;
 };
 /** Puts one waiting entry directly before another. It stops nobody. A lead (`may`: its own project's entries) puts the other one directly behind instead, so the project gives up its own place and no other project's entry stands later. */
-export function order(t: Table, line: string, id: string, before: string, now: number, may?: (e: Entry) => boolean): string {
+export function order(t: Table, line: string, id: string, before: string, now: number, may?: (e: Entry) => boolean, by?: "boss"): string {
 	const e = waiterOf(t, line, id), other = waiterOf(t, line, before);
 	if (e.id === other.id) throw new Error("an entry cannot go before itself");
 	const stood = t.look().waiters.map((w) => w.entry), at = (x: Entry) => stood.findIndex((y) => y.id === x.id);
 	for (const x of [e, other, ...stood.filter((y) => y.with === other.id)]) if (may && !may(x)) throw new Error(`${x.id} ${quoted(x)} is of ${x.project ? `project ${x.project}` : "no project sb knows"}: a lead orders its own project's entries, and across projects only the tower decides (call_tower why shared, first line "line: ${line}")`);
 	if (may && at(e) < at(other)) return `${quoted(e)} stands before ${quoted(other)} on ${line} already`;
-	if (may) t.put({ ...other, pin: { at: now, behind: e.id } }); else t.put({ ...e, pin: { at: now, before: other.id } });
+	if (may) t.put({ ...other, pin: { at: now, behind: e.id } }); else t.put({ ...e, pin: { at: now, before: other.id, ...(by ? { by } : {}) } });
 	return `${quoted(e)} goes before ${quoted(other)} on ${line}: ${t.look().waiters.map((w) => quoted(w.entry)).join(", ")}`;
 }
 export function pause(t: Table, line: string, p: Pause): string {
@@ -218,24 +218,33 @@ export function suggest(t: Table, line: string, ids: readonly string[], why: str
 	for (const e of all) t.put(add(e, `the tower suggests one run on ${line} for ${names}: ${why}. ${e.id === first.id ? `If you agree to do the others' work in your run, ${agreeHow(first, all.slice(1).map((x) => x.id))}` : `If you agree, \`cli.mjs turn attach ${e.id} --to ${first.id}\`: you are done when that session agrees and its run ends done, and have your old place back when not`}. No answer changes nothing.`));
 	return `suggested to ${all.length} sessions; ${quoted(first)} would carry the run. They decide`;
 }
-/** Takes an entry off the line, a joined holder's turn too; a running command is stopped by nobody but its cap and its own session. */
-export function drop(t: Table, line: string, id: string, why: string, now: number): string {
+/** Takes an entry off the line, a joined holder's turn too; a running command is stopped by nobody but its cap, its own session, and the boss (`stop`). `why`: a tower's reason; none, and the boss did it. */
+export function drop(t: Table, line: string, id: string, why: string | undefined, now: number): string {
 	const found = t.find(id);
 	if (!found) throw new Error(`no entry ${id} is on ${line}`);
 	const { entry: e, k } = found;
 	if (e.state === "held" && e.kind === "command") throw new Error(`${id} ${quoted(e)} is a running command: ask with yield, or lower its cap`);
 	if (e.state === "held") t.keep(e, "dropped", now - (e.startedAt ?? now));
-	t.out({ ...e, end: "dropped", news: `the tower took ${quoted(e)} (${id}) off the line ${line}: ${why}.${e.state === "held" ? " Its turn is over: do not use the resource any more." : ""}` }, k);
+	t.out({ ...e, end: "dropped", news: `${why === undefined ? "the boss" : "the tower"} took ${quoted(e)} (${id}) off the line ${line}${why === undefined ? "" : `: ${why}`}.${e.state === "held" ? " Its turn is over: do not use the resource any more." : ""}` }, k);
 	return `${quoted(e)} left the line ${line}, and its session is told`;
 }
 
+/** The boss stops a turn: a joined holder's is over at once, and its session is told; a running command ends itself with all it started, and passes the turn on (server/turncli.ts). */
+export function stop(t: Table, line: string, id: string, now: number): string {
+	const found = t.find(id), { entry: e, k } = found ?? {};
+	if (!e || k === undefined) throw new Error(`no entry ${id} has a turn on ${line}`);
+	if (e.kind === "join") return drop(t, line, id, undefined, now);
+	t.put({ ...e, stop: e.stop ?? now }, k);
+	return `${quoted(e)} on ${line} is told to end`;
+}
+
 /** Waiting entries of one line that one run could serve: the same project and key, or a branch, train, database, host or port they both name. */
-export function pairsOf(look: LineLook, named: (text: string) => readonly string[]): { a: Entry; b: Entry; why: string }[] {
-	const list = look.waiters.filter((w) => !w.carried).map((w) => w.entry), out: { a: Entry; b: Entry; why: string }[] = [];
+export function pairsOf(look: LineLook, named: (text: string) => readonly string[]): { a: Entry; b: Entry; why: string; names?: string[] }[] {
+	const list = look.waiters.filter((w) => !w.carried).map((w) => w.entry), out: ReturnType<typeof pairsOf> = [];
 	list.forEach((a, i) => list.slice(i + 1).forEach((b) => {
 		const both = named(`${a.what} ${a.title ?? ""}`).filter((x) => named(`${b.what} ${b.title ?? ""}`).includes(x));
 		if (a.project !== undefined && a.project === b.project && a.key === b.key) out.push({ a, b, why: `both run ${a.key} of ${a.project}` });
-		else if (both.length) out.push({ a, b, why: `both name ${both.slice(0, 2).join(", ")}` });
+		else if (both.length) out.push({ a, b, why: `both name ${both.slice(0, 2).join(", ")}`, names: both.slice(0, 2) });
 	}));
 	return out;
 }

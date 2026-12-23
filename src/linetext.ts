@@ -1,6 +1,8 @@
 import { clock } from "./capacity.ts";
 import type { After, Entry, Est, LineLook, Past, Waiter } from "./lines.ts";
+import { forecast } from "./lineforecast.ts";
 import type { Left } from "./procs/family.ts";
+export { forecast, ranOf } from "./lineforecast.ts";
 
 // The words of the resource lines (lines.ts): the times a person writes (`10-20m`, `30m`, `08:00`), the forecast of a turn, and the text of `turn list`. Pure.
 
@@ -50,45 +52,10 @@ export function missText(past: readonly Past[], key: string, est: Est): string |
 	return `you said ${rangeText(est)}; the last ${last.length === 1 ? "one" : COUNT[last.length]} took ${took}${capped ? ` (${capped} stopped at ${capped === 1 ? "its" : "their"} cap)` : ""}`;
 }
 
-/** When each waiter's turn comes, in ms from now, by the low ends and by the high ends: a forecast, never a promise. Nothing while a pause has no end. `ran`: how long a turn's program has run, nothing before it started. */
-export function forecast(l: LineLook, now: number, ran: (e: Entry) => number | undefined): Map<string, Est> {
-	const out = new Map<string, Est>();
-	if (l.pause && l.pause.until === undefined) return out;
-	const from = Math.max(0, (l.pause?.until ?? now) - now), asc = (a: number, b: number) => a - b;
-	const starts = (side: "low" | "high") => {
-		const ends = new Map<string, number>(), start = new Map<string, number>();
-		const left = l.holders.map(({ entry: e }) => {
-			if (!e) return 0;
-			const past = ran(e) ?? 0, rest = e.passBy !== undefined ? (side === "low" ? 0 : Math.max(0, e.passBy - now)) : Math.max(0, (side === "low" ? e.est.low : past <= e.est.high ? e.est.high : e.cap) - past); // past its range it may run to its cap
-			ends.set(e.id, rest);
-			return rest;
-		}).sort(asc);
-		const free = left.length >= l.width ? left.slice(left.length - l.width) : [...Array<number>(l.width - left.length).fill(0), ...left]; // a narrowed line passes on only once enough turns ended
-		const queue = l.waiters.filter((w) => !w.carried && (side === "high" || !w.kept)); // a kept place may come back or not; a carried entry has no turn of its own
-		const ready = ({ entry: { after: a } }: Waiter) => (!a ? 0 : "at" in a ? a.at - now : ends.get(a.entry) ?? (queue.some((q) => q.entry.id === a.entry) ? Infinity : 0));
-		while (queue.length) {
-			free.sort(asc);
-			const soon = queue.map(ready), next = Math.max(from, free[0]!), able = soon.findIndex((t) => t <= next), first = able >= 0 ? able : soon.indexOf(Math.min(...soon));
-			const at = Math.max(next, Number.isFinite(soon[first]!) ? soon[first]! : 0), [w] = queue.splice(first, 1), end = at + w!.entry.est[side];
-			start.set(w!.entry.id, at);
-			ends.set(w!.entry.id, end);
-			free[0] = end;
-		}
-		return start;
-	};
-	const low = starts("low"), high = starts("high");
-	for (const { entry: { id }, carried } of l.waiters) if (!carried) {
-		const b = high.get(id)!, a = low.get(id) ?? b;
-		out.set(id, { low: Math.min(a, b), high: Math.max(a, b) });
-	}
-	return out;
-}
-/** How long a turn has run, by the wall clock. */
-export const ranOf = (now: number) => (e: Entry) => (e.startedAt === undefined ? undefined : Math.max(0, now - e.startedAt));
 export const forecastText = (f: Est | undefined) => (f ? `forecast: in ${rangeText(f)}` : "no forecast");
 
 const untilText = (until: number | undefined, now: number) => (until !== undefined ? ` until ${clock(until, now)}` : "");
-export const pauseText = (l: LineLook, now: number) => (l.pause ? `paused${untilText(l.pause.until, now)}${l.pause.why ? `: ${l.pause.why}` : ""}` : undefined);
+export const pauseText = (l: LineLook, now: number) => (l.pause ? `paused${l.pause.boss ? " by the boss" : ""}${untilText(l.pause.until, now)}${l.pause.why ? `: ${l.pause.why}` : ""}` : undefined);
 /** `not before 08:00`, `after MP-1 gate`: what an entry waits for besides its turn. */
 export function afterText(after: After, l: LineLook, now: number): string {
 	if ("at" in after) return `not before ${clock(after.at, now)}`;
@@ -98,7 +65,7 @@ export function afterText(after: After, l: LineLook, now: number): string {
 /** Who asked for the front, and why. */
 export const frontText = (e: Entry) => (e.urgent ? `urgent: ${e.urgent}` : e.boss ? "front: a turn the boss started" : e.tier === "urgent" ? "urgent, by its todo" : undefined);
 /** Who was put where, while the other one still waits. */
-const pinText = (e: Entry, l: LineLook) => { const at = e.pin?.before ?? e.pin?.behind, other = l.waiters.find((w) => w.entry.id === at)?.entry; return other && `put ${e.pin!.before === undefined ? "behind" : "before"} «${other.what}»`; };
+const pinText = (e: Entry, l: LineLook) => { const at = e.pin?.before ?? e.pin?.behind, other = l.waiters.find((w) => w.entry.id === at)?.entry; return other && `${e.pin!.by === "boss" ? "the boss put it" : "put"} ${e.pin!.before === undefined ? "behind" : "before"} «${other.what}»`; };
 /** Whether the session of the run an entry counts on said that it does this work too. */
 export const agreed = (l: LineLook, e: Entry) => [...l.holders, ...l.waiters].some((x) => x.entry?.id === e.with && x.entry?.carries?.includes(e.id));
 /** Why a waiter does not stand where its age and tier put it, or is passed over. */
@@ -116,7 +83,7 @@ export function leftText(left: readonly Left[]): string {
 export function holderText(h: LineLook["holders"][number], ran: (e: Entry) => number | undefined): string {
 	const e = h.entry, took = e && ran(e);
 	if (!e) return "a turn this sb cannot read";
-	return `«${e.what}», ${took === undefined ? `${e.state === "offered" ? "offered" : "not started yet"}, ${rangeText(e.est)}` : `${spanText(took)} of ${rangeText(e.est)}${took > e.cap ? ", past its cap" : took > e.est.high ? ", past its range" : ""}`}, cap ${spanText(e.cap)}${e.ran !== undefined ? `; it ended${e.end ? ` (${END[e.end] ?? e.end})` : ""} and left running: ${leftText(Array.isArray(e.behind) ? e.behind : [])}` : h.gone ? (e.kind === "join" ? "; its session is gone, and the turn stands 15 minutes for it" : "; its turn run is gone and the program still runs") : ""}${e.yield ? `; asked to make way: ${e.yield.why}` : ""}`;
+	return `«${e.what}», ${took === undefined ? `${e.state === "offered" ? "offered" : "not started yet"}, ${rangeText(e.est)}` : `${spanText(took)} of ${rangeText(e.est)}${took > e.cap ? ", past its cap" : took > e.est.high ? ", past its range" : ""}`}, cap ${spanText(e.cap)}${e.ran !== undefined ? `; it ended${e.end ? ` (${END[e.end] ?? e.end})` : ""} and left running: ${leftText(Array.isArray(e.behind) ? e.behind : [])}` : h.gone ? (e.kind === "join" ? "; its session is gone, and the turn stands 15 minutes for it" : "; its turn run is gone and the program still runs") : ""}${e.yield ? `; asked to make way: ${e.yield.why}` : ""}${e.stop !== undefined ? "; the boss stopped it" : ""}`;
 }
 /** The lines `turn list` prints for one line. */
 export function lineText(l: LineLook, past: readonly Past[], now: number, ran: (e: Entry) => number | undefined): string {

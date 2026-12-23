@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { heavyOf } from "../src/heavy.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { type Line, lineOf } from "../src/lines.ts";
+import { stop as stopTurn } from "../src/lineops.ts";
 import { ownTodo, SESSION_PID, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
 import { sendSignal } from "../src/procs/kill.ts";
 import { run } from "../src/server/cli.ts";
@@ -489,4 +490,21 @@ test("a program that a signal of its own ended (an abort, a crash) ended by itse
 	assert.ok(alive(pid!));
 	assert.match(run.said.join(""), /still running, and not stopped/);
 	assert.deepEqual(w.line().past().map((r) => r.end), ["failed"]);
+});
+
+test("the boss stops a running program from the roster: all of it ends, the turn passes on, and the exit code is that of a stop, not of a cap; so does one that waits for its heavy slot", { skip: SKIP }, async (t) => {
+	const w = world(t), first = w.turn("first", writes("main"));
+	await until(() => w.has("main.pid"), "the program");
+	const holder = () => w.line().look().holders[0]!.entry!;
+	w.line().change((x) => stopTurn(x, "box2", holder().id, Date.now()));
+	assert.equal(await first.code, 143);
+	assert.match(first.said.join(""), /sb: the boss stopped «first» on box2/);
+	assert.equal(alive(Number(w.text("main.pid"))), false);
+	assert.deepEqual([w.line().look().holders, w.line().look().waiters, w.line().past().map((r) => r.end)], [[], [], ["stopped"]]);
+	const slot = w.table.ticket(slotReq("x")).try().held!, heavy = w.turn("heavy", "", heavyJob(w, "a", "echo > ran\n"));
+	await until(() => heavy.progress().some((m) => m.startsWith("waiting for a heavy slot")), "the wait for a slot");
+	w.line().change((x) => stopTurn(x, "box2", holder().id, Date.now()));
+	assert.equal(await heavy.code, 143);
+	assert.deepEqual([w.has("ran"), w.line().look().holders, w.line().look().waiters], [false, [], []], "it never ran, and keeps no place");
+	slot.release();
 });

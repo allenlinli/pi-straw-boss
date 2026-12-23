@@ -1,7 +1,7 @@
 import { type HerdrRun, type Session, workspaces } from "../herdr.ts";
 import type { LineReading } from "../lineboard.ts";
 import { adopted, capText, changed, offerText, withCli } from "../lineops.ts";
-import { ANSWER_MS, able, type Entry, type Line, type LineLook, lineNames, lineOf } from "../lines.ts";
+import { ANSWER_MS, able, type Entry, type Line, type LineLook, lineNames, lineOf, type Table } from "../lines.ts";
 import { forecast, ranOf, spanText } from "../linetext.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { nameOf } from "../reach.ts";
@@ -42,6 +42,7 @@ const waitingText = (l: LineLook) => ((list) => (list.length ? `Waiting: ${list.
 export function createLineWatch(d: LineWatchDeps) {
 	const alive = d.alive ?? pidAlive, later = new Map<string, number>(), lines = new Map<string, Line>();
 	let reading: LineReading[] | undefined, busy = false, last: number | undefined;
+	const opened = (name: string) => { if (!lines.has(name)) lines.set(name, d.open(name)); return lines.get(name)!; }, plain = (line: Line): LineReading => ({ look: line.look(), past: line.past }), /** Lines that `change` changed while a look was at work. */ moved = new Set<string>();
 	/** Sends once; what could not be sent is tried again after `RETRY_MS`. Undefined: not yet time. */
 	async function send(key: string, work: () => Promise<boolean>): Promise<boolean | undefined> {
 		if (d.now() < (later.get(key) ?? 0)) return undefined;
@@ -107,7 +108,7 @@ export function createLineWatch(d: LineWatchDeps) {
 		}
 
 		const p = l.pause;
-		if (p && p.until === undefined) {
+		if (p && p.until === undefined && !p.boss) { // his own pause is his to end
 			const since = p.told ?? p.at, told = () => changed(line, (t) => { const at = t.look().pause; if (at && at.until === undefined) t.configure({ pause: { ...at, told: now } }); });
 			if (now - since >= PAUSE_MS && (await tower(`line-pause:${line.name}:${since}`, async () => p.by, `Resource line ${line.name} is paused without an end for ${spanText(now - p.at)}: ${p.why || "no reason given"}. ${waitingText(l)} Resume it, or pause it again with an until (tower_line).`))) await told();
 		}
@@ -132,12 +133,21 @@ export function createLineWatch(d: LineWatchDeps) {
 				last = at;
 				let live: Promise<LiveSession[]> | undefined;
 				for (const name of d.names()) {
-					if (!lines.has(name)) lines.set(name, d.open(name));
-					const line = lines.get(name)!;
+					const line = opened(name);
 					try { next.push(await look(line, slept, () => (live ??= d.sessions()))); } catch (error) { d.log("line-error", { line: name, text: (error as Error).message.slice(0, 200) }); }
 				}
-				reading = next;
+				reading = next.map((r) => (moved.has(r.look.line) ? plain(opened(r.look.line)) : r));
+				moved.clear();
 			} finally { busy = false; }
+		},
+		/** The names of the lines there are. */
+		names: d.names,
+		/** One change of a line, which the reading has at once. */
+		async change<T>(name: string, work: (t: Table) => T): Promise<T> {
+			const line = opened(name), done = await changed(line, work);
+			if (busy) moved.add(name);
+			reading = reading?.map((r) => (r.look.line === name ? plain(line) : r));
+			return done;
 		},
 		/** The last look's reading; undefined before the first. */
 		reading: () => reading,

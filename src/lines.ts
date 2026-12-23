@@ -14,8 +14,9 @@ import { startOf as realStartOf } from "./startof.ts";
 // that nobody else runs, so three things are stricter here:
 // - A turn's number is never above the line's width, so the hard link itself lets only `width` in.
 // - Every change of the line (a take, a hand-over, freeing the dead, taking a kept place back) is one step under the line's own lock (`step.lock`, trainlock.ts), so no look acts on what another has just changed.
-// - A dead wrapper frees its turn only once the process group of its program is gone. A holder is judged dead as a heavy slot's is (its pid is gone, or its file is over 3 minutes old outside a wake); a holder
-//   wrongly judged so (it stood still) either still has its program, which keeps the turn, or has not started it, and `starts` then refuses it.
+// - A dead wrapper frees its turn only once its program is gone: the program's process group, the groups of what it started (`groups`, procs/family.ts), and the guard that ends them all. A holder is judged dead as a
+//   heavy slot's is (its pid is gone, or its file is over 3 minutes old outside a wake); a holder wrongly judged so (it stood still) either still has its program, which keeps the turn, or has not started it, and
+//   `starts` then refuses it.
 // An entry whose process is gone before its program started (it waited in line, or for a heavy slot inside its turn) keeps its place for 15 minutes, is passed over meanwhile, and the same session's next `turn run`
 // with the same key takes it back. An entry names its todo and never touches it.
 // Fields this version does not know are kept when an entry moves on, and a lock it cannot read as an entry counts as held: a newer sb may share the folder.
@@ -29,7 +30,7 @@ const LOCK = /^([1-9]\d{0,3})\.lock$/, WAIT = /^[0-9a-f]{8,32}\.json$/, ID = /^[
 export interface Est { low: number; high: number }
 export type After = { at: number } | { entry: string };
 export type End = "done" | "failed" | "cap" | "stopped" | "dead" | "dropped";
-/** The process that leads the program's group, and its start time where it could be read. */
+/** The process that leads (or led) a process group, and its start time where it could be read. */
 export interface Leader { pid: number; started?: string }
 /** What `turn run` asks for. */
 export interface TurnRequest {
@@ -40,7 +41,8 @@ export interface TurnRequest {
 export interface Entry extends TurnRequest {
 	v: 1; id: string; line: string; kind: "command"; state: "waiting" | "held"; pid: number; queuedAt: number;
 	/** When its process left the line; the place is kept for 15 minutes. */ left?: number;
-	takenAt?: number; program?: Leader; /** When the program started: elapsed time and the cap count from it. */ startedAt?: number; /** How the program ended, and after how long, while something it started still holds the turn. */ end?: End; ran?: number;
+	takenAt?: number; program?: Leader; /** The process that ends the program when the wrapper dies. */ guard?: Leader; /** The groups that what the program started leads, where they are not the program's own. */ groups?: Leader[];
+	/** When the program started: elapsed time and the cap count from it. */ startedAt?: number; /** How the program ended, and after how long, while something it started still holds the turn. */ end?: End; ran?: number;
 }
 /** `gone`: its wrapper is dead and the program still runs. No `entry`: a lock this version cannot read. */
 export interface Holder { k: number; entry?: Entry; gone?: true }
@@ -54,8 +56,8 @@ export interface Past { id: string; key: string; what: string; session: string; 
 export interface Turn {
 	id: string; k: number; waitedMs: number;
 	/** Refreshes the lock; the timer runs it every 30 s. */ beat(): void;
-	/** Writes the program into the turn before it may start. `lost`: the turn went to another while this process stood still. Undefined, here and below: another process is in the line's step. */ starts(program: Leader): "ok" | "lost" | undefined;
-	/** Keeps facts of the running program in the turn, for the looks of others once this process is gone. */ note(facts: Pick<Entry, "end" | "ran">): "ok" | "lost" | undefined;
+	/** Writes the program and its guard into the turn before it may start. `lost`: the turn went to another while this process stood still. Undefined, here and below: another process is in the line's step. */ starts(program: Leader, guard?: Leader): "ok" | "lost" | undefined;
+	/** Keeps facts of the running program in the turn, for the looks of others once this process is gone. */ note(facts: Pick<Entry, "groups" | "end" | "ran">): "ok" | "lost" | undefined;
 	/** Passes the turn on, keeping the time it took. */ end(how: End, ms?: number): true | undefined;
 	/** Gives the turn up before its program started; the place is kept. */ back(): true | undefined;
 	/** Leaves the lock to what is left of the program: the next look frees the turn once that is gone. Until it is written, the turn would be kept as `dead`. */ leave(how: End, ms?: number): true | undefined;
@@ -90,8 +92,10 @@ const isPast = (b: unknown): b is Past => object(b) && str(b.id) && str(b.key) &
 const condition = (e: Entry) => e.after as { at?: unknown; entry?: unknown } | undefined;
 /** The entry this one waits for. */
 const prerequisite = (e: Entry) => { const other = condition(e)?.entry; return str(other) ? other : undefined; };
+/** All that keeps a dead wrapper's turn: its program and the groups below it. */
+const programsOf = (e: Entry) => [e.program, ...(Array.isArray(e.groups) ? e.groups : [])].filter((p): p is Leader => object(p) && Number.isSafeInteger(p.pid) && (p.pid as number) > 1);
 /** An entry as it waits: what only a turn has is gone. */
-const waiting = ({ takenAt: _t, program: _p, startedAt: _s, end: _e, ran: _r, ...e }: Entry, left: number): Entry => ({ ...e, state: "waiting", left });
+const waiting = ({ takenAt: _t, program: _p, guard: _g, groups: _gs, startedAt: _s, end: _e, ran: _r, ...e }: Entry, left: number): Entry => ({ ...e, state: "waiting", left });
 /** The tier an entry stands at: a reason given with `--urgent` and the boss's own turn go to the front as an urgent todo does, by arrival among themselves. */
 export const lineTier = (e: Pick<Entry, "tier" | "urgent" | "boss">): Tier => (e.urgent || e.boss ? "urgent" : e.tier);
 
@@ -152,7 +156,7 @@ export function openLine(d: LineDeps) {
 			const k = Number(m[1]), entry = parse(read(file));
 			if (!isEntry(entry)) (entry !== undefined || now() - at <= KEEP_MS ? holders : dead).push({ k, at }); // a newer version's turn is held for as long as its file is there
 			else if (live(entry.pid, file, pass)) holders.push({ k, entry });
-			else if (entry.program && runs(entry.program)) holders.push({ k, entry, gone: true });
+			else if (programsOf(entry).some(runs) || (object(entry.guard) && !alive(entry.pid) && runs(entry.guard))) holders.push({ k, entry, gone: true }); // a guard watches a wrapper that merely stood still for as long as that lives
 			else dead.push({ k, entry, at });
 		}
 		return { waiters, holders: holders.map(({ k, entry, gone }): Holder => ({ k, ...(entry ? { entry } : {}), ...(gone ? { gone } : {}) })).sort((a, b) => a.k - b.k), dead, expired };
@@ -237,8 +241,8 @@ export function openLine(d: LineDeps) {
 		log("turn-taken", { id: first.id, slot: k, tier: lineTier(first), waitedMs: took - first.queuedAt, awakeMs: Math.round(waitedAwake) });
 		return {
 			id: first.id, k, waitedMs: took - first.queuedAt, beat,
-			starts(program) {
-				const done = change({ program, startedAt: now() });
+			starts(program, guard) {
+				const done = change({ program, ...(guard ? { guard } : {}), startedAt: now() });
 				if (done === "lost") (stop(), log("turn-lost", { id: first.id, slot: k }));
 				return done;
 			},

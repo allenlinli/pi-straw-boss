@@ -152,6 +152,27 @@ test("a dead wrapper's turn passes on only once its program is gone; one that ne
 	assert.deepEqual([again.ticket.back, again.ticket.entry.id, again.ticket.entry.takenAt, again.ticket.entry.state], [true, b.ticket.entry.id, undefined, "waiting"]);
 });
 
+test("a dead wrapper's turn stands while a group its program started runs, or the guard that ends them; one that merely stood still is not held by its guard (review F001)", () => {
+	const w = world(), a = w.join("a"), b = w.join("b"), turn = a.ticket.try().turn!;
+	assert.equal(turn.starts({ pid: 7 }, { pid: 9 }), "ok");
+	assert.equal(turn.note({ groups: [{ pid: 8, started: "s" }] }), "ok");
+	w.gone.add(a.pid);
+	for (const last of [7, 8, 9]) {
+		w.programs.clear();
+		w.programs.add(last);
+		assert.deepEqual([b.ticket.try().turn, w.locks()], [undefined, ["1.lock"]], `${last} alone still runs`);
+	}
+	w.programs.clear();
+	const next = b.ticket.try().turn!;
+	assert.ok(next);
+	w.programs.add(9);
+	assert.equal(next.starts({ pid: 17 }, { pid: 9 }), "ok");
+	const c = w.join("c");
+	let third: Turn | undefined;
+	for (let t = 0; t <= STALE_MS + 4000 && !third; t += 2000) (w.wall.advance(2000), third = c.ticket.try().turn);
+	assert.ok(third, "b stands still, its program ended, and its guard waits for b");
+});
+
 test("a turn is given up before its program: the place is kept with its age, and the next one passes (review F006)", () => {
 	const w = world(), a = w.join("a", { session: "s1", key: "gate" }), turn = a.ticket.try().turn!, b = w.join("b");
 	assert.equal(turn.back(), true);

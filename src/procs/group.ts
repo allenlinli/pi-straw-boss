@@ -30,10 +30,3 @@ export function groupRuns(pgid: number, table: () => string = psGroups): boolean
 		return true;
 	}
 }
-/** Waits up to `ms` for the group to end; whether nothing of it runs. */
-export async function groupEnds(pgid: number, ms: number, every = 50): Promise<boolean> {
-	for (const end = Date.now() + ms; Date.now() < end; await new Promise<void>((done) => setTimeout(done, every))) {
-		try { process.kill(-pgid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return true; }
-	}
-	return !groupRuns(pgid);
-}

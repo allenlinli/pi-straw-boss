@@ -3,12 +3,13 @@ import { constants } from "node:os";
 import type { Writable } from "node:stream";
 import { resolveExe } from "../exe.mjs";
 import { noteOwned } from "./killguard.ts";
+import type { Ref } from "./proc.ts";
 
 // The program a wrapper runs for its caller (`heavy run`, server/heavycli.ts; `turn run`, server/turncli.ts): found through exe.mjs, with the wrapper's own stdio, in a process group of its own where there
 // are groups, so the wrapper can end all of it.
 // A turn on a resource line must not pass on while its program runs, so there the program is gated and guarded. Gated: a shell in the program's place waits for a word on fd 3 and then becomes the program,
 // which gives the caller the pid to write down first; a wrapper that dies before it says the word closes the pipe, and nothing starts. Guarded: a second shell, outside the group, waits on the wrapper's pipe
-// and ends the group when the wrapper is killed, as pi's bash tool does at Escape or a timeout (SIGKILL to the wrapper's own group, which the program is not in).
+// and ends all the program started (family.ts) when the wrapper is killed, as pi's bash tool does at Escape or a timeout (SIGKILL to the wrapper's own group, which the program is not in).
 
 export interface Exit { code: number | null; signal: NodeJS.Signals | null; error?: Error }
 export interface Program {
@@ -19,7 +20,48 @@ export interface ProgramIo { cwd: string; env: NodeJS.ProcessEnv; platform?: Nod
 
 const SH = "/bin/sh"; // a literal absolute path: both run only where there are process groups
 const GATE = 'read -r go <&3 || exit 143; exec 3<&-; [ -e "$1" ] || { echo "$1 was not found" >&2; exit 127; }; exec "$@"'; // the sh of macOS says 126 for a file that is not there
-const GUARD = 'read -r ended && exit 0; kill -s TERM -- "-$1" 2>/dev/null || exit 0; for i in 1 2 3 4 5 6 7 8; do sleep 0.5; kill -s 0 -- "-$1" 2>/dev/null || exit 0; done; kill -s KILL -- "-$1" 2>/dev/null';
+// The guard does in `sh` what family.ts does here, and says there why a group is the program's. It reads what the wrapper knew at its last look (`known <pid>@<start time> …`), and once the pipe closes with no `ended` it looks itself: `ps`,
+// and `awk` for the walk, whose answer is `=<groups that run, inner ones first>|<all that is known>`. Where they give none, or no start time was ever read, only the program's own group is ended.
+const WALK = `
+NR == 1 { for (i = 1; i <= NF; i++) was[$i] = 1; next }
+NR == 2 { for (i = 1; i <= NF; i++) held[$i] = 1; next }
+{ n++; pid[n] = $1; up[n] = $2; grp[n] = $3; dead[n] = $4 ~ /^Z/; id[n] = $1 "@" $5 "_" $6 "_" $7 "_" $8 "_" $9; at[$1] = id[n] }
+END {
+	if (n < 2) exit 1
+	for (p in at) if (at[p] in was) mine[p] = 1
+	for (g in held) if (!(g in at) || (at[g] in was)) ours[g] = 1
+	do {
+		more = 0
+		for (i = 1; i <= n; i++) {
+			if (!(pid[i] in mine) && ((up[i] in mine) || (grp[i] in ours))) { mine[pid[i]] = 1; more = 1 }
+			if ((pid[i] in mine) && !(grp[i] in ours)) { ours[grp[i]] = 1; more = 1 }
+		}
+	} while (more)
+	for (i = 1; i <= n; i++) if (pid[i] in mine) { all = all " " id[i]; of[pid[i]] = grp[i]; if (!dead[i]) runs[grp[i]] = 1 }
+	for (most = more = 1; more && most < 50; ) {
+		more = 0
+		for (i = 1; i <= n; i++) if ((pid[i] in mine) && (up[i] in of) && of[up[i]] != grp[i] && deep[grp[i]] < deep[of[up[i]]] + 1) { deep[grp[i]] = deep[of[up[i]]] + 1; if (deep[grp[i]] > most) most = deep[grp[i]]; more = 1 }
+	}
+	for (i = most; i >= 0; i--) for (g in runs) if (deep[g] + 0 == i) live = live " " g
+	print "=" live "|" all
+}`;
+const GUARD = `
+program=$1 known=$2 walk=$3 groups=
+while read -r word rest; do [ "$word" = ended ] && exit 0; known=$rest; done
+proof=$known
+look() {
+	seen=
+	[ -n "$proof" ] && seen=$({ printf '%s\n%s\n' "$known" "$groups"; ps -A -o pid=,ppid=,pgid=,stat=,lstart=; } | awk "$walk")
+	case $seen in
+	=*) groups=\${seen%%|*} groups=\${groups#=} known=\${seen#*|} ;;
+	*) groups=; kill -s 0 -- "-$program" && groups=$program ;;
+	esac
+}
+send() { for g in $groups; do for s in "$@"; do kill -s "$s" -- "-$g"; done; done; }
+freeze() { was=none n=0; look; while [ -n "$groups" ] && [ "$groups" != "$was" ] && [ $n -lt 20 ]; do was=$groups n=$((n + 1)); send STOP; look; done; }
+gone() { i=0; while [ $i -lt "$1" ]; do sleep "$2"; look; [ -z "$groups" ] && exit 0; i=$((i + 1)); done; }
+freeze; send TERM CONT; gone 8 0.5
+freeze; send KILL; gone 10 0.2`;
 
 /** The exit code a wrapper leaves with for its program's end: its own, or 128 and the signal. */
 export const codeOf = (e: Exit) => e.code ?? 128 + (e.signal ? constants.signals[e.signal] : 0);
@@ -50,11 +92,19 @@ export async function startProgram(program: readonly string[], io: ProgramIo): P
 	return { child, pid: child.pid, group, exited, go: () => void word?.end("go\n"), drop: () => void word?.destroy() };
 }
 
-/** Starts the guard of the group `pgid`: when this process dies, it ends the group (SIGTERM, then SIGKILL after 4 s). Call the function it returns once the group is gone. */
-export function guardGroup(pgid: number): () => void {
-	const guard = spawn(SH, ["-c", GUARD, "sh", String(pgid)], { cwd: "/", detached: true, stdio: ["pipe", "ignore", "ignore"] });
-	guard.on("error", () => { /* no guard: the line still holds the turn until the group is gone */ });
+/** The guard of a program: what the wrapper tells it, and the process it is. */
+export interface Guard { pid?: number; /** What of the program was seen, for the guard to know it by. */ tell(known: readonly Ref[]): void; /** Nothing of the program runs: the guard ends and signals nothing. */ ended(): void }
+/** Starts the guard of `program`, which leads a group of its own: when this process dies, it ends all the program started (SIGTERM, then SIGKILL after 4 s), and ends itself once that is gone. */
+export function guardProgram(program: { pid: number; started?: string }): Guard {
+	const word = (r: { pid: number; started?: string }) => (r.started ? `${r.pid}@${r.started.trim().replace(/\s+/g, "_")}` : ""); // as WALK writes it
+	const guard = spawn(SH, ["-c", GUARD, "sh", String(program.pid), word(program), WALK], { cwd: "/", detached: true, stdio: ["pipe", "ignore", "ignore"], env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
+	guard.on("error", () => { /* no guard: the line still holds the turn until the program is gone */ });
 	guard.stdin.on("error", () => { /* it is gone */ });
 	guard.unref();
-	return () => void guard.stdin.end("ended\n");
+	let told = "";
+	return {
+		...(guard.pid !== undefined ? { pid: guard.pid } : {}),
+		tell(known) { const line = `known ${known.map(word).join(" ")}\n`; if (known.length && line !== told) guard.stdin.write((told = line)); },
+		ended: () => void guard.stdin.end("ended\n"),
+	};
 }

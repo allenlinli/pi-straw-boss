@@ -916,7 +916,15 @@ Put it in `MonitorCreate`: the process waits for its turn, runs the program, pas
 
 **Exit codes.** The program's own; 124 at the cap; 2 for a usage error; 127 for a program that is not found; 143 when it was stopped; 1 when the line's files cannot be read or written, and then nothing ran.
 
-**The turn passes on** when the program's process group is gone: at its end, at the cap or a stop (SIGTERM, then SIGKILL after 4 seconds), or when `turn run` itself died. The next one looks every 2 seconds, so it starts within 5. A process the program leaves behind in its group keeps the turn, up to the cap. If `turn run` is killed outright, as a `bash` call is at Escape, a small guard process ends the program's group, and the turn stands until that group is gone. A program that moves itself to a group of its own (`setsid`, a daemon) and work it started on another machine are out of sb's sight: let the command wait for them. On Windows, which has no process groups, only the program itself counts.
+**The turn passes on** when the program and all it started are gone: at its end, at the cap or a stop (SIGTERM, then SIGKILL after 4 seconds), or when `turn run` itself died. The next one looks every 2 seconds, so it starts within 5. What the program started counts in process groups of its own too, as GNU `timeout`, `heavy run` and a train gate make them (`src/procs/family.ts`): `turn run` reads the process table shortly after the start and then every 5 seconds, and writes those groups into the turn. To end them it stops them all first (SIGSTOP), so none can start another between the look and the signal, and it signals no process it cannot prove to be the program's.
+
+**What a program leaves behind** keeps the turn until it is gone, at most to the cap, where it is ended. The program's own exit code and time count, as `done` or `failed`. A server the program starts and leaves running holds the line that long, so start it before the turn. If `turn run` is killed outright, as a `bash` call is at Escape, a small guard process ends what the program started, and the turn stands until that is gone.
+
+**Out of a stop's reach:**
+
+- A process in a group of its own whose starter ended before sb's next look, such as a daemon. Let the command wait for what must not outlast it.
+- A process of another account (`sudo`). The turn stands until it ends.
+- On Windows, which has no process groups, everything but the program itself.
 
 **The order** is that of the heavy-job slots with an aging step of 30 minutes (`LINE_STEP_MIN`; the slots use 10), since turns run 10 to 45 minutes: a `high` entry stands 30 minutes before a `normal` one that came at the same time. `urgent` stands first. `--urgent "<why>"` asks for the front without an urgent todo, and `turn list` shows the reason. A turn the boss started goes to the front too, but unlike a heavy command of his it never runs beside the holder. Entries at the front keep their order of arrival, a jump stops nobody, and those passed over keep their age.
 

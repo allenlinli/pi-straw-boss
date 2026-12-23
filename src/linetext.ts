@@ -98,7 +98,7 @@ export const frontText = (e: Entry) => (e.urgent ? `urgent: ${e.urgent}` : e.bos
 export function holderText(h: LineLook["holders"][number], ran: (e: Entry) => number | undefined): string {
 	const e = h.entry, took = e && ran(e);
 	if (!e) return "a turn this sb cannot read";
-	return `«${e.what}», ${took === undefined ? `not started yet, ${rangeText(e.est)}` : `${spanText(took)} of ${rangeText(e.est)}${took > e.cap ? ", past its cap" : took > e.est.high ? ", past its range" : ""}`}, cap ${spanText(e.cap)}${h.gone ? "; its turn run is gone and the program still runs" : ""}`;
+	return `«${e.what}», ${took === undefined ? `not started yet, ${rangeText(e.est)}` : `${spanText(took)} of ${rangeText(e.est)}${took > e.cap ? ", past its cap" : took > e.est.high ? ", past its range" : ""}`}, cap ${spanText(e.cap)}${e.ran !== undefined ? "; it ended and something it started still runs" : h.gone ? "; its turn run is gone and the program still runs" : ""}`;
 }
 const END = { done: "done", failed: "failed", cap: "stopped at its cap", stopped: "stopped", dead: "its turn run died", dropped: "dropped" } as const;
 /** The lines `turn list` prints for one line. */

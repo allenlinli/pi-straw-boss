@@ -1,0 +1,121 @@
+import { execFileExe } from "../exe.mjs";
+import { sendSignal } from "./kill.ts";
+import type { Proc, Ref } from "./proc.ts";
+import { readTable, type Run } from "./table.ts";
+
+// What a program started, as the process groups it is in, for a wrapper that must know when all of it is gone (`turn run`, server/turncli.ts). A program's own group does not hold it all: GNU `timeout`, `heavy run`, a train
+// gate and a nested `turn run` each give what they start a group of its own.
+//
+// The proof that a group is the program's. The program leads a session of its own (it is spawned detached). Only a fork hands a session on, and a process can join only a group of its own session, so a group that holds one
+// descendant of the program holds nothing else. A process is a descendant when a look at the process table shows its parent to be one, when it was seen as one and still has its pid and start time, or when it stands in
+// such a group. A group whose leader has ended keeps its number as long as it has a member, so what stands in it at the next look is still the program's; a leader with another start time means the number was given out again.
+//
+// The end. SIGTERM after one look would miss a child started between the two. So every group is stopped first (SIGSTOP), and looked at again until a look finds no group that is not: nothing can start anything then. Then each
+// group gets SIGTERM and SIGCONT, an inner one before the one it was started from: SIGTERM may end a stopped process at once, and the kernel sends SIGHUP to a stopped group that loses its last parent in the session, which
+// would take the inner program's chance to clean up. The grace follows, and the same stop before SIGKILL.
+//
+// Out of reach: a process in a group of its own whose starter had ended before the first look that could have shown it (a daemon; the wrapper looks after 0.25 s, 0.5 s, 1 s, 2 s, then every 5 s), a process of another
+// account (sudo), and work on another machine. The program did not wait for the first, for only a parent can wait.
+
+export type FamilySignal = "SIGTERM" | "SIGKILL" | "SIGSTOP" | "SIGCONT";
+/** A group, by the process that leads or led it and its start time, where it was read. */
+export interface Group { pid: number; started?: string }
+export interface FamilyDeps {
+	/** The program, which leads a session of its own. */ pid: number; started?: string | undefined;
+	/** Whether this process still has it as a child that has not ended: the pid is the program's then, whatever its start time reads. */ held(): boolean;
+	/** Every process of the computer; undefined, or a throw, when the table cannot be read. */ read?(): Promise<readonly Proc[] | undefined>;
+	/** Sends a signal to the group `-target`. */ send?(target: number, signal: FamilySignal): void; /** Whether a group answers signal 0. */ answers?(pgid: number): boolean;
+	now?(): number; sleep?(ms: number): Promise<void>;
+	/** Runs after each look that read the table. */ looked?(): void;
+}
+export type Family = ReturnType<typeof openFamily>;
+
+/** The rows of `table` that are the program's: the `known` ones (pid to start time) still there, what stands in `groups` that were its at the look before, and all that those started. */
+export function familyOf(table: readonly Proc[], known: ReadonlyMap<number, string>, groups: ReadonlySet<number>): Proc[] {
+	const by = (key: "pid" | "ppid" | "pgid") => { const rows = new Map<number, Proc[]>(); for (const p of table) { const same = rows.get(p[key]); if (same) same.push(p); else rows.set(p[key], [p]); } return rows; };
+	const pids = by("pid"), kids = by("ppid"), members = by("pgid"), out = new Map<number, Proc>(), seen = (p: Proc) => known.get(p.pid) === p.started;
+	const queue = table.filter((p) => seen(p) || (groups.has(p.pgid) && (pids.get(p.pgid) ?? []).every(seen)));
+	for (const p of queue) { // it grows meanwhile
+		if (out.has(p.pid)) continue;
+		out.set(p.pid, p);
+		queue.push(...(kids.get(p.pid) ?? []), ...(members.get(p.pgid) ?? []));
+	}
+	return [...out.values()];
+}
+
+/** The groups of `rows`, each before the one it was started from. */
+export function innerFirst(rows: readonly Proc[]): number[] {
+	const group = new Map(rows.map((p) => [p.pid, p.pgid])), depth = new Map(rows.map((p) => [p.pgid, 0]));
+	for (let i = 0, more = true; more && i < depth.size; i++) { // two groups that started each other end it by the count
+		more = false;
+		for (const p of rows) { const up = group.get(p.ppid), at = up === undefined || up === p.pgid ? 0 : depth.get(up)! + 1; if (at > depth.get(p.pgid)!) (depth.set(p.pgid, at), more = true); }
+	}
+	return [...depth].sort(([, a], [, b]) => b - a).map(([g]) => g);
+}
+
+/** `ps` that fails, or is cut off, gives no table: a part of one would read as processes that are gone. */
+const whole: Run = (file, args) => new Promise((done, fail) => execFileExe(file, args, { encoding: "utf8", maxBuffer: 1 << 26, deadline: 3000, env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }, (error, stdout) => (error ? fail(error) : done(String(stdout)))));
+const readAll = async () => { const table = await readTable(whole, { all: true }); return table?.some((p) => p.pid === process.pid) ? table : undefined; };
+const groupAnswers = (pgid: number) => { try { process.kill(-pgid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; } };
+/** Looks further apart than this may have a leaderless group's number given out again between them: what is in it is then no longer proven. */
+const GAP_MS = 60_000, LOOK_MS = 250;
+
+export function openFamily(d: FamilyDeps) {
+	const now = d.now ?? Date.now, sleep = d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))), read = d.read ?? readAll, answers = d.answers ?? groupAnswers, send = d.send ?? sendSignal;
+	let known = new Map<number, string>(d.started ? [[d.pid, d.started]] : []), groups = new Map<number, string | undefined>([[d.pid, d.started]]), doubt = new Set<number>(), at = now(), sure = false, last: Promise<unknown> = Promise.resolve();
+
+	async function once(): Promise<boolean> {
+		const from = now(), table = await read().catch(() => undefined);
+		if (!table) return (sure = false);
+		const root = d.held() ? table.find((p) => p.pid === d.pid) : undefined, stale = from - at > GAP_MS;
+		if (root) known.set(d.pid, root.started);
+		const rows = familyOf(table, known, stale ? new Set() : new Set(groups.keys())), before = groups;
+		const run = new Set(rows.filter((p) => !p.zombie).map((p) => p.pgid));
+		known = new Map(rows.map((p) => [p.pid, p.started]));
+		groups = new Map(innerFirst(rows).filter((g) => run.has(g)).map((g) => [g, known.get(g) ?? before.get(g)]));
+		// A group nobody in it proves any more, and whose leader is not there to tell: it still counts, and is never signalled.
+		doubt = new Set([...doubt, ...(stale ? before.keys() : [])].filter((g) => !groups.has(g) && table.some((p) => p.pgid === g && !p.zombie) && !table.some((p) => p.pid === g)));
+		(at = from), (sure = true);
+		d.looked?.();
+		return true;
+	}
+	/** One look at the process table, after those asked for before it; false when it could not be read. */
+	const look = () => { const mine = last.then(once); last = mine.catch(() => {}); return mine; };
+	/** Without a table only the program's own group is signalled: its number was this process's child's, and a member keeps it. */
+	const signal = (names: readonly FamilySignal[], to: Iterable<number> = sure ? groups.keys() : [d.pid]) => { for (const g of [...to]) for (const name of names) try { send(-g, name); } catch { /* gone, or not ours to signal */ } };
+	async function freeze() {
+		const stopped = new Set<number>();
+		for (let i = 0; i < 20 && (await look()); i++) {
+			const more = [...groups.keys()].filter((g) => !stopped.has(g));
+			if (!more.length) return;
+			for (const g of more) stopped.add(g);
+			signal(["SIGSTOP"], more);
+		}
+	}
+	/** Waits up to `ms` for all of it to end; whether nothing of it runs. */
+	async function gone(ms: number, every = 50, lookEvery = LOOK_MS): Promise<boolean> {
+		for (const end = now() + ms; ; await sleep(every)) {
+			if (![...groups.keys(), ...doubt].some(answers)) return true;
+			if (now() < end && now() - at < lookEvery) continue;
+			if ((await look()) && !groups.size && !doubt.size) return true; // only zombies answered
+			if (now() >= end) return false;
+		}
+	}
+	return {
+		look, gone,
+		/** The groups that ran at the last look, the program's own left out. */
+		groups: (): Group[] => [...[...groups].map(([pid, started]) => ({ pid, ...(started ? { started } : {}) })), ...[...doubt].map((pid) => ({ pid }))].filter((g) => g.pid !== d.pid).sort((a, b) => a.pid - b.pid),
+		/** Every process of it seen at the last look. */
+		known: (): Ref[] => [...known].map(([pid, started]) => ({ pid, started })),
+		/** Ends all of it: SIGTERM, and SIGKILL to what is left `graceMs` after this call; whether nothing of it runs. */
+		async end(graceMs: number): Promise<boolean> {
+			const until = now() + graceMs;
+			await freeze();
+			signal(["SIGTERM", "SIGCONT"]);
+			if (await gone(Math.max(0, until - now()))) return true;
+			await freeze();
+			signal(["SIGKILL"]);
+			return gone(500);
+		},
+	};
+}

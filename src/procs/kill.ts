@@ -49,7 +49,7 @@ const refuses = (target: number, self: { pid: number; pgid: number }) => {
 };
 
 /** The default signal: the test guard first (it refuses what a test did not start), then the kernel. */
-export const sendSignal = (target: number, signal: Signal): void => {
+export const sendSignal = (target: number, signal: Signal | "SIGSTOP" | "SIGCONT"): void => {
 	guardSignal(target, signal);
 	process.kill(target, signal);
 };

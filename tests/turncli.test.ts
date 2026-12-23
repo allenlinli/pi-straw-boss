@@ -7,6 +7,7 @@ import { heavyOf } from "../src/heavy.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { type Line, lineOf } from "../src/lines.ts";
 import { ownTodo, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
+import { sendSignal } from "../src/procs/kill.ts";
 import { run } from "../src/server/cli.ts";
 import { parseRun, runTurn, type TurnIo } from "../src/server/turncli.ts";
 import { sleep, until } from "./server-world.ts";
@@ -14,6 +15,8 @@ import { sleep, until } from "./server-world.ts";
 // `cli.mjs turn run` with real programs (small `sh` scripts) on the real clock; the table's rules are in tests/lines.test.ts.
 
 const SKIP = process.platform === "win32" ? "process groups" : false, fast = (ms: number) => sleep(Math.min(ms, 20));
+/** The test guard asks for each group by its leader, which the SIGTERM before a SIGCONT may have ended: the SIGCONT goes where that SIGTERM was let through. */
+const guardedSend: TurnIo["send"] = (target, signal) => void (signal === "SIGCONT" ? process.kill(target, signal) : sendSignal(target, signal as "SIGTERM"));
 const CLEAN = ["SB_HEAVY_HELD", "SB_HEAVY_ID", "SB_HEAVY_SLOT_FILE", "SB_TIER", "SB_TODO", "SB_TURN_HELD", TURN_BOSS, TURN_TODO, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"];
 function world(t: TestContext) {
 	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "turn-")), state = join(base, "state");
@@ -28,7 +31,7 @@ function world(t: TestContext) {
 		turn(what: string, script: string, o: { est?: string; args?: string[]; env?: NodeJS.ProcessEnv; io?: Partial<TurnIo>; program?: string[] } = {}) {
 			const said: string[] = [];
 			let stop = () => {};
-			const io: TurnIo = { stateDir: state, env: { ...env, PI_SESSION_ID: `s-${what}`, ...o.env }, out: (x) => void said.push(`OUT ${x}`), err: (x) => void said.push(x), cwd: base, sleep: fast, table, threads: () => 0, signals: (leave) => (stop = () => leave("SIGTERM")), ...o.io };
+			const io: TurnIo = { stateDir: state, env: { ...env, PI_SESSION_ID: `s-${what}`, ...o.env }, out: (x) => void said.push(`OUT ${x}`), err: (x) => void said.push(x), cwd: base, sleep: fast, table, threads: () => 0, signals: (leave) => (stop = () => leave("SIGTERM")), send: guardedSend, ...o.io };
 			const code = runTurn(["run", "--line", "box2", "--what", what, "--est", o.est ?? "10-20m", ...(o.args ?? []), "--", ...(o.program ?? ["sh", "-c", script])], io);
 			return { code, said, stop: () => stop(), progress: () => said.flatMap((l) => (l.startsWith("{") ? [(JSON.parse(l) as { progress: { message: string } }).progress.message] : [])) };
 		},
@@ -43,6 +46,10 @@ function world(t: TestContext) {
 const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
 /** The pids a script wrote, one a line. */
 const pids = (text: string) => text.trim().split("\n").map(Number);
+/** A shell command that runs `script` in a process group of its own, as GNU `timeout` does what it runs. */
+const apart = (script: string) => `perl -e 'setpgrp(0,0); exec @ARGV' sh -c '${script}'`;
+/** Writes `name` to `log` every 0.1 s for 20 s, and its pid to `<name>.pid`; `trap` is its first command. */
+const writes = (name: string, trap = ":") => `${trap}; echo $$ > ${name}.pid; i=0; while [ $i -lt 200 ]; do echo ${name} >> log; sleep 0.1; i=$((i+1)); done`;
 
 test("turn run exits with the program's code, 127 for a program that is not found, and 2 on a usage error, and none of these leaves a turn behind", { skip: SKIP }, async (t) => {
 	const w = world(t);
@@ -93,17 +100,75 @@ test("at its cap a program's whole group is ended, one that ignores SIGTERM too;
 	assert.match(next.said.join(""), /sb: you said 2–3 min; the last one took \d s \(1 stopped at its cap\)/);
 });
 
-test("the turn lasts as long as anything of the program's group: a process left behind holds it, and the cap ends that too", { skip: SKIP }, async (t) => {
+test("the turn lasts as long as anything of the program: what it leaves behind holds the turn, at most to the cap, and the program's own code and time count (review F003)", { skip: SKIP }, async (t) => {
 	const w = world(t), send = (target: number, signal: NodeJS.Signals) => void process.kill(target, signal); // the group's leader is gone by then, which the test guard refuses
 	const a = w.turn("leaves one", "(sleep 1; echo > late) & exit 0", {});
-	await until(() => a.said.some((l) => /something it started still runs/.test(l)), "its word");
+	await until(() => a.said.some((l) => /the program ended with 0 and something it started still runs/.test(l)), "its word");
 	assert.equal(w.line().look().holders.length, 1);
+	assert.match(await w.list(), /it ended and something it started still runs/);
 	assert.equal(await a.code, 0);
 	assert.ok(w.has("late"), "it ended first");
-	const b = w.turn("daemon", "sleep 60 & echo $! > pids; exit 0", { est: "1s", args: ["--cap", "2s"], io: { send } });
-	assert.equal(await b.code, 124);
-	assert.deepEqual(pids(w.text("pids")).filter(alive), []);
-	assert.deepEqual(w.line().look().holders, []);
+	for (const [code, end] of [[0, "done"], [3, "failed"]] as const) {
+		const b = w.turn("daemon", `sleep 60 & echo $! > pids; exit ${code}`, { est: "1s", args: ["--cap", "2s"], io: { send } });
+		assert.equal(await b.code, code);
+		assert.match(b.said.join(""), /what «daemon» left behind reached its cap of 2 s and is stopped/);
+		assert.deepEqual(pids(w.text("pids")).filter(alive), []);
+		assert.deepEqual([w.line().look().holders, w.line().past().at(-1)?.end], [[], end]);
+		assert.ok(w.line().past().at(-1)!.ms < 1500, "its own time, not the cap's");
+	}
+});
+
+test("at a cap, a stop, or a kill of turn run, what the program started in process groups of its own ends too before the next program starts (review F001)", { skip: SKIP }, async (t) => {
+	const send = (target: number, signal: NodeJS.Signals) => void process.kill(target, signal); // a group's leader may be gone between two signals, which the test guard refuses
+	/** What the second turn found: whether the first one's inner process still ran when it started, and whether it wrote after that. */
+	const next = async (w: ReturnType<typeof world>, inner: string) => {
+		const b = w.turn("next", `kill -s 0 $(cat ${inner}.pid) 2>/dev/null && echo alive >> log; echo next >> log; sleep 0.5`);
+		await until(() => b.progress().length > 0, "the waiter");
+		return { b, clean: async (last = "") => { assert.equal(await b.code, 0); assert.match(w.text("log"), new RegExp(`^(${inner}\\n)+${last}next\\n$`)); } };
+	};
+	await t.test("a cap: a command that waits for one in another group (sh -c 'timeout 600 npm test; …')", async (t) => {
+		const w = world(t), a = w.turn("a", `${apart(writes("a", 'trap "echo cleaned >> log; exit" TERM'))}; echo done`, { est: "1s", args: ["--cap", "1s"], io: { send } });
+		await until(() => w.has("a.pid"), "the inner program");
+		const n = await next(w, "a");
+		assert.equal(await a.code, 124);
+		await n.clean("cleaned\\n"); // it got its SIGTERM
+	});
+	await t.test("a cap: `heavy run` inside, whose program ignores SIGTERM", async (t) => {
+		const w = world(t), url = new URL("../src/server/heavycli.ts", import.meta.url).href;
+		const code = `const { runHeavy } = await import(${JSON.stringify(url)}); process.exit(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s", "--", "sh", "-c", ${JSON.stringify(writes("a", 'trap "" TERM'))}], { stateDir: ${JSON.stringify(w.state)}, env: process.env, out() {}, err() {} }));`;
+		const a = w.turn("a", "", { est: "1s", args: ["--cap", "4s"], program: [process.execPath, "--input-type=module", "-e", code], io: { send } });
+		await until(() => w.has("a.pid"), "the inner program", 20_000);
+		const n = await next(w, "a");
+		assert.equal(await a.code, 124);
+		await n.clean();
+	});
+	await t.test("a stop: the inner one ignores SIGTERM", async (t) => {
+		const w = world(t), a = w.turn("a", `${apart(writes("a", 'trap "" TERM'))}; echo done`, { io: { send } });
+		await until(() => w.has("a.pid"), "the inner program");
+		const n = await next(w, "a");
+		a.stop();
+		assert.equal(await a.code, 143);
+		await n.clean();
+	});
+	await t.test("turn run killed with SIGKILL: its guard ends the inner one, and the turn stands until then", async (t) => {
+		const w = world(t), child = wrapper(w, "a", `${apart(writes("a", 'trap "" TERM'))}; echo done`), left = new Promise((done) => child.once("exit", done));
+		await until(() => w.has("a.pid"), "the inner program", 20_000);
+		const n = await next(w, "a");
+		child.kill("SIGKILL");
+		await left;
+		await n.clean();
+		assert.deepEqual(w.line().past().map((r) => [r.what, r.end]), [["a", "dead"], ["next", "done"]]);
+	});
+	await t.test("turn run and its guard killed: the groups written into the turn hold it", async (t) => {
+		const w = world(t), child = wrapper(w, "a", `${apart("echo $$ > a.pid; i=0; while [ $i -lt 30 ]; do echo a >> log; sleep 0.1; i=$((i+1)); done")}; echo done`), left = new Promise((done) => child.once("exit", done));
+		const turn = () => w.line().look().holders[0]?.entry;
+		await until(() => turn()?.groups?.length === 1 && w.has("a.pid"), "the group in the turn", 20_000);
+		assert.equal(turn()!.groups![0]!.pid, pids(w.text("a.pid"))[0]);
+		const n = await next(w, "a"), { guard, program } = turn()!;
+		for (const pid of [child.pid!, guard!.pid, program!.pid]) process.kill(pid, "SIGKILL");
+		await left;
+		await n.clean();
+	});
 });
 
 test("stopped (a monitor's stop, a /reload): a running program ends with its group and the line is free; a waiting one keeps its place and takes it back", { skip: SKIP }, async (t) => {

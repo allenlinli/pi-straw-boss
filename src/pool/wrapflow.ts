@@ -15,6 +15,7 @@ const reply = (text: string, details: unknown) => ({ content: [{ type: "text" as
 export type WrapRequest = { mode: WrapMode; summary?: string; command: true; backlog?: never }
 	| { mode?: WrapMode; summary: string; command?: never; backlog?: string };
 export interface WrapDelivery {
+	lead?: true;
 	verify(): Promise<void>;
 	accepted(): void;
 	saved: string;
@@ -23,7 +24,8 @@ export interface WrapDelivery {
 interface Steps extends Pick<WrapDeps, "flushMoves" | "attended" | "reach" | "here"> {
 	probe: Probe;
 	name(): string;
-	hold(): void;
+	hold(refused?: boolean): void;
+	approval(c: ExtensionContext, session: string): (() => Promise<void>) | undefined;
 	refusal(text: string, command?: boolean): string | undefined;
 	finish(text: string, auto: boolean, unattended: boolean, notes: string, delivery?: WrapDelivery): Promise<ReturnType<typeof reply>>;
 }
@@ -55,6 +57,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 		};
 		const notReady = async () => [...(planning ? [] : await openAtWrap(kit, session, cwd)), ...await running()];
 		const poolRead = () => poolAtWrap(guiDir, main, file, s.branch(), cfg.now());
+		const grant = !planning && !s.autoOn() && d.attended?.() !== false ? d.approval(c, session) : undefined;
 		const why = await notReady();
 		const plan = async () => {
 			const current = await backlogPlan(kit, session, cwd, mode ? line : summary, mode, read);
@@ -72,13 +75,14 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			return reply(["Preview only. Nothing moved or closed.", view?.preview, timed, pool, next].filter(Boolean).join("\n").slice(0, 48_000), { wrapped: false, blockers: why, ...(token && { backlog: token }) });
 		}
 		const cleanup = await cleanupReport(pi.events, session); // listed, never run
+		let missing = "";
 		const first = planning ? await plan() : undefined;
 		if (first) why.push(...first.blockers);
 		if (why.length) throw new Error(`Not ready to wrap up: ${why.join("; ")}.${cleanup ? `\n${cleanup}` : ""}`);
 		check();
 		const pending = () => {
 			const held = d.flushMoves(cwd), { pool, timed } = poolRead();
-			return { pool, timed, report: [mode ? first!.text : line, held, timed].filter(Boolean).join("\n"), notes: [held, timed, cleanup].filter(Boolean).join("\n") };
+			return { pool, timed, report: [mode ? first!.text : line, held, timed].filter(Boolean).join("\n"), notes: [held, timed, cleanup, missing].filter(Boolean).join("\n") };
 		};
 		const initial = pending(), { pool, report } = initial, title = `Wrap up ${d.name()}?`, question = `${report}\n\n${pool}`;
 		const approved = async (auto: boolean, unattended: boolean, asked: boolean) => {
@@ -123,21 +127,33 @@ export function wrapFlow(kit: Kit, d: Steps) {
 				},
 			});
 		};
+		if (grant) {
+			const verify = async () => {
+				await grant();
+				check();
+				const held = poolRead();
+				if (held.pool || held.timed) throw new Error("unclaimed pool work");
+			};
+			try { await verify(); } catch (error) { missing = `Lead request did not approve this wrap: ${(error as Error).message}.`; }
+			if (!missing) return d.finish(report, false, false, initial.notes, { lead: true, saved: "", verify, accepted() {} });
+			check();
+		}
 		if (!pool && s.autoOn()) return approved(true, false, false);
 		if (!pool && d.attended?.() === false) return approved(true, true, false);
 		if (!c.hasUI) {
-			if (!pool) throw new Error("This session has no terminal to ask the boss in");
+			if (!pool) throw new Error(`${missing && `${missing} `}This session has no terminal to ask the boss in`);
 			d.hold();
 			const request = mode ? `${report}\nUnclaimed posts need your decision in this main's terminal.` : question;
 			if (s.saved.poolWrapAsked !== main) await (askingPool ??= d.reach.callTower(`For the boss: ${title}\n${request}`, undefined, true, "blocked").then(() => { pi.appendEntry(ENTRY, { poolWrapAsked: (s.saved.poolWrapAsked = main) }); }).finally(() => { askingPool = undefined; }));
 			return reply(`The tower has your wrap question. The boss's answer arrives as a message. Claim, drop or reassign the posts as directed, then ${retry}. Nothing closed.`, { wrapped: false });
 		}
-		const confirm = [report, first?.preview, pool && `\n${pool}`].filter(Boolean).join("\n");
+		const confirm = [report, missing, first?.preview, pool && `\n${pool}`].filter(Boolean).join("\n");
 		const ask = () => { check(); return c.ui.confirm(title, confirm, mode ? { ...terminalOnlyOpts(), signal } : undefined); };
 		const yes = mode ? await asBoss(() => d.here(ask)) : pool ? await asBoss(ask) : await ask(), auto = !mode && !pool && s.autoOn();
 		if (!yes && !auto) {
-			d.hold();
-			return reply(command ? "Wrap cancelled. Nothing closed." : "The boss said not now: nothing closed. Keep this session open and do nothing more about wrapping up; sb does not ask again until you have worked again.", { wrapped: false });
+			d.hold(true);
+			const no = command ? "Wrap cancelled. Nothing closed." : "The boss said not now: nothing closed. Keep this session open and do nothing more about wrapping up; sb does not ask again until you have worked again.";
+			return reply([no, missing].filter(Boolean).join(" "), { wrapped: false });
 		}
 		return approved(auto, false, true);
 	};

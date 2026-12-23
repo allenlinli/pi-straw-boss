@@ -31,6 +31,7 @@ import { type Ask, createHost } from "./host.ts";
 import { herdrApi, herdrCall, herdrRun, herdrWorld, socketRun, worldOf } from "./herdr.ts";
 import { createLink } from "./link/runtime.ts";
 import { createMainDuty } from "./mainduty.ts";
+import { factoryExit } from "./factoryexit.ts";
 import { createMembership } from "./membership.ts";
 import { createPresence } from "./presence.ts";
 import { createPeerTool } from "./callpeer.ts";
@@ -161,17 +162,25 @@ export function createStrawBoss({ rotation, run: given, world: reading, api = he
 		let trainGuard: TrainGuard | undefined;
 		const addPeer = createPeerTool(kit, { post: reach.post, read: reach.read, openTower: reach.openTower, sync: () => membership.sync() }); // call_peer (callpeer.ts)
 		const addTrainCar = trainCarTool(kit, () => trainGuard, cars, (text) => reach.callTower(text, undefined, false, "blocked"));
-		const membership = createMembership(kit, { presence, election, guard, briefing, roles, mainChanged: () => mainDuty.mainChanged(), openTower: reach.openTower, register: () => (netTools(), s.isTower || (watch.addTool(), ward.addTool(), pair.addTool(), wrap.addTool(), topics.addTool(), forks.addTool()), tools.addPromote(), tools.addDuty(), tools.addHandover(), rotate.addTool(), pool.addTool(), addTrainCar(), addPeer()), onMain: () => { link.look(); capFill.onMain(); }, control: () => control });
+		const membership = createMembership(kit, { presence, election, guard, briefing, roles, mainChanged: () => mainDuty.mainChanged(), openTower: reach.openTower, register: () => (netTools(), s.isTower || (watch.addTool(), ward.addTool(), pair.addTool(), wrap.addTool(), topics.addTool(), forks.addTool()), tools.addPromote(), tools.addDuty(), tools.addHandover(), rotate.addTool(), pool.addTool(), addTrainCar(), addPeer()), onMain: () => { link.look(); capFill.onMain(); control.register(); }, control: () => control });
 		// `look` (above) starts and upgrades the sb server (src/server/) and is the way to it; a session that is no part of that has none.
 		const pair = createBossPair(kit, { ask: cfg.ask ?? look?.ask, remote: () => Boolean(link.remoteScope()) }); // boss_pair and board_read's review threads (bosspair.ts)
 		const capFill = createCapFill(kit); // a main's capacity facts for the board, and its snoozes (capfill.ts)
-		const tools = createTools(kit, { ...reach, mainDuty, priorityProof, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), accept: (to, active, through) => control.notify(to, { active, through }, 'take-handoff'), blockers: transferring => bridge.turn?.blockers(transferring), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, { ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto }), bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
+		const tools = createTools(kit, { ...reach, mainDuty, leaveFactory: (why, to) => leaveFactory(why, to), priorityProof, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), accept: (to, active, through) => control.notify(to, { active, through }, 'take-handoff'), blockers: transferring => bridge.turn?.blockers(transferring), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, { ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto }), bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
 		const capAdjust = createCapAdjustTool({ pi, standing: () => kit.role() === "main" && !s.isTower && !runMode.active() && mainDuty.now() === "standing" && link.inUse() && link.attended(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // a box's worker cap moved by a standing main (capadjusttool.ts)
 		if (link.inUse()) registerJobTool({ pi, env, remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // link_job (link/jobtool.ts), only where Straw Link is set up
 		const netTools = () => (tools.addNetTools(), doctor.addTool(), pool.addTool(), capAdjust.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
-		closeSelf = createClosing(kit, mainCloseout(kit, () => host.sessions())); // a main closed for good stops its unfinished subagent runs with it (closeout.ts)
+		const closeout = mainCloseout(kit, () => host.sessions());
+		closeSelf = createClosing(kit, async () => {
+			const exit = s.lead && !s.saved.successor ? leaveFactory("the boss closed the lead").then(line => {
+				kit.tell(line);
+				if (s.lead && !s.stopped) mainDuty.change("standing", "the boss closed the lead", false);
+			}, error => kit.tell(String(error), "warning")) : undefined;
+			await Promise.allSettled([exit, closeout()]);
+		});
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn, acceptsAbort: proof => trainGuard?.acceptsAbort(proof) === true });
+		const leaveFactory = factoryExit(kit, reach, control, () => Boolean(s.remoteOrigin || link.remoteScope()));
 		const wrap = createWrapUp(kit, { reach, closeSelf, here: host.here, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
 			if (!s.isTrain) return rot.look(c);
 			if (!s.closing && c.isIdle() && !c.hasPendingMessages()) trainGuard?.remind(c, content => pi.sendMessage({ customType: "straw-boss-train-step", content, display: true }, { triggerTurn: true }));

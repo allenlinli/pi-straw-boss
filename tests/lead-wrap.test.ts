@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { artifacts } from "../src/netdata.ts";
+import { postItem, poolKey, claimItem } from "../src/pool/store.ts";
+import { WRAP_MESSAGE } from "../src/wrapup.ts";
+import { type Agent, until } from "./fakes.ts";
+import { Factory, MIN, confirm, duty, entry, ready, request, text, wrap } from "./factory-world.ts";
+
+let w: Factory;
+beforeEach(() => { w = new Factory(); });
+afterEach(() => w.stopAll());
+const nudges = (a: Agent) => a.sent.filter(m => m.customType === WRAP_MESSAGE).length;
+const waiting = { ...ready, metadata: { waitsOn: "boss" } };
+const ask = async (a: Agent) => {
+	const n = confirm(a).length, result = wrap(a);
+	await Promise.race([until(() => confirm(a).length > n, "confirm"), result.then(() => assert.fail("wrapped without approval"))]);
+	confirm(a).at(-1)!.settle(false);
+	return text(await result);
+};
+for (const tasks of [[], [waiting]]) test(`idle ${tasks.length ? "waiting" : "done"}: hold two hours; then one fallback`, async () => {
+	const { main } = await w.pair(tasks);
+	await w.look(30);
+	await w.look(119);
+	assert.equal(nudges(main), 0);
+	await w.look(1);
+	await w.look(30);
+	assert.equal(nudges(main), 1);
+});
+test("a ready main keeps its nudge, a held one gets it as soon as the lead leaves", async () => {
+	const { main, lead } = await w.pair();
+	const busy = await w.tab("busy", 3, "coordinator", [ready]);
+	await w.look(30);
+	await w.look(0, busy.id);
+	assert.deepEqual([nudges(main), nudges(busy)], [0, 1]);
+	await duty(lead);
+	await w.look(1);
+	assert.equal(nudges(main), 1);
+});
+test("a word from the lead during the hold defers the fallback; a new idle period starts afresh", async () => {
+	const { main, lead } = await w.pair();
+	await w.look(30);
+	main.transcript.push({ type: "custom_message", customType: "intercom_message", details: { from: { id: lead.id }, message: { receiverReceivedAt: w.now + MIN } } });
+	await w.look(121);
+	assert.equal(nudges(main), 0);
+	await main.fire("agent_start"); await main.fire("agent_settled");
+	await w.look(30); await w.look(120);
+	assert.equal(nudges(main), 1);
+});
+test("request never closes; only this main's own clean wrap can skip the confirm", async () => {
+	const { main, lead } = await w.pair([{ ...ready, status: "completed" }, { ...ready, id: 2, status: "deleted" }]);
+	await assert.rejects(lead.tool("boss_close_wrapped", { main: main.id }), /no wrap milestone/);
+	assert.match(text(await request(lead)), /request.*30 min/i);
+	assert.ok(main.sent.some(m => m.triggerTurn && /lead.*boss_wrap/.test(m.content)));
+	assert.ok(w.broker.sessions.has(main.id));
+	await main.fire("agent_start");
+	assert.match(text(await wrap(main)), /Wrapped up/);
+	assert.equal(confirm(main).length, 0);
+	assert.ok(w.broker.delivered.some(m => m.to === "tower-wA" && /lead.*clean/i.test(m.message)));
+});
+for (const how of ["time", "turn", "todo", "input", "seat"]) test(`a grant dies on ${how}`, async () => {
+	const { main, lead } = await w.pair();
+	await request(lead);
+	await main.fire("agent_start");
+	if (how === "time") w.now += 30 * MIN;
+	if (how === "turn") { await main.fire("agent_settled"); await main.fire("agent_start"); }
+	if (how === "todo") main.emit("todo:changed", { sessionId: main.id, tasks: [] });
+	if (how === "input") await main.fire("input", { source: "interactive", text: "more" });
+	if (how === "seat") await duty(lead);
+	assert.match(await ask(main), /not now/);
+});
+test("not now vetoes another grant until work resumes; another project and other standing mains have no authority", async () => {
+	const { main, lead } = await w.pair();
+	const other = await w.tab("other", 3, "coordinator", [], "other"), standing = await w.tab("standing", 4, "standing");
+	await assert.rejects(request(standing), /lead/);
+	await assert.rejects(request(lead, other.id), /project/);
+	await ask(main);
+	await assert.rejects(request(lead), /not now/);
+	await main.fire("agent_start"); await main.fire("agent_settled");
+	assert.match(text(await request(lead)), /request/i);
+});
+for (const state of ["unpushed", "pushed", "unread", "missing", "malformed", "foreign"]) test(`a ${state} ledger branch needs approval and says why`, async () => {
+	const { main, lead } = await w.pair();
+	await request(lead);
+	const branch = { session: state === "foreign" ? "other" : main.id, id: 1, ref: "work", state: state === "foreign" ? "merged" : state, cleanup: [] };
+	main.bus.set("todo:branches", state === "missing" ? [] : [r => Object.assign(r as object, { out: Promise.resolve({ branches: [state === "malformed" ? {} : branch] }) })]);
+	assert.match(await ask(main), /branch|ledger/i);
+});
+for (const state of ["merged", "deleted", "missing"]) test(`a bound todo needs a positive answer for the right branch: ${state}`, async () => {
+	const binding = { repo: "/work/.git", ref: "feature" };
+	const { main, lead } = await w.pair([{ ...ready, status: "completed", metadata: { boundBranch: binding } }]);
+	await request(lead);
+	main.bus.set("todo:branches", [r => Object.assign(r as object, { out: Promise.resolve({ branches: state === "missing" ? [] : [{ session: main.id, id: 1, ...binding, state, cleanup: [] }] }) })]);
+	if (state === "missing") assert.match(await ask(main), /unread branch/);
+	else assert.match(text(await wrap(main)), /Wrapped up/);
+});
+test("a todo completed since the grant is still new work, even before todo:changed", async () => {
+	const { main, lead } = await w.pair();
+	await request(lead);
+	main.entries.push(entry([{ ...ready, status: "completed" }]));
+	assert.match(await ask(main), /todo list changed/);
+});
+test("open tasks, queued messages and active monitors still prevent wrap; a nested worker belongs to its live parent", async () => {
+	const { main, lead } = await w.pair([waiting]);
+	await request(lead);
+	await assert.rejects(wrap(main), /open todos/);
+	main.entries.push(entry([])); main.pending = true;
+	await assert.rejects(wrap(main), /messages wait/);
+	main.pending = false; main.emit("monitor:started", { monitorId: "1", command: "check" });
+	await assert.rejects(wrap(main), /monitor/);
+	main.emit("monitor:finished", { monitorId: "1", status: "done", exitCode: 0 });
+	let file = main.file!;
+	for (const [n, id] of [[4, "planner"], [5, "scout"]] as const) {
+		const art = join(artifacts(file), "subagent-activity");
+		mkdirSync(art, { recursive: true });
+		writeFileSync(join(art, `${id}.json`), JSON.stringify({ phase: n === 4 ? "waiting" : "working" }));
+		file = join(w.stateDir, `time_${id}.jsonl`);
+		w.herdr.addTab(`wA:t${n}`, id, `wA:p${n}`);
+		Object.assign(w.herdr.pane(`wA:p${n}`), { agent: "pi", agent_session: { value: file }, agent_status: n === 4 ? "blocked" : "working" });
+	}
+	await assert.rejects(wrap(main), /1 subagent is running/);
+});
+for (const kind of ["reply", "claim", "post"]) test(`a ${kind} obligation keeps the normal confirm`, async () => {
+	const { main, lead } = await w.pair();
+	await request(lead);
+	if (kind === "reply") main.transcript.push({ type: "custom_message", customType: "intercom_message", details: { from: { id: "x" }, message: { id: "msg", expectsReply: true, timestamp: w.now } } });
+	else {
+		const { project, key } = poolKey(main.cwd!);
+		const item = postItem(w.stateDir, { project, task: { subject: "more" }, by: kind === "claim" ? "boss" : "session:main", now: w.now });
+		if (kind === "claim") assert.ok("item" in claimItem(w.stateDir, key, item.id, { by: main.id, now: w.now }));
+	}
+	assert.match(await ask(main), kind === "reply" ? /reply/ : /pool/i);
+});

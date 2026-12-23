@@ -117,6 +117,14 @@ A main sets its kind with `boss_duty`.
 
 The GUI shows `standing` as **on watch** (zh-TW 值守); this page keeps the code's word.
 
+With a project lead, sb lists coordinators idle for 30 minutes that have finished or are waiting on every open todo, plus mains still open after wrap or handover.
+The lead gets at most one list every 30 minutes and can leave a main open, give it more work or request a wrap.
+A coordinator checks its own todos, running and queued work, replies, pool obligations and branches before skipping confirmation. If you say “not now”, it stays off the list until it works again.
+If the lead stays silent for two more hours or leaves, sb nudges the coordinator directly. Ready work keeps its usual reminder.
+
+When the lead steps down, one coordinator takes its remaining work without becoming lead. Other mains keep their assignments.
+If you close the lead, the tower gets the handoff instead. If you want another lead to continue coordinating, use `boss_handover`.
+
 ### Kinds of subagent
 
 Straw Boss reads the kind from the name of the role the subagent was launched with.

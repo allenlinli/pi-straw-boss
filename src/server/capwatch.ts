@@ -80,6 +80,7 @@ export interface CapDeps {
 	/** This device's own holds of teammates' boxes and the ones that ended within the hour (link/holds.json); none without Straw Link. */
 	holds?(): { holds: Hold[]; ended: EndedHold[] };
 	/** The work pool's look (poolwatch.ts, docs/specs/2026-12-02-todo-pool.md §4) over the same facts, after the device row is written. */
+	wrapLists?(facts: MainFacts[], caps: MainCap[], now: number): Promise<void>;
 	pool?(facts: MainFacts[], caps: MainCap[], dev: DeviceCap, items?: Item[]): Promise<void>;
 	/** Every pool item of the device, ready work and claimed points of the row (§7). */
 	poolItems?(): { items: Item[]; link: Links } | undefined;
@@ -219,6 +220,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			if (dev.unattended) for (const r of dev.mains) ((why) => why !== holds.get(r.session) && (why ? (holds.set(r.session, why), d.log("capacity-not-stale", { main: r.name, session: r.session, why, open: r.open })) : holds.delete(r.session)))(r.open > 0 && !r.stale ? r.hold : undefined);
 			for (const k of holds.keys()) if (!dev.mains.some((r) => r.session === k)) holds.delete(k);
 			for (const n of q.notices) { if (n.kind === "grant" && !queue.active(n.id)) continue; const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (ok && n.kind === "grant") woken.add(n.session); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
+			await d.wrapLists?.(facts, caps, now).catch(error => d.log("wrap-list-error", { text: String(error).slice(0, 200) }));
 			await d.pool?.(facts, caps, dev, items?.items).catch((error: Error & { detail?: unknown }) => d.log("pool-error", { text: error.message.slice(0, 200), ...(typeof error.detail === "string" ? { detail: error.detail.slice(0, 300) } : {}) })); // a busy item's lock path stays in this log (RV2-F006)
 			// A main whose Herdr pane is working is not asked (boss 2026-11-26): its own copy of `under` is not sent, and `under-30m` tells its tower and the standing main to ask it nothing.
 			const bySession = new Map(facts.map(m => [m.session, m]));

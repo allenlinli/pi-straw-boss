@@ -413,7 +413,8 @@ test("the lead's section reaches the holder alone, when it takes the seat and at
 	const back = await tab("a", 1, { entries });
 	const text = (await back.run())["straw-boss"]!;
 	assert.match(text, /## Lead/);
-	for (const never of ["boss_open_main", "wrap list", "boss_close_wrapped"]) assert.ok(!text.includes(never), `slice 1 has no ${never}`);
+	assert.ok(text.includes("wrap list") && text.includes("boss_close_wrapped"));
+	assert.ok(!text.includes("boss_open_main"));
 });
 
 test("the releaser is long-lived too: the nothing-armed wake and the re-arm text reach it; train and car actions stay refused", async () => {

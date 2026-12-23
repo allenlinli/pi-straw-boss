@@ -29,6 +29,7 @@ export function idleClock(now: () => number, idleMs: number) {
 			since ??= now();
 			return !nudged && now() - since >= idleMs;
 		},
+		dueAt: () => (since ?? now()) + idleMs,
 		/** The wake went out: the turn it starts is its own, not new work. */
 		sent() { nudged = true; nudgeTurn = true; },
 		/** The boss said not yet: no wake until the main has worked again. */

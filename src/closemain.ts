@@ -21,6 +21,7 @@ export const CONTROL = "straw-boss/control";
 const ASK_MS = 10_000, RETRY_MS = 15_000, RETRY_STEP_MS = 3000, QUIT_MS = 30_000;
 type Event = { type: string; fromSessionId?: string; payload?: Record<string, unknown> };
 interface Answer { from: string; accepted: boolean; reason?: string; busy?: boolean }
+export type FactoryOp = "wrap-request" | "factory-ready" | "factory-take" | "factory-note";
 /** The word a tower's `boss_close_main` answers for a main of kind standing: it has no end and no done report, so only the boss closes it. Checked in the tools, not in `closeMain`: revoke.ts and a signed stop end a peer's main through it. */
 export const STANDING_CLOSE = "is a standing main: it has no end and sends no done report, so only the boss closes it";
 /** `stateDir`: where the role records are; a standing main whose record says it handed over has stepped down, so it is not refused. Left out (an ally run's check: a main opened for a device never hands over), none is read. */
@@ -83,6 +84,7 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 	const { run, sleep } = cfg;
 	let channel: { publish(payload: unknown, options?: { audience?: "owner" | "capable" }): void } | undefined;
 	const answers = new Map<string, { from: string; type: string; result?: Answer }>();
+	const factory = new Map<FactoryOp, (from: string, key: string) => Promise<void>>();
 	let onWatch: ((from: string, payload: Record<string, unknown>) => Promise<boolean>) | undefined, onTook: ((from: string) => boolean) | undefined;
 	const send = (payload: Record<string, unknown>) => channel?.publish({ version: 1, ...payload }, { audience: "capable" });
 
@@ -130,6 +132,12 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 		if (p.type === "watch" && p.to === me()) void (onWatch?.(from, p) ?? Promise.resolve(false)).catch(() => false).then((accepted) => send({ type: "watch-result", to: from, reqId: p.reqId, accepted }));
 		if (p.type === "took-over" && p.to === me()) send({ type: "took-over-result", to: from, reqId: p.reqId, accepted: onTook?.(from) === true });
 		if (p.type === 'take-handoff' && p.to === me()) send({ type: 'take-handoff-result', to: from, reqId: p.reqId, ...acceptHandoff({ s, cfg, pi, me }, from, p.active, p.through) });
+		// Distinct verbs: no old receiver can mistake a wrap request for a close. The capable audience sees no handoff contents.
+		const handle = factory.get(p.type as FactoryOp);
+		if (handle && p.to === me() && typeof p.key === "string") {
+			const reply = (reason?: string) => send({ type: `${p.type}-result`, to: from, reqId: p.reqId, accepted: !reason, reason });
+			void handle(from, p.key).then(() => reply(), e => reply(String(e).slice(0, 300))).catch(() => {});
+		}
 		const a = answers.get(p.reqId);
 		if (a && !a.result && a.type === p.type && a.from === from && p.to === me() && typeof p.accepted === 'boolean') a.result = { from, accepted: p.accepted, ...(typeof p.reason === 'string' && { reason: p.reason.slice(0, 300) }), ...(p.busy === true && { busy: true }) };
 	};
@@ -150,6 +158,11 @@ export function createCloseMain({ pi, cfg, s, me, guiDir }: Kit, { closeSelf, ch
 			if (channel) return;
 			pi.events.emit(REGISTER, { namespace: CONTROL, ownerEligible: false, onReady: (c: NonNullable<typeof channel>) => (channel = c), onEvent });
 			if (!channel) throw new Error("pi-intercom is not loaded (Straw Boss needs pi-intercom >= 0.17.1)");
+		},
+		onFactory(op: FactoryOp, handle: (from: string, key: string) => Promise<void>) { factory.set(op, handle); },
+		async factory(to: string, op: FactoryOp, key = "") {
+			const answer = channel && await query(to, op, { key });
+			if (!answer?.accepted) throw new Error(answer?.reason ?? `${to} did not answer ${op} (gone or older sb). Use call_peer or call_tower.`);
 		},
 		/** The tower's side: a main this workspace's tower opened, by intercom name or session id. */
 		closeMain: (async (query: string, opts?: Parameters<CloseMain>[1]) => {

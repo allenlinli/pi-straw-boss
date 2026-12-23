@@ -8,6 +8,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { armWake, idleClock as clockOf, idleWake, idleWakes } from "./idlewake.ts";
 import { engaged, watchEngaged } from "./engaged.ts";
 import { heldHere } from "./hold.ts";
+import { leadWrap } from "./leadwrap.ts";
 import { AWAY_NUDGE, HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "./moments.ts";
 import { capTasksOf } from "./capacity.ts";
 import { snapshotOfBranch } from "./todo.ts";
@@ -21,14 +22,14 @@ import { createProbe, type ProbeDeps } from "./stillruns.ts";
 
 // Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md): a nudge is not permission to wrap. Only boss_wrap reports and closes.
 
-export const CLOSE_WRAPPED = "boss_close_wrapped", CLOSE_WRAPPED_DESCRIPTION = "Close a main of this device, of any workspace, that sent its wrap milestone (boss_wrap) but is still open: asks it to quit as /boss close would. Refused for a main that sent none, and while it has a running turn, a queued message, an open dialog, a monitor, or a subagent.";
+export const CLOSE_WRAPPED = "boss_close_wrapped", CLOSE_WRAPPED_DESCRIPTION = "Close an idle main of this device only after its boss_wrap milestone. With request: true instead, the project lead asks a coordinator to wrap itself; this closes nothing.";
 export const IDLE_MS = 30 * 60_000, WORKER_IDLE_MS = 15 * 60_000, SUMMARY_MAX = 800, WRAP_MESSAGE = "straw-boss-wrap";
 
 export const idleClock = (now: () => number, idleMs = IDLE_MS) => clockOf(now, idleMs);
 
 export interface WrapDeps extends ProbeDeps {
 	here: Here;
-	reach: Pick<Reach, "callTower" | "send">;
+	reach: Pick<Reach, "callTower" | "send" | "read">;
 	flushMoves(cwd: string): string;
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	duty(): string;
@@ -36,7 +37,7 @@ export interface WrapDeps extends ProbeDeps {
 	/** Whether a person sits at this device (link/runtime.ts `attended`); an unattended device has no boss to ask, so boss_wrap approves without a dialog (boss 2026-12-02). */
 	attended?(): boolean;
 	/** The close-main channel (closemain.ts): `register` so this main's tower or the device's standing main may close it after its milestone, and `closeMain` for boss_close_wrapped. */
-	control?: Pick<Control, "register" | "closeMain">;
+	control?: Pick<Control, "register" | "closeMain" | "onFactory" | "factory">;
 	/** Looked at first each minute (rotclose.ts): true when this session is an old main that handed over, which gets no nudge. */
 	first?(ctx: ExtensionContext): Promise<boolean>;
 }
@@ -46,10 +47,11 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const note = (why: string) => noteLedger(guiDir, { kind: "wrap", id: me(), session: me(), workspace: s.at?.workspaceId, why }, cfg.now(), (text) => kit.tell(text, "warning"));
 	const noted = <T extends { details: unknown }>(how: Promise<T>) => how.then((r) => { const o = r.details as { wrapped?: boolean; auto?: boolean }; note(o.wrapped ? (o.auto ? "auto-wrapped" : "wrapped") : "refused"); return r; }, (error: unknown) => { note("refused"); throw error; });
 	const probe = createProbe({ cfg, s, me }, d); // what still runs for this session (stillruns.ts)
-	const ready = async () => {
+	const lead = leadWrap(kit, d, probe);
+	const ready = async (): Promise<boolean> => {
 		if ((await probe.nudge()).length) return false;
 		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
-		return !open.length || open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now());
+		return open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now()) || lead.nudge(open.length > 0, nudge.clock.dueAt());
 	};
 	const text = () => held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT;
 	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), ready, customType: WRAP_MESSAGE, text, underAuto: true });
@@ -70,7 +72,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	};
 	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string, delivery?: WrapDelivery) => {
 		const { saved, command } = delivery ?? {};
-		const line = `${name()} (session ${me()}) wrapped up, ${unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
+		const line = `${name()} (session ${me()}) wrapped up, ${delivery?.lead ? "the project lead requesting a clean wrap" : unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
 		try { await d.reach.callTower(line, undefined, false, "milestone"); } catch (error) {
 			const retry = saved ? `${saved} Retry ${command ? "/boss wrap save with the same summary" : "the same request"}.` : `Try ${command ? "/boss wrap" : "boss_wrap"} again later.`;
 			return reply(`The tower did not take the wrap-up milestone (${(error as Error).message}): nothing closed. ${retry}`, { wrapped: false });
@@ -96,7 +98,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		}
 	};
 
-	const flow = wrapFlow(kit, { ...d, probe, name, refusal, finish, hold: () => nudge.clock.hold() });
+	const flow = wrapFlow(kit, { ...d, probe, name, refusal, finish, approval: lead.approval, hold: (refused) => { nudge.clock.hold(); if (refused) lead.hold(); } });
 	let closer = false, wrapping = false;
 	const wrap = async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal) => {
 		if (wrapping) throw new Error("A wrap is already in progress");
@@ -137,10 +139,14 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			const control = d.control;
 			pi.registerTool({
 				name: CLOSE_WRAPPED, label: CLOSE_WRAPPED, description: CLOSE_WRAPPED_DESCRIPTION, defaultActive: false,
-				parameters: Type.Object({ main: Type.String({ description: "The main's intercom name or session id." }) }),
-				execute: async (_id, { main }) => {
+				parameters: Type.Object({ main: Type.String({ description: "The main's intercom name or session id." }), request: Type.Optional(Type.Boolean()) }),
+				execute: async (_id, { main, request }) => {
 					if (s.isTower || role() !== "main" || d.duty() !== "standing") throw new Error("Only the device's standing main closes a wrapped main; a tower uses boss_close_main");
 					if (s.remoteOrigin || d.remote()) throw new Error("A teammate's turn cannot close a main of this device");
+					if (request) {
+						const id = await lead.request(main.trim());
+						return reply(`Wrap requested from ${id}. Its main checks for a clean wrap within 30 minutes. Nothing closed.`, { main: id, requested: true, closed: false });
+					}
 					control.register();
 					const closed = await control.closeMain(main.trim(), { wrapped: true });
 					return reply(closed.text, closed);

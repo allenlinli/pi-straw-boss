@@ -232,8 +232,8 @@ export function updateItem(stateDir: string, key: string, id: string, n: number 
 }
 // Hand claim n to a closing main's successor: transactSteps moves the record holder (row 22) then its sidecar under one lock.
 // Nothing changes if the claim number or state folder differs or the successor already holds it.
-export function handItem(stateDir: string, key: string, id: string, n: number, to: string, now: number): Item | undefined {
-	const p = poolAt(stateDir, key), mine = (r: WorkRecord) => ((it) => (it?.state === "claimed" && it.claim?.n === n && it.claim.by !== to && r.local.holder?.kind === "session" ? it : undefined))(p && itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir)));
+export function handItem(stateDir: string, key: string, id: string, n: number, to: string, now: number, from?: string): Item | undefined {
+	const p = poolAt(stateDir, key), mine = (r: WorkRecord) => ((it) => (it?.state === "claimed" && it.claim?.n === n && it.claim.by !== to && (!from || it.claim.by === from) && r.local.holder?.kind === "session" ? it : undefined))(p && itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir)));
 	const was = p && isItemId(id) ? p.store.get(id, REACH) : undefined;
 	if (!p || !was || !mine(was)) return undefined;
 	let out: Item | undefined;

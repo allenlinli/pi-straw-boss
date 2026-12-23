@@ -255,6 +255,7 @@ test("a handover passes the seat: the successor leads without a confirm, call_pe
 	world.herdr.pane(next.pane).cwd = a.cwd;
 	assert.match(world.broker.delivered.find((m) => m.to === next.id)!.message, /lead seat of project acme passes to you/);
 	assert.equal(lead(), next.id, "from the moment the old main let go");
+	await until(() => mark(1).sb_mark === KIND_MARK.standing, "the old lead's star goes with the seat");
 	await toLead(c, "before its next turn");
 	await next.fire("agent_settled");
 	await world.quiet();

@@ -11,7 +11,7 @@ import { ALLY_MARK, ARROW, KIND_MARK, LEAD_MARK, MARK } from "./terminal/marks.t
 //    and then the tabs in tab order, in each tab the main agent and then the members, and every subagent right after the session that launched it,
 //    its own subagents after it in turn. Segments are fixed-width and `.`-separated, so plain string order is the numeric order of every segment,
 //    and a subagent's key is its parent's key plus one more segment, which sorts after the parent and before the parent's next sibling.
-//  - `sb_mark`: a short label that says what a net member is, its kind's glyph alone for a main agent (`KIND_MARK`; the star U+F005 when it has none), a person (U+F007) alone for a member, and for a subagent its kind's glyph alone (`[sub]` and the launcher's name when it has none).
+//  - `sb_mark`: a short label that says what a net member is, its kind's glyph alone for a main agent (`KIND_MARK`; a project lead's has a star after it, `LEAD_MARK`; the star U+F005 when it has none), a person (U+F007) alone for a member, and for a subagent its kind's glyph alone (`[sub]` and the launcher's name when it has none).
 //    A tower has none: its tab already carries the radio tower glyph.
 //  - `sb_main_tab` / `sb_tab`: a main agent's or a member's tab label, one token per role so a row can color each (a Herdr rule sees only its own token).
 //    A member's keeps the `sb_tab` name it has had since 0.7.2, so a row reading it works with sessions that have not reloaded; 0.13.3's `sb_member_tab` is cleared.

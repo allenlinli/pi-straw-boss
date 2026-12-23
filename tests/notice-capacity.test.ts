@@ -135,6 +135,8 @@ test("a held pool notice backs off for two hours across restarts and the tower s
 	assert.deepEqual(row?.actions, []); assert.match(JSON.stringify(row?.text), /2 quarantined events await review/);
 	const said = (locale: 'en' | 'zh-TW') => noticeRows(r.status(), { locale }).find(x => x.id === 'quarantine')?.text;
 	assert.match(said('en')!, /awaiting review: 2/); assert.match(said('zh-TW')!, /有 2 則事件已隔離/);
+	const odd = (text: string) => { const now = r.status()!; return noticeRows({ ...now, notices: now.notices.map(n => n.id === 'quarantine' ? { ...n, text } : n) }, { locale: 'zh-TW' }).find(x => x.id === 'quarantine')?.text; };
+	assert.match(odd('Cannot read quarantine count; check the queue archive.')!, /讀不到隔離事件的數量/); assert.equal(odd('words of another sb'), 'words of another sb');
 	assert.deepEqual(r.rows(), []);
 });
 

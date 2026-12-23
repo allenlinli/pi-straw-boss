@@ -93,7 +93,7 @@ test("in a project where a board does not read, no car file is deleted: what tha
 
 test("nothing to sweep (no trainboard folder) is no error", () => {
 	const dir = state();
-	assert.deepEqual(sweep(dir), { removed: [], boards: 0, files: 0, ledgerFiles: 0, problems: [] });
+	assert.deepEqual(sweep(dir), { removed: [], archived: [], orphans: 0, boards: 0, files: 0, ledgerFiles: 0, problems: [] });
 });
 
 test("the integrator index protects its train files, including legacy short codes, without keeping derived boards", () => {

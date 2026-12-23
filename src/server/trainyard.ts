@@ -3,7 +3,7 @@ import { availableParallelism, loadavg } from "node:os";
 import { dirname, join } from "node:path";
 import { displayFiles } from "../displayfiles.ts";
 import { SWITCH, type SwitchState, switchState } from "../trainswitch.ts";
-import { archiveIndex } from "../train/archive.ts";
+import { type ArchiveIndex, archiveIndex } from "../train/archive.ts";
 import { type BoardRead, type BoardStep, type CarRow, factsOf, MAX_TRAINS, readJsonFile, type ReadBudget, readTrainboards, readYard, trainboardDir, trainFiles, type TrainFiles, type Writer, yardPath } from "../train/board.ts";
 import { departedApp } from "../train/departure.ts";
 import { carFacts, type CarFact, type Life } from "../train/carfacts.ts";
@@ -81,7 +81,7 @@ export function endedSlip(stateDir: string, book: YardDeps["book"], session: str
 			if (r.ok) file = r.file; else if (!r.gone) unknown = true;
 		}
 		// A car whose train has left the live folder: the archive's index keeps how the car ended.
-		const index = file ? undefined : archiveIndex(stateDir, project);
+		const index: ArchiveIndex | undefined = file ? undefined : archiveIndex(stateDir, project);
 		if (index?.problem) unknown = true;
 		for (const line of index?.lines.values() ?? []) if (line.app === slip.app && [...line.cars, ...line.removed ?? []].some((c) => c.head === slip.head && c.coordinator === session && (c.state === "landed" || c.state === "dropped"))) return true;
 		if (file?.coordinator === session && file.app === slip.app && file.car.head === slip.head && file.states.some((s) => s.state === "landed" || s.state === "dropped")) return true;

@@ -520,7 +520,7 @@ export class CarBook {
 		if (rebook) next = file; // keep the receipt's notice and identity, including a delivery in flight
 		else try { next = addState(file, { state, fields, by: setter, at: iso(this.d.now()) }); } catch (error) { throw refusal((error as Error).message); }
 		Object.assign(next, weight);
-		// The tier it rode with stays with the car: a later slip of it is weighed by that, and the yard no longer has to be asked about a train that left.
+		// The tier it rode with stays with the car: a later slip of it is weighed by that once the yard lists its train no more.
 		if (state === "returned" || state === "dropped") Object.assign(next, rideTier(() => readYard(yardPath(this.d.stateDir, project)), next));
 		if (joins) joinTrain(this.d, joins.record, head, joins.deployment);
 		if (state === "returned" || state === "dropped" || rebook) {

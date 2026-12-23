@@ -30,6 +30,7 @@ import { towerOpener } from "./opentower.ts";
 import type { PruneStart } from "./stateprune.ts";
 import { startPrunes } from "./worktreeprunedaily.ts";
 import { startArchiver } from "./trainarchive.ts";
+import { integrationOff } from "../trainswitch.ts";
 import { createLedgerSweep, type LedgerSweepOptions } from "./ledgersweep.ts";
 import { createLinkService, type LinkService, operateGranted, type ServiceDeps } from "../link/service.ts";
 import { boxesOf, createOperateHost, type OperateHost } from "./operatehost.ts";
@@ -726,7 +727,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	threads = startThreads({ slot, env, now, client: () => client, log: (event, facts) => log.line(event, facts), stops, ...(o.threads ? { over: o.threads } : {}) }); // the review threads (threadsops.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2)
 	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), log: (event, facts) => log.line(event, facts) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
 	stops.push(() => bossAsks?.stop());
-	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), leaving: maintenanceLeaving, stops });
+	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), keepTrains: () => maintenanceLeaving() || integrationOff(env, slot.stateDir), stops });
 	waitsHub = startLinkWaits({ slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, client: () => client, serverId: serverId(slot), owners: () => procs, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });
 	towers = createTowers({
 		meter,

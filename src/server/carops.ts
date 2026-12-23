@@ -24,7 +24,6 @@ import { handovers, successorOf } from "../peertargets.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { archivedOpen, archivedOpens, joinTrainOpen, trainOpenOf } from "./towerstore.ts";
 import { type TrainArchiver, trainArchiver } from "./trainarchive.ts";
-import { integrationOff } from "../trainswitch.ts";
 
 // The server's side of the car book (carbook.ts) and the notice sender (carnotices.ts): the control-socket commands `cars-register`, `cars-check`, `cars-set`, `cars-read`, and the wiring of both to the broker, Herdr and a timer.
 // Kept out of main.ts.
@@ -93,8 +92,8 @@ export interface StartCars extends ProcessSource {
 	startOf(pid: number): string | undefined | Promise<string | undefined>;
 	pendingStart?(pid: number): Promise<string | undefined>;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
-	/** The server is leaving: no train is moved. */
-	leaving?(): boolean;
+	/** The merge train is off or the server is leaving: no finished train is moved. */
+	keepTrains?(): boolean;
 	stops: (() => void)[];
 	/** Replaces the book's seams (tests). */
 	over?: Partial<ConstructorParameters<typeof CarBook>[0]>;
@@ -136,7 +135,7 @@ function knownHostsOfUser(): string {
 export function startCars(o: StartCars): Cars {
 	let notices: CarNotices | undefined;
 	// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base, and a restart reads the apps.json a held car is checked against.
-	const archiver = trainArchiver({ stateDir: o.slot.stateDir, now: o.now, log: o.log, opens: archivedOpens(o.slot, o.now), skip: () => Boolean(o.leaving?.()) || integrationOff(process.env, o.slot.stateDir),
+	const archiver = trainArchiver({ stateDir: o.slot.stateDir, now: o.now, log: o.log, opens: archivedOpens(o.slot, o.now), skip: () => o.keepTrains?.() === true,
 		book: { lifeOn: (project, code, app, head) => book.lifeOn(project, code, app, head), viewOf: (project, app, head) => book.viewOf(project, app, head) } });
 	const checkoutOf = async (seen: Look) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd;
 	const book = new CarBook({

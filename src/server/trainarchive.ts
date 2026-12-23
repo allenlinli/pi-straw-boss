@@ -112,10 +112,10 @@ export function trainArchiver(d: ArchiverDeps) {
 		return out;
 	}
 
-	function settledCars(snap: Snapshot, others: Others): SettledCar[] {
-		const { board } = snap.read, { project, code, app } = board, ticketOf = new Map([...board.cars.map((c) => [c.head, c.tickets[0]] as const), ...(board.removed ?? []).map((r) => [r.head, r.ticket] as const)]);
+	function settledCars(board: Board, files: Snapshot["cars"], others: Others): SettledCar[] {
+		const { project, code, app } = board, ticketOf = new Map([...board.cars.map((c) => [c.head, c.tickets[0]] as const), ...(board.removed ?? []).map((r) => [r.head, r.ticket] as const)]);
 		return headsOf(board).map((head): SettledCar => {
-			const file = archivedCar({ project, cars: snap.cars }, carFileName(app, head)), life = d.book?.lifeOn(project, code, app, head) ?? (file && file.file.car.head === head ? file : undefined);
+			const file = archivedCar({ project, cars: files }, carFileName(app, head)), life = d.book?.lifeOn(project, code, app, head) ?? (file && file.file.car.head === head ? file : undefined);
 			const rides = life?.file.states.find((s) => s.state === "received")?.train, end = life && carEnd(life.file);
 			return { ticket: ticketOf.get(head) ?? head.slice(0, 12), ...(life ? { life } : {}), ...(typeof rides === "string" && rides !== code && end?.carrier !== code && others.codes.has(rides) ? { elsewhere: true } : {}) };
 		});
@@ -137,13 +137,13 @@ export function trainArchiver(d: ArchiverDeps) {
 		if (alive(board.writer, board)) return hold(project, code, "session");
 		const others = othersOf(project, code, ended), why = stackedOn(others, code);
 		if (why) return hold(project, code, "stack", why);
-		const endedAt = boardEnd(board, read.end)?.at ?? board.updated, cars = settledCars(snap, others), missing = trainSettled(cars, now);
-		if (missing.length && now - Date.parse(endedAt) < LONGEST_WAIT_MS) return false;
 		// A session that came back wrote a live folder of its own: what it lacks is in the archive of the first move.
-		const before = readArchived(stateDir, project, code);
+		const before = readArchived(stateDir, project, code), kept = before && "train" in before ? before.train : undefined;
+		const endedAt = boardEnd(board, read.end)?.at ?? board.updated, cars = settledCars(board, { ...kept?.cars, ...snap.cars }, others), missing = trainSettled(cars, now);
+		if (missing.length && now - Date.parse(endedAt) < LONGEST_WAIT_MS) return false;
 		if ((before && cameBack(project, code, now)) || (missing.length && now - lastWord(cars) < BACK_MS)) return hold(project, code, "back", missing.join("; "));
 		await breathe();
-		const kept = before && "train" in before ? before.train : undefined, open = d.opens?.of(project, code) ?? kept?.open;
+		const open = d.opens?.of(project, code) ?? kept?.open;
 		const train: ArchivedTrain = {
 			v: 1, project, code, app: board.app, ended: endedAt, archived: new Date(now).toISOString(), ...(missing.length ? { missing: missing.slice(0, 32) } : {}),
 			files: { ...kept?.files, ...snap.files }, cars: { ...kept?.cars, ...snap.cars }, ...((departure) => (departure !== undefined ? { departure } : {}))(snap.departure ?? kept?.departure), ...(open ? { open } : {}),

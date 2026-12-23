@@ -1,5 +1,5 @@
 import { carRepos, readAppIntegration } from "../train/appsconfig.ts";
-import type { readYard } from "../train/board.ts";
+import { readYard, yardPath } from "../train/board.ts";
 import { type CarFile, endOf, type Forward, type SlipFacts } from "../train/cars.ts";
 import { bumpedTier, heavierTier, type Tier, declarationRefusal } from "../train/risk.ts";
 import type { BookDeps } from "./carcontext.ts";
@@ -38,7 +38,7 @@ export async function receiptWeight(d: BookDeps, lives: Iterable<ReceiptLife>, p
 	if (!end || (end.state !== "returned" && end.state !== "dropped")) return { effectiveTier: declared };
 	const ordinary = { effectiveTier: bumpedTier(declared) };
 	if (head === slip.head) return ordinary;
-	const tier = file.effectiveTier ?? file.retained?.tier;
+	const tier = rideTier(() => readYard(yardPath(d.stateDir, project)), file).effectiveTier ?? file.effectiveTier ?? file.retained?.tier;
 	if (!tier) return ordinary;
 	for (const repo of carRepos(dir, slip.app, cwd)) {
 		try {

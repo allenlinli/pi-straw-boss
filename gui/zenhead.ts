@@ -125,7 +125,7 @@ export function mountHead(io: HeadIo) {
 	[working.hidden, form.hidden, el.hidden] = [true, true, true];
 	el.dataset.hushed = "";
 	let items: Item[] = [], ids = new Set<string>(), seen = false, showing = false, unfolded = false, busy = false, off = false;
-	let hushed = true, hushLines = new Set<string>(), first = true; // resting: the lines are sent away until the head answers him or he calls it back (a click or focus on the input, Enter, H; a wait for him is a card in the cue, Z-D19). Every visit starts at rest, and Esc, a tap on the blank space, or the input losing the focus rests again. Page-local. `first`: the visit's first history is what was already said.
+	let hushed = true, hushLines = new Set<string>(), first = true, left = false; // resting: the lines are sent away until the head answers him or he calls it back (a click or focus on the input, Enter, H; a wait for him is a card in the cue, Z-D19). A loaded page starts at rest, and Esc, a tap on the blank space, or the input losing the focus rests again; Dashboard and back leaves it as it is (`left`: Zen is hidden). Page-local. `first`: the first history since the page loaded or Zen came back is what was already said.
 	let unit: HeadUnit | undefined, restOn: boolean | undefined, rested = false, kept = 0, stopTimer = () => {}, hover = false, focus = false, touching = false, stopHover = () => {}, stopTouch = () => {}, local = 0;
 	const known = new Set<string>(), shown = new Map<string, HTMLElement>(), pending: { id: string; text: string; seen: number }[] = [];
 	const one = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -198,7 +198,7 @@ export function mountHead(io: HeadIo) {
 
 	/** A resting strip wakes for a reply to something the boss sent, and for nothing else: not the head's own reports (a tower's answer, a timer), and not a wait for him (Z-D19: that is a card, counted in the cue; Enter calls it up). */
 	function wakes() {
-		if (headLines(items).some((l) => l.reply && !hushLines.has(l.id))) wake(false);
+		if (!left && headLines(items).some((l) => l.reply && !hushLines.has(l.id))) wake(false);
 	}
 	/** The lines go and the mindfulness line comes back, whatever a hover, focus, or touch holds clear; what is there now is not news. */
 	function hush() {
@@ -290,7 +290,7 @@ export function mountHead(io: HeadIo) {
 		box.focus();
 		return true;
 	}
-	/** The stage went to something else: its timers stop, its draft stays. */
+	/** The stage went to something else, or Zen hid: its timers stop, its draft stays. */
 	function stop() {
 		showing = false;
 		stopTimer();
@@ -375,17 +375,16 @@ export function mountHead(io: HeadIo) {
 			if (!seen) void io.latest().then((page) => !seen && load(true, page.items), () => {});
 		},
 		stop,
-		/** Zen hid: the draft is dropped and the input folded. */
-		reset() {
+		/** Zen hid: the strip stays as it is, awake or at rest, with its draft; only the target list closes. */
+		leave() {
 			stop();
 			picker?.close(false);
-			fold();
-			[hushed, hushLines, first] = [true, new Set(headLines(items).map((l) => l.id)), true]; // the next visit starts at rest, and what is in memory now is not news to it
-			el.dataset.hushed = "";
-			delete el.dataset.fill;
-			box.value = "";
-			say("");
-			pending.length = 0;
+			left = true;
+		},
+		/** Zen shows again. A strip that was left at rest rests on: what came meanwhile, in the page's memory or in the stream's first history, was on Dashboard and is no news. */
+		back() {
+			if (left && hushed) [hushLines, first] = [new Set(headLines(items).map((l) => l.id)), true];
+			left = false;
 		},
 		history(e: HistoryEvent) {
 			if (e.reset || e.items?.length) load(Boolean(e.reset), e.items ?? []);

@@ -169,7 +169,7 @@ test("a later page that carries older head lines than the strip first held reads
 	assert.equal(live(), "answer 6", "a new reply still is");
 });
 
-test("the strip fills the page while the boss has it awake (data-fill): not at rest, not once every line has faded, back with the open input (a hover only sends the mindfulness line away), gone with Esc and with the next visit (Z-D21)", async () => {
+test("the strip fills the page while the boss has it awake (data-fill): not at rest, not once every line has faded, back with the open input (a hover only sends the mindfulness line away), gone with Esc, kept over Dashboard and back (Z-D21)", async () => {
 	const r = rig({ items: [bossLine("u1", "go", 1), headLine("a1", "ok", 2)] });
 	const fill = () => r.strip()!.dataset.fill !== undefined;
 	await r.start();
@@ -198,8 +198,14 @@ test("the strip fills the page while the boss has it awake (data-fill): not at r
 	r.wake();
 	r.unfold();
 	assert.equal(fill(), true, "the open input holds the lines clear, and the room");
+	r.typed("a draft");
 	r.z.hide();
-	assert.equal(fill(), false, "the next visit starts at rest, as the page does");
+	r.z.show();
+	await r.settle();
+	assert.equal(fill(), false, "the switch took the focus, and every line had faded");
+	page.focused = undefined;
+	r.unfold();
+	assert.deepEqual([fill(), r.box().value], [true, "a draft"], "back in the input, the room is the lines'");
 });
 
 test("a line is clear for 20 s from the moment it is first on screen, then fades over 3 minutes; the mindfulness line comes back only when every line has", async () => {
@@ -337,17 +343,26 @@ test("Esc folds the input and does nothing else; the draft is kept for this visi
 	assert.equal(r.form().hidden, false, "a blur with text folds nothing");
 });
 
-test("Zen hiding drops the draft, and every visit starts at the circle with the input folded", async () => {
+test("Dashboard and back keeps the draft in the open input (zen-review-F001: a plain mode switch), and one that was folded stays folded with its draft", async () => {
 	const r = rig();
 	await r.start();
 	r.unfold();
-	r.typed("secret draft");
+	r.typed("half a sentence");
+	r.z.hide();
+	r.z.show();
+	await r.settle();
+	assert.deepEqual([r.form().hidden, r.box().value], [false, "half a sentence"]);
+	r.esc(); // lets go of the box, or folds it
+	if (!r.form().hidden) r.esc();
+	assert.equal(r.form().hidden, true);
 	r.z.hide();
 	r.z.show();
 	await r.settle();
 	assert.equal(r.form().hidden, true);
 	r.unfold();
-	assert.equal(r.box().value, "", "the draft did not survive hiding");
+	assert.equal(r.box().value, "half a sentence");
+	await r.enter();
+	assert.deepEqual(r.calls.posts.at(-1)?.body, { text: "half a sentence", as: "send" }, "and it sends");
 });
 
 test("while the stream is down the box is disabled and says why; it comes back with the stream", async () => {
@@ -995,13 +1010,20 @@ test("a hover, a focus, or a touch does not bring a rested strip's lines back; r
 	assert.equal(r.away(), false);
 });
 
-test("the strip is the page's own for this visit: Zen hiding puts it back at rest, and an item that comes and goes keeps it as it was", async () => {
+test("the strip is the page's own: Dashboard and back leaves it awake or at rest as it was, and an item that comes and goes puts it back at rest", async () => {
 	const r = await ready();
 	assert.equal(hushed(r), false, "called up");
 	r.z.hide();
 	r.z.show();
 	await r.settle();
-	assert.equal(hushed(r), true, "every visit starts at rest (Z-D16, and the boss's 2026-11-06 ruling)");
+	assert.equal(hushed(r), false, "awake when he left, awake when he is back");
+	assert.equal(r.away(), true);
+	r.esc();
+	r.z.hide();
+	r.z.history({ key: "sb-head", items: [bossLine("u8", "from Dashboard", 8), headLine("a9", "Answered in Dashboard.", 9)] });
+	r.z.show();
+	await r.settle();
+	assert.equal(hushed(r), true, "at rest when he left: what he said and read on Dashboard's head page is no news here");
 	r.feed(net(head(), [waiting()]));
 	await r.settle();
 	r.z.key("talk"); // Enter takes the card (Z-D19)
@@ -1319,7 +1341,7 @@ test("ZF §5.2: the list opens over a veil, holds the head first then every base
 	assert.equal(r.calls.composers.at(-1)?.key, "tK", "Enter on the second row picked Knowledge: its conversation is the companion");
 });
 
-test("ZF §5.3: a pick moves the draft and the focus to the tower's companion; the head row returns to the circle with the input open; Esc (row `back`) returns to the breath at rest; hiding Zen forgets the target", async () => {
+test("ZF §5.3: a pick moves the draft and the focus to the tower's companion; the head row returns to the circle with the input open; Esc (row `back`) returns to the breath at rest; Dashboard and back keeps the target", async () => {
 	const r = rig();
 	await r.start(towers(headless()));
 	r.unfold();
@@ -1366,7 +1388,12 @@ test("ZF §5.3: a pick moves the draft and the focus to the tower's companion; t
 	r.z.hide();
 	r.z.show();
 	await r.settle();
-	assert.equal(r.by("zen-company").length, 0, "the next visit starts at the breath with the head");
+	assert.equal(r.by("zen-company").length, 1);
+	assert.equal(r.calls.composers.at(-1)!.key, "addr:wQ", "the tower he was writing to is still the one on the screen");
+	page.focused = undefined; // the switch took the focus from its box
+	r.esc();
+	await r.settle();
+	assert.equal(r.by("zen-company").length, 0, "and Esc goes back to the breath from it as before");
 });
 
 test("ZF §5.3: a typed `@<workspace> text` posts `to` on the head's route, adds no line to the strip, and makes the tower the companion only after a 2xx; a refusal keeps the strip and the draft", async () => {

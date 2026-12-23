@@ -45,7 +45,7 @@ export interface ZenDeps {
 	watch(key: string | null): void;
 	/** A paired device (`mountAsk`'s `remote`); unset: by the host name. */
 	remote?: boolean;
-	/** The companion a visit starts with; the page names none, so every visit starts at the breathing circle (Z-D16). */
+	/** The companion a loaded page starts with; the page names none, so it starts at the breathing circle (Z-D16). */
 	start?(): With | undefined;
 	/** The corner menu's rows (language, view, sound); a row without its dep is left out. */
 	menu?: MenuDeps;

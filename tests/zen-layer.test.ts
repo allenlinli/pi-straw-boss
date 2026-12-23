@@ -1224,11 +1224,12 @@ test("a live append that arrives while the newest page is in flight is not lost;
 	release({ items: [] });
 	await r.settle();
 	assert.deepEqual(r.calls.applied.map((e) => [e.reset ?? false, e.items?.length]), [[false, 1], [true, 0], [false, 1]], "the append is applied again after the page replaced the log");
-	const gone = rig({ latest: () => new Promise((done) => (release = done)) });
+	const gone = rig({ z4b: true, latest: () => new Promise((done) => (release = done)) });
 	gone.feed(net([unit("m", "working")]));
 	gone.z.show();
 	await gone.settle();
-	gone.z.hide();
+	gone.z.palette();
+	gone.by((el) => el.getAttribute("role") === "option" && el.textContent.startsWith("Back to the breath"))[0]!.click();
 	release({ items: [] });
 	await gone.settle();
 	assert.equal(gone.calls.applied.length, 0, "the turn moved on: the page is stale");
@@ -1450,7 +1451,7 @@ test("[ and ] do nothing (false, so the key stays the browser's) with nothing to
 	assert.equal(card.z.cycle(1), false, "so is the pause");
 });
 
-test("hiding Zen forgets the stepped companion: coming back starts the visit again", async () => {
+test("Dashboard and back is a plain mode switch (boss, 2026-12-24): the session for company stays, the same log and composer, and the stream follows it again; the circle, once chosen, stays too", async () => {
 	const r = rig({ z4b: true });
 	r.feed(net([unit("a", "working"), unit("b", "idle")]));
 	r.z.show();
@@ -1458,13 +1459,98 @@ test("hiding Zen forgets the stepped companion: coming back starts the visit aga
 	r.z.cycle(1);
 	await r.settle();
 	assert.equal(r.z.companion()?.key, "b");
+	const box = r.calls.composers.at(-1)!.box, made = [r.calls.composers.length, r.calls.logs.length];
+	box.value = "half a sentence";
+	r.z.hide();
+	assert.equal(r.calls.watch.at(-1), null, "a hidden Zen follows nothing");
+	r.feed(net([unit("a", "working"), unit("b", "working")]));
+	r.z.show();
+	await r.settle();
+	assert.deepEqual([r.z.companion()?.key, r.calls.watch.at(-1)], ["b", "b"]);
+	assert.deepEqual([r.calls.composers.length, r.calls.logs.length], made, "nothing is built again, so the log is where it was");
+	assert.ok(r.root.contains(box) && box.value === "half a sentence");
+	r.z.palette();
+	r.by((el) => el.getAttribute("role") === "option" && el.textContent.startsWith("Back to the breath"))[0]!.click();
 	r.z.hide();
 	r.z.show();
 	await r.settle();
-	assert.equal(r.z.companion()?.key, "t");
+	assert.equal(r.z.companion(), undefined, "the page's start is read once: he had gone back to the breath");
+	assert.equal(r.by((el) => el.classes.has("zen-circle")).length, 1);
 });
 
-test("a visit starts at the breathing circle (Z-D16): the page names no start, a session written to before does not come back, and neither does one written to from Zen", async () => {
+test("Dashboard and back keeps an unanswered card with what was picked and typed (zen-review-F001); a question that changed meanwhile is a fresh card, and one answered in Dashboard does not come back", async () => {
+	const own = (r: ReturnType<typeof rig>) => r.by((el) => el.classes.has("ask-own"))[0]!, picked = (r: ReturnType<typeof rig>) => r.by((el) => el.getAttribute("role") === "radio" && el.getAttribute("aria-checked") === "true").length;
+	const asks = (...units: Unit[]) => net(units), a = (pending: Pending) => unit("a", "waiting", { since: 5, pending }), cards = (r: ReturnType<typeof rig>) => r.by((el) => el.classes.has("zen-card"));
+	const taken = async (n: Net) => {
+		const r = rig({ start: null });
+		r.feed(n);
+		r.z.show();
+		r.z.key("talk");
+		await r.settle();
+		return r;
+	};
+	const r = await taken(asks(a(several())));
+	const card = cards(r)[0]!;
+	r.by((el) => el.getAttribute("role") === "radio")[1]!.click();
+	own(r).value = "but not on Friday";
+	own(r).bubble("input");
+	const before = picked(r);
+	r.z.hide();
+	page.focused = undefined; // the press on the mode switch took the focus out of the card
+	r.feed(asks(a(several()), unit("b", "idle")));
+	r.z.show();
+	await r.settle();
+	assert.deepEqual([cards(r).length, cards(r)[0] === card, own(r).value, picked(r)], [1, true, "but not on Friday", before]);
+	assert.ok(card.contains(page.focused as unknown as El), "and the keyboard is in the card again");
+	assert.deepEqual(r.calls.sound, ["bowl"], "it does not ring as a new card");
+	r.by((el) => el.getAttribute("role") === "radio")[2]!.click();
+	r.button("Send answer")!.click();
+	assert.match(JSON.stringify(r.calls.posts.map((p) => p.body)), /but not on Friday/, "and it sends what was typed before");
+	for (const [name, now] of [["another question of the same unit", asks(a({ ...several(), callId: "c9", answer: { ...several().answer!, dialog: "q9", digest: "9".repeat(64) } }))], ["answered in Dashboard", asks(unit("a", "working"))]] as const) {
+		const w = await taken(asks(a(several())));
+		own(w).value = "old words";
+		own(w).bubble("input");
+		w.z.hide();
+		w.feed(now);
+		w.z.show();
+		await w.settle();
+		assert.equal(cards(w).length, 0, `${name}: the card is gone, with no line about it`);
+		w.z.key("talk");
+		await w.settle();
+		assert.deepEqual(cards(w).map(() => own(w).value), name.startsWith("another") ? [""] : [], `${name}: Enter takes a fresh card, or none`);
+	}
+	server();
+	const fwd = (digest: string) => linkNet({ alerts: [{ ...BOX(), data: { ...BOX().data, digest } }] });
+	const l = await taken(fwd("a".repeat(64)));
+	own(l).value = "staging, please";
+	own(l).bubble("input");
+	l.z.hide();
+	l.feed(fwd("b".repeat(64)));
+	l.z.show();
+	await l.settle();
+	assert.equal(cards(l).length, 0);
+	l.z.key("talk");
+	await l.settle();
+	assert.equal(own(l).value, "", "another sig under the same key: a fresh card");
+});
+
+test("a card's open Context is open on the way back, and the stream follows it again", async () => {
+	const r = rig({ start: null });
+	r.feed(net([unit("a", "waiting", { since: 5, pending: select() })]));
+	r.z.show();
+	r.z.key("talk");
+	await r.settle();
+	r.z.key("history");
+	await r.settle();
+	assert.equal(r.calls.watch.at(-1), "a");
+	r.z.hide();
+	assert.equal(r.calls.watch.at(-1), null);
+	r.z.show();
+	await r.settle();
+	assert.deepEqual([r.calls.watch.at(-1), r.by((el) => el.classes.has("zen-history"))[0]!.hidden], ["a", false]);
+});
+
+test("the page opens on the breathing circle (Z-D16): it names no start, and a session written to before does not come back, on this load or the next", async () => {
 	stored.set("sb.zen.with", JSON.stringify({ key: "a", ws: "w", at: 1 })); // what 0.54 left in a device's storage
 	const r = rig({ z4b: true, start: null });
 	r.feed(net([unit("a", "working"), unit("b", "idle")]));
@@ -1478,10 +1564,11 @@ test("a visit starts at the breathing circle (Z-D16): the page names no start, a
 	const sent = (r.calls.composers.at(-1)!.post as unknown as (a: string, b: object) => Promise<Answer>)("input", { text: "hi" });
 	await r.reply({});
 	assert.equal((await sent).ok, true, "the message went");
-	r.z.hide();
-	r.z.show();
-	await r.settle();
-	assert.equal(r.z.companion(), undefined, `coming back after talking to ${key}: the circle again`);
+	const next = rig({ z4b: true, start: null });
+	next.feed(net([unit("a", "working"), unit("b", "idle")]));
+	next.z.show();
+	await next.settle();
+	assert.equal(next.z.companion(), undefined, `a new load after talking to ${key}: the circle again`);
 	stored.delete("sb.zen.with");
 });
 

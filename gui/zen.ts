@@ -74,8 +74,8 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 	};
 	const to = (key: string) => answerPost(key, deps.post), trustTo: TrustPost = trustPost(deps.trust);
 	const model = createZen({ now, endOf: (a) => runEnd(a), covered: () => !active || !document.hasFocus() || term.isOpen() || palette.isOpen() || menu.isOpen() || Boolean(music?.isOpen()) }), explain = explainer(deps.debug ?? ((line) => console.debug(line)), (key) => (active ? model.why(key) : "the Zen layer is not shown")); // a question that waits off the page says why in the console
-	// The towers the boss addressed in this visit, oldest first, and the one whose conversation is the companion now (§5.3): gone when Zen hides, never stored (ZF-7).
-	let addressed: string | undefined;
+	// The towers the boss addressed on this page, oldest first, and the one whose conversation is the companion now (§5.3): never stored (ZF-7).
+	let addressed: string | undefined, begun = false; // begun: Zen was shown once
 	const visited: string[] = [];
 	const targets = () => (pickable(net) ? targetsOf(net, visited, noun("head_tower")) : undefined);
 	const baseOf = (to: string) => net?.bases.find((b) => !b.box && b.id === to) ?? net?.bases.find((b) => !b.box && b.label === to);
@@ -376,7 +376,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		const facts = u ? composerUnit(u.u, { name: label, mk: u.u.mark, state: company!.state, online: deps.online() && can(u.base, "input"), away: !can(u.base, "input") }) : { name: label, control: true, live: true, mark: "idle" as const, online: deps.online(), wakes: true };
 		company!.composer?.update(facts);
 	}
-	/** The boss addressed a tower (a pick, or a typed `@<workspace> text` the server accepted): it is the companion for the rest of the visit, with the draft in its box and the focus (§5.3, ZF-6, ZF-7). */
+	/** The boss addressed a tower (a pick, or a typed `@<workspace> text` the server accepted): it is the companion until he leaves it, with the draft in its box and the focus (§5.3, ZF-6, ZF-7). */
 	function address(ws: string, draft = "") {
 		if (!active) return;
 		visited.includes(ws) && visited.splice(visited.indexOf(ws), 1);
@@ -488,7 +488,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		live.textContent = to ? m.zen_with({ name: company?.name.textContent ?? to.key }) : m.zen_rest();
 		return true;
 	}
-	/** The palette's way back to the breathing circle for the rest of this visit. */
+	/** The palette's way back to the breathing circle. */
 	function rest() {
 		[picked, addressed] = [undefined, undefined];
 		swapCompany();
@@ -506,16 +506,20 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		cycle,
 		/** The palette key: opens the palette, or closes it; false while hidden or while the terminal layer has the keyboard. */
 		palette: () => (active && !term.isOpen() ? (palette.toggle(), true) : false),
-		/** Whether Zen is the page's face now; the first time, and on coming back, it draws what the model holds. */
+		/** Whether Zen is the page's face now; the first time, and on coming back, it draws what the model holds. The page opens on the circle unless told otherwise (Z-D16); from then on a switch away and back is that alone (boss, 2026-12-24: 「就當成一般的模式切換」): the card with what was picked and typed in it, the session for company, and the head's strip with its draft are as they were left. */
 		show() {
 			if (active) return;
 			active = true;
-			picked = deps.start?.(); // a visit starts at the circle unless told otherwise (Z-D16), read once per visit
+			if (!begun) [begun, picked] = [true, deps.start?.()];
 			ripples.on();
 			music?.show();
 			root.hidden = false;
-			view = undefined;
-			apply(model.update(alerts, true));
+			head.back();
+			const o = model.update(alerts, true), kept = o.screen.kind === "item" && card?.key === o.screen.item.key && card.sig === cardSig(o.screen.item);
+			if (view === "item" && !kept) view = undefined; // the card's question ended meanwhile: it is gone with no word, and its answer with it
+			if (company && o.screen.kind === "companion") deps.watch(company.bare ? null : company.key); // its log goes on; `apply` says so for a card's
+			apply(o);
+			if (kept && card && !card.el.dataset.result && card.el.dataset.sending === undefined) refocus();
 		},
 		hide() {
 			active = false;
@@ -524,17 +528,12 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			root.hidden = true;
 			cancel();
 			reminded.clear();
-			card?.hist?.close();
-			if (!card?.el.dataset.result && card?.el.dataset.sending === undefined) card = undefined;
 			stopLine();
 			menu.close();
 			music?.hide();
 			palette.close();
-			picked = undefined;
-			[addressed, visited.length] = [undefined, 0]; // the addressed tower goes with the visit (ZF-7): the next starts at the breath with the head
-			head.reset(); // the draft goes with the visit
-			disposeCompany();
-			view = undefined;
+			head.leave();
+			company?.picker?.close(false);
 			deps.watch(null);
 			flush(); // Zen is not shown: nothing here is interrupted, and Standard loads a new build at once
 		},

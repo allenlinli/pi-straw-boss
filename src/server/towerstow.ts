@@ -1,6 +1,7 @@
 import { createTab, type HerdrApi, isStandin, type Pane, panes, report, TOWER_LABEL, workspaces } from "../herdr.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import type { Log } from "./log.ts";
+import { type JobMeter, metered } from "./costmeter.ts";
 import type { ClosePane } from "../terminal/operations.ts";
 import type { ServiceState, ServiceStatus } from "./runtypes.ts";
 import type { ServiceRecord } from "./towerstore.ts";
@@ -113,6 +114,7 @@ export function seatOpen(f: { seated: boolean; label: string | undefined; record
 
 /** What the look needs of the tower service (towers.ts). `L` is its live service. */
 export interface StowPort<L> extends ProcessSource {
+	meter?: JobMeter;
 	closePane: ClosePane;
 	api: HerdrApi;
 	log: Log;
@@ -217,12 +219,12 @@ export function createStow<L>(o: StowPort<L>) {
 		if (stopped || o.current(ws) !== l || o.record(l) !== record || !idleOf(l, o.now()).stow || o.prompt(ws)?.draft) return;
 		await close(l, record);
 	};
-	const look = () => (looking = looking.then(async () => {
+	const look = () => (looking = looking.then(metered(o.meter, "tower-stow", async () => {
 		for (const l of o.list()) {
 			if (stopped) return;
 			await lookAt(l).catch((cause: Error) => error("tower-stow", cause.message));
 		}
-	}));
+	})));
 
 	/** Makes the tab of a tower with no pane again, as the first open made it (the tower glyph, first, the pane marked `sb_role=tower`), and seats the service in it. Undefined when the workspace proved a stranger's and the service ended. */
 	const open = (workspace: string, why: "run" | "ally" | "cards" | "ensure"): Promise<L | undefined> => {

@@ -1,4 +1,5 @@
 import type { Live, Towers, Ensured } from "./towertypes.ts";
+import { metered } from "./costmeter.ts";
 import type { ClosePane } from "../terminal/operations.ts";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -127,7 +128,7 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 				dirty = force || dirty === "all" ? "all" : "changed";
 				return;
 			}
-			pass = (async () => {
+			pass = metered(core.o.meter, "tower-publish", async () => {
 				let again: typeof dirty = force ? "all" : "changed";
 				while (again) {
 					dirty = undefined;
@@ -151,7 +152,7 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 			core.hub.look();
 		});
 		core.n.events = stop;
-		timers.push(setInterval(() => {
+		timers.push(setInterval(metered(core.o.meter, "tower-refresh", () => {
 			if (!core.o.enabled()) return void retire().catch((cause: Error) => error("retire", cause.message));
 			// A run that was refused because the seat could not be read is woken again here, at the latest.
 			publishAll(true);
@@ -161,9 +162,11 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 			} catch (cause) {
 				error("purge", (cause as Error).message);
 			}
-		}, core.o.refreshMs ?? REFRESH_MS));
-		timers.push(setInterval(() => void (core.hub.revoker.sweep(), core.hub.workerEnds.sweep()), core.o.revokeMs ?? REVOKE_MS));
-		timers.push(setInterval(() => void deadWatch.sweep(), core.o.deadMs ?? DEAD_MS));
+		}), core.o.refreshMs ?? REFRESH_MS));
+		const revoke = metered(core.o.meter, "tower-revoke", () => core.hub.revoker.sweep());
+		const workers = metered(core.o.meter, "tower-workers", () => core.hub.workerEnds.sweep());
+		timers.push(setInterval(() => void (revoke(), workers()), core.o.revokeMs ?? REVOKE_MS));
+		timers.push(setInterval(metered(core.o.meter, "tower-dead", () => deadWatch.sweep()), core.o.deadMs ?? DEAD_MS));
 		// A service whose tab is not found yet (Herdr is restoring) is looked for until the minute is over; one waiting for a resident looks at it. Both stop themselves.
 		const poll = core.o.recoverPollMs ?? RECOVER_POLL_MS;
 		timers.push(setInterval(() => { if (now() < core.n.recoverUntil + poll) core.hub.look(); }, poll));

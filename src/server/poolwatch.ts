@@ -8,7 +8,8 @@ import { lineageHead, posterLineages } from "../pool/lineage.ts";
 import { dueMoves, sweepMoves } from "../pool/post.ts";
 import { type Away, claimable, closedText, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
-import { claimFile, devicePool, finishItem, lockWait, poolEnabled, poolKey, poolLinks, purgeItems, readItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
+import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
+import { poolRound, type PoolRound } from "../pool/round.ts";
 import { migratePools } from "../pool/migrate.ts";
 import { VERSION } from "./version.ts";
 import { readRecords } from "../roles.ts";
@@ -40,7 +41,7 @@ export interface PoolWatchDeps extends WaitDeps {
 	autoOn?(): boolean;
 	/** Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §7): a noWake line to a requester (default `tell`), a tower identity's workspace, a session's name, the requester tower's expect, and the logbook. */
 	note?(session: string, text: string): Promise<boolean>; offer?(session: string, text: string, item: string): Promise<boolean>; towerWorkspace?(identity: string): string | undefined; nameOf?(session: string): string | undefined; expect?(requesterTower: string, main: string): void; book?: LookHost["book"];
-	/** Phase C (§7): the push of `auto` items nobody here took in 5 minutes to a teammate box with room (place.ts `autoLook`). */ auto?(): Promise<number>;
+	/** Phase C (§7): the push of `auto` items nobody here took in 5 minutes to a teammate box with room (place.ts `autoLook`). */ auto?(round: PoolRound): Promise<number>;
 	/** The take-back `cancel` of a push to its device (B2); false when no link holder runs here. */ cancelPush?(away: Away, item: string): Promise<boolean>;
 }
 
@@ -134,8 +135,9 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	};
 	return {
 		kick: waits.kick,
-		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap, items: readonly Item[] = devicePool(d.stateDir) ?? []): Promise<void> {
-			await waits.update(caps, items).catch((error: Error) => d.log('wait-error', { text: error.message.slice(0, 200) }));
+		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap, items?: readonly Item[], round = poolRound(d.stateDir)): Promise<void> {
+			const initial = items ?? await round.items();
+			await waits.update(caps, initial, round).catch((error: Error) => d.log('wait-error', { text: error.message.slice(0, 200) }));
 			const now = d.now();
 			if (!poolEnabled(d.stateDir)) return; // pool.enabled: false: no lease, offer, notice or sweep (§8)
 			const retry = swept && d.ledgerMoves ? await dueMoves(d.stateDir, now) : undefined;
@@ -152,25 +154,29 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			// A held box offers only its holder's items (§4, Phase C); the others wait for the hold to end.
 			const capsBy = new Map(caps.map((c) => [c.session, c])), hold = heldHere(d.stateDir, now), mains = facts.filter((f) => f.role === "main").map((f) => mainOf(f, capsBy, dev, now, false)), red = dev?.unattended === false && dev.pressure === "red"; // an attended device at full load (docs/specs/2026-12-05-load-gate.md §2.1)
 			// Dispatched items (M9): their offers, timeouts and returns are the tower's, decided here from the item files and the holder facts, never by the generic offer below.
-			await dispatchLook({ stateDir: d.stateDir, now: d.now, live: d.live, note: d.note ?? d.tell, tell: d.tell, tellTower: d.tellTower, log: d.log, ...(d.offer ? { offer: d.offer } : {}), ...(d.towerWorkspace ? { towerWorkspace: d.towerWorkspace } : {}), ...(d.nameOf ? { nameOf: d.nameOf } : {}), ...(d.expect ? { expect: d.expect } : {}), ...(d.book ? { book: d.book } : {}) }).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
+			await dispatchLook({ stateDir: d.stateDir, now: d.now, live: d.live, note: d.note ?? d.tell, tell: d.tell, tellTower: d.tellTower, log: d.log, ...(d.offer ? { offer: d.offer } : {}), ...(d.towerWorkspace ? { towerWorkspace: d.towerWorkspace } : {}), ...(d.nameOf ? { nameOf: d.nameOf } : {}), ...(d.expect ? { expect: d.expect } : {}), ...(d.book ? { book: d.book } : {}) }, round).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			const offered = new Set<string>(), rounds = new Set<string>();
-			for (const { key, project } of readPools(d.stateDir)) {
-				for (const it of readItems(d.stateDir, key)) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
-				for (const it of readItems(d.stateDir, key)) if (revertDue(it, now)) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (revertDue(x, now) ? reverted(x, now) : undefined)); } catch { /* busy: the next look */ } // a push its device did not ack in 10 min (Phase C)
+			for await (const { key, items: beforeLeases } of round.projects()) {
+				// Revalidate each file at the original pass boundaries. A delivery may have allowed a
+				// claim or drop, and a write under lock can have refused a busy or changed record.
+				for (const it of beforeLeases) if (it.state === "claimed" && it.claim) await lease(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
+				for (const it of round.read(key).items) if (revertDue(it, now)) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (revertDue(x, now) ? reverted(x, now) : undefined)); } catch { /* busy: the next look */ } // a push its device did not ack in 10 min (Phase C)
 				// The record and its sidecar agree (§6, Order), each repair under the record's lock with no wait: a busy record, a claim in flight among them, is left for the next look.
-				for (const it of readItems(d.stateDir, key)) try {
+				for (const it of round.read(key).items) try {
 					if (it.state === "open" && it.claim) updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state === "open" && x.claim ? (({ claim: _c, ...rest }) => rest)(x) : undefined)); // a crash between the sidecar and the record
 					if (it.state === "claimed" && !it.claim && !it.foreign && it.holder?.kind === "session" && returnUnheld(d.stateDir, key, it.id, now, "its claim record is missing")) d.log("pool-returned", { item: it.id, why: "its claim record is missing" });
 				} catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				// An item someone else ended: its holder is told once, then it keeps no claim (review F015); a dropped push is taken back from its device and the poster told (B2), a closed one only told (§13.3).
-				for (const it of readItems(d.stateDir, key)) if (endedElsewhere(it)) await ended(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
+				for (const it of round.read(key).items) if (endedElsewhere(it)) await ended(key, it, now).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
 				// A standing item held after three returns in a row: its poster and the project's tower are told once (§6).
-				for (const it of readItems(d.stateDir, key)) if (it.held && it.held.told === undefined) {
+				for (const it of round.read(key).items) if (it.held && it.held.told === undefined) {
 					const near = facts.find((f) => f.role === "main" && covers(f.session, it)), poster = it.posted.by.startsWith("session:") ? it.posted.by.slice(8) : undefined, text = heldText(it, it.project);
 					const toPoster = poster ? await d.tell(poster, text).catch(() => false) : false, told = (await d.tellTower(near?.workspace ?? facts.find((f) => f.session === poster)?.workspace, text, `pool_held:${it.id}:${it.held.at}`).catch(() => false)) || toPoster;
 					if (told) try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.held ? { ...x, held: { ...x.held, told: now } } : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				}
-				const items = readItems(d.stateDir, key), links = poolLinks(d.stateDir, key), open = items.filter((it) => !it.source && claimable(it, items, now, it.for?.session, links) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts); a ticket record is taken only at a main's claim, never offered or raised (docs/specs/2026-12-11-work-store.md §13.5, Q2)
+				const snapshot = round.read(key), { project, items } = snapshot;
+				if (project === undefined) continue;
+				const links = snapshot.links(), open = items.filter((it) => !it.source && claimable(it, items, now, it.for?.session, links) && !it.from?.worker && mayOfferReceived(updateItem, d.stateDir, key, it, now, d.checkReceived) && (!hold || it.from?.device === hold.device)); // a worker item is the box's to open (poolbox.ts); a ticket record is taken only at a main's claim, never offered or raised (docs/specs/2026-12-11-work-store.md §13.5, Q2)
 				const workspace = () => facts.find(f => f.role === "main" && coversAll(f.session, [project]))?.workspace;
 				await ticketLook(d, key, project, items, now, unreadableTickets, workspace).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 				await promotions(key, project, items, now, workspace).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
@@ -191,7 +197,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 					try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.unplaceable && x.unplaceable.told === undefined ? { ...x, unplaceable: { ...x.unplaceable, told: now } } : undefined)); } catch (error) { d.log("pool-error", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
 				}
 			}
-			await d.auto?.().catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
+			await d.auto?.(round).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			// An offer is kept while its item is open in that round, so a main is never offered it twice; a `waits:` mark for 4 hours.
 			for (const [k, at] of Object.entries(sent)) if (!/^(wake|nudge|promote|unbound):/.test(k) && !(k.startsWith('waits:') ? now - at < 2 * WAITS_EVERY_MS : rounds.has(k.slice(0, k.indexOf(':') + 1)))) delete sent[k];
 			try { await journal.save(); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }

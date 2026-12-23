@@ -5,6 +5,7 @@ import { processReader, type ProcessSource } from "../terminal/herdr-processes.t
 import { isSessionRole } from "../trainrole.ts";
 import { HEAD_TOKEN } from "./head.ts";
 import { createStow } from "./towerstow.ts";
+import { metered } from "./costmeter.ts";
 import { proofGate, seatGate, type SeatVerdict } from "./typegate.ts";
 import { deleteService, type ServiceRecord, unbindDir, writeService } from "./towerstore.ts";
 import { type TowersCore, RECOVER_MS, FORMER_LABEL } from "./towercore.ts";
@@ -271,10 +272,10 @@ export function createTowerSeat(core: TowersCore & ProcessSource, closePane: Clo
 		log.line("tower-untabbed", { workspace: l.record.workspace });
 		if (l.client) await core.hub.release(l).then(() => services.set(l.record.workspace, core.hub.adopt(l.record, false, true)));
 	};
-	const look = () => (core.n.looking = core.n.looking.then(reconcile).catch((cause: Error) => error("reconcile", cause.message)));
+	const look = () => (core.n.looking = core.n.looking.then(metered(core.o.meter, "tower-look", reconcile)).catch((cause: Error) => error("reconcile", cause.message)));
 	/** The service moves to another record (its pane closed or made between runs, a viewer made): written, its identity registered again with it, and the standing pane's state begun anew. `fresh`: the pane was just made. */
 	const reseat = async (l: Live, record: ServiceRecord, fresh: boolean): Promise<Live> => { l.record = record; writeService(slot, record); await core.hub.release(l); await core.hub.standing.detach(record.workspace); if (services.get(record.workspace) === l) services.delete(record.workspace); return core.hub.adopt(record, fresh, true); };
-	const stow = createStow<Live>({ run, closePane, readProcesses, api: cfg.api, log, now, stateDir: slot.stateDir, ...(core.o.stow ? { timers: core.o.stow } : {}), list: () => [...services.values()].filter((l) => !l.stopped), current: (ws) => ((l) => (l && !l.stopped ? l : undefined))(services.get(ws)), record: (l) => l.record, place: (l, record) => void (l.record = record), head: isHeadL, seated: (l) => l.seated, recovering: () => now() < core.n.recoverUntil,
+	const stow = createStow<Live>({ meter: core.o.meter, run, closePane, readProcesses, api: cfg.api, log, now, stateDir: slot.stateDir, ...(core.o.stow ? { timers: core.o.stow } : {}), list: () => [...services.values()].filter((l) => !l.stopped), current: (ws) => ((l) => (l && !l.stopped ? l : undefined))(services.get(ws)), record: (l) => l.record, place: (l, record) => void (l.record = record), head: isHeadL, seated: (l) => l.seated, recovering: () => now() < core.n.recoverUntil,
 		ready: (l) => l.state === "live" && l.seated && !l.stopped && !l.renewing && Boolean(l.client?.isConnected()), seat: async (l) => void ((l.seated = true), await core.hub.publish(l)), hold: (l) => ((was) => ((l.state = "registering"), (l.renewing = true), () => void ((l.state = was), (l.renewing = false))))(l.state),
 		headless, attended: () => !core.o.unattended?.(), status: (ws) => core.hub.runs.status(ws), queued: (ws) => core.hub.runs.queue(ws).filter((e) => !e.quiet).length, soon: (ws, ms) => core.hub.runs.startsWithin(ws, ms), cards: (l) => core.hub.cardsFor(l), prompt: (ws) => core.hub.standing.here(ws), reseat, lose });
 	return { proven, renew, stow, unstow, holds, locate, lose, prove, herdrChanged, look, reseat, unseat };

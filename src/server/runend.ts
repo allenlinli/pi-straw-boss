@@ -1,4 +1,5 @@
 import { type Active } from "./runtypes.ts";
+import { metered } from "./costmeter.ts";
 import { iso, phrase } from "./phrase.ts";
 import { panes } from "../herdr.ts";
 import { herdrOperations } from "../terminal/herdr.ts";
@@ -285,7 +286,7 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 		c.lease.checkpoint(a, true);
 	};
 	let ticking = false;
-	const tick = async () => {
+	const tick = metered(c.o.meter, "tower-watch", async () => {
 		if (ticking || c.n.retired) return;
 		ticking = true;
 		try {
@@ -437,6 +438,6 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 			c.lease.endTick(!!c.n.watcher);
 			ticking = false;
 		}
-	};
+	});
 	return { ensureWatcher, finish, terminate, tick, callStarted, callEnded, gone };
 }

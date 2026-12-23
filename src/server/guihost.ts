@@ -40,6 +40,7 @@ import { fileOf, readRecord, type ServerRecord, type Slot, updateRecord, writeJs
 import type { Reply, Request } from "./socket.ts";
 import { type TrainyardOptions, trainyardSeam } from "./trainyard.ts";
 import { boardSeam } from "../boardview.ts";
+import { type JobMeter, metered } from "./costmeter.ts";
 import { createBoardPanel, type Told } from "./boardpanel.ts";
 import { parkAll } from "./parkall.ts";
 
@@ -77,6 +78,7 @@ const RESUME_WAIT_MS = 3000;
 export const SHARE_MS = 2000;
 
 export interface GuiHostOptions {
+	meter?: JobMeter;
 	slot: Slot;
 	kit: Pick<Kit, "pi" | "cfg" | "me">;
 	log: Log;
@@ -246,7 +248,15 @@ export function createGuiHost(o: GuiHostOptions) {
 	};
 	const boardDir = join(slot.stateDir, "board");
 	/** One source (and read queue) for the GUI and watchdog, even if the watchdog reads before the GUI starts. */
-	const sharedNet = () => (current ??= netSource({ ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), hub: theHub(), board: boardSeam({ dir: boardDir, now: () => cfg.now() }), trainyard: trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard }) }));
+	const sharedNet = () => {
+		if (current) return current;
+		const board = boardSeam({ dir: boardDir, now: () => cfg.now() });
+		const trainyard = trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard });
+		return current = netSource({ ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), hub: theHub(),
+			board: { ...board, pool: metered(o.meter, "gui-pool", board.pool) },
+			trainyard: { ...trainyard, yards: metered(o.meter, "gui-trains", trainyard.yards), load: metered(o.meter, "gui-load", trainyard.load) },
+		});
+	};
 	// The watchdog routes' view of the readings (watchread.ts): the listeners outlive a GUI that stops and starts, and one that throws is not the page's problem.
 	const watchers = new Set<(net: Net) => void>();
 	let lastNet: Net | undefined;
@@ -263,6 +273,7 @@ export function createGuiHost(o: GuiHostOptions) {
 		// Wi-Fi access belongs to the primary slot (one port, one CA, one name per computer): a secondary server builds the host too, to refuse its requests in words, and never writes lan.json.
 		const host = createLanHost({ dir, primary: slot.primary, log, ...(o.lan ? { seams: o.lan } : {}), notice: (waiting) => void updateRecord(slot, (r) => (r.pid === pid ? (({ lanNotice: _gone, ...rest }) => ({ ...rest, ...(waiting.length ? { lanNotice: waiting } : {}) }))(r) : undefined)) });
 		running = await startGui({
+			meter: o.meter,
 			read: async (): Promise<Net> => {
 				const read = told(await net.read()), link = await homeLink(o.link), asks = o.asks?.()?.view(read); // the watchers kept the Asks in step with this reading
 				return { ...read, ...(asks?.length ? { asks } : {}), ...link };

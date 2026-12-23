@@ -2,7 +2,8 @@ import { inside } from "../link/routing.ts";
 import { POOL_CAP, type PoolTarget, type PoolWire, type WirePoolItem, wireTask } from "../link/pool.ts";
 import { pushItem } from "./away.ts";
 import {claimable, type Item, type Links} from "./rule.ts";
-import { poolLinks, readItems, readPools, updateItem } from "./store.ts";
+import { readItems, updateItem } from "./store.ts";
+import { poolRound } from "./round.ts";
 import { checkTask } from "./task.ts";
 import { ticketBlocksTransfer } from "./transfer.ts";
 
@@ -66,22 +67,25 @@ export async function placeItem(d: PlaceDeps, key: string, id: string, target: P
 	return pushItem({ stateDir: d.stateDir, key, id, target: { team: target.team, device: target.device, label: target.label }, allow, now: d.now(), send: (team, device, m) => d.send(team, device, m), ...(ask ? { ask } : {}) });
 }
 /** The server's look (§7): each `auto` item nobody here took in 5 minutes goes to the first box with room. Returns how many went. */
-export async function autoLook(d: PlaceDeps): Promise<number> {
+export async function autoLook(d: PlaceDeps, round = poolRound(d.stateDir)): Promise<number> {
 	const now = d.now(), self = d.self();
 	if (!self || !d.attended()) return 0;
 	let n = 0;
-	for (const { key } of readPools(d.stateDir)) {const pool=readItems(d.stateDir,key), links=poolLinks(d.stateDir,key); for (const it of pool) {
-		if (!autoDue(it, pool,now,links)) continue;
-		const to = pickAuto(it, d.targets(), self, now);
-		if (!to) continue;
-		try { await placeItem(d, key, it.id, to); n++; d.log("pool-auto", { item: it.id, to: to.short }); } catch (error) { d.log("pool-auto-failed", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
-	}}
+	for await (const { key, items: pool, links: resolve } of round.projects()) {
+		const links = resolve();
+		for (const it of pool) {
+			if (!autoDue(it, pool, now, links)) continue;
+			const to = pickAuto(it, d.targets(), self, now);
+			if (!to) continue;
+			try { await placeItem(d, key, it.id, to); n++; d.log("pool-auto", { item: it.id, to: to.short }); } catch (error) { d.log("pool-auto-failed", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
+		}
+	}
 	return n;
 }
 /** What a box's board says of the items this computer sent it (`sent → box 2 · claimed · worker feat/parser`): kept on the item for the views, written only when it changed. */
-export function syncRemote(d: PlaceDeps): void {
+export async function syncRemote(d: PlaceDeps, round = poolRound(d.stateDir)): Promise<void> {
 	const now = d.now();
-	for (const { key } of readPools(d.stateDir)) for (const it of readItems(d.stateDir, key)) {
+	for await (const { key, items } of round.projects()) for (const it of items) {
 		const a = it.away, row = it.state === "sent" && a ? d.remote?.(a.team, a.device)?.find((x) => x.item === it.id) : undefined;
 		if (!row || (a!.remote?.state === row.state && a!.remote.holder === row.holder && a!.remote.sha === row.sha)) continue;
 		try { updateItem(d.stateDir, key, it.id, undefined, (x) => (x.state === "sent" && x.away ? { ...x, away: { ...x.away, remote: { state: row.state, ...(row.holder ? { holder: row.holder } : {}), ...(row.sha ? { sha: row.sha } : {}), at: now } } } : undefined)); } catch { /* busy: the next minute */ }

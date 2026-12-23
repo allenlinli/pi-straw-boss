@@ -541,6 +541,7 @@ export function serverPids(stateDir: string): { pid: number; started?: string }[
 	return found;
 }
 
+const PANE_READS = 8;
 export interface ProtectSources extends Partial<ProcessSource> {
 	stateDir: string;
 	/** The folder of pi's agent state: the intercom broker's pid file is `<agentDir>/intercom/broker.pid`. */
@@ -564,14 +565,23 @@ export async function protectedSet(table: readonly Proc[], { run, readProcesses,
 		try {
 			const infoFor = processReader({ run, readProcesses });
 			const listed = (JSON.parse(await run(["pane", "list"])) as { result?: { panes?: { pane_id: string }[] } }).result?.panes ?? [];
-			for (const pane of listed) {
-				try {
-					const info = await infoFor(pane.pane_id);
-					// The shell and the foreground are told apart: a worker's pi is its pane's foreground, and a hello may not name a shell.
-					if (typeof info?.shell_pid === "number" && info.shell_pid > 1) out.push({ pid: info.shell_pid, why: "pane" });
-					for (const f of info?.foreground_processes ?? []) if (typeof f.pid === "number" && f.pid > 1) out.push({ pid: f.pid, why: "pane-foreground", pane: pane.pane_id });
-				} catch { /* the pane closed meanwhile */ }
+			// A slow pane holds only its own slot. Keep the listing order and wait for every
+			// answer before judging a hello or a reap. Only the socket reader fans out, never the CLI.
+			const answers = listed.map((): Protect[] => []);
+			let next = 0;
+			async function worker() {
+				while (next < listed.length) {
+					const i = next++, row = answers[i]!;
+					try {
+						const pane = listed[i]!.pane_id, info = await infoFor(pane);
+						// A worker's pi is its pane's foreground, but a hello may not name a shell.
+						if (typeof info?.shell_pid === "number" && info.shell_pid > 1) row.push({ pid: info.shell_pid, why: "pane" });
+						for (const f of info?.foreground_processes ?? []) if (typeof f.pid === "number" && f.pid > 1) row.push({ pid: f.pid, why: "pane-foreground", pane });
+					} catch { /* the pane closed meanwhile */ }
+				}
 			}
+			await Promise.all(Array.from({ length: Math.min(listed.length, readProcesses ? PANE_READS : 1) }, worker));
+			for (const row of answers) for (const protection of row) out.push(protection);
 		} catch { /* Herdr does not answer */ }
 	}
 	return out;

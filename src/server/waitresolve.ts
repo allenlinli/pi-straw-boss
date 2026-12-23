@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { MainCap } from '../capacity.ts';
 import type { Item } from '../pool/rule.ts';
 import { poolLinks } from '../pool/store.ts';
+import type { PoolRound } from '../pool/round.ts';
 import { projectLinks } from '../pool/waitstore.ts';
 import { parseLinks } from '../pool/links.ts';
 import type { LinkState } from '@weihung1017/work-store/rules';
@@ -47,7 +48,7 @@ export function ticketProgress(cars: readonly CarFile[]) {
 	return byTicket;
 }
 
-export function waitResolver(stateDir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[]) {
+export function waitResolver(stateDir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], round?: PoolRound) {
 	const root = trainboardDir(stateDir); let projects: Promise<string[]> | undefined;
 	const yards = new Map<string, Promise<Yard | undefined>>();
 	const train = async (code: string): Promise<Fact> => {
@@ -76,8 +77,8 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 		return !found.size ? { state: 'open', unknown: true } : [...found.values()][0] ? LANDED : { state: 'open', owners: [...owners] };
 	};
 	let store: ((token: string) => LinkState | undefined) | undefined;
-	const fromStore = (link: string): Fact => { const s = (store ??= poolLinks(stateDir))(link); return s === 'landed' ? LANDED : s === 'dropped' ? { state: 'dropped' } : OPEN; };
-	const scoped = projectLinks();
+	const fromStore = (link: string): Fact => { const s = (store ??= round?.links() ?? poolLinks(stateDir))(link); return s === 'landed' ? LANDED : s === 'dropped' ? { state: 'dropped' } : OPEN; };
+	const scoped = projectLinks(round?.links);
 	// Only a move verified against the source ledger owns its UID. A returned copy can still be in a cap's closed list.
 	const moved = new Map<string, Item>();
 	for (const item of items) if (item.movedUid) moved.set(item.movedUid, item);

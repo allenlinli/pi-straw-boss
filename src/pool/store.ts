@@ -44,9 +44,10 @@ function put(file: string, value: unknown): void {
 export const lockWait = { ms: LOCK_WAIT_MS };
 interface Pool { store: Store; project: string; folder: string }
 const stores = new Map<string, Store>(), dirs = new Map<string, string>();
+export const storeDir = (project: string) => dirs.get(project) ?? ((d) => (dirs.set(project, d), d))(storeDirFor(project).dir);
 /** The store of a project, opened once per folder and wait (its tombs are cached by mtime). */
 export function storeOf(project: string, waitMs = lockWait.ms): Pool["store"] {
-	const dir = dirs.get(project) ?? ((d) => (dirs.set(project, d), d))(storeDirFor(project).dir), at = `${dir}\0${waitMs}`;
+	const dir = storeDir(project), at = `${dir}\0${waitMs}`;
 	return stores.get(at) ?? ((s) => (stores.set(at, s), s))(openStore(dir, { waitMs }));
 }
 /** This sb state folder's stamp on the records it makes or claims (`ext.sb.home`, RV-F005): a second state folder of the same account leaves the first one's claims alone. */
@@ -57,9 +58,8 @@ export const storeBound = (project: string) => Boolean(storeOf(poolKey(project).
 /** The pool of `key` in the state folder, or none before anything was posted to it. */
 function poolAt(stateDir: string, key: string): Pool | undefined {
 	const folder = poolDir(stateDir, key);
-	let project: unknown;
-	try { project = JSON.parse(readFileSync(join(folder, "project.json"), "utf8"))?.project; } catch { return undefined; }
-	if (typeof project !== "string") return undefined;
+	const project = poolProject(folder);
+	if (project === undefined) return undefined;
 	return { store: storeOf(project), project, folder };
 }
 /** sb's lock on an id with no record yet (side.ts `sideLock`), under the pool's `side/`. */
@@ -137,11 +137,16 @@ export const writeItem = (stateDir: string, key: string, it: Item) => void mutat
 export function readItems(stateDir: string, key: string): Item[] {
 	const p = poolAt(stateDir, key);
 	if (!p) return [];
-	const { records } = p.store.list(REACH), seen = new Set(records.map((r) => r.uid));
-	const out = records.flatMap((r) => ((it) => (it ? [it] : []))(itemOf(r, readSide(p.folder, r.uid), p.project, homeOf(stateDir))));
-	let names: string[] = [];
-	try { names = readdirSync(join(p.folder, "side")).filter((n) => n.endsWith(".json")); } catch { /* none yet */ }
-	for (const n of names) if (!seen.has(n.slice(0, -5))) { const s = readSide(p.folder, n.slice(0, -5)); if (s?.pending && !s.removed) out.push(s.pending); }
+	return itemsFrom(stateDir, p.project, p.store.list(REACH).records, id => readSide(p.folder, id), () => sideIds(p.folder));
+}
+export function sideIds(folder: string): string[] {
+	try { return readdirSync(join(folder, "side")).filter(n => n.endsWith(".json")).map(n => n.slice(0, -5)); } catch { return []; }
+}
+/** Same projection for a one-off read and a watch's file-by-file refresh. Records precede pending pushes. */
+export function itemsFrom(stateDir: string, project: string, records: WorkRecord[], side: (id: string) => Side | undefined, pending: () => string[]): Item[] {
+	const seen = new Set(records.map(r => r.uid));
+	const out = records.flatMap(r => ((it) => it ? [it] : [])(itemOf(r, side(r.uid), project, homeOf(stateDir))));
+	for (const id of pending()) if (!seen.has(id)) { const s = side(id); if (s?.pending && !s.removed) out.push(s.pending); }
 	return out;
 }
 /** How the store answers a link (`item:`, `ticket:`): `linkStates`, over its records (offered ones included), the tombs of the swept ones, and `ticket:` only from a record bound to it (§5, §7; RV-F002, RV-F010). One pool's, or every pool's. */
@@ -152,11 +157,18 @@ export function poolLinks(stateDir: string, key?: string): (token: string) => Li
 
 /** Whether item `id` ended in the project's pool here and was swept to the archive (RV-F009). */
 export const archivedHere = (project: string, id: string) => isItemId(id) && !storeOf(poolKey(project).project).get(id, REACH) && Boolean(storeOf(poolKey(project).project).get(id, { archived: true, reach: true }));
+export function poolKeys(stateDir: string): string[] {
+	try { return readdirSync(poolsDir(stateDir)).filter(n => KEY.test(n)); } catch { return []; }
+}
+export function poolProject(folder: string): string | undefined {
+	try { const p = JSON.parse(readFileSync(join(folder, "project.json"), "utf8")); return typeof p?.project === "string" ? p.project : undefined; } catch { return undefined; }
+}
 /** Every pool of the state folder: its key and project. */
 export function readPools(stateDir: string): { key: string; project: string }[] {
-	let names: string[] = [];
-	try { names = readdirSync(poolsDir(stateDir)).filter((n) => KEY.test(n)); } catch { /* none yet */ }
-	return names.flatMap((key) => { try { const p = JSON.parse(readFileSync(join(poolDir(stateDir, key), "project.json"), "utf8")); return typeof p?.project === "string" ? [{ key, project: p.project as string }] : []; } catch { return []; } });
+	return poolKeys(stateDir).flatMap(key => {
+		const project = poolProject(poolDir(stateDir, key));
+		return project === undefined ? [] : [{ key, project }];
+	});
 }
 /** The marker an older sb trips on: a regular file where it made its `items/` folder, so its write fails loudly instead of landing where nobody reads (§8). */
 export const ITEMS_MARKER = "items";

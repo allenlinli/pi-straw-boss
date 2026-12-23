@@ -3,7 +3,8 @@ import { type receivedRefusal, rosterSender } from "../pool/target.ts";
 import { PUSH_ACK_MS, type PoolWire, reportOf } from "../link/pool.ts";
 import { type PoolOpen, poolOpenPlan } from "../pool/open.ts";
 import { type Item, withHistory } from "../pool/rule.ts";
-import { findItem, readItems, readPools, returnItem, updateItem } from "../pool/store.ts";
+import { findItem, returnItem, updateItem } from "../pool/store.ts";
+import { poolRound } from "../pool/round.ts";
 import { type WorkerSpec, workerSpec } from "../workerslip.ts";
 
 // The box's side of the work pool across devices (docs/specs/2026-12-02-todo-pool.md §8, Phase C; the boss's decision 2, 「核准，三項都照建議」): a confirmed item with `worker` fields is claimed for a reserved
@@ -88,8 +89,8 @@ export function createPoolBox(d: PoolBoxDeps) {
 	return {
 		confirmed: (it: Item) => confirmed(it).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) })),
 		/** The minute (poolwatch.ts): what ended here goes home once; a worker item that waits for a tower is tried again. */
-		async tick(): Promise<void> {
-			for (const { key } of readPools(d.stateDir)) for (const it of readItems(d.stateDir, key)) {
+		async tick(round = poolRound(d.stateDir)): Promise<void> {
+			for await (const { key, items } of round.projects()) for (const it of items) {
 				if (it.state === "dropped" || it.state === "done") await report(key, it);
 				else if (it.from && it.from.confirmed === undefined && it.state === "open") await reack(it);
 				else if (it.from?.worker && it.from.confirmed !== undefined && it.state === "open" && !it.claim) await confirmed(it).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));

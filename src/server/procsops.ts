@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { homedir } from "node:os";
 import type { HerdrRun } from "../herdr.ts";
+import type { ReadProcesses } from "../terminal/process-facts.ts";
 import { panes as herdrPanes, workspaces as herdrWorkspaces } from "../herdr.ts";
 import type { HerdrEvents } from "../server-watch.ts";
 import { inTestRun } from "./testguard.ts";
@@ -55,6 +56,7 @@ export interface StartProcs {
 	now(): number;
 	log(event: string, facts: Record<string, number | string | boolean>): void;
 	run: HerdrRun;
+	readProcesses?: ReadProcesses;
 	events: HerdrEvents;
 	/** The stall watch (stallops.ts), which samples the table of each tick. */
 	watch?: ProcsDeps["watch"];
@@ -80,7 +82,7 @@ export function startProcs(o: StartProcs): Procs {
 	const watch = slotUseWatch({ stateDir: o.stateDir, dir: heavy, holders: () => slots.look().holders, now: o.now, every: SLOW_TICK_MS, log: o.log, on: Boolean(o.primary && !quiet.read), also: o.watch });
 	const procs = createProcs({
 		dir: o.dir, now: o.now, log: o.log, self: [o.pid], platform: o.platform, ...(process.getuid ? { ownUid: process.getuid() } : {}),
-		protect: (table) => protectedSet(table, { run: o.run, stateDir: o.stateDir, agentDir: o.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), self: o.pid }),
+		protect: (table) => protectedSet(table, { run: o.run, readProcesses: o.readProcesses, stateDir: o.stateDir, agentDir: o.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), self: o.pid }),
 		panes: async () => (await herdrPanes(o.run)).map((p) => ({ pane_id: p.pane_id, ...(p.terminal_id ? { terminal_id: p.terminal_id } : {}), ...(p.cwd ? { cwd: p.cwd } : {}), ...(p.workspace_id ? { workspace_id: p.workspace_id } : {}) })),
 		workspaces: async () => (await herdrWorkspaces(o.run)).flatMap((w) => (w.worktree?.is_linked_worktree && w.worktree.checkout_path ? [{ workspace_id: w.workspace_id, checkout_path: w.worktree.checkout_path }] : [])),
 		...(watch ? { watch } : {}), ...quiet, ...o.over,

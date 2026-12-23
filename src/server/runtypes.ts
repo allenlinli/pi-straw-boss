@@ -327,6 +327,7 @@ export type RunSignal =
 	| { kind: "main-stop"; outcome: "pending" | "stopped" | "manual" | "refused"; workspace: string; label: string; ally: true; device: string; team?: string; main: string; stopId: string; text: string };
 
 export interface RunsOptions {
+	meter?: import("./costmeter.ts").JobMeter;
 	slot: Slot;
 	/** An ally run ended (C4, docs/specs/2026-11-21-box-mac-waits.md §4): the asks it carried, read before its messages leave the inbox, so the server can tell each asker that got no answer. */
 	allyEnded?: (end: { run: string; workspace: string; device: string; team?: string; outcome: "done" | "crashed" | "timeout" | "quit"; asks: string[] }) => void;

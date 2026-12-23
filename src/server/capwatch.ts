@@ -6,6 +6,8 @@ import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, inDialo
 import { endOf, type HeldBy, holderName, holdOf, readHold, readIgnored, shortOf, writeHold } from "../hold.ts";
 import type { EndedHold, Hold } from "../link/holds.ts";
 import type { Item, Links } from "../pool/rule.ts";
+import type { PoolRound } from "../pool/round.ts";
+type PoolReading = { items: Item[]; link: Links; round?: PoolRound } | undefined;
 import { freshPressure } from "./loadstate.ts";
 import { addSlept, asleepStep, awakeBetween, LATE_MS, readSlept, type Slept, SLEPT_MIN_MS, writeSlept } from "./awake.ts";
 import type { LoadSample } from "./loadsampler.ts";
@@ -81,9 +83,9 @@ export interface CapDeps {
 	holds?(): { holds: Hold[]; ended: EndedHold[] };
 	/** The work pool's look (poolwatch.ts, docs/specs/2026-12-02-todo-pool.md §4) over the same facts, after the device row is written. */
 	wrapLists?(facts: MainFacts[], caps: MainCap[], now: number): Promise<void>;
-	pool?(facts: MainFacts[], caps: MainCap[], dev: DeviceCap, items?: Item[]): Promise<void>;
+	pool?(facts: MainFacts[], caps: MainCap[], dev: DeviceCap, items?: Item[], round?: PoolRound): Promise<void>;
 	/** Every pool item of the device, ready work and claimed points of the row (§7). */
-	poolItems?(): { items: Item[]; link: Links } | undefined;
+	poolItems?(): PoolReading | Promise<PoolReading>;
 	/** Tells a main of the launch queue (capqueue.ts, docs/specs/2026-12-05-load-gate.md §2.3): its grant (`kind=capacity_grant`), or why its ticket went; true when it took it. */
 	grant?(session: string, text: string, kind: "grant" | "drop"): Promise<boolean>;
 	/** Every session the broker listed at this look's reading, of any Herdr slot: a queued launch's main is gone only when it is not among them; none: the live mains and trains. */
@@ -205,7 +207,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			purgeCaps(d.dir, new Set(facts.map((m) => m.session)), now);
 			// The first end seen of each snooze, by its identity (review F001; docs/specs/2026-11-28-stale-snooze.md).
 			const caps = readCaps(d.dir, now, true), ends: SnoozeEnds = Object.fromEntries(Object.entries(sent).flatMap(([k, at]) => (k.startsWith(SNOOZE_END) ? [[k.slice(SNOOZE_END.length), at]] : [])));
-			const items = d.poolItems?.(), { load1, cores, pressure, redTrialStart, busyPct, memPct, swapGrowPct, psiFull60 } = d.load(slept), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), adjust: d.adjust?.(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...(items && { pool: items }) });
+			const items = await d.poolItems?.(), { load1, cores, pressure, redTrialStart, busyPct, memPct, swapGrowPct, psiFull60 } = d.load(slept), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), adjust: d.adjust?.(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...(items && { pool: items }) });
 			for (const [id, at] of Object.entries(ends)) sent[SNOOZE_END + id] = at;
 			const every = dev.unattended ? spans.unattendedMs : spans.attendedMs; // the stale reminder's interval, its repeat, and its throttle
 			underSince = roomFor(dev) ? (underSince ?? now) : undefined;
@@ -221,7 +223,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			for (const k of holds.keys()) if (!dev.mains.some((r) => r.session === k)) holds.delete(k);
 			for (const n of q.notices) { if (n.kind === "grant" && !queue.active(n.id)) continue; const ok = Boolean(await d.grant?.(n.session, n.text, n.kind).catch(() => false)); if (ok && n.kind === "grant") woken.add(n.session); if (!ok) d.log("admit-untold", { kind: n.kind, session: n.session }); if (n.kind === "grant") try { queue.told(n.id, ok); } catch { /* sent again next look, or counted unused */ } }
 			await d.wrapLists?.(facts, caps, now).catch(error => d.log("wrap-list-error", { text: String(error).slice(0, 200) }));
-			await d.pool?.(facts, caps, dev, items?.items).catch((error: Error & { detail?: unknown }) => d.log("pool-error", { text: error.message.slice(0, 200), ...(typeof error.detail === "string" ? { detail: error.detail.slice(0, 300) } : {}) })); // a busy item's lock path stays in this log (RV2-F006)
+			await d.pool?.(facts, caps, dev, items?.items, items?.round).catch((error: Error & { detail?: unknown }) => d.log("pool-error", { text: error.message.slice(0, 200), ...(typeof error.detail === "string" ? { detail: error.detail.slice(0, 300) } : {}) })); // a busy item's lock path stays in this log (RV2-F006)
 			// A main whose Herdr pane is working is not asked (boss 2026-11-26): its own copy of `under` is not sent, and `under-30m` tells its tower and the standing main to ask it nothing.
 			const bySession = new Map(facts.map(m => [m.session, m]));
 			const standing = (subject?: string) => dev.mains.find((r) => r.standing && r.session !== subject)?.session;

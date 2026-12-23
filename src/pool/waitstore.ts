@@ -7,11 +7,11 @@ import { copyWaits, itemWaits, waitStarts, waitStates } from './waits.ts';
 import { queueStamp, timeBlocked } from './timeblock.ts';
 
 /** One store snapshot per project per look. A ticket id may name different work in another checkout. */
-export function projectLinks() {
+export function projectLinks(read = (project: string): Links => storeOf(project, 0).linkStates()) {
 	const snapshots = new Map<string, Links>();
 	return (project: string) => {
 		let links = snapshots.get(project);
-		if (!links) snapshots.set(project, links = storeOf(project, 0).linkStates());
+		if (!links) snapshots.set(project, links = read(project));
 		return links;
 	};
 }

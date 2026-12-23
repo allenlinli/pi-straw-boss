@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { heavyOf } from "../src/heavy.ts";
+import { openTable, slotsInForce } from "../src/heavyslots.ts";
+import { type Line, lineOf } from "../src/lines.ts";
+import { TURN_BOSS, turnMark } from "../src/turnmark.ts";
+import { run } from "../src/server/cli.ts";
+import { parseRun, runTurn, type TurnIo } from "../src/server/turncli.ts";
+import { sleep, until } from "./server-world.ts";
+
+// `cli.mjs turn run` with real programs (small `sh` scripts) on the real clock; the table's rules are in tests/lines.test.ts.
+
+const SKIP = process.platform === "win32" ? "process groups" : false, fast = (ms: number) => sleep(Math.min(ms, 20));
+const CLEAN = ["SB_HEAVY_HELD", "SB_HEAVY_ID", "SB_HEAVY_SLOT_FILE", "SB_TIER", "SB_TODO", "SB_TURN_HELD", TURN_BOSS, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"];
+function world(t: TestContext) {
+	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "turn-")), state = join(base, "state");
+	mkdirSync(state);
+	t.after(() => rmSync(base, { recursive: true, force: true }));
+	const env: NodeJS.ProcessEnv = { ...process.env, ...Object.fromEntries(CLEAN.map((k) => [k, undefined])) };
+	const table = openTable({ dir: join(base, "heavy"), slots: () => ({ total: 1, inForce: slotsInForce(1, "green"), level: "green", rowAt: Date.now() }) }); // the heavy slots of this test: one
+	return {
+		base, table, env, line: (name = "box2"): Line => lineOf(state, name, env),
+		text: (name: string) => readFileSync(join(base, name), "utf8"), has: (name: string) => existsSync(join(base, name)), at: (name: string) => statSync(join(base, name)).mtimeMs,
+		/** `turn run` in this process: its exit code, what it said, and `stop`, a SIGTERM to it. */
+		turn(what: string, script: string, o: { est?: string; args?: string[]; env?: NodeJS.ProcessEnv; io?: Partial<TurnIo>; program?: string[] } = {}) {
+			const said: string[] = [];
+			let stop = () => {};
+			const io: TurnIo = { stateDir: state, env: { ...env, PI_SESSION_ID: `s-${what}`, ...o.env }, out: (x) => void said.push(`OUT ${x}`), err: (x) => void said.push(x), cwd: base, sleep: fast, table, threads: () => 0, signals: (leave) => (stop = () => leave("SIGTERM")), ...o.io };
+			const code = runTurn(["run", "--line", "box2", "--what", what, "--est", o.est ?? "10-20m", ...(o.args ?? []), "--", ...(o.program ?? ["sh", "-c", script])], io);
+			return { code, said, stop: () => stop(), progress: () => said.flatMap((l) => (l.startsWith("{") ? [(JSON.parse(l) as { progress: { message: string } }).progress.message] : [])) };
+		},
+		async list(...args: string[]) {
+			const out: string[] = [];
+			assert.equal(await runTurn(["list", ...args], { stateDir: state, env, out: (x) => void out.push(x), err: (x) => void out.push(x) }), 0);
+			return out.join("");
+		},
+		state,
+	};
+}
+const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
+/** The pids a script wrote, one a line. */
+const pids = (text: string) => text.trim().split("\n").map(Number);
+
+test("turn run exits with the program's code, 127 for a program that is not found, and 2 on a usage error, and none of these leaves a turn behind", { skip: SKIP }, async (t) => {
+	const w = world(t);
+	assert.equal(await w.turn("ok", "exit 0").code, 0);
+	assert.equal(await w.turn("own", "exit 3").code, 3);
+	assert.equal(await w.turn("killed", "kill -9 $$").code, 137);
+	assert.equal(await w.turn("none", "", { program: ["sb-no-such-program"] }).code, 127);
+	assert.equal(await w.turn("no path", "", { program: [join(w.base, "absent")] }).code, 127);
+	for (const args of [["--est", "20-10m"], ["--cap", "5m"], ["--after", "soon"], ["--urgent", " "], ["--colour", "red"], ["--line", "Box 2"]]) {
+		const bad = w.turn("bad", "echo ran > ran", { args });
+		assert.equal(await bad.code, 2, args.join(" "));
+		assert.match(bad.said.join(""), /usage: cli\.mjs turn run/);
+	}
+	assert.deepEqual([w.has("ran"), w.line().look().holders, w.line().look().waiters], [false, [], []]);
+	assert.deepEqual(w.line().past().map((r) => [r.what, r.end]), [["ok", "done"], ["own", "failed"], ["killed", "failed"]]);
+	assert.equal(await runTurn(["join"], { stateDir: w.state, env: w.env, out: () => {}, err: () => {} }), 2);
+});
+
+test("the next program starts within 5 s of the end of the one before, on the real 2 s looks, and says its place and forecast while it waits", { skip: SKIP }, async (t) => {
+	const w = world(t), a = w.turn("first", "echo > a.began; sleep 1; echo > a.ended", { args: ["--cap", "30m"], io: { sleep } });
+	await until(() => w.has("a.began"), "the first program");
+	const b = w.turn("second", 'echo "$SB_TURN_HELD|$SB_TURN_BOSS" > b.began', { io: { sleep }, env: { [TURN_BOSS]: "1" } });
+	await until(() => b.progress().length > 0, "its progress line");
+	assert.match(b.progress()[0]!, /^waiting for box2: 1st of 1 · now: «first», \d s of 10–20 min, cap 30 min · forecast: in 10–20 min$/);
+	assert.match(await w.list(), /^box2: 1 in line\n {2}now: «first», \d s of 10–20 min, cap 30 min \(s-first, [0-9a-f]{8}\)\n {2}1\. «second» · 10–20 min, cap 30 min · front: a turn the boss started · forecast: in 10–20 min \(s-second, /);
+	assert.deepEqual([await a.code, await b.code], [0, 0]);
+	const gap = w.at("b.began") - w.at("a.ended");
+	assert.ok(gap >= 0 && gap < 5000, `${gap} ms`);
+	assert.equal(w.text("b.began"), "box2|\n", "the program knows its line, and does not carry the boss's mark");
+	assert.ok(!a.said.some((l) => l.startsWith("OUT")) && !b.said.some((l) => l.startsWith("OUT")), "stdout stays the program's");
+	assert.match(await w.list(), /^box2: free\n {2}last: «second» done, \d s; said 10–20 min\n {2}last: «first» done/);
+	const json = JSON.parse(await w.list("--line", "box2", "--json")) as { lines: { line: string; past: unknown[] }[] };
+	assert.deepEqual([json.lines.map((l) => l.line), json.lines[0]!.past.length], [["box2"], 2]);
+});
+
+test("at its cap a program's whole group is ended, one that ignores SIGTERM too; the exit code is 124 and the next one's hint names it", { skip: SKIP }, async (t) => {
+	const w = world(t), a = w.turn("slow", 'trap "" TERM; sleep 60 & echo $! >> pids; echo $$ >> pids; wait; sleep 60', { est: "1s", args: ["--cap", "1s"] });
+	assert.equal(await a.code, 124);
+	assert.match(a.said.join(""), /«slow» reached its cap of 1 s and is stopped/);
+	assert.deepEqual(pids(w.text("pids")).filter(alive), []);
+	assert.deepEqual([w.line().look().holders, w.line().past().map((r) => r.end)], [[], ["cap"]]);
+	const next = w.turn("again", "exit 0", { est: "100-200s", args: ["--key", "slow"] });
+	assert.equal(await next.code, 0);
+	assert.match(next.said.join(""), /sb: you said 2–3 min; the last one took \d s \(1 stopped at its cap\)/);
+});
+
+test("the turn lasts as long as anything of the program's group: a process left behind holds it, and the cap ends that too", { skip: SKIP }, async (t) => {
+	const w = world(t), send = (target: number, signal: NodeJS.Signals) => void process.kill(target, signal); // the group's leader is gone by then, which the test guard refuses
+	const a = w.turn("leaves one", "(sleep 1; echo > late) & exit 0", {});
+	await until(() => a.said.some((l) => /something it started still runs/.test(l)), "its word");
+	assert.equal(w.line().look().holders.length, 1);
+	assert.equal(await a.code, 0);
+	assert.ok(w.has("late"), "it ended first");
+	const b = w.turn("daemon", "sleep 60 & echo $! > pids; exit 0", { est: "1s", args: ["--cap", "2s"], io: { send } });
+	assert.equal(await b.code, 124);
+	assert.deepEqual(pids(w.text("pids")).filter(alive), []);
+	assert.deepEqual(w.line().look().holders, []);
+});
+
+test("stopped (a monitor's stop, a /reload): a running program ends with its group and the line is free; a waiting one keeps its place and takes it back", { skip: SKIP }, async (t) => {
+	const w = world(t), a = w.turn("run", "sleep 60 & echo $! >> pids; echo $$ >> pids; wait");
+	await until(() => w.has("pids") && pids(w.text("pids")).length === 2, "the program");
+	const b = w.turn("wait", "echo ran > b.ran"), c = w.turn("other", "echo ran > c.ran", { args: ["--after", "2099-01-01T00:00"] });
+	await until(() => w.line().look().waiters.length === 2, "the waiters");
+	const id = w.line().look().waiters.find((x) => x.entry.what === "wait")!.entry.id;
+	b.stop();
+	assert.equal(await b.code, 143);
+	assert.deepEqual(w.line().look().waiters.map((x) => [x.entry.what, x.kept ?? false]).sort(), [["other", false], ["wait", true]]);
+	a.stop();
+	assert.equal(await a.code, 143);
+	assert.deepEqual(pids(w.text("pids")).filter(alive), []);
+	assert.deepEqual([w.line().look().holders, w.has("b.ran")], [[], false]);
+	const again = w.turn("wait", "echo ran > b.ran");
+	assert.equal(await again.code, 0);
+	assert.match(again.said.join(""), /back in its earlier place/);
+	assert.ok(w.has("b.ran"));
+	assert.ok(!w.line().look().waiters.some((x) => x.entry.id === id));
+	c.stop();
+	assert.equal(await c.code, 143);
+});
+
+/** `turn run` in a process of its own, for a kill it cannot answer. */
+function wrapper(w: ReturnType<typeof world>, what: string, script: string): ChildProcess {
+	const url = new URL("../src/server/turncli.ts", import.meta.url).href;
+	const code = `const { runTurn } = await import(${JSON.stringify(url)}); process.exit(await runTurn(${JSON.stringify(["run", "--line", "box2", "--what", what, "--est", "10-20m", "--", "sh", "-c", script])}, { stateDir: ${JSON.stringify(w.state)}, env: process.env, out() {}, err() {}, cwd: ${JSON.stringify(w.base)} }));`;
+	return spawn(process.execPath, ["--input-type=module", "-e", code], { cwd: w.base, env: { ...w.env, PI_SESSION_ID: `s-${what}` }, stdio: "ignore", detached: true });
+}
+
+test("a wrapper killed with SIGKILL (pi's bash tool at Escape): its program ends too, and only then does the turn pass on", { skip: SKIP }, async (t) => {
+	const w = world(t), child = wrapper(w, "killed", 'trap "echo > got.term; sleep 1; echo > a.ended; exit" TERM; echo $$ > pids; while :; do sleep 0.1; done');
+	const left = new Promise((done) => child.once("exit", done));
+	await until(() => w.has("pids") && w.line().look().holders[0]?.entry?.program, "the program", 20_000);
+	const b = w.turn("next", "echo > b.began");
+	await until(() => b.progress().length > 0, "the waiter");
+	child.kill("SIGKILL");
+	await left;
+	assert.equal(await b.code, 0);
+	assert.deepEqual(pids(w.text("pids")).filter(alive), []);
+	assert.ok(w.at("b.began") >= w.at("a.ended"), "the program was gone first");
+	assert.ok(w.at("b.began") - w.at("a.ended") < 5000);
+	assert.deepEqual(w.line().past().map((r) => [r.what, r.end]), [["killed", "dead"], ["next", "done"]]);
+});
+
+test("the outer turn run is not the heavy command, so a monitor or a bash call holds no heavy slot while it waits in line", () => {
+	const cli = "'/opt/node' '/sb/dist/server/cli.mjs' turn run --line box2 --what 'npm test' --est 1m --";
+	for (const inner of ["node --test tests/a.test.ts", "npm test", "sh -c 'npm test && make'", "vitest run"]) {
+		assert.equal(heavyOf(`${cli} ${inner}`), undefined, inner);
+		assert.equal(heavyOf(`cd /work/web && node src/server/cli.ts turn run --line a --what b --est 1m -- ${inner}`), undefined, inner);
+		assert.ok(heavyOf(inner), "and by itself it is heavy");
+	}
+	assert.equal(heavyOf(`${cli} npm test`, { add: ["npm"] }), undefined, "a rule of config.json is for the program, not for its place in line");
+	assert.equal(heavyOf(`npm run build && ${cli} npm test`)?.program, "npm run build", "what runs beside it still counts");
+});
+
+const heavyJob = (w: ReturnType<typeof world>, name: string, body: string) => {
+	mkdirSync(join(w.state), { recursive: true });
+	writeFileSync(join(w.state, "config.json"), JSON.stringify({ capacity: { heavySlots: 1, heavy: { add: ["sb-heavy-job"] } } }));
+	writeFileSync(join(w.base, `sb-heavy-job-${name}.sh`), body);
+	return { program: ["sh", join(w.base, `sb-heavy-job-${name}.sh`)] };
+};
+const slotReq = (session: string) => ({ session, name: session, label: session, class: "test" as const, tier: "normal" as const, head: "x" });
+
+test("a program that is heavy takes its slot inside its turn and gives it back; the cap counts from the program's start", { skip: SKIP }, async (t) => {
+	const w = world(t), x = w.table.ticket(slotReq("x")).try().held!;
+	const a = w.turn("heavy", "", { ...heavyJob(w, "a", 'echo "$SB_HEAVY_HELD" > held\n'), est: "1s", args: ["--cap", "1s"] });
+	await until(() => a.progress().some((m) => m.startsWith("waiting for a heavy slot: 1st of 1")), "the wait for a slot");
+	const h = w.line().look().holders[0]!;
+	assert.deepEqual([h.entry?.what, h.entry?.startedAt, w.has("held")], ["heavy", undefined, false], "it waits inside its turn");
+	await sleep(1200); // past its cap, had the cap counted from the turn
+	x.release();
+	assert.equal(await a.code, 0);
+	assert.equal(w.text("held"), "1\n");
+	assert.deepEqual([w.table.look().holders, w.line().look().holders], [[], []]);
+});
+
+test("no deadlock: a turn's program that needs a slot runs on the one a heavy job holds idle while it waits for the same line", { skip: SKIP }, async (t) => {
+	const w = world(t), x = w.table.ticket(slotReq("monitor")).try().held!;
+	const a = w.turn("a", "", heavyJob(w, "a", 'echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > a.held\n'));
+	await until(() => a.progress().some((m) => m.startsWith("waiting for a heavy slot")), "a waits for a slot");
+	const b = w.turn("b", "", { ...heavyJob(w, "b", 'echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > b.held\n'), env: { SB_HEAVY_HELD: String(x.k), SB_HEAVY_ID: x.id } }); // inside `heavy run`, as `npm run build && … turn run` is
+	assert.deepEqual([await a.code, await b.code], [0, 0]);
+	assert.deepEqual([w.text("a.held"), w.text("b.held")], [`1 ${x.id}\n`, `1 ${x.id}\n`]);
+	assert.ok(w.at("b.held") >= w.at("a.held"));
+	assert.equal(w.table.look().holders[0]?.id, x.id, "the slot is still its holder's");
+	x.release();
+});
+
+test("a turn run inside a turn on the same line runs at once", { skip: SKIP }, async (t) => {
+	const w = world(t), hold = w.turn("outer", "echo > began; while [ ! -e go ]; do sleep 0.1; done");
+	await until(() => w.has("began"), "the outer program");
+	assert.equal(await w.turn("inner", "echo > inner; exit 4", { env: { SB_TURN_HELD: "db1 box2" } }).code, 4);
+	assert.equal(w.line().past().length, 0);
+	writeFileSync(join(w.base, "go"), "");
+	assert.equal(await hold.code, 0);
+});
+
+test("a line that cannot be written runs nothing: a turn is the promise that nobody else runs", { skip: SKIP }, async (t) => {
+	const w = world(t);
+	mkdirSync(join(w.state, "locks"));
+	writeFileSync(join(w.state, "locks", "lines"), "");
+	const a = w.turn("a", "echo > ran");
+	assert.equal(await a.code, 1);
+	assert.match(a.said.join(""), /the line box2 cannot be read or written .* so the program does not run/);
+	assert.equal(w.has("ran"), false);
+});
+
+test("what an entry says comes from its options and the names in the environment; its todo is only named", () => {
+	const asked = parseRun(["--line", "box2", "--what", " MP-1\n gate ", "--est", "10-20m", "--urgent", "ws02 is down", "--", "npm", "test"], { PI_SUBAGENT_ID: "sub", PI_INTERCOM_SESSION_ID: "main", PI_SUBAGENT_NAME: "gate-worker", SB_TIER: "high", SB_TODO: "0194-uid", SB_HEAVY_HELD: "2", SB_HEAVY_ID: "ab12", [TURN_BOSS]: "1" }, 0);
+	assert.ok(typeof asked === "object");
+	assert.deepEqual(asked.req, { what: "MP-1 gate", key: "MP-1 gate", session: "sub", est: { low: 600_000, high: 1_200_000 }, cap: 1_800_000, tier: "high", head: "npm test", name: "gate-worker", urgent: "ws02 is down", boss: true, todo: "0194-uid", slot: { k: 2, id: "ab12" } });
+	const plain = parseRun(["--line", "box2", "--what", "x", "--est", "1m", "--", "sh", "-c", "make it"], { PI_INTERCOM_SESSION_ID: "main" }, 0);
+	assert.deepEqual(typeof plain === "object" && plain.req, { what: "x", key: "x", session: "main", est: { low: 60_000, high: 60_000 }, cap: 90_000, tier: "normal", head: "make it" });
+});
+
+test("the boss's mark stands in the environment only while a call of his turn that names turn run is open, and the command stays as written", () => {
+	const handlers = new Map<string, ((event: Record<string, unknown>) => unknown)[]>(), env: NodeJS.ProcessEnv = { [TURN_BOSS]: "1" };
+	let boss = true;
+	turnMark({ on: (e: string, h: (event: Record<string, unknown>) => unknown) => void handlers.set(e, [...(handlers.get(e) ?? []), h]) } as never, { env, bossTurn: () => boss });
+	const fire = (e: string, event: Record<string, unknown> = {}) => { for (const h of handlers.get(e) ?? []) h(event); }, input = { command: "node cli.mjs turn run --line a --what b --est 1m -- make" }, before = input.command;
+	assert.equal(env[TURN_BOSS], undefined, "one inherited is not this session's");
+	fire("tool_call", { toolName: "bash", toolCallId: "1", input: { command: "make" } });
+	assert.equal(env[TURN_BOSS], undefined);
+	fire("tool_call", { toolName: "bash", toolCallId: "2", input });
+	fire("tool_call", { toolName: "MonitorCreate", toolCallId: "3", input });
+	fire("tool_execution_end", { toolCallId: "2" });
+	assert.deepEqual([env[TURN_BOSS], input.command], ["1", before]);
+	fire("tool_execution_end", { toolCallId: "3" });
+	assert.equal(env[TURN_BOSS], undefined);
+	boss = false;
+	fire("tool_call", { toolName: "bash", toolCallId: "4", input });
+	assert.equal(env[TURN_BOSS], undefined);
+	boss = true;
+	fire("tool_call", { toolName: "bash", toolCallId: "5", input });
+	fire("agent_end");
+	assert.equal(env[TURN_BOSS], undefined);
+});
+
+test("cli.mjs turn reaches both commands and is in its usage", async (t) => {
+	const w = world(t), out: string[] = [];
+	const deps = { env: w.env, stateDir: w.state, out: (x: string) => void out.push(x), err: (x: string) => void out.push(x) };
+	assert.equal(await run(["turn", "list"], deps), 0);
+	assert.equal(out.join(""), "no lines yet: cli.mjs turn run makes one\n");
+	assert.equal(await run(["turn", "run"], deps), 2);
+	assert.match((await import("../src/server/cliusage.ts")).USAGE, /cli\.mjs turn run --line NAME[^\n]*\n +cli\.mjs turn list/);
+});

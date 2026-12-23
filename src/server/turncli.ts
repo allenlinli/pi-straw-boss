@@ -1,0 +1,252 @@
+import { basename } from "node:path";
+import { resolveExe } from "../exe.mjs";
+import { heavyOf } from "../heavy.ts";
+import type { Holder as SlotHolder } from "../heavyslots.ts";
+import { JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
+import { type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
+import { afterText, forecast, forecastText, frontText, holderText, lineText, missText, parseAfter, parseRange, parseSpan, pauseText, rangeText, spanText } from "../linetext.ts";
+import { tierOf } from "../priority.ts";
+import { endGroup, groupEnds } from "../procs/group.ts";
+import { forgetOwned } from "../procs/killguard.ts";
+import { codeOf, guardGroup, startProgram } from "../procs/program.ts";
+import { startOf } from "../startof.ts";
+import { TURN_BOSS } from "../turnmark.ts";
+import { awakeStep, type Stamp } from "./awake.ts";
+import { type HeavyIo, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
+import { LOCK_NAME } from "./trainlock.ts";
+
+// `cli.mjs turn run` and `turn list` (docs/specs/2026-12-23-baton.md): the process waits for its turn on a line (lines.ts), runs the program in a group of its own, stops it at its cap, and passes the turn on
+// once that group is gone. It exits with the program's code, 124 at the cap, 2 on a usage error, 127 for a program that is not found, 143 when it was stopped. What it says goes to stderr, so the
+// program's stdout stays the program's; MonitorCreate reads its progress lines from both. A line that cannot be read or written runs nothing: a turn is the promise that nobody else runs.
+// `SB_TURN_HELD` names the lines a program already has a turn on: a `turn run` for one of them inside it runs at once, since it would wait for itself.
+
+export const CAPPED = 124;
+const TELL_MS = 60_000, GRACE_MS = 4_000, TICK_MS = 1_000, PASS_MS = 3_000;
+export interface TurnIo extends HeavyIo { /** For tests: sends a signal to the program's group. */ send?(target: number, signal: NodeJS.Signals): void }
+
+const USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY] [--session ID] [--name NAME] -- PROGRAM [ARG...]
+       cli.mjs turn list [--line NAME] [--json]
+  --line     the resource: 1 to 32 of a-z, 0-9 and -; the first turn makes the line
+  --est      how long the program takes, as a range (10-20m, 90s-5m, 1-2h) or one figure
+  --cap      where the program is stopped, counted from its start (default: 1.5 times the high end)
+  --key      names a repeated job: its actual times are kept under it, and its place for 15 minutes (default: --what)
+  --after    not before a time of day or a date and time, or after another entry (its id in turn list); others pass meanwhile
+  --urgent   goes to the front, behind the running turn; the reason is shown in turn list
+exit: the program's own, 124 at the cap, 2 usage, 127 program not found, 143 stopped
+`;
+const usage = (io: TurnIo, why: string) => (io.err(`${why}\n${USAGE}`), 2);
+const FLAGS = new Set(["line", "what", "est", "cap", "key", "after", "urgent", "session", "name"]);
+const oneLine = (text: string, max: number) => text.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, max);
+const quoted = (program: readonly string[]) => program.map((w) => `'${w.replaceAll("'", `'\\''`)}'`).join(" ");
+const realSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+interface Asked { line: string; program: string[]; req: TurnRequest }
+/** The words after `turn run`; or what is wrong with them. */
+export function parseRun(argv: readonly string[], env: NodeJS.ProcessEnv, now: number): Asked | string {
+	const flags: Record<string, string> = {};
+	let i = 0;
+	for (; i < argv.length && argv[i] !== "--"; i += 2) {
+		const m = /^--([a-z]+)$/.exec(argv[i]!);
+		if (!m || !FLAGS.has(m[1]!)) return `unknown option ${argv[i]}`;
+		if (argv[i + 1] === undefined || argv[i + 1] === "--") return `${argv[i]} needs a value`;
+		flags[m[1]!] = argv[i + 1]!;
+	}
+	const program = argv.slice(i + 1), { line = "" } = flags, what = oneLine(flags.what ?? "", 120), key = oneLine(flags.key ?? what, 80);
+	if (!LOCK_NAME.test(line)) return "turn run needs --line, 1 to 32 of a-z, 0-9 and -";
+	if (!what || !key) return "turn run needs --what: a few words on what runs";
+	const est = parseRange(flags.est ?? "");
+	if (!est) return "turn run needs --est, a range such as 10-20m";
+	const cap = flags.cap === undefined ? Math.round(est.high * 1.5) : parseSpan(flags.cap);
+	if (cap === undefined) return `--cap ${flags.cap} is not a time such as 30m`;
+	if (cap < est.low) return `--cap ${spanText(cap)} is under the estimate ${rangeText(est)}: the program would always be stopped`;
+	const after = flags.after === undefined ? undefined : parseAfter(flags.after, now);
+	if (flags.after !== undefined && !after) return `--after ${flags.after} is neither a time such as 08:00 or 2026-12-24T08:00 nor an entry's id`;
+	const urgent = flags.urgent === undefined ? undefined : oneLine(flags.urgent, 200);
+	if (urgent === "") return "--urgent needs its reason";
+	if (!program.length) return "turn run needs a program after --";
+	const session = flags.session || env.PI_SUBAGENT_ID || env.PI_INTERCOM_SESSION_ID || env.PI_SESSION_ID || "terminal", name = oneLine(flags.name ?? env.PI_SUBAGENT_NAME ?? "", 80), slot = Number(env.SB_HEAVY_HELD);
+	return {
+		line, program,
+		req: {
+			what, key, session: session.slice(0, 200), est, cap, tier: tierOf(env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(after ? { after } : {}), ...(urgent ? { urgent } : {}),
+			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(env.SB_TODO ? { todo: env.SB_TODO.slice(0, 100) } : {}), ...(Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
+		},
+	};
+}
+
+export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
+	const now = io.now ?? Date.now, [sub, ...rest] = argv, open = (name: string) => lineOf(io.stateDir, name, io.env, now);
+	if (sub === "list") return list(rest, io, open, now());
+	if (sub !== "run") return usage(io, sub === undefined ? "turn needs run or list" : `unknown command turn ${sub}`);
+	const asked = parseRun(rest, io.env, now());
+	if (typeof asked === "string") return usage(io, asked);
+	const { program, req } = asked;
+	// A program nobody can start waits for no turn. A path may be made by a turn ahead of this one, so it is looked for at its own.
+	if (!/[\\/]/.test(program[0]!)) try { resolveExe(program[0]!, { env: io.env }); } catch (error) { return (io.err(`${(error as Error).message}\n`), 127); }
+	const stop = stopOf(io), held = heldLines(io.env);
+	if (held.includes(asked.line)) {
+		io.err(`sb: this already runs inside a turn on ${asked.line}, so it starts at once\n`);
+		return await inTurn(undefined, asked, io, stop) as number;
+	}
+	let ticket: Ticket, line: Line;
+	try {
+		line = open(asked.line);
+		if (req.after && "entry" in req.after && !line.stands(req.after.entry)) io.err(`sb: no entry ${req.after.entry} waits or runs, so nothing is waited for\n`);
+		const entered = await settle(() => line.enter(req), Infinity, stop);
+		if (!entered) return STOPPED;
+		ticket = entered;
+	} catch (error) {
+		return broken(io, asked.line, error);
+	}
+	const hint = missText(line.past(), req.key, req.est);
+	if (ticket.back) io.err(`sb: back in its earlier place on ${asked.line}\n`);
+	if (hint) io.err(`sb: ${hint}\n`);
+	for (;;) {
+		const turn = await waitTurn(ticket, asked, io, stop);
+		if (!turn) {
+			ticket.leave();
+			io.err(`sb: stopped while waiting for ${asked.line}; the place stands 15 minutes for the same session and key\n`);
+			return STOPPED;
+		}
+		const code = await inTurn(turn, asked, io, stop);
+		if (code !== "lost") return code;
+		io.err(`sb: this process stood still and its turn on ${asked.line} went on; the program did not start and waits again\n`);
+	}
+}
+const heldLines = (env: NodeJS.ProcessEnv) => (env.SB_TURN_HELD ?? "").split(" ").filter(Boolean);
+const broken = (io: TurnIo, line: string, error: unknown) => (io.err(`sb: the line ${line} cannot be read or written (${(error as Error).message}), so the program does not run\n`), 1);
+
+/** Repeats a change of the line while another process is in its step, which lasts a few file calls; undefined after `ms`, or once this process is told to end. */
+async function settle<T>(change: () => T | undefined, ms: number, stop?: Stop): Promise<T | undefined> {
+	for (const end = Date.now() + ms; ;) {
+		const done = change();
+		if (done !== undefined) return done;
+		if (stop?.came() || Date.now() >= end) return undefined;
+		await realSleep(15 + Math.random() * 35);
+	}
+}
+
+/** Looks every 2 s until the turn has come; undefined when this process is told to end first. Says its place at once, when it changes, and once a minute. */
+async function waitTurn(ticket: Ticket, { line }: Asked, io: TurnIo, stop: Stop): Promise<Turn | undefined> {
+	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep;
+	for (let told = -Infinity, was = ""; ;) {
+		let a: Attempt | undefined, text: string, is: string;
+		try {
+			a = ticket.try();
+			if (a.turn) return a.turn;
+			const { look, wake } = a, me = look.waiters.find((w) => w.entry.id === ticket.entry.id), ran = ranOf(now()), front = look.waiters.find((w) => !w.kept && !w.unmet);
+			text = [
+				`waiting for ${line}: ${ordinal(a.place)} of ${a.waiting}`, pauseText(look, now()), me?.unmet && ticket.entry.after ? afterText(ticket.entry.after, look, now()) : undefined, wake ? "the computer just woke, so no turn passes for a minute" : undefined,
+				...look.holders.map((h) => `now: ${holderText(h, ran)}`), !look.holders.length && front && front !== me ? `next: «${front.entry.what}»` : undefined, forecastText(forecast(look, now(), ran).get(ticket.entry.id)),
+			].filter(Boolean).join(" · ");
+			is = [a.place, Boolean(look.pause), Boolean(me?.unmet), Boolean(wake)].join();
+		} catch (error) {
+			text = is = `waiting for ${line}: the line cannot be read or written (${(error as Error).message}); looking again`;
+		}
+		if (!a?.busy && (is !== was || now() - told >= TELL_MS)) (was = is, told = now(), io.err(`${JSON.stringify({ progress: { message: text } })}\n`));
+		await Promise.race([a?.busy ? realSleep(15 + Math.random() * 35) : sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stop.asked]);
+		if (stop.came()) return undefined;
+	}
+}
+const ranOf = (now: number) => (e: Entry) => (e.startedAt === undefined ? undefined : Math.max(0, now - e.startedAt));
+
+/** The awake time since it was made, and a promise that resolves once it reaches `cap`. */
+function capClock(cap: number, now: () => number) {
+	const stamp = (): Stamp => ({ wall: now(), mono: performance.now() });
+	let last = stamp(), awake = 0, timer: NodeJS.Timeout | undefined;
+	const count = () => { const at = stamp(); awake += awakeStep(last, at, TICK_MS); last = at; return awake; };
+	const reached = new Promise<void>((done) => {
+		const next = () => void (timer = setTimeout(() => (count() >= cap ? done() : next()), Math.max(1, Math.min(TICK_MS, cap - awake))));
+		next();
+	});
+	return { reached, count, stop: () => clearTimeout(timer) };
+}
+
+/** Runs the program inside its turn: its heavy slot when it needs one, its cap, the end of its group, and the turn passed on. `lost`: the turn went on while this process stood still, and nothing ran. No `turn`: the program runs inside an outer one. */
+async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io: TurnIo, stop: Stop): Promise<number | "lost"> {
+	const now = io.now ?? Date.now;
+	const pass = async (how: End, ms?: number) => { try { if (turn && !(await settle(() => turn.end(how, ms), PASS_MS))) turn.leave(how); } catch { turn?.leave(how); } }; // a turn that cannot be passed on is freed as a dead one's is
+	const slot = await slotFor(program, line, req, io, stop);
+	if (slot === "stopped") return (await pass("stopped"), STOPPED);
+	const { held, lent, caps } = slot, k = held ?? lent;
+	try {
+		const p = await startProgram(program, {
+			cwd: io.cwd ?? process.cwd(), platform: io.platform, err: io.err, gate: true,
+			env: { ...io.env, ...Object.fromEntries(caps?.set ?? []), SB_TURN_HELD: [...heldLines(io.env).filter((l) => l !== line), line].join(" "), [TURN_BOSS]: undefined, ...(k ? { SB_HEAVY_HELD: String(k.k), SB_HEAVY_ID: k.id } : {}) },
+		});
+		if (typeof p === "number") return (held?.release(), await pass("failed"), p);
+		const drop = async () => { p.drop(); await endGroup(p.child, { group: p.group, graceMs: GRACE_MS, sleep: realSleep }); await Promise.race([p.exited, realSleep(500)]); };
+		let over = false;
+		try {
+			if (turn) {
+				const started = startOf(p.pid), leader: Leader = { pid: p.pid, ...(started ? { started } : {}) };
+				let begun: "ok" | "lost" | undefined;
+				try { begun = await settle(() => turn.starts(leader), Infinity, stop); } catch (error) { return (await drop(), held?.release(), await pass("failed"), broken(io, line, error)); }
+				if (begun !== "ok") {
+					await drop();
+					held?.release();
+					return begun === "lost" ? "lost" : (await pass("stopped"), STOPPED);
+				}
+			}
+			const unguard = p.group ? guardGroup(p.pid) : () => {}, clock = capClock(req.cap, now);
+			p.go();
+			const ended = (async () => {
+				const exit = await p.exited;
+				if (p.group && !(await groupEnds(p.pid, 300))) {
+					if (!over) io.err(`sb: the program ended and something it started still runs; ${line} passes on when that ends, or at the cap\n`);
+					while (!over && !(await groupEnds(p.pid, 5_000, 250)));
+				}
+				return exit;
+			})();
+			const first = await Promise.race([ended, stop.asked.then(() => "stopped" as const), clock.reached.then(() => "cap" as const)]), ms = clock.count();
+			over = true;
+			clock.stop();
+			if (typeof first === "object") {
+				unguard();
+				held?.release();
+				if (first.error) io.err(`could not start ${program[0]}: ${first.error.message}\n`);
+				const code = first.error ? 1 : codeOf(first);
+				await pass(code === 0 ? "done" : "failed", ms);
+				return code;
+			}
+			if (first === "cap") io.err(`sb: «${req.what}» reached its cap of ${spanText(req.cap)} and is stopped\n`);
+			await endGroup(p.child, { group: p.group, graceMs: GRACE_MS, sleep: realSleep, ...(io.send ? { send: io.send } : {}) });
+			await Promise.race([p.exited, realSleep(500)]);
+			const gone = !p.group || (await groupEnds(p.pid, 500));
+			held?.release();
+			if (gone) (unguard(), await pass(first, ms));
+			else (turn?.leave(first), io.err(`sb: part of «${req.what}» does not end; ${line} passes on once it does\n`)); // the guard tries again when this process ends
+			return first === "cap" ? CAPPED : STOPPED;
+		} finally {
+			over = true;
+			forgetOwned(p.pid);
+		}
+	} finally {
+		held?.release();
+	}
+}
+
+/** The heavy slot of a program that needs one, waited for inside its turn. A command that waits for this same line may hold a slot it does not use (`npm run build && … turn run`): when none is free the program runs on that one, since the
+ * two would wait for each other for good. Its holder starts nothing before this turn ends. */
+async function slotFor(program: readonly string[], line: string, req: TurnRequest, io: TurnIo, stop: Stop) {
+	if (io.env.SB_HEAVY_HELD) return {};
+	const found = (() => { try { return heavyOf(quoted(program), readHeavyConfig(io.stateDir).rules); } catch { return undefined; } })();
+	if (!found) return {};
+	const waits = lineOf(io.stateDir, line, io.env, io.now), lend = (holders: readonly SlotHolder[]) => { try { return waits.look().waiters.map((w) => (w.kept ? undefined : w.entry.slot)).find((s) => s && holders.some((h) => h.k === s.k && h.id === s.id)); } catch { return undefined; } };
+	return takeSlot(program, { class: found.class, tier: req.tier, session: req.session, name: req.name ?? "", label: `${basename(io.cwd ?? process.cwd())} ${found.program}`.trim(), ...(req.boss ? { bypass: "boss" as const } : {}), lend }, { ...io, out: io.err }, stop);
+}
+
+function list(argv: readonly string[], io: TurnIo, open: (name: string) => Line, now: number): number {
+	let only: string | undefined, json = false;
+	for (let i = 0; i < argv.length; i++) {
+		if (argv[i] === "--json") json = true;
+		else if (argv[i] === "--line" && LOCK_NAME.test(argv[i + 1] ?? "")) only = argv[++i];
+		else return usage(io, argv[i] === "--line" ? "--line needs a line's name" : `unknown option ${argv[i]}`);
+	}
+	const ran = ranOf(now), rows = (only !== undefined ? [only] : lineNames(io.stateDir)).map((name) => { const line = open(name); return { look: line.look(), past: line.past() }; });
+	if (json) {
+		const out = rows.map(({ look, past }) => { const times = forecast(look, now, ran); return { ...look, waiters: look.waiters.map((w) => ({ ...w, forecast: times.get(w.entry.id) ?? null })), past }; });
+		io.out(`${JSON.stringify({ at: now, lines: out })}\n`);
+	} else io.out(rows.map(({ look, past }) => lineText(look, past, now, ran)).join("") || "no lines yet: cli.mjs turn run makes one\n");
+	return 0;
+}

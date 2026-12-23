@@ -111,6 +111,9 @@ function match(words: readonly string[]): Heavy | undefined {
 	}
 }
 
+/** sb's own `turn run` (server/turncli.ts): it waits for a resource's line, and its program takes a heavy slot of its own once its turn came. As the outer command it is never heavy, whatever its program is. */
+const inLine = (argv: readonly string[]) => { const at = argv.findIndex((w) => /(?:^|[\\/])cli\.(?:mjs|ts)$/.test(w)); return at >= 0 && at <= 3 && argv[at + 1] === "turn" && argv[at + 2] === "run"; };
+
 const compile = (list: readonly string[] | undefined) => (list ?? []).slice(0, 50).flatMap((source) => {
 	try { return typeof source === "string" && source.length <= 500 ? [new RegExp(source)] : []; } catch { return []; } // a regex that does not compile is left out
 });
@@ -128,7 +131,7 @@ export function runners(command: string, rules: HeavyRules = {}) {
 		return calls;
 	});
 	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text }): Heavy[] => {
-		if (!argv[0] || skip.some(r => r.test(text))) return [];
+		if (!argv[0] || inLine(argv) || skip.some(r => r.test(text))) return [];
 		const hit = match(argv), rule = !hit && add.find(r => r.test(text));
 		return hit ? [hit] : rule ? [{ class: "build", program: nameOf(argv[0]), pattern: rule.source }] : [];
 	});

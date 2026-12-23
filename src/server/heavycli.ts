@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { type HeavyClass, heavyOf, matched as matchedOf } from "../heavy.ts";
 import { type Caps, capLine, capsOf } from "../heavycaps.ts";
-import { heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, type HeavyRequest, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
+import { heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, type HeavyRequest, type Holder, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
 import { readJobThreads } from "../host/jobenv.ts";
 import { isTier } from "../priority.ts";
 import { endGroup } from "../procs/group.ts";
@@ -81,11 +81,11 @@ export function stopOf(io: Pick<HeavyIo, "signals">): Stop {
 }
 const tableOf = (io: HeavyIo) => io.table ?? openTable({ dir: heavyDirOf(lockDirOf(io.stateDir)), ...stateReadings(io.stateDir, io.now ?? Date.now), now: io.now ?? Date.now, log: heavyLog(io.stateDir, io.env) });
 
-export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched"> { label?: string }
+export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched"> { label?: string; /** A held slot whose command is idle until this program ended (turncli.ts): the program runs on it when none is free. */ lend?(holders: readonly Holder[]): { k: number; id?: string } | undefined }
 /** Waits for the program's heavy slot, with a progress line at once and then one a minute; nothing is held when it needs none (it runs inside a slot, or the slots are off) or the table cannot be read. The caps of the level it was taken at are said on `out`. */
-export async function takeSlot(program: readonly string[], ask: SlotAsk, io: HeavyIo, stop: Stop): Promise<{ held?: Held | undefined; caps?: Caps | undefined } | "stopped"> {
+export async function takeSlot(program: readonly string[], ask: SlotAsk, io: HeavyIo, stop: Stop): Promise<{ held?: Held | undefined; lent?: { k: number; id?: string } | undefined; caps?: Caps | undefined } | "stopped"> {
 	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep, { session, tier, bypass } = ask;
-	let held: Held | undefined, caps: Caps | undefined, { matched } = ask;
+	let held: Held | undefined, lent: { k: number; id?: string } | undefined, level: Held["level"], caps: Caps | undefined, { matched } = ask;
 	try {
 		const t = tableOf(io);
 		if (!io.env.SB_HEAVY_HELD && t.count().total > 0) {
@@ -96,7 +96,8 @@ export async function takeSlot(program: readonly string[], ask: SlotAsk, io: Hea
 			try {
 				for (let told = -Infinity; ;) {
 					const a = ticket.try();
-					if (a.held || a.off) { held = a.held; break; } // turned off meanwhile: it runs with no slot (review F003)
+					if (a.held || a.off) { held = a.held; level = held?.level; break; } // turned off meanwhile: it runs with no slot (review F003)
+					if ((lent = ask.lend?.(a.holders))) { level = a.count.level; break; }
 					if (now() - told >= BEAT_MS) (told = now(), io.out(`${JSON.stringify({ progress: { message: `waiting for a heavy slot: ${ordinal(a.place)} of ${a.waiting}${matched ? ` · matched: ${matched.slice(0, 100)}` : ""}` } })}\n`));
 					await Promise.race([sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stop.asked]);
 					if (stop.came()) return "stopped";
@@ -104,18 +105,18 @@ export async function takeSlot(program: readonly string[], ask: SlotAsk, io: Hea
 			} finally {
 				ticket.leave();
 			}
-			if (held?.level && !bypass) try {
+			if (level && !bypass) try {
 				const command = program.map((w) => `'${w.replaceAll("'", `'\\''`)}'`).join(" "); // preserve argv: only the shell classifier decides whether a -c argument is code
-				caps = capsOf(command, { level: held.level, threads: held.threads ?? io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
+				caps = capsOf(command, { level, threads: held?.threads ?? io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
 				const log = io.log ?? heavyLog(io.stateDir, io.env), line = caps && capLine(caps);
-				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });
+				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held?.id ?? lent?.id, var: name, value: value.slice(0, 40) });
 				if (line) io.out(`${line}\n`);
 			} catch { caps = undefined; } // no level read: the slot is held, with no caps
 		}
 	} catch (error) {
 		io.err(`sb: the heavy slots cannot be read (${(error as Error).message}); the command runs without one\n`);
 	}
-	return { held, caps };
+	return { held, lent, caps };
 }
 
 /** Runs the program in a group of its own (where there are groups); a signal to this process ends the group: SIGTERM, then SIGKILL after 4 s. */

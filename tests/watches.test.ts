@@ -87,10 +87,64 @@ test('pre-upgrade watches retain progress without waking, then wake on a questio
 	assert.match(w.sent[1]!.text, /finished/); w.watches.stopAll();
 });
 
+test('a failed step wakes even if another step is still running', async () => {
+	const w = world(); await w.add({ everyChange: undefined });
+	const next = netOf([unit({ role: 'train' })]);
+	next.yards = { projects: [{ project: 'p', forming: [], waiting: [], trains: [{ code: '1114-a', state: 'live', key: 'u1', cars: [], steps: [
+		{ id: 1, kind: 'full-check', name: 'unit', status: 'completed', round: 1, waits: [], outcome: 'failed' },
+		{ id: 2, kind: 'merge', name: 'merge', status: 'in_progress', round: 1, waits: [] }
+	] }] }] };
+	await w.beat(next); assert.match(w.sent[0]!.text, /step 1 failed/); w.watches.stopAll();
+});
+
+test('remote monitor labels are running, and two ledgers can have the same wait number', () => {
+	const reading = (monitors: string[], waits: string[], state = 'working') => signals({ ok: true, unit: { monitors, waits: waits.map(id => ({ id })), state } });
+	const one = reading(['watch error'], ['L1']), two = reading(['watch error', 'watch error'], ['L1', 'L1']);
+	assert.equal(actionable('changed', reading([], []), two), false);
+	assert.ok(actionable('changed', two, reading(['watch error'], ['L1','L1'])));
+	assert.ok(actionable('waiting', two, reading(two.running, ['L1'])));
+	assert.ok(actionable('changed', one, reading(one.running, one.waits, 'held')));
+});
+
+for (const mark of ['idle', 'working'] as const) test(`a restart does not repeat the timed ${mark} alert`, async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'watch-spell-')), file = join(dir, 'watches.json'); dirs.push(dir);
+	const net = netOf([unit({ mark })]), w = world({ file, net });
+	await w.add({ everyChange: undefined, ...(mark === 'idle' ? { idleMs: RATE_MS } : { quietMs: RATE_MS }) });
+	for (let i = 0; i < 8; i++) await w.beat(net, 10_000);
+	assert.equal(w.sent.length, 1); w.watches.stopAll();
+	const b = world({ file, net, clock: w.clock }); b.watches.start(); await settle();
+	for (let i = 0; i < 8; i++) await b.beat(net, 10_000);
+	assert.equal(b.sent.length, 0); b.watches.stopAll();
+});
+
+test('an old pending wait ending survives upgrade, and a later idle tick preserves a pending failure', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'watch-held-')), file = join(dir, 'watches.json'); dirs.push(dir);
+	const w = world({ file });
+	writeFileSync(file, JSON.stringify({ watches: [{ session: 's1', key: 'u1', workspace: 'w1', deadline: w.clock.now() + HOUR_MS, pending: { state: 'waiting', facts: 'old', line: 'watch u1: waiting', id: 'old', at: w.clock.now() } }] }));
+	w.watches.start(); await settle(); assert.match(w.sent[0]!.text, /waiting/);
+	await w.beat(netOf([unit({ mark: 'error' })])); await w.beat(netOf([unit({ mark: 'idle' })]));
+	await w.pass(RATE_MS); assert.match(w.sent[1]!.text, /idle.*mark error/); w.watches.stopAll();
+});
+
+test('a different question between readings wakes even when the waiting mark stays', async () => {
+	const w = world(); await w.add({ everyChange: undefined });
+	for (const callId of ['one', 'two']) await w.beat(netOf([unit({ mark: 'waiting', pending: { callId, tool: 'ask_user_question' } })]), RATE_MS);
+	assert.equal(w.sent.length, 2); w.watches.stopAll();
+});
+
+test('a default watch retries and the hour summary names the held alert', async () => {
+	const w = world(); await w.add({ everyChange: undefined });
+	w.accept(false); await w.beat(netOf([unit({ mark: 'error' })])); w.accept(true); await w.pass(RATE_MS);
+	assert.match(w.sent[0]!.text, /mark error/);
+	for (let i = 1; i <= PER_HOUR; i++) await w.beat(netOf([unit({ mark: i % 2 ? 'waiting' : 'error' })]), RATE_MS + 2000);
+	assert.equal(w.sent.length, PER_HOUR); await w.pass(HOUR_MS);
+	assert.match(w.sent.at(-1)!.text, /held.*mark error/); w.watches.stopAll();
+});
+
 test('only edges needing attention wake by default', () => {
 	const before = signals({ ok: true, unit: { mark: 'working' } });
 	for (const state of ['stalled', 'idle', 'offline', 'gone', 'expired', 'finished', 'failed', 'blocked', 'asking']) assert.ok(actionable(state, before, before), state);
-	for (const unit of [{ mark: 'waiting' }, { mark: 'error' }, { mark: 'done' }, { mark: 'idle' }, { state: 'blocked' }, { state: 'asking' }, { train: { status: 'stale' } }, { train: { status: 'ended' } }, { train: { status: 'live', step: 'test failed' } }, { monitors: [{ id: '1', status: 'done' }] }]) {
+	for (const unit of [{ mark: 'waiting' }, { mark: 'error' }, { mark: 'done' }, { mark: 'idle' }, { state: 'blocked' }, { state: 'asking' }, { train: { status: 'stale' } }, { train: { status: 'ended' } }, { train: { status: 'live', step: 'test failed', failedSteps: [1] } }, { monitors: [{ id: '1', status: 'done' }] }]) {
 		const after = signals({ ok: true, unit });
 		assert.ok(actionable('changed', before, after), JSON.stringify(unit));
 		assert.ok(!actionable('changed', after, after));

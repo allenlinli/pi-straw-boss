@@ -70,13 +70,15 @@ function factsOf({ unit, train }: Seen): string {
 /** The unit as a reply shows it: no file, no transcript, no monitor command. */
 function viewOf({ unit, train }: Seen, now: number): Record<string, unknown> {
 	const monitor = (m: Monitor) => ({ id: m.id, status: m.status, ...(m.exit !== undefined ? { exit: m.exit } : {}), ...(m.last !== undefined ? { last: m.last } : {}), ...(m.load ? { load: { max: m.load.max, now: m.load.now } } : {}), ageMs: Math.max(0, now - m.at) });
+	const question = (u: Holder) => u.pending?.callId ? { question: short(u.pending.callId, 16) } : {};
 	const step = train && stepOf(train);
+	const failedSteps = train?.steps.filter(s => s.outcome === 'failed').map(s => s.id);
 	return {
-		mark: unit.mark, ...(unit.pending?.callId || unit.asks ? { asking: true } : {}), ...(unit.ended ? { finished: true } : {}), ...(unit.background ? { background: unit.background } : {}), ...(unit.note ? { note: unit.note } : {}), ...(unit.duty ? { duty: unit.duty } : {}),
+		mark: unit.mark, ...question(unit), ...(unit.pending?.callId || unit.asks ? { asking: true } : {}), ...(unit.ended ? { finished: true } : {}), ...(unit.background ? { background: unit.background } : {}), ...(unit.note ? { note: unit.note } : {}), ...(unit.duty ? { duty: unit.duty } : {}),
 		...(unit.todo ? { todo: { done: unit.todo.done, total: unit.todo.total, ...(unit.todo.now ? { now: unit.todo.now } : {}) } } : {}),
 		...(unit.monitors?.length ? { monitors: unit.monitors.map(monitor) } : {}),
-		...(train ? { train: { status: train.state, ...(step ? { step: `${step.id} ${step.kind} ${step.name} ${step.status}${step.outcome ? ` ${step.outcome}` : ""}` } : {}), ...(step?.status === "in_progress" && step.waits.length ? { waits: waitMessage(step.waits) } : {}) } } : {}),
-		...(unit.subs?.length ? { subs: unit.subs.map((s) => ({ name: s.name, mark: s.pending?.callId || s.asks ? 'asking' : s.ended && s.mark !== 'error' ? 'finished' : s.mark })) } : {}),
+		...(train ? { train: { status: train.state, ...(failedSteps?.length ? { failedSteps } : {}), ...(step ? { step: `${step.id} ${step.kind} ${step.name} ${step.status}${step.outcome ? ` ${step.outcome}` : ""}` } : {}), ...(step?.status === "in_progress" && step.waits.length ? { waits: waitMessage(step.waits) } : {}) } } : {}),
+		...(unit.subs?.length ? { subs: unit.subs.map((s) => ({ name: s.name, ...question(s), mark: s.pending?.callId || s.asks ? 'asking' : s.ended && s.mark !== 'error' ? 'finished' : s.mark })) } : {}),
 	};
 }
 

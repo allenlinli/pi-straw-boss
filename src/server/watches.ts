@@ -6,7 +6,7 @@ import type { Reply } from "./socket.ts";
 import { WARD_LOOK_MS, type WardRec, wardOf } from "./ward.ts";
 import type { WatchQuery } from "./watchread.ts";
 import type { WatchFact } from "../snooze.ts";
-import { actionable, signals, type Signals } from './watchsignals.ts';
+import { actionable, removed, signals, type Signals } from './watchsignals.ts';
 
 // The server-owned watches behind a main's `boss_watch` (docs/specs/2026-11-23-lite-b2-d-e-f.md §3.3), which replace the watchdog subagent. Each watch runs watch-read's verdict (watchread.ts) over the server's own readings, chaining
 // `since` inside the server as the retired `cli.mjs watch` did over the socket, and wakes the main that asked with one line written here: no transcript, path, or monitor command (watch-read's unit view excludes them).
@@ -75,7 +75,8 @@ export function lineOf(key: string, r: Reply, w?: Pick<WatchAdd, "quietMs" | "id
 	const mains = Array.isArray(u.mains) ? (u.mains as { state: string }[]) : undefined, board = u.board as { online: boolean; entries: number; capacity?: { points: number; budget?: number; paused: number } } | undefined;
 	if (mains?.length) parts.push(`mains ${mains.length} (${[...new Set(mains.map((m) => plain(m.state, 20)))].map((s) => `${mains.filter((m) => plain(m.state, 20) === s).length} ${s}`).join(", ")})`);
 	if (board) parts.push(`board ${board.entries} entr${board.entries === 1 ? "y" : "ies"}${board.online ? "" : ", offline"}${board.capacity ? ` · capacity ${board.capacity.points}${board.capacity.budget !== undefined ? `/${board.capacity.budget}` : ""} pts${board.capacity.paused ? `, ${board.capacity.paused} paused` : ""}` : ""}`);
-	const train = u.train as { status: string; step?: string } | undefined;
+	const train = u.train as { status: string; step?: string; failedSteps?: number[] } | undefined;
+	if (train?.failedSteps?.length) parts.splice(1, 0, `step ${train.failedSteps.join(', ')} failed`);
 	if (train) parts.push(`train ${train.status}${train.step ? ` at ${plain(train.step)}` : ""}`);
 	const subs = (u.subs ?? []) as { name: string; mark: string }[];
 	if (subs.length) parts.push(`subagents ${subs.slice(0, 4).map((s) => `${plain(s.name, 30)} ${s.mark}`).join(", ")}${subs.length > 4 ? ` +${subs.length - 4}` : ""}`);
@@ -141,7 +142,7 @@ export function createWatches(d: WatchesDeps) {
 		const text = `watch: ${b.held} more watch change${b.held > 1 ? "s" : ""} in the last hour were held (at most ${PER_HOUR} messages an hour); newest: ${[...b.keys].map(([key, state]) => `${plain(key, 60)} ${state}`).join("; ")}. boss_watch with no key lists every watch.`.slice(0, MAX_LINE);
 		const next = bucketOf(session, d.now());
 		next.count++;
-		const summary = [text, ...held.flatMap(([w]) => w.progress?.length ? [`${w.key}: ${w.progress.join(' → ')}`] : [])].join(' · ').slice(0, 1000);
+		const summary = [text, ...held.map(([, p]) => p.line), ...held.flatMap(([w]) => w.progress ?? [])].join(' · ').slice(0, 1000);
 		const sent = await d.send({ session, workspace: to.workspace }, summary, { key: "*", state: "summary" }).catch(() => false);
 		if (!sent) (next.count--, d.log?.("watch-undelivered", { session: session.slice(0, 8), key: "*" }));
 		// A change still waiting for its watch's minute was not held and goes out when the minute ends; one replaced while the summary went out is the newer line's to send.
@@ -206,7 +207,7 @@ export function createWatches(d: WatchesDeps) {
 			const changes: string[] = [];
 			if (before) {
 				const difference = (label: string, old: string[], next: string[]) => {
-					const changed = old.filter(id => !next.includes(id));
+					const changed = removed(old, next);
 					if (changed.length) changes.push(`${label}: ${plain(changed.join(', '))}`);
 				};
 				difference('link wait ended', before.waits, current.waits);
@@ -219,12 +220,12 @@ export function createWatches(d: WatchesDeps) {
 				line = w.newest.line = `${head}${changes.join(' · ')} · ${line.slice(head.length)}`.slice(0, MAX_LINE);
 			}
 			const legacy = w.restarted && !before && w.pending;
-			if (legacy && ['changed', 'waiting', 'load'].includes(legacy.state)) {
+			if (legacy && ['changed', 'load'].includes(legacy.state)) {
 				// An older server queued every tick. Reclassify it against the first fresh reading.
 				w.progress = [legacy.line]; w.pending = undefined;
 			}
 			const same = previous === facts && (state === 'changed' || w.restarted && state === w.told?.state);
-			w.restarted = false;
+			if (!same) w.restarted = false;
 			if (same || !actionable(state, before, w.signals)) {
 				if (!same) w.progress = [...(w.progress ?? []), line.slice(line.indexOf(': ') + 2)].slice(-32);
 				save(); return flush(w);
@@ -233,6 +234,10 @@ export function createWatches(d: WatchesDeps) {
 		// A `changed` that carries the facts told last is no change (a state that came and went, or a restarted server's first verdict); after a restart a repeat of the last state is none either.
 		if ((w.everyChange || w.ward) && w.told && w.told.facts === facts && (state === "changed" || (w.restarted && w.told.state === state))) return void ((w.pending = undefined), save());
 		w.restarted = false;
+		if (w.pending && !w.everyChange && !w.ward && w.pending.line !== line) {
+			const old = w.pending.line;
+			w.progress = [...(w.progress ?? []), old.slice(old.indexOf(': ') + 2)].slice(-32);
+		}
 		w.pending = { state, facts, line, at, id: hash(`${w.session}\n${w.key}\n${state}\n${facts}\n${at}`) };
 		save();
 		flush(w);

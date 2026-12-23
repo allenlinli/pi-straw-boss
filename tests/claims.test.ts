@@ -40,7 +40,7 @@ class Branch {
 		return claimHistory()(this.entries, now);
 	}
 }
-const world = (more: Partial<World> = {}): World => ({ now: NOW, session: "aaaaaaaa-1", spans: [], kids: [], asks: [], cars: [], armed: new Set(), link: () => ({ state: "unknown" }), commit: () => null, claims: [], taken: [], ...more });
+const world = (more: Partial<World> = {}): World => ({ now: NOW, session: "aaaaaaaa-1", spans: [], kids: [], asks: [], cars: [], armed: new Set(), link: () => ({ state: "unknown" }), commit: () => null, claims: [], taken: [], ended: [], ...more });
 const stateOf = (b: Branch, w: Partial<World> = {}, id = 1): ClaimState | undefined => judge(b.history(w.now ?? NOW), world(w)).rows.find((r) => r.id === id)?.state;
 const asks = (b: Branch, w: Partial<World> = {}) => judge(b.history(w.now ?? NOW), world(w)).items;
 const old = (md: object = {}, more: object = {}, age = 6 * DAY) => new Branch().list(NOW - age, [row(1, { metadata: md, ...more })]);
@@ -254,7 +254,7 @@ test("a todo that moves to another main starts there with its own clock and is n
 	const gone = { ...row(1), status: "deleted", moved: { moveId: "0f8fad5b-d9cb-469f-a165-70867728950e", from: "s", to: "x", at: new Date(NOW - DAY).toISOString(), status: "in_progress" } };
 	const b = new Branch().list(NOW - 9 * DAY, [row(1), row(2)]).delta(NOW - DAY, gone);
 	assert.deepEqual(judge(b.history(), world()).items.map((i) => i.key), [uid(2)]);
-	assert.deepEqual(Object.keys(keptOf(b.history())), [uid(2)]);
+	assert.deepEqual(keptOf(b.history())[`moved:${uid(1)}#1`], { closed: NOW - DAY });
 	assert.deepEqual(judge(new Branch().list(NOW - HOUR, [row(7, { uid: uid(1), origin: { session: "s", id: 1 } })]).history(), world()).items, []);
 });
 
@@ -416,4 +416,19 @@ test("a rotation keeps the age and the question of a pool todo; another claim of
 	const next = (claim: number) => { const h = new Branch().list(NOW - 2 * DAY, [of(claim)]).add(NOW - 2 * DAY + 1, { type: "custom", customType: CLAIMS, data: JSON.parse(JSON.stringify({ carried: { from: "old", ...recordOf(before) } })) }).history(), { rows, items } = judge(h, world()); return [Math.round((NOW - rows[0]!.since) / DAY), rows[0]!.asked, Boolean(question(items, h, NOW))]; };
 	assert.deepEqual(next(1), [9, NOW - 8 * DAY, false]);
 	assert.deepEqual(next(2), [2, undefined, true]);
+});
+
+test("a rotation gives a ticket with no open todo no new stretch, and one closed today keeps its day", () => {
+	const old1 = (closed: number, asked: boolean) => { const b = new Branch().list(NOW - 30 * DAY, [row(1)]).delta(closed, row(1, { status: "completed" })); return asked ? b.add(closed + DAY, { type: "custom_message", customType: CLAIMS, details: { asked: { "ticket:mp-1": closed } } }) : b; };
+	const next = (before: Branch, at: number) => { const h = new Branch().add(at, { type: "custom", customType: CLAIMS, data: JSON.parse(JSON.stringify({ carried: { from: "old", ...recordOf(before.history(at)) } })) }).list(at + 1, [row(1, { status: "completed" })]).history(); return Boolean(question(judge(h, world({ claims: [{ ticket: "MP-1", at: NOW - 30 * DAY }] })).items, h, NOW)); };
+	assert.equal(next(old1(NOW - 5 * DAY, true), NOW - 2 * DAY), false, "asked before the rotation");
+	assert.equal(next(old1(NOW - 20 * DAY, true), NOW - 2 * DAY), false, "and long before");
+	assert.equal(next(old1(NOW - 5 * DAY, false), NOW - HOUR), true, "not asked yet");
+	assert.equal(next(old1(NOW - 20 * HOUR, false), NOW - HOUR), false, "closed 20 hours ago");
+});
+
+test("a monitor that fired before a rotation has fired after it", () => {
+	const monitor = "monitor:0f8fad5b-d9cb-469f-a165-70867728950e", before = old({ waitsOn: monitor }).loop(NOW - 2 * HOUR, [uid(1)]);
+	const next = new Branch().add(NOW - HOUR, { type: "custom", customType: CLAIMS, data: JSON.parse(JSON.stringify({ carried: { from: "old", ...recordOf(before.history(NOW - HOUR)) } })) }).list(NOW - HOUR + 1, [row(1, { metadata: { waitsOn: monitor } })]);
+	assert.deepEqual([stateOf(before), stateOf(next)], ["worked", "worked"]);
 });

@@ -139,6 +139,14 @@ test("an import does not judge completed or deleted todos outside the topic, and
 	}
 });
 
+test('an unverified quote warns on the original tool result without blocking work', async () => {
+	const { a, r } = await sbMain();
+	assert.equal(await todo(a, { action: 'create', subject: 'ttt', metadata: { cwd: r.ttt, topicOverride: 'not a terminal quote' } }), undefined);
+	const text = await notice(a, 'todo', 't1');
+	assert.match(text, /outside this main's topic/);
+	assert.match(text, /metadata\.topicOverride words are not in any of the boss's messages/);
+});
+
 test("only an override with words the boss wrote in this session is logged and told as such", async () => {
 	const { a, r, boss } = await sbMain();
 	await boss("這輪 ttt 的 claim race 修正\n就在這裡做，不用轉。");

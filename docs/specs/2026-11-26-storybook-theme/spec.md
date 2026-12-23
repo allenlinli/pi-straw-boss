@@ -1,4 +1,4 @@
-Status: implemented
+Status: implemented. Part A superseded in part on 2026-12-24 (boss: 「拿掉 Esc+Esc 跳出的功能好了，我覺得就當成一般的模式切換」): one mode switch, Dashboard and Zen, at the start of the header in both modes (`gui/modeswitch.ts`) replaces the header's Zen button; Esc Esc, its hint, and the corner menu's way out are gone; the switch to Dashboard shows the page as it was and opens no dialog or session. The storage (`sb.zen`, the legacy `sb.view`) is unchanged.
 Base: `main` 8e3c816c (0.93.0)
 Related: [2026-11-07-raven-view/spec.md](../2026-11-07-raven-view/spec.md) (the theme mechanism and the precedent this follows), [2026-11-01-zen-view.md](../2026-11-01-zen-view.md) (Zen, Z-D16, Z-D20), [2026-11-09-sound-split.md](../2026-11-09-sound-split.md) (the two sound classes). Design notes: [design.md](design.md).
 

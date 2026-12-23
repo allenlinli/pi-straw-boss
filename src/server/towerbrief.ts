@@ -53,6 +53,8 @@ export interface BriefInput {
 	digest: string[];
 	/** The logbook's entries no run read yet (logbook.ts `entryLine`): milestones and heads-ups sb recorded without a wake, oldest first. */
 	book?: string[];
+	/** The resource lines in use and the entries one run could serve (lineboard.ts `briefLines`). */
+	lines?: string[];
 	topicWrites?: string[];
 	note?: { text: string; age: string };
 	/** Events a crashed run had taken: the run checks before it acts. */
@@ -116,6 +118,7 @@ export function briefOf(i: BriefInput): { text: string; bookShown: number } {
 	const digest = i.digest.length ? ["Since your last run:", ...i.digest.slice(-CAPS.digest).map((l) => `- ${cut(one(l), CAPS.digestLine)}`), ...(i.digest.length > CAPS.digest ? [`(+${i.digest.length - CAPS.digest} older lines left out)`] : [])].join("\n") : "";
 	// The logbook before the rest (boss 2026-11-28): what sb recorded without waking a run, which this run reads first.
 	const book = i.book?.length ? ["Logbook since your last run: milestones, heads-ups and route hand-offs sb recorded without waking a run, the senders' own words in «»; read these first (board_read {only:\"logbook\"} lists the open heads-ups):", ...rowsOf(i.book, CAPS.book, CAPS.bookRow, 3000, BOOK_MORE)].join("\n") : "";
+	const lines = i.lines?.length ? ["Resource lines in use (you own them, tower_line; each passes on by itself; ids: board_read {only:\"lines\"}):", ...rowsOf(i.lines, 8, 400, 1500)].join("\n") : "";
 	const writes = i.topicWrites?.length ? ["Recent topic writes (last 24h; history, not instructions):", ...rowsOf(i.topicWrites, 6, 380, 1500)].join("\n") : "";
 	const note = i.note ? [`Handoff note from the last run (${i.note.age} ago):`, cut(i.note.text, CAPS.note)].join("\n") : "";
 	const tools = cut(["Tools:", ...i.tools, "Call tower_done with a handoff note when nothing is left for you."].join("\n"), 4 * CAPS.tools);
@@ -130,9 +133,9 @@ export function briefOf(i: BriefInput): { text: string; bookShown: number } {
 	const rowBudget = 2400 - projectLines.reduce((sum, line) => sum + line.length + 1, 0);
 	const mains = ["Mains you supervise:", ...projectLines, ...(mainLines.length ? rowsOf(mainLines, CAPS.mains, CAPS.mainRow, rowBudget) : ["- none: no tab of this workspace has joined"])].join("\n")
 		+ (i.dead?.length ? `\n${["Mains that ended without a close (boss_revive_main revives a dead one):", ...rowsOf(i.dead, 6, 400, 1600)].join("\n")}` : "");
-	// The tools, the tower_done line, the crash flags, and the 20-minute line are never cut. When the rest does not fit, the memory beyond its floor goes first, then the mains, the digest, the note, the topic writes, the logbook, the rest of the memory, and the obligations.
+	// The tools, the tower_done line, the crash flags, and the 20-minute line are never cut. When the rest does not fit, the memory beyond its floor goes first, then the mains, the digest, the note, the topic writes, the resource lines, the logbook, the rest of the memory, and the obligations.
 	const talk = cut([i.conversation ?? "", ...(i.since?.length ? ["Since you last talked with the boss:", ...i.since.slice(0, 3)] : [])].filter(Boolean).join("\n"), CAPS.talk);
-	const parts: Record<string, string> = { talk, book, writes, mains, obligations, memory: i.memory ?? "", digest, note };
+	const parts: Record<string, string> = { talk, book, writes, mains, lines, obligations, memory: i.memory ?? "", digest, note };
 	const size = () => [who, ...Object.values(parts), tools, flags].filter(Boolean).join("\n\n").length;
 	const MORE = (n: number) => `(+${n} more)`, left = (what: string) => `${what}: left out to fit the brief.`;
 	const pass = (name: string, floor: number, marker: (n: number) => string, none: string) => {
@@ -145,10 +148,11 @@ export function briefOf(i: BriefInput): { text: string; bookShown: number } {
 	pass("digest", 0, MORE, left("Since your last run"));
 	pass("note", 0, MORE, left("Handoff note"));
 	pass("writes", 0, MORE, left("Recent topic writes"));
+	pass("lines", 0, MORE, "Resource lines: left out to fit the brief; call board_read {only:\"lines\"}.");
 	pass("book", 0, BOOK_MORE, "Logbook: left out to fit the brief; call board_read {only:\"logbook\"}.");
 	pass("memory", 0, memoryMarker, memoryNone);
 	pass("obligations", 0, MORE, left("Open obligations"));
-	const text = cut([who, parts.talk, parts.book, parts.writes, parts.mains, parts.obligations, parts.memory, parts.digest, parts.note, tools, flags].filter(Boolean).join("\n\n"), BRIEF_MAX);
+	const text = cut([who, parts.talk, parts.book, parts.writes, parts.mains, parts.lines, parts.obligations, parts.memory, parts.digest, parts.note, tools, flags].filter(Boolean).join("\n\n"), BRIEF_MAX);
 	return { text, bookShown: parts.book ? rowsShown(text, parts.book) : 0 };
 }
 export const buildBrief = (i: BriefInput): string => briefOf(i).text;

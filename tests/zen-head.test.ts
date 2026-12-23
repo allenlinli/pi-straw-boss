@@ -12,11 +12,11 @@ import { joined } from "../gui/asks.ts";
 import { quietForwards } from "../gui/zenhead.ts";
 import { hotkeyOf } from "../gui/hotkeys.ts";
 import "../gui/zenrows.ts"; // the Zen chunk registers the Zen rows
-import { El, page } from "./fake-dom.ts";
+import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { noun } from "../gui/nouns.ts";
 
 // The strip under Zen's circle, as the page drives it (docs/specs/2026-11-04-head-tower.md, Zen: the strip under the circle): the last lines of the head's conversation fading, the folded input that unfolds on a click or
-// Enter, what a send and a refusal do, the draft that holds the screen, the history as a companion, and the keys. The layer is the real one on the fake document; the log and the composer are stand-ins that record.
+// Enter, what a send and a refusal do, the draft that holds the screen, the history as a companion, and the keys. The layer is the real one on the fake document; the composer is the real one and the log a stand-in that records.
 const { mountZen, real } = await import("../gui/zen.ts");
 const { CLEAR_MS, FADE_MS, FILL } = await import("../gui/headlines.ts");
 const { LET_GO_MS } = await import("../gui/zenhead.ts");
@@ -27,22 +27,25 @@ const at = (min: number) => new Date(Date.UTC(2026, 10, 4, 9, min)).toISOString(
 const bossLine = (id: string, text: string, min = 0): Item => ({ id, kind: "notice", type: "straw-tower", event: "boss", text: `${BOSS_MARK}\n${text}`, at: at(min) });
 const headLine = (id: string, text: string, min = 0): Item => ({ id, kind: "assistant", text, at: at(min) });
 const service = (o: Partial<TowerService> = {}): TowerService => ({ state: "running", queued: 0, notices: [], parked: [], allyRuns: [], ...o });
+sessionGlobals(); // the composer is the real one
+const drafts = new Map<string, string>();
+Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: (k: string) => drafts.get(k) ?? null, setItem: (k: string, v: string) => void drafts.set(k, v), removeItem: (k: string) => void drafts.delete(k) } });
 const head = (o: Partial<HeadUnit> = {}): HeadUnit => ({ key: "sb-head", name: "head tower", mark: "idle", state: "running", service: service(), asks: [], ...o });
 const waiting = (): Unit => ({ id: "a", key: "a", control: true, name: "ops-main", role: "main", mark: "waiting" as Mark, since: 5, subs: [], pending: { callId: "c1", tool: "robot_hand", answer: { dialog: "d1", digest: "0".repeat(64), select: { title: "Deploy", choices: [{ label: "Yes" }, { label: "No" }] } } } } as Unit);
 const net = (h?: HeadUnit, units: Unit[] = []): Net => ({ bases: units.length ? [{ id: "w", label: "Harbor", mark: "idle", tower: null, tabs: [{ id: "t1", label: "t", units }], outposts: [], outside: [] }] : [], trust: [], ...(h ? { head: h } : {}) }) as Net;
 
 function rig(o: { head?: HeadUnit | null; items?: Item[]; offline?: boolean; music?: unknown; reply?: (action: string, body: Record<string, unknown>) => Promise<Answer> } = {}) {
 	let t = 1_000_000;
+	drafts.clear();
 	const timers: { at: number; fn: () => void }[] = [];
 	const calls = { sound: [] as string[], leave: [] as unknown[], watch: [] as (string | null)[], posts: [] as { key: string; action: string; body: Record<string, unknown> }[], composers: [] as { key: string; box: El }[], logs: [] as string[], applied: [] as HistoryEvent[] };
 	let items = o.items ?? [];
 	const mounts = {
 		...real,
-		composer: ((root: El, key: string) => {
-			const box = new El("textarea");
-			root.replaceChildren(box);
-			calls.composers.push({ key, box });
-			return { box, update() {} };
+		composer: ((...args: Parameters<typeof real.composer>) => {
+			const c = real.composer(...args);
+			calls.composers.push({ key: args[1], box: c.box as unknown as El });
+			return c;
 		}) as never,
 		chat: async () => (_root: El, _data: unknown, _deps: unknown) => (calls.logs.push("mounted"), { apply: (e: HistoryEvent) => calls.applied.push(e), setLive() {}, reveal() {}, box() {} } as unknown as Chat),
 	};
@@ -169,7 +172,7 @@ test("a later page that carries older head lines than the strip first held reads
 	assert.equal(live(), "answer 6", "a new reply still is");
 });
 
-test("the strip fills the page while the boss has it awake (data-fill): not at rest, not once every line has faded, back with the open input (a hover only sends the mindfulness line away), gone with Esc and with the next visit (Z-D21)", async () => {
+test("the strip fills the page while the boss has it awake (data-fill): not at rest, not once every line has faded, back with the open input (a hover only sends the mindfulness line away), gone with Esc, kept over Dashboard and back (Z-D21)", async () => {
 	const r = rig({ items: [bossLine("u1", "go", 1), headLine("a1", "ok", 2)] });
 	const fill = () => r.strip()!.dataset.fill !== undefined;
 	await r.start();
@@ -198,8 +201,14 @@ test("the strip fills the page while the boss has it awake (data-fill): not at r
 	r.wake();
 	r.unfold();
 	assert.equal(fill(), true, "the open input holds the lines clear, and the room");
+	r.typed("a draft");
 	r.z.hide();
-	assert.equal(fill(), false, "the next visit starts at rest, as the page does");
+	r.z.show();
+	await r.settle();
+	assert.equal(fill(), false, "the switch took the focus, and every line had faded");
+	page.focused = undefined;
+	r.unfold();
+	assert.deepEqual([fill(), r.box().value], [true, "a draft"], "back in the input, the room is the lines'");
 });
 
 test("a line is clear for 20 s from the moment it is first on screen, then fades over 3 minutes; the mindfulness line comes back only when every line has", async () => {
@@ -325,8 +334,7 @@ test("Esc folds the input and does nothing else; the draft is kept for this visi
 	r.typed("half a thought");
 	assert.equal(r.esc(), true);
 	assert.equal(r.form().hidden, true, "folded");
-	assert.equal(r.calls.leave.length, 0, "and nothing else: no hint, no leaving");
-	assert.equal(r.by("zen-esc")[0]?.textContent, "", "the quiet line did not show");
+	assert.equal(r.calls.leave.length, 0, "and nothing else");
 	r.unfold();
 	assert.equal(r.box().value, "half a thought", "the draft came back");
 	r.typed("");
@@ -338,17 +346,57 @@ test("Esc folds the input and does nothing else; the draft is kept for this visi
 	assert.equal(r.form().hidden, false, "a blur with text folds nothing");
 });
 
-test("Zen hiding drops the draft, and every visit starts at the circle with the input folded", async () => {
+test("a line he sent before going to Dashboard is not the strip's newest for good: the head's page on return says where it stands (zen-review-2-F003)", async () => {
+	const r = rig();
+	await r.start();
+	r.put([headLine("a1", "Ready.", 1)]);
+	r.unfold();
+	r.typed("Deploy the branch");
+	r.enter();
+	await r.settle();
+	assert.equal(r.lines().at(-1), "Deploy the branch", "shown before the stream brings it");
+	r.z.hide();
+	r.z.show();
+	r.put([...Array.from({ length: 70 }, (_, i) => headLine(`n${i}`, `step ${i}`, 2)), headLine("done", "Deployed; all green.", 3)]); // his line is further back than the page goes
+	await r.settle();
+	assert.equal(r.lines().at(-1), "Deployed; all green.");
+	assert.ok(!r.lines().includes("Deploy the branch"));
+});
+
+test("a new build waits while the strip's input holds words, folded or not, and loads once it is empty (zen-review-2-F008)", async () => {
+	const r = rig();
+	let reloads = 0;
+	await r.start();
+	r.unfold();
+	r.typed("half a sentence");
+	r.z.hide();
+	r.z.upgrade(() => void reloads++);
+	assert.equal(reloads, 0);
+	r.box().value = "";
+	await r.advance(2_000);
+	assert.equal(reloads, 1);
+});
+
+test("Dashboard and back keeps the draft in the open input (zen-review-F001: a plain mode switch), and one that was folded stays folded with its draft", async () => {
 	const r = rig();
 	await r.start();
 	r.unfold();
-	r.typed("secret draft");
+	r.typed("half a sentence");
+	r.z.hide();
+	r.z.show();
+	await r.settle();
+	assert.deepEqual([r.form().hidden, r.box().value], [false, "half a sentence"]);
+	r.esc(); // lets go of the box, or folds it
+	if (!r.form().hidden) r.esc();
+	assert.equal(r.form().hidden, true);
 	r.z.hide();
 	r.z.show();
 	await r.settle();
 	assert.equal(r.form().hidden, true);
 	r.unfold();
-	assert.equal(r.box().value, "", "the draft did not survive hiding");
+	assert.equal(r.box().value, "half a sentence");
+	await r.enter();
+	assert.deepEqual(r.calls.posts.at(-1)?.body, { text: "half a sentence", as: "send" }, "and it sends");
 });
 
 test("while the stream is down the box is disabled and says why; it comes back with the stream", async () => {
@@ -745,29 +793,24 @@ test("Esc rests the strip at once: the lines go, the mindfulness line comes back
 	assert.equal(r.form().hidden, true);
 	assert.equal(r.hint().hidden, false, "the folded input is how a phone calls the head back");
 	assert.equal(r.calls.leave.length, 0);
-	assert.equal(r.by("zen-esc")[0]!.textContent, "", "no \"press again\" line: this Esc was taken");
 	assert.equal(r.lines().length, 2, "the lines are kept for the whole conversation and for the wake; only their showing goes");
 });
 
-test("after the rest, the Esc rows are as they were: the first says \"press again\", the second leaves", async () => {
+test("after the rest Esc has nothing left to do: the strip stays at rest and Zen is not left", async () => {
 	const r = await ready();
-	r.esc();
-	r.esc();
-	assert.equal(r.by("zen-esc")[0]!.textContent, "Press Esc again to leave Zen");
+	for (let i = 0; i < 4; i++) r.esc();
+	assert.equal(hushed(r), true);
 	assert.equal(r.calls.leave.length, 0);
-	r.esc();
-	assert.equal(r.calls.leave.length, 1);
 });
 
-test("a strip with nothing to rest (no lines, or every line already at its rest level) does not take Esc: the hint comes first", async () => {
+test("a strip with nothing to rest (no lines, or every line already at its rest level) is not rested by Esc", async () => {
 	const empty = await ready([]);
 	empty.esc();
-	assert.equal(empty.by("zen-esc")[0]!.textContent, "Press Esc again to leave Zen");
+	assert.equal(empty.calls.leave.length, 0);
 	const faded = await ready();
 	await faded.advance(CLEAR_MS + FADE_MS + 20);
 	faded.esc();
 	assert.equal(hushed(faded), false, "already at rest on its own: nothing to send away");
-	assert.equal(faded.by("zen-esc")[0]!.textContent, "Press Esc again to leave Zen");
 });
 
 test("Esc folds an open input first (its draft kept); the next Esc rests the strip", async () => {
@@ -818,7 +861,6 @@ test("a tap does not rest the strip when it is a control's, the strip's own, a s
 	stage(open).bubble("click");
 	assert.equal(open.form().hidden, true, "the press folded the empty input");
 	assert.equal(hushed(open), true, "and the input losing the focus rested the strip with it: the click adds nothing, and nothing wakes it again");
-	assert.equal(open.by("zen-esc")[0]?.textContent, "", "the click was not a second rest to answer for");
 });
 
 /** A press and its click, as a mouse makes them: the press first (the menu and the music list close on it, at the document), then the click. */
@@ -1002,13 +1044,20 @@ test("a hover, a focus, or a touch does not bring a rested strip's lines back; r
 	assert.equal(r.away(), false);
 });
 
-test("the strip is the page's own for this visit: Zen hiding puts it back at rest, and an item that comes and goes keeps it as it was", async () => {
+test("the strip is the page's own: Dashboard and back leaves it awake or at rest as it was, and an item that comes and goes puts it back at rest", async () => {
 	const r = await ready();
 	assert.equal(hushed(r), false, "called up");
 	r.z.hide();
 	r.z.show();
 	await r.settle();
-	assert.equal(hushed(r), true, "every visit starts at rest (Z-D16, and the boss's 2026-11-06 ruling)");
+	assert.equal(hushed(r), false, "awake when he left, awake when he is back");
+	assert.equal(r.away(), true);
+	r.esc();
+	r.z.hide();
+	r.z.history({ key: "sb-head", items: [bossLine("u8", "from Dashboard", 8), headLine("a9", "Answered in Dashboard.", 9)] });
+	r.z.show();
+	await r.settle();
+	assert.equal(hushed(r), true, "at rest when he left: what he said and read on Dashboard's head page is no news here");
 	r.feed(net(head(), [waiting()]));
 	await r.settle();
 	r.z.key("talk"); // Enter takes the card (Z-D19)
@@ -1326,7 +1375,7 @@ test("ZF §5.2: the list opens over a veil, holds the head first then every base
 	assert.equal(r.calls.composers.at(-1)?.key, "tK", "Enter on the second row picked Knowledge: its conversation is the companion");
 });
 
-test("ZF §5.3: a pick moves the draft and the focus to the tower's companion; the head row returns to the circle with the input open; Esc (row `back`) returns to the breath at rest; hiding Zen forgets the target", async () => {
+test("ZF §5.3: a pick moves the draft and the focus to the tower's companion; the head row returns to the circle with the input open; Esc (row `back`) returns to the breath at rest; Dashboard and back keeps the target", async () => {
 	const r = rig();
 	await r.start(towers(headless()));
 	r.unfold();
@@ -1364,18 +1413,108 @@ test("ZF §5.3: a pick moves the draft and the focus to the tower's companion; t
 	await r.settle();
 	assert.equal(r.calls.composers.at(-1)!.key, "addr:wQ", "a workspace with no tower is still a target");
 	assert.ok(r.root.textContent.includes(m.zen_no_tower_yet()));
-	r.z.leave();
 	const dest = { route: { view: "workspace", ws: "wQ" } };
-	assert.deepEqual(r.calls.leave.at(-1), dest);
 	r.z.palette();
 	const rows = r.by("palette-item");
 	assert.ok(!rows.some((row) => /terminal/i.test(row.textContent)));
 	rows[0]!.click();
-	assert.deepEqual(r.calls.leave.slice(-2), [dest, dest]);
+	assert.deepEqual(r.calls.leave, [dest]);
 	r.z.hide();
 	r.z.show();
 	await r.settle();
-	assert.equal(r.by("zen-company").length, 0, "the next visit starts at the breath with the head");
+	assert.equal(r.by("zen-company").length, 1);
+	assert.equal(r.calls.composers.at(-1)!.key, "addr:wQ", "the tower he was writing to is still the one on the screen");
+	page.focused = undefined; // the switch took the focus from its box
+	r.esc();
+	await r.settle();
+	assert.equal(r.by("zen-company").length, 0, "and Esc goes back to the breath from it as before");
+});
+
+/** Quarry's tower under a key, or none yet. */
+const quarry = (key?: string) => { const n = towers(headless()); return (key ? { ...n, bases: [n.bases[0]!, { ...n.bases[1]!, tower: { ...n.bases[0]!.tower!, key } }] } : n) as Net; };
+/** The boss at Quarry's box, with `words` in it; `reply` answers the posts there, oldest first. */
+async function atQuarry(key: string | undefined, words: string) {
+	const answers: ((r: Answer) => void)[] = [], r = rig({ reply: () => new Promise((done) => void answers.push(done)) });
+	await r.start(quarry(key));
+	r.unfold();
+	r.typed(words);
+	r.by("target-btn")[0]!.click();
+	r.by("target-row").find((x) => x.textContent?.startsWith("Quarry"))!.click();
+	await r.settle();
+	const box = () => r.calls.composers.at(-1)!;
+	return { r, box, enter: () => box().box.bubble("keydown", { key: "Enter" }), reply: async (status = 200) => (answers.shift()!({ ok: status < 400, status, body: status < 400 ? {} : { reason: "Not now." } } as Answer), await r.settle()) };
+}
+
+test("a tower's key that changes, asleep before or live: the words he typed go with him, and those on their way settle in the box that sent them first, never unsent in the next (zen-review-2-F002, zen-review-3-F005)", async () => {
+	for (const key of [undefined, "tQ1"]) for (const sending of [true, false]) {
+		const { r, box, enter, reply } = await atQuarry(key, "wake up"), first = box();
+		assert.deepEqual([first.key, first.box.value], [key ?? "addr:wQ", "wake up"]);
+		if (sending) enter();
+		r.feed(quarry("tQ2"));
+		await r.settle();
+		if (sending) {
+			assert.equal(box(), first, "the box that sent them stays until they are answered");
+			await reply();
+			r.feed(quarry("tQ2"));
+			await r.settle();
+		}
+		assert.deepEqual([box().key, box().box.value, first.box.value], ["tQ2", sending ? "" : "wake up", sending ? "" : first.box.value]);
+	}
+});
+
+test("words brought back to a tower whose answer is still out stay behind the ones on their way: once those are taken, only the new ones are left (zen-review-4-F001)", async () => {
+	for (const status of [200, 409]) {
+		const { r, box, enter, reply } = await atQuarry("tQ1", "deploy it now");
+		const go = async (name: string) => {
+			r.by("target-btn").find((b) => !b.hidden)!.click();
+			r.by("target-row").find((x) => x.textContent?.startsWith(name))!.click();
+			await r.settle();
+		};
+		enter();
+		await go("Knowledge");
+		box().box.value = "use the staging key";
+		box().box.bubble("input");
+		await go("Quarry");
+		await reply(status);
+		assert.deepEqual([box().key, box().box.value], ["tQ1", status === 200 ? "use the staging key" : "deploy it now\nuse the staging key"]);
+		assert.equal(r.calls.posts.length, 1);
+	}
+});
+
+test("he left the box before its answer and the tower woke meanwhile: a refusal's words are in the tower's own box, not under the key it had", async () => {
+	const { r, box, enter, reply } = await atQuarry(undefined, "are you there");
+	enter();
+	(r.esc(), r.esc()); // out of the field, then back to the breath
+	await r.settle();
+	assert.equal(r.by("zen-company").length, 0);
+	r.feed(quarry("tQ3"));
+	await r.settle();
+	r.unfold();
+	r.by("target-btn")[0]!.click();
+	r.by("target-row").find((x) => x.textContent?.startsWith("Quarry"))!.click();
+	await r.settle();
+	assert.deepEqual([box().key, box().box.value], ["tQ3", ""], "still on their way: not shown as unsent");
+	await reply(409);
+	r.feed(quarry("tQ3"));
+	await r.settle();
+	assert.equal(box().box.value, "are you there");
+});
+
+test("a new build waits for the strip's words on their way too: a refusal gives them back", async () => {
+	let refuse = (_: Answer) => {}, reloads = 0;
+	const r = rig({ reply: () => new Promise((done) => void (refuse = done)) });
+	await r.start();
+	r.unfold();
+	r.typed("hello");
+	r.enter();
+	r.z.hide();
+	r.z.upgrade(() => void reloads++);
+	assert.equal(reloads, 0);
+	refuse({ ok: false, status: 409, body: { reason: "Not now." } } as Answer);
+	await r.settle();
+	assert.equal(r.box().value, "hello");
+	await r.advance(2_000);
+	assert.equal(reloads, 0);
 });
 
 test("ZF §5.3: a typed `@<workspace> text` posts `to` on the head's route, adds no line to the strip, and makes the tower the companion only after a 2xx; a refusal keeps the strip and the draft", async () => {

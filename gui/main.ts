@@ -1,10 +1,13 @@
 import "./style.css";
-import { domEnv, mountPick, mountView, mountZenEnter } from "./view.ts";
+import { domEnv, mountPick, mountView } from "./view.ts";
 import { mountMode } from "./mode.ts";
+import { mountModes } from "./modeswitch.ts";
 import { KEYS } from "./prefs.ts";
 import { forcePhase, phaseNow } from "./phase.ts";
 import type { Face } from "../src/views.ts";
+import { ownFace } from "./viewface.ts";
 import { createPage } from "./pagecore.ts";
+import { begunOn } from "./kept.ts";
 import { localeNames, setLocale, startI18n } from "./i18n.ts";
 import { followLabel } from "./viewlabel.ts";
 import { m } from "./sentences.ts";
@@ -25,7 +28,7 @@ import { mountLinkHome } from "./linkhome.ts";
 import { mountMenus } from "./menu.ts";
 import { mapFrame } from "./mapframe.ts";
 import { mountNotify } from "./notify.ts";
-import { mountQuit, showDismissAll } from "./quit.ts";
+import { choose, mountQuit, showDismissAll } from "./quit.ts";
 import { mountPage } from "./render.ts";
 import { fillHeadButton, headDot, seenAt } from "./headpage.ts";
 import { settingsAllowed } from "./desk.ts";
@@ -33,6 +36,7 @@ import { createRouter, depthOf, netOf, parseRoute, type Route, type Section } fr
 import { CONNECTING, createStream, type Source, type Status } from "./stream.ts";
 import { onStep } from "./terminalthen.ts";
 import { mountTimeline } from "./timeline.ts";
+import { mountRosterButton } from "./turnplace.ts";
 import type { mountFocus } from "./views.ts";
 import { badgeOf, iconHref, plainOf } from "./tabicon.ts";
 import { isTheme, loadTheme, onTheme, recheckPhase, showTheme } from "./themes/registry.ts";
@@ -40,25 +44,24 @@ import { pageThemes } from "./themes/manifest.ts";
 import type { mountZen } from "./zen.ts";
 import type { TermKit } from "./zentypes.ts";
 
-// The face goes first, before anything is drawn: `data-view` on <html> picks the palette, so no frame is painted in the other one (view.ts). It is Zen while the mode is on (mode.ts) and the route is not the settings page, and the device's theme otherwise.
+// The face goes first, before anything is drawn: `data-view` on <html> picks the palette, so no frame is painted in the other one (view.ts). It is Zen while that is the mode (mode.ts) and the route is not the settings page, and the device's theme otherwise.
 // The demo's `?zen=<state>` opens it in Zen for this page only (fixture.ts): `sb.zen` is 1 in a store of its own, and nothing is written to the device.
 const zenDemo = __LIVE__ ? null : new URLSearchParams(location.search).get("zen");
 // The demo's `&phase=day|night` shows Storybook in that phase whatever the clock says (phase.ts), for screenshots; a live page has no such override (docs/specs/2026-11-26-storybook-theme/spec.md O9).
 const phaseDemo = __LIVE__ ? null : new URLSearchParams(location.search).get("phase");
 if (phaseDemo === "day" || phaseDemo === "night") forcePhase(phaseDemo);
-const demoStore = new Map<string, string>([[KEYS.zen, "1"]]);
+const demoStore = new Map<string, string>([[KEYS.mode, "1"]]);
 const env = zenDemo ? { ...domEnv(), storage: { getItem: (key: string) => demoStore.get(key) ?? localStorage.getItem(key), setItem: (key: string, value: string) => void demoStore.set(key, value) } } : domEnv();
 const mode = mountMode(env.storage);
-/** Whether the page shows Zen: the mode alone until the core knows the route (pagecore.ts `zenOn`). */
-let zenShown = () => mode.on();
-const view = mountView(env, () => zenShown());
+/** The mode's own look, when the page shows one: the mode alone says until the core knows the route (pagecore.ts `own`). */
+let own = () => ownFace({ mode: mode.now(), settings: false });
+const view = mountView(env, () => own());
 startI18n();
 mountMenus();
 mountPick(document.getElementById("view-pick")!, view, followLabel);
 const page = mountPage(), timeline = mountTimeline(document.getElementById("timeline") as HTMLDetailsElement);
 const el = (id: string) => document.getElementById(id)!;
-// The header's Zen button, in every theme: it turns the mode on (pagecore.ts `enterZen`).
-mountZenEnter(el("zen-enter"), () => core.enterZen());
+const modes = mountModes(el("mode-switch"), { root: document.documentElement, now: mode.now, said: el("mode-said"), pick: (name) => core.pickMode(name) });
 const time = (at?: number) => (at ? new Date(at).toLocaleTimeString([], { hour12: false }) : m.never());
 
 let started = false, hello = "";
@@ -102,6 +105,8 @@ const openTile = (tile: Tile, take?: boolean) => withPanels((p) => p.tiles.open(
 
 // The Zen layer (zen.ts, with the pure model in zenmodel.ts) is a chunk of its own, fetched the first time the page shows Zen (pagecore.ts says when it does).
 type Zen = ReturnType<typeof mountZen>;
+/** What Dashboard keeps under Zen. */
+const begun = begunOn(el);
 let zen: Zen | undefined, zenLoading: Promise<Zen> | undefined;
 /** Every headless run's dialogs, as the server's last `run-dialogs` event listed them (this computer's page only; docs/specs/2026-11-24-zen-f.md §7.3): Zen's run cards. */
 let runDialogs: RunDialog[] = [];
@@ -113,7 +118,7 @@ const withZen = (call: (z: Zen) => void) => {
 			post: (key) => fixture && ((action, body) => fixture.data(key).post!(action, body)), trust: fixture && fixture.trust,
 			remind: (a) => notify.remind(a), sound: host.sound,
 			menu: { language: { get: getLocale, names: localeNames, set: setLocale }, sound: { effects: { ...notify.sound.effects, try: host.menuSound.try, all: host.menuSound.all }, background: notify.sound.background } }, // the corner menu's rows act through the settings page's own switches
-			music: host.music,
+			music: host.music, newest: core.newest, unsent: begun, updating: (text) => ((newBuild = text), banner(linkNow)),
 			leave: core.leaveZen, terminals, watch: core.watchLog, companions: host.companions, activity: host.activity, trains: host.trains, settings: core.openSettings, start: fixture?.start,
 		}), zen.runs(runDialogs), zen);
 	});
@@ -148,6 +153,8 @@ function icon(n: number, again = false) {
 const frame = mapFrame(el), phone = matchMedia("(max-width: 640px)");
 phone.addEventListener("change", moreActs);
 function moreActs() { frame(core.current.view, phone.matches); }
+/** The dot on a phone's `⋯`: the head tower has news, or a turn in the roster needs him. */
+function moreNews() { el("bar-more").toggleAttribute("data-news", rosterBtn.needs() || (headDot(core.latest?.head, seenAt()) && !(core.current.view === "head" || (core.current.view === "session" && core.current.ws === HEAD_KEY)))); }
 /** Standard's page for a snapshot while it is shown (pagecore.ts says when). */
 function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 	page.stats(net);
@@ -155,8 +162,10 @@ function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 	autoSw.net(net);
 	showDismissAll(el("dismiss-all"), net);
 	fillHeadButton(el("head-btn"), net.head, seenAt(), core.current.view === "head" || (core.current.view === "session" && core.current.ws === HEAD_KEY));
+	rosterBtn.net(net);
 	moreActs();
-	el("bar-more").toggleAttribute("data-news", headDot(net.head, seenAt()) && !(core.current.view === "head" || (core.current.view === "session" && core.current.ws === HEAD_KEY)));
+	moreNews();
+	roster?.net(net);
 	drawer?.net(net);
 	yard?.net(net);
 	if (fresh.length || panels) withPanels((p) => p.alerts(fresh, now, net));
@@ -194,11 +203,11 @@ const leaveSettings = () => (depthOf(window.history.state) > 0 ? window.history.
 const modal = () => document.querySelector(MODAL) !== null;
 // The page's face, route, stream state, and watch live in pagecore.ts, with what the page does when asked (open a session, an alert, a pane, leave or come back to Zen, Escape); this file gives it the parts (the DOM, the lazy chunks, the stream).
 const core = createPage({
-	view, mode, zenEl: el("zen"), zen: () => zen, withZen, hidden: () => document.hidden, faced: () => showFace(), leaveSettings, restart: () => started && stream.restart(),
+	view, mode, zenEl: el("zen"), zen: () => zen, withZen, hidden: () => document.hidden, faced: () => (modes.sync(), showFace()), leaveSettings, restart: () => started && stream.restart(),
 	icon, link: (link) => linkBar.net(link), signal: (fresh) => notify.signal(fresh), draw, map: page.show, navigate, layout: () => requestAnimationFrame(page.layout),
-	panels: () => panels, withPanels, withFocus, go: (route) => router.go(route), modal, chime: () => notify.chime(),
+	panels: () => panels, withPanels, withFocus, go: (route) => router.go(route), scrolled: () => window.scrollY, scroll: (y) => window.scrollTo({ top: y, behavior: "instant" }), modal, chime: () => notify.chime(),
 });
-zenShown = core.zenOn;
+own = core.own;
 // A face's theme (stylesheet, sprite, nouns) loads the first time the page shows it; its parts take effect, and the tab takes its icon with the badge in its colours (themes/registry.ts).
 // In Zen the device's theme loads too, once Zen has drawn and the page is idle, so leaving shows it with no flash of Standard; its sounds and motion run only while its face shows (docs/specs/2026-11-26-storybook-theme/spec.md O10).
 const idle = (run: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(() => run()) : setTimeout(run, 200));
@@ -223,10 +232,37 @@ onStep(core.openStep); // the step an accepted answer left (terminalthen.ts)
 let back: Promise<ReturnType<typeof import("./autoback.ts").mountBack>> | undefined;
 const withBack = (call: (b: ReturnType<typeof import("./autoback.ts").mountBack>) => unknown) => void (back ??= import("./autoback.ts").then(({ mountBack, BACK_KEY }) => mountBack(el("auto-back"), { net: () => core.latest, store: { get: () => localStorage.getItem(BACK_KEY), set: (v) => localStorage.setItem(BACK_KEY, v) }, now: Date.now }))).then(call);
 const autoSw = mountAutoSwitch(el("auto-sw"), { after: () => (el("bar-pop").matches(":popover-open") && el("bar-pop").hidePopover(), withBack((b) => b.check(true))) });
+// The roster of the resource lines (roster.ts) is a chunk of its own, fetched the first time its button opens it.
+const rosterBtn = mountRosterButton(el("roster-open"), { now: Date.now, later: (fn, ms) => setTimeout(fn, ms), cancel: (id) => clearTimeout(id as number), changed: () => moreNews() });
+let roster: import("./roster.ts").RosterSheet | undefined;
+el("roster-open").addEventListener("click", () => void Promise.all([import("./roster.ts"), import("./post.ts")]).then(([{ mountRosterSheet }, { post }]) => {
+	roster ??= mountRosterSheet({ post, choose });
+	if (core.latest) roster.net(core.latest);
+	if (el("bar-pop").matches(":popover-open")) el("bar-pop").hidePopover();
+	roster.open(phone.matches ? el("bar-more") : el("roster-open"));
+}));
 const linkBar = mountLinkBar(allowed.server, core.news);
 const linkHome = mountLinkHome(el("link-home"), el("link-wait"), () => openSection("teams"), allowed.server);
 const notify = mountNotify(core.notified);
 
+/** What Zen says of a new build that waits for an answer begun (zen.ts `upgrade`): Dashboard's banner shows it when it has nothing to say of the link. */
+let newBuild = "", linkNow = CONNECTING;
+function banner(next: Status) {
+	const box = el("banner"), stale = next.state === "reconnecting" || next.state === "offline" || next.state === "replaced";
+	linkNow = next;
+	box.hidden = !stale && !next.problem && !newBuild;
+	if (!stale && !next.problem) return void (box.textContent !== newBuild && (box.textContent = newBuild));
+	const lead = next.state === "replaced"
+		? m.banner_replaced()
+		: next.state === "offline"
+			? m.banner_offline({ tries: next.attempt - 1 })
+			: next.state === "reconnecting"
+			? next.attempt ? m.banner_reconnecting_try({ attempt: next.attempt }) : m.banner_reconnecting()
+			: m.banner_problem({ problem: next.problem ?? "" });
+	const last = document.createElement("b");
+	last.textContent = time(next.lastContact);
+	box.replaceChildren(`${lead} ${m.banner_last()} `, last, m.banner_end());
+}
 function report(next: Status) {
 	linkHome.status(next, connect); // move the focused entry across the modal before Zen redraws
 	settings.live(next.state === "live");
@@ -243,18 +279,7 @@ function report(next: Status) {
 	el("link-text").textContent = { connecting: m.link_connecting, live: m.link_live, reconnecting: m.link_reconnecting, offline: m.link_offline, replaced: m.link_offline }[next.state]();
 	if (focus && core.latest) focus.net(core.latest); // the composer follows the link state
 	panels?.stack.redraw(); // and so do the dialogs' Focus terminal buttons
-	const banner = el("banner");
-	banner.hidden = !stale && !next.problem;
-	const lead = next.state === "replaced"
-		? m.banner_replaced()
-		: next.state === "offline"
-			? m.banner_offline({ tries: next.attempt - 1 })
-			: next.state === "reconnecting"
-			? next.attempt ? m.banner_reconnecting_try({ attempt: next.attempt }) : m.banner_reconnecting()
-			: m.banner_problem({ problem: next.problem ?? "" });
-	const last = document.createElement("b");
-	last.textContent = time(next.lastContact);
-	banner.replaceChildren(`${lead} ${m.banner_last()} `, last, m.banner_end());
+	banner(next);
 }
 
 /** A history or cards event from the stream; one the page cannot read is dropped. */
@@ -267,7 +292,7 @@ function forward(kind: "history" | "cards", raw: string) {
 }
 
 // The build the server wrote into this page: a stream from another build (a newer pi-straw-boss took the server over) reloads the page,
-// whose lazy chunks that server no longer has. Standard and Geek reload at once; a page showing Zen waits for the breath (core.upgrade).
+// whose lazy chunks that server no longer has. Dashboard reloads at once; Zen waits for the breath, and keeps an answer begun (core.upgrade).
 const build = document.querySelector<HTMLMetaElement>('meta[name="sb-build"]')?.content ?? (__LIVE__ ? undefined : "demo"); // the demo's own hello says "demo" (fixture.ts), and `&upgrade=<ms>` announces another
 const rebuilt = (raw: string) => Boolean(build && build !== (JSON.parse(raw) as { build?: string }).build);
 /** The server's default view from a `hello` (its `view`) or a `view` event (the value itself); anything else is left. */

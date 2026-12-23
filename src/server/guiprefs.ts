@@ -37,7 +37,7 @@ export function storedIs(dir: string, view: ServerView | "zen"): boolean {
 export const storedZen = (dir: string): boolean => storedIs(dir, "zen");
 
 /** Why `zen` is no default (A1): the page's header enters it. */
-export const ZEN_REFUSED = `Zen is a mode now: enter it with the Zen button in the page's header. The default view is ${said(CHOICES)}`;
+export const ZEN_REFUSED = `Zen is a mode now: switch to it in the page's header. The default view is ${said(CHOICES)}`;
 /** The tell's extra line while the file says `zen`. */
 export const ZEN_STORED = "gui-prefs.json still says zen, which is now a mode; the default reads as auto";
 

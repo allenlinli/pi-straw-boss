@@ -130,7 +130,7 @@ test("Zen's first frame in style.css is scoped to the Zen view, so Standard and 
 	assert.match(css, /#zen:empty:not\(\[hidden\]\)::after \{[^}]*animation: zen-breath 10s infinite/);
 	assert.match(css, /\[data-view="zen"\]\[data-calm\] #zen:empty:not\(\[hidden\]\)::after \{ animation: none; \}/);
 	assert.match(css, /40% \{ transform: scale\(1\)/, "4 s in of the 10 s breath");
-	assert.ok(!/zen(?!-enter)/.test(geekCss), "nothing of Zen's in the Geek theme but the header's Zen button, which reads [Zen] there");
+	assert.ok(!/zen/.test(geekCss), "nothing of Zen's in the Geek theme");
 });
 
 test("zen.css: the visual language (Z-D15): no boxes, selection is light with a dot, the seal marks only the keys and never as a ring around a box, overlays let the page recede", () => {
@@ -271,8 +271,8 @@ test("Zen: a trust list is centred without bullets, and the companion's name has
 	assert.match(zenRule(".zen-company > header").map((r) => r.body).join(";"), /padding:\s*24px 100px 0 0/);
 });
 
-test("Zen: on a phone the status strip stands at the left, clear of the corner buttons", () => {
-	const narrow = /@media \(max-width: 640px\) \{[^@]*\.zen-strip \{[^}]*left:\s*max\(12px[^}]*translate:\s*none[^}]*max-width:\s*calc\(100vw - 190px\)/;
+test("Zen: on a phone the status strip stands at the left, under the mode switch", () => {
+	const narrow = /@media \(max-width: 640px\) \{[^@]*\.zen-strip \{ top: calc\([^;]*\+ 58px\);[^}]*left:\s*max\(12px[^}]*translate:\s*none/;
 	assert.match(zen, narrow);
 });
 

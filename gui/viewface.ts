@@ -1,34 +1,32 @@
+import { type ModeFace, type ModeName, MODES } from "../src/views.ts";
 import type { Cause, PageView } from "./view.ts";
 import type { PageMode } from "./mode.ts";
 
-// What the page's face does when something moves it (docs/specs/2026-11-26-storybook-theme/spec.md Part A): the one place that knows. Two axes: the device's theme (view.ts) and the Zen mode (mode.ts). The face is Zen while the mode is on
-// and the route is not the settings page, and the theme otherwise. Everything that moves the face goes through `faceAfter`, so the rules are one table (tests/viewface.test.ts walks it for every state).
+// What the page's face does when something moves it (docs/specs/2026-11-26-storybook-theme/spec.md Part A): the one place that knows. Two axes: the device's theme (view.ts) and the page's mode (mode.ts). The face is the mode's own look, when it has one (Zen),
+// while the route is not the settings page, and the theme otherwise. Everything that moves the face goes through `faceAfter`, so the rules are one table (tests/viewface.test.ts walks it for every state).
 //
-//   enter    the header's Zen button: the mode goes on, and Zen shows at once; on the settings page it first leaves the page (its Back), as the settings route is never covered.
-//   leave    Esc Esc, the corner control, the palette's way out, an item's or a session's exit: the mode goes off and the device's theme shows.
+//   mode     the mode switch; to Dashboard also the palette's entry and a session opened from Zen. The mode it names shows at once. On the settings page any mode but Dashboard first leaves the page (its Back), as the settings route is never covered.
 //   pick     the person chose a theme (the settings page, or another page of this device): the theme changes, the mode is not touched.
 //   follow   Auto followed the server's default or the screen: the same, the mode is not touched (a page in Zen keeps its face: Z-D20).
-//   route    the page opened or left the settings route: the settings page suspends Zen (it shows the theme's page), and leaving it shows Zen again while the mode is on.
+//   route    the page opened or left the settings route: the settings page suspends Zen (it shows the theme's page), and leaving it shows Zen again while that is the mode.
 
-export type Move = { on: "enter" } | { on: "leave" } | { on: "pick" } | { on: "follow" } | { on: "route"; settings: boolean };
+export type Move = { on: "mode"; to: ModeName } | { on: "pick" } | { on: "follow" } | { on: "route"; settings: boolean };
 export interface At {
-	/** The Zen mode is on. */
-	mode: boolean;
+	/** The page's mode. */
+	mode: ModeName;
 	/** The route is the settings page. */
 	settings: boolean;
 }
 export interface Next extends At {
-	/** The page must go back off the settings route so Zen can show (the Zen button pressed there). */
+	/** The page must go back off the settings route so the mode picked there can show. */
 	leaveSettings: boolean;
 }
 
 /** The state after a move from `at`. The theme plays no part: no move of the theme touches the mode, and no move of the mode touches the theme. */
 export function faceAfter(move: Move, at: At): Next {
 	switch (move.on) {
-		case "enter":
-			return { mode: true, settings: at.settings, leaveSettings: at.settings };
-		case "leave":
-			return { mode: false, settings: at.settings, leaveSettings: false };
+		case "mode":
+			return { mode: move.to, settings: at.settings, leaveSettings: at.settings && move.to !== "dashboard" };
 		case "pick":
 		case "follow":
 			return { ...at, leaveSettings: false };
@@ -36,13 +34,13 @@ export function faceAfter(move: Move, at: At): Next {
 			return { mode: at.mode, settings: move.settings, leaveSettings: false };
 	}
 }
-/** Whether a page in this state shows Zen. */
-export const zenShows = (at: At) => at.mode && !at.settings;
+/** The look a page in this state shows in place of the device's theme: the mode's own, when it has one and the settings page does not set it aside. */
+export const ownFace = (at: At): ModeFace | undefined => (at.settings || !MODES[at.mode].own ? undefined : (at.mode as ModeFace));
 
 /** The page's hooks, as plain parts so a test can stand in for it. */
 export interface FaceDeps {
 	view: Pick<PageView, "refresh" | "onChange">;
-	mode: Pick<PageMode, "on" | "enter" | "leave">;
+	mode: Pick<PageMode, "now" | "set">;
 	/** The route is the settings page now. */
 	settings(): boolean;
 	/** Go back off the settings page (the page's own Back). */
@@ -53,18 +51,16 @@ export interface FaceDeps {
 
 export function mountFace(d: FaceDeps) {
 	function move(m: Move) {
-		const next = faceAfter(m, { mode: d.mode.on(), settings: d.settings() });
-		if (next.mode !== d.mode.on()) (next.mode ? d.mode.enter() : d.mode.leave());
+		const next = faceAfter(m, { mode: d.mode.now(), settings: d.settings() });
+		if (next.mode !== d.mode.now()) d.mode.set(next.mode);
 		d.view.refresh();
 		d.draw();
 		if (next.leaveSettings) d.leaveSettings();
 	}
 	d.view.onChange((_view, cause: Cause) => move({ on: cause }));
 	return {
-		/** The header's Zen button. */
-		enter: () => move({ on: "enter" }),
-		/** Esc Esc, the corner control, the palette, or an item's or a session's exit: this page shows the device's theme. */
-		leave: () => move({ on: "leave" }),
+		/** The page goes to a mode: the mode switch; to Dashboard, also the palette and a session opened from Zen. */
+		to: (mode: ModeName) => move({ on: "mode", to: mode }),
 		/** The route moved onto or off the settings page (`settings` is where it is now). */
 		route: (settings: boolean) => move({ on: "route", settings }),
 	};

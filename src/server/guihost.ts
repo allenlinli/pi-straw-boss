@@ -42,6 +42,10 @@ import { type TrainyardOptions, trainyardSeam } from "./trainyard.ts";
 import { boardSeam } from "../boardview.ts";
 import { type JobMeter, metered } from "./costmeter.ts";
 import { createBoardPanel, type Told } from "./boardpanel.ts";
+import { createLinePanel } from "./linepanel.ts";
+import type { createLineWatch } from "./linewatch.ts";
+import { heavyLook } from "../heavyslots.ts";
+import { linesView } from "../lineview.ts";
 import { parkAll } from "./parkall.ts";
 
 // The GUI inside the sb server (docs/specs/2026-10-26-sb-backend.md, What moves out of pi sessions, GUI, `gui.json` and its successor): the page's server (gui.ts), the dialog hub, trust questions,
@@ -114,6 +118,8 @@ export interface GuiHostOptions {
 	auto?: GuiOptions["auto"];
 	/** The Asks (askops.ts), once they exist (main.ts builds them after the GUI host, over its readings): the net's `asks` and the page's answer route. */
 	asks?: () => Pick<AskOps, "view" | "answer"> | undefined;
+	/** The server's watch of the resource lines, once it exists (main.ts builds it after the GUI host): the net's `lines` and the boss's acts on them. Only the primary server has one. */
+	lines?: () => ReturnType<typeof createLineWatch> | undefined;
 	/** The server's book of cars, once it exists (main.ts builds it after the GUI host): the yard tells a car's notice from it (trainyard.ts). */
 	trainCars?: TrainyardOptions["book"];
 	/** One message to a live session from the server (the work board's Clear tells a stale line's writer, boardpanel.ts); whether the broker took it. Without it a clear tells nobody. */
@@ -252,7 +258,7 @@ export function createGuiHost(o: GuiHostOptions) {
 		if (current) return current;
 		const board = boardSeam({ dir: boardDir, now: () => cfg.now() });
 		const trainyard = trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard });
-		return current = netSource({ ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), hub: theHub(),
+		return current = netSource({ ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.lines ? { lines: () => ((rows) => rows && linesView(rows, () => heavyLook(slot.stateDir, cfg.now())))(o.lines!()?.reading()) } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), hub: theHub(),
 			board: { ...board, pool: metered(o.meter, "gui-pool", board.pool) },
 			trainyard: { ...trainyard, yards: metered(o.meter, "gui-trains", trainyard.yards), load: metered(o.meter, "gui-load", trainyard.load) },
 		});
@@ -279,6 +285,7 @@ export function createGuiHost(o: GuiHostOptions) {
 				return { ...read, ...(asks?.length ? { asks } : {}), ...link };
 			},
 			...(o.auto ? { auto: o.auto } : {}), asks: { answer: (id, json, remote) => o.asks?.()?.answer(id, json, remote) ?? { status: 503, body: { error: "unavailable", reason: "The questions are not kept yet; try again in a moment." } } },
+			...(o.lines ? { line: createLinePanel({ watch: o.lines, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }) } : {}),
 			board: createBoardPanel({ dir: boardDir, read: () => net.read(), tell: o.tell ?? (async () => false) }),
 			net, stateDir: slot.stateDir, call: cfg.call, hub, dir: o.bundle ?? BUNDLE, paired: join(dir, "paired.json"), answered, port: prefer.port, remotePort: prefer.remotePort, ...(prefer.keep ? { keep: prefer.keep } : {}), bindWaitMs: wait, desk: cfg.env.STRAW_BOSS_DESK === "1", view, music: musicDirOf(cfg.env),
 			lan: { panel: host.panel, overlay: host.faces, ...(slot.primary ? { file: join(dir, "lan.json") } : {}), notify: host.event, log: (event, fields) => log.line(event, Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? v : JSON.stringify(v)]))) },

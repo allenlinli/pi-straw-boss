@@ -69,7 +69,7 @@ test("the assemblers re-export the original names from one type-only browser con
 			if (id.name === "Net") assert.deepEqual(body.body.map(field => {
 				assert.ok(field.type === "TSPropertySignature" && field.key.type === "Identifier");
 				return field.key.name + (field.optional ? "?" : "");
-			}), ["bases", "head?", "trust?", "events?", "link?", "linkStatus?", "yards?", "load?", "board?", "capacity?", "pool?", "auto?", "autoable?", "asks?"]);
+			}), ["bases", "head?", "trust?", "events?", "link?", "linkStatus?", "yards?", "load?", "board?", "capacity?", "pool?", "auto?", "lines?", "autoable?", "asks?"]);
 		}
 	}
 	assert.deepEqual(exposed.sort(), Object.values(paths).flat().sort());

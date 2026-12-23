@@ -129,7 +129,7 @@ test("Geek keeps the plain text: no tray, mini slots, chips, or icons; the row's
 	for (const sel of [".board-supply", ".board-mini", ".supply-cols", ".board-supply-row", ".board-pause", ".board-mark", ".board-state svg", ".board-allies"]) assert.ok(rulesOf(geek).some((r) => r.parts.some((p) => p.startsWith('[data-view="geek"]') && p.includes(sel)) && /display:\s*none/.test(r.body)), `Geek hides ${sel}`);
 	assert.ok(rulesOf(geek).some((r) => r.parts.some((p) => p.includes(".board-line .board-cap")) && /display:\s*inline/.test(r.body)), "Geek shows the row's capacity text");
 	assert.deepEqual(GEEK, { "zh-TW": { board_title: "工作板", board_label: "工作板", board_ask: "問進度" }, en: { board_title: "Work board", board_label: "Work board", board_ask: "Ask progress" } }, "Geek keeps the board's words; 戰況板 and 詢問戰況 are Standard's");
-	assert.match(css, /html\[data-view="zen"\] :is\(\.shell, \.dock\) \{ display: none; \}/, "Zen hides the page that carries the board");
+	assert.match(css, /html\[data-view="zen"\] \.shell > :not\(#hud\), html\[data-view="zen"\] #hud > :not\(#mode-switch\) \{ display: none; \}/, "Zen hides the page that carries the board");
 	for (const name of readdirSync(new URL("../gui/", import.meta.url)).filter((n) => /^zen.*\.ts$/.test(n))) assert.ok(!/capacity|\.board\b|supply/.test(readFileSync(new URL(`../gui/${name}`, import.meta.url), "utf8").replace(/\/\/.*$/gm, "")), `${name} reads no capacity`);
 });
 

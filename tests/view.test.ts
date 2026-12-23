@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { followLabel } from "../gui/viewlabel.ts";
 import { manifests, THEME } from "./theme-fixture.ts";
 import { boot } from "./bootrun.ts";
-import { autoView, mountZenEnter, choiceOf, KEY, mountPick, mountView, resolve, type ViewEnv } from "../gui/view.ts";
+import { autoView, choiceOf, KEY, mountPick, mountView, resolve, type ViewEnv } from "../gui/view.ts";
 
 // The page's view (gui/view.ts): Auto, Standard, or Geek from the device's storage and the OS's contrast preference, set on <html> before the first render.
 
@@ -263,7 +263,7 @@ test("a page on a following Auto switches to a server default of raven; a page s
 	f.setServer("raven");
 	assert.equal(follow.env.root.dataset.view, "raven");
 	const zen = world(null, false);
-	const z = mountView(zen.env, () => true);
+	const z = mountView(zen.env, () => "zen");
 	z.setServer("raven");
 	assert.deepEqual([zen.env.root.dataset.view, z.face(), z.view(), zen.env.meta?.content], ["zen", "zen", "raven", THEME.zen], "the page showing Zen stays in it; its theme is raven now");
 });
@@ -278,26 +278,10 @@ test("the page's Auto label names the server's default", () => {
 	assert.equal(followLabel("standard"), "Follow server (Standard)");
 });
 
-test("the header's Zen button is always there; a press calls enter", () => {
-	let click: () => void = () => {}, entered = 0;
-	mountZenEnter({ addEventListener: (_: string, fn: () => void) => (click = fn) } as unknown as HTMLElement, () => void entered++);
-	click();
-	click();
-	assert.equal(entered, 2);
-	const html = readFileSync(new URL("../gui/index.html", import.meta.url), "utf8");
-	const button = /<button class="pair-btn zen-enter" id="zen-enter"[^>]*>[\s\S]*?<\/button>/.exec(html)?.[0] ?? "";
-	assert.ok(button && !/\shidden\b/.test(button), "never hidden in the markup");
-	assert.match(button, /data-m-label="zen_enter_title"/);
-	assert.match(button, /<use data-icon="zen" href="#i-zen"\/>/, "the ensō glyph a phone shows");
-	assert.match(button, /<span data-m="zen_enter">Zen<\/span>/);
-	assert.match(html, /<symbol id="i-zen" /, "the glyph is a symbol of Standard's inline sprite");
-	assert.ok(!html.includes("zen-back"), "the old way back is gone");
-});
-
 test("the face is Zen while the page shows Zen and the theme otherwise: the theme color follows the face, the device's choice and storage stay", () => {
 	let zen = true;
 	const w = world("raven", false);
-	const view = mountView(w.env, () => zen);
+	const view = mountView(w.env, () => (zen ? "zen" : undefined));
 	assert.deepEqual([w.env.root.dataset.view, w.env.meta?.content, view.face(), view.view()], ["zen", THEME.zen, "zen", "raven"]);
 	zen = false;
 	view.refresh();
@@ -308,7 +292,7 @@ test("the face is Zen while the page shows Zen and the theme otherwise: the them
 	view.refresh();
 	assert.equal(w.env.root.dataset.view, "zen");
 	const std = world(null, false);
-	const s = mountView(std.env, () => zen);
+	const s = mountView(std.env, () => (zen ? "zen" : undefined));
 	zen = false;
 	s.refresh();
 	assert.deepEqual([std.env.root.dataset.view, std.env.meta?.content], ["standard", "#1a1b26"], "Standard's own colour comes back");
@@ -327,7 +311,7 @@ test("a listener that draws the view again meets no second change: the new view 
 test("Z-D20: a change of the server's default never switches a page that is showing Zen out of it; the theme moves underneath and shows when the boss leaves", () => {
 	let zen = true;
 	const w = world(null, false, { server: "standard" });
-	const view = mountView(w.env, () => zen);
+	const view = mountView(w.env, () => (zen ? "zen" : undefined));
 	const seen: string[] = [], servers: string[] = [];
 	view.onChange((v: string) => seen.push(v));
 	view.onServer((s: string) => servers.push(s));
@@ -382,7 +366,7 @@ test("leaving Zen on a Standard device paints Standard's theme-color, not Zen's 
 	assert.equal(boot("standard", false, null, { zen: "0" }).colorStandard, undefined, "Standard's first frame paints nothing and marks nothing");
 	let zen = true;
 	const root = { dataset: { view: first.view } as Record<string, string | undefined> }, meta = { content: first.color, dataset: { standard: first.colorStandard } as Record<string, string | undefined> };
-	const view = mountView({ themes: manifests, root, meta, media: { matches: false, addEventListener() {} }, storage: { getItem: (k) => (k === "sb.view" ? "standard" : null), setItem() {} } }, () => zen);
+	const view = mountView({ themes: manifests, root, meta, media: { matches: false, addEventListener() {} }, storage: { getItem: (k) => (k === "sb.view" ? "standard" : null), setItem() {} } }, () => (zen ? "zen" : undefined));
 	assert.equal(meta.content, THEME.zen);
 	zen = false;
 	view.refresh();

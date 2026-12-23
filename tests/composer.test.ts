@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { wakeOf, placeholderOf, aftermath, barOf, blocked, confirmed, deposit, endTake, recall, recallTake, rescue, settleTake, startTake, takeWhy, typable, withPulled } from "../gui/composer.ts";
+import { wakeOf, placeholderOf, aftermath, barOf, blocked, confirmed, draftOf, endTake, recall, recallTake, settleTake, startTake, takeWhy, typable, withPulled } from "../gui/composer.ts";
 import { m } from "../gui/paraglide/messages.js";
 import { channelOf, closed } from "../gui/scene.ts";
 import type { Answer } from "../gui/post.ts";
@@ -112,35 +112,22 @@ test("a take-back's reply is stored in the draft of a session whose composer is 
 	const key = "sess-gone";
 	storage.map.set(`sb-draft:${key}`, "typed meanwhile");
 	const id = startTake(key);
-	settleTake(key, { ok: true, status: 200, body: { text: "one\n\ntwo" } }); // no composer on the page: `into` is not given
+	settleTake(key, { ok: true, status: 200, body: { text: "one\n\ntwo" } }); // no composer on the page
 	assert.equal(storage.map.get(`sb-draft:${key}`), "one\n\ntwo\n\ntyped meanwhile", "nothing is lost with the composer");
 	assert.deepEqual(recall(storage.map.get(`sb-draft:${key}:note`) ?? null), ["ok", m.edit_taken()]);
 	assert.equal(recallTake(key), undefined, "an answer settles the take-back: its id is dropped");
 	assert.ok(id.length >= 16 && id.length <= 64 && /^[A-Za-z0-9_-]+$/.test(id), "an id the server accepts");
 });
 
-test("a take-back's reply goes into the box of the composer still on the page, and is saved", () => {
-	storage.map.clear();
-	const box = { value: "draft" };
-	let saved = 0;
-	startTake("sess-here");
-	settleTake("sess-here", { ok: true, status: 200, body: { text: "queued" } }, { box, save: () => saved++ });
-	assert.equal(box.value, "queued\n\ndraft");
-	assert.equal(saved, 1);
-	assert.equal(storage.map.has("sb-draft:sess-here"), false, "stored by the composer's own save, not twice");
-});
-
 test("a storage that refuses still keeps the reply for the next composer of the session", () => {
 	storage.map.clear();
 	storage.refuse.on = true;
 	try {
-		deposit("sess-deny", "lost?");
-		deposit("sess-deny", "also");
+		for (const text of ["lost?", "also"]) settleTake("sess-deny", { ok: true, status: 200, body: { text } });
 	} finally {
 		storage.refuse.on = false;
 	}
-	assert.equal(rescue("sess-deny", "draft"), "also\n\nlost?\n\ndraft");
-	assert.equal(rescue("sess-deny", "draft"), "draft", "handed over once");
+	assert.equal(draftOf("sess-deny"), "also\n\nlost?");
 });
 
 test("the take-back's id outlives the answer that is unsure (504, busy, no answer) and is dropped by any other; the same id comes back until then, and for ten minutes", () => {

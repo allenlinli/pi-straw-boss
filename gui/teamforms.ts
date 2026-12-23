@@ -1,6 +1,7 @@
 import type { JoinView, Prefill } from "../src/link/admin.ts";
 import { h } from "./dom.ts";
 import { countdown } from "./linkmodel.ts";
+import { used } from "./kept.ts";
 import { teamProject } from "./teamproject.ts";
 import { m } from "./sentences.ts";
 import { type Act, button } from "./teamactions.ts";
@@ -46,6 +47,7 @@ export function teamForms(act: Act, status: HTMLElement) {
 		tokenIn.value = ""; // a team token works once
 		status.textContent = m.link_created({ name: String(body.name) });
 		createBox.open = false;
+		used(createBox);
 	}, create.project);
 	const createBox = h("details", { class: "link-form" }, h("summary", null, m.link_create_title()), h("p", null, m.link_create_help()), h("label", null, m.link_relay(), relayIn), h("label", null, m.link_token(), tokenIn), ...create.controls, createGo);
 
@@ -56,7 +58,7 @@ export function teamForms(act: Act, status: HTMLElement) {
 	const { go: joinGo } = submit(m.link_join_go(), () => {
 		startingWith = join.project.value;
 		return act("join-start", { text: pasteIn.value.trim(), ...join.name() });
-	}, () => { if (startingWith && startingWith === join.project.value) void useProject(); });
+	}, () => { used(joinBox); if (startingWith && startingWith === join.project.value) void useProject(); });
 	const scanBox = h("div", { class: "link-scan", hidden: "" });
 	let stopScan: (() => void) | undefined;
 	const scan = button(m.link_scan(), async () => {

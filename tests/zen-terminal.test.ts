@@ -12,7 +12,7 @@ import type { StepOpen } from "../gui/terminalthen.ts";
 // The Zen terminal layer (gui/zenterm.ts, docs/specs/2026-11-01-zen-view.md, A terminal in Zen): the terminal an answer opens shows inside Zen, over the screen that was there, and goes back to it.
 // The terminal itself (mirror.ts, the key pad) is the page's one; here `embed` is a recorder that puts a keyboard sink into the host, as the real tile does.
 const { mountZen, real } = await import("../gui/zen.ts");
-const { ESC_MS, termStep } = await import("../gui/zenkeys.ts");
+const { TERM_ESC_MS, termStep } = await import("../gui/zenkeys.ts");
 const { termHold } = await import("../gui/towerturns.ts");
 const { DRIFT_MS, FADE_MS } = await import("../gui/zenterm.ts");
 
@@ -210,7 +210,7 @@ test("Esc with the focus outside the terminal: the first shows the hint, a secon
 	assert.ok(r.text().includes(m.zen_term_esc_hint()));
 	assert.deepEqual(r.esc(true), { took: true, prevented: 1 }, "a held key neither returns nor starts");
 	assert.ok(r.layer());
-	await r.advance(ESC_MS + 50);
+	await r.advance(TERM_ESC_MS + 50);
 	r.esc();
 	assert.ok(r.layer(), "a first again: the window had closed");
 	await r.advance(200);

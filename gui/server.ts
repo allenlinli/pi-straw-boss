@@ -37,6 +37,7 @@ export function serverTile(): Tile {
 			note.replaceChildren(m.server_restarting());
 			void post("server/restart", reason.value.trim() ? { reason: reason.value.trim() } : {}).then(async (r) => {
 				if (!r.ok) return void note.replaceChildren(r.body.reason ?? m.refused({ status: r.status }));
+				reason.value = "";
 				// The new server's GUI keeps this address (D27) unless a port was taken: the page's stream reconnects by itself, and the note says what to do when it does not.
 				note.replaceChildren(m.server_restarted());
 			}, () => note.replaceChildren(m.no_answer())).finally(() => (restart.disabled = false));

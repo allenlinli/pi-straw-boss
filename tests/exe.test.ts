@@ -137,8 +137,8 @@ test("no source file starts a program by a bare name: every child_process call i
 		"src/closing.ts": /^cmd$/, "src/hidden.ts": /^file$/, "src/server/acl.ts": /^file$/, "src/server/breakaway.ts": /^file$/, "src/server/client.ts": /^(spec: SpawnSpec|spec\.command)$/,
 		// src/host/herdr/herdr-cli.ts (sb's subagent host, 0.110.0): `bin`, from `herdrBin()`, exe.mjs `resolveExe` of HERDR_BIN_PATH or herdr.
 		"src/host/herdr/herdr-cli.ts": /^bin$/,
-		// src/server/heavycli.ts (heavy-job slots): `file`, the wrapped program through exe.mjs `resolveExe`.
-		"src/server/heavycli.ts": /^file$/,
+		// src/procs/program.ts (what `heavy run` and `turn run` wrap): `file`, the wrapped program through exe.mjs `resolveExe`; `SH`, the literal "/bin/sh".
+		"src/procs/program.ts": /^(file|SH)$/,
 		// src/jobs/proc.ts (Straw Link A3, A4): `file`, process.execPath for a job's `job exec`, or an evidence target's program through exe.mjs `resolveExe`.
 		"src/jobs/proc.ts": /^file$/,
 		"src/server/lineage.ts": /^file$/, "src/server/traingate.ts": /^file$/, "src/server/winprep.ts": /^file$/, "src/startof.ts": /^file$/, "src/trust/settings.ts": /^node$/, "src/server/runchild.ts": /^(o\.pi\.node|file)$/,
@@ -241,7 +241,7 @@ test("todo #155: a program run synchronously with a time limit is killed at it: 
 	walk("src");
 	const timed = files.flatMap((file) => readFileSync(join(root, file), "utf8").split("\n").filter((line) => /\bexecFileSyncExe\(/.test(line) && /\btimeout:/.test(line)).map((line) => ({ file, line })));
 	assert.deepEqual(timed.filter(({ line }) => !/killSignal: "SIGKILL"/.test(line)).map(({ file, line }) => `${file}: ${line.trim().slice(0, 120)}`), []);
-	assert.deepEqual(timed.map(({ file }) => file).sort(), ["src/doctorlive.ts", "src/host/orca-cli.ts", "src/lan/ca.ts", "src/lan/ca.ts", "src/link/allow.ts", "src/procs/killguard.ts", "src/server/traincmds.ts", "src/server/traincmds.ts", "src/startof.ts", "src/train/acceptfile.ts", "src/trainguard.ts"]);
+	assert.deepEqual(timed.map(({ file }) => file).sort(), ["src/doctorlive.ts", "src/host/orca-cli.ts", "src/lan/ca.ts", "src/lan/ca.ts", "src/link/allow.ts", "src/procs/group.ts", "src/procs/killguard.ts", "src/server/traincmds.ts", "src/server/traincmds.ts", "src/server/turnargs.ts", "src/startof.ts", "src/train/acceptfile.ts", "src/trainguard.ts"]);
 });
 
 test("todo #155: a `ps` that ignores SIGTERM does not hold the start-time reading past its 2 s: execFileSync's timeout sends its signal and waits for the program to end, and the signal is SIGKILL", { skip: process.platform === "win32" }, () => {

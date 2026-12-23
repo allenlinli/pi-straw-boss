@@ -13,7 +13,7 @@ import { m } from "./sentences.ts";
 import { aim, byId, fillPlate, hang, html, mark, PLATE, say, sync, text } from "./render.ts";
 import { doing, roleWord } from "./unitwords.ts";
 import { roleName } from "./nouns.ts";
-import { locate } from "./scene.ts";
+import { placeIn } from "./kept.ts"; import { locate } from "./scene.ts";
 import { mountStepSlot } from "./stepslot.ts";
 import { type TrustPost, trustPanel, whereOf } from "./trust.ts";
 import { enterWait, waitDialog } from "./waitcard.ts";
@@ -161,9 +161,10 @@ export function mountPanels(deps: PanelDeps) {
 		panel.update(a.gone ? undefined : a.trust, document.body.dataset.stale !== "true");
 	};
 	const asks = new WeakMap<HTMLElement, ReturnType<typeof mountAnswer>>(), to = (key: string) => answerPost(key, deps.post);
+	const places = new WeakMap<HTMLElement, () => boolean>(), madeDialog = () => ((el) => (places.set(el, placeIn(el.querySelector(".ask-root")!)), el))(dialogEl());
 	const stack = createStack<HTMLElement>({
 		render(open, queue) {
-			sync(dock, open.map((a) => ({ ...a, id: a.key })), dialogEl, (el, a) => fill(el, a, open.length - 1 - open.findIndex((o) => o.key === a.key), queue));
+			sync(dock, open.map((a) => ({ ...a, id: a.key })), madeDialog, (el, a) => fill(el, a, open.length - 1 - open.findIndex((o) => o.key === a.key), queue));
 			// The HUD alert holds what needs the user; finished units are in their own list.
 			const asking = queue.filter((a) => rankOf(a) === 0), head = asking[0];
 			button.disabled = !head;
@@ -175,10 +176,10 @@ export function mountPanels(deps: PanelDeps) {
 			drawDone(queue);
 			work.toggleAttribute("inert", open.at(-1)?.wait !== undefined); // a wait's dialog is modal for presses: a tap on a row or card behind it must not press another wait
 		},
-		// A dialog with a question to answer takes the focus on its first option; the others on Open comms.
+		// A dialog he was in takes the focus where he was; else one with a question to answer on its first option, the others on Open comms.
 		enter(a) {
 			const el = dock.querySelector<HTMLElement>(`[data-key="${CSS.escape(a.key)}"]`);
-			if (el && !asks.get(el)?.enter() && !enterWait(el)) el.querySelector<HTMLElement>(".go")?.focus(); // a wait's card takes it on its primary button
+			if (el && !places.get(el)?.() && !asks.get(el)?.enter() && !enterWait(el)) el.querySelector<HTMLElement>(".go")?.focus(); // a wait's card takes it on its primary button
 		},
 		focused: () => (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined),
 		restore: (target) => Boolean(target?.isConnected && !target.closest("[inert]") && (target.focus(), document.activeElement === target)), // a disabled HUD alert does not take it

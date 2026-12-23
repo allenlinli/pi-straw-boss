@@ -1,7 +1,7 @@
 import { HEAD_KEY } from "../src/headkey.ts";
 import type { BossWait, Net, RunDialog } from "../src/contracts/snapshot.ts";
 import type { Item } from "../src/items.ts";
-import { type Alert, unitOf } from "./alerts.ts";
+import { type Alert, alertsOf, rankOf, unitOf } from "./alerts.ts";
 import { cardAlerts, cardSig, explainer, withRuns } from "./cardalerts.ts";
 import { runPanel } from "./zenrun.ts";
 import { pickable, targetsOf } from "./targets.ts";
@@ -10,8 +10,9 @@ import { answerPost, canAnswer, trustPost } from "./answer.ts";
 import { forwardedAnswer, outcome, waitActions } from "./asks.ts";
 import { type AnswerPost, mountAsk } from "./ask.ts";
 import type { Chat, Data, HistoryEvent, Who } from "./chat.ts";
-import { mountComposer } from "./composer.ts";
+import { joinDraft, liftDraft, mountComposer, uploading } from "./composer.ts";
 import { h } from "./dom.ts";
+import { begunIn, placeIn } from "./kept.ts";
 import { type PairRequest, pairLine } from "./pairs.ts";
 import { proposalText } from "./towermodel.ts";
 import { confirmPanel, pairPanel, proposalPanel } from "./zendecide.ts";
@@ -34,14 +35,14 @@ import { mountLine, stillNow } from "./zenlines.ts";
 import { showResult } from "./zenresult.ts";
 import { mountPalette } from "./palette.ts";
 import { entriesOf } from "./paletteentries.ts";
-import { ESC_MS, escStep } from "./zenkeys.ts";
+import { escStep } from "./zenkeys.ts";
 import { mountZenTerm } from "./zenterm.ts";
 import { waitCard } from "./waitcard.ts";
 import { mountMenu } from "./zenmenu.ts";
 import { mountMusic } from "./zenmusicbar.ts";
 import { syncQuestions } from "./zenquestions.ts";
 import { domRipples, mountRipples } from "./zenripple.ts";
-import { companionOf, createZen, type Outcome, type Screen, type Sound, type With } from "./zenmodel.ts";
+import { companionOf, createZen, type Outcome, questionOf, type Screen, type Sound, type With } from "./zenmodel.ts";
 
 // The Zen layer (docs/specs/2026-11-01-zen-view.md): one waiting item on the page, the breathing pause after it, or the session for company. The model (zenmodel.ts)
 // decides what is on the screen and which sound goes with a change; this file draws it and answers through the same cards and routes as Standard (ask.ts, trust.ts,
@@ -58,7 +59,7 @@ const UPGRADE_MS = 1000; // how often a waiting new build looks for the breath
 const DWELL_MS = 400; // how long the card the chain takes (Z-D22) holds off the key and the tap that answered the one before it: the confirm bar's dwell (confirmbar.ts, ZNR-F007), kept apart so the page's first file does not export it
 export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real) {
 	const now = deps.now ?? Date.now, later = deps.later ?? ((fn, ms) => { const id = setTimeout(fn, ms); return () => clearTimeout(id); });
-	let line: ReturnType<typeof mountLine> | undefined, escAt: number | undefined, stopEsc = () => {}, net: Net | undefined, alerts = new Map<string, Alert>(), unitAlerts = new Map<string, Alert>(), pairList: PairRequest[] = [], pairsAt = 0, shown: Screen = { kind: "companion" }, card: Card | undefined, company: Company | undefined, view: Screen["kind"] | undefined, active = false, cancel = () => {}, turn = 0, picked: With | undefined, histOpen = false, chain: { key: string; at: number; stamp: number } | undefined, deadTap = false; // picked: this visit's companion (its start, or the one stepped to); none is the circle. histOpen: the head tower's whole conversation, as a companion, on the circle screen (zenhead.ts)
+	let line: ReturnType<typeof mountLine> | undefined, net: Net | undefined, alerts = new Map<string, Alert>(), unitAlerts = new Map<string, Alert>(), pairList: PairRequest[] = [], pairsAt = 0, shown: Screen = { kind: "companion" }, card: Card | undefined, company: Company | undefined, view: Screen["kind"] | undefined, active = false, cancel = () => {}, turn = 0, picked: With | undefined, histOpen = false, chain: { key: string; at: number; stamp: number } | undefined, deadTap = false; // picked: this visit's companion (its start, or the one stepped to); none is the circle. histOpen: the head tower's whole conversation, as a companion, on the circle screen (zenhead.ts)
 	/** The alerts Standard raises, and beside them the cards (cardalerts.ts): the Link confirms and forwarded dialogs and the towers' proposals from the snapshot, the pair requests from the page's poll. A pair request is this computer's to decide (the server refuses a paired device `lan/*`), so a paired device is given none. */
 	const remote = deps.remote ?? globalThis.location?.hostname !== "127.0.0.1";
 	// A headless run's dialogs (docs/specs/2026-11-24-zen-f.md §2): this computer's page alone is sent them (`run-dialogs`), and a paired device's page draws none even if it were.
@@ -74,8 +75,8 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 	};
 	const to = (key: string) => answerPost(key, deps.post), trustTo: TrustPost = trustPost(deps.trust);
 	const model = createZen({ now, endOf: (a) => runEnd(a), covered: () => !active || !document.hasFocus() || term.isOpen() || palette.isOpen() || menu.isOpen() || Boolean(music?.isOpen()) }), explain = explainer(deps.debug ?? ((line) => console.debug(line)), (key) => (active ? model.why(key) : "the Zen layer is not shown")); // a question that waits off the page says why in the console
-	// The towers the boss addressed in this visit, oldest first, and the one whose conversation is the companion now (§5.3): gone when Zen hides, never stored (ZF-7).
-	let addressed: string | undefined;
+	// The towers the boss addressed on this page, oldest first, and the one whose conversation is the companion now (§5.3): never stored (ZF-7).
+	let addressed: string | undefined, begun = false; // begun: Zen was shown once
 	const visited: string[] = [];
 	const targets = () => (pickable(net) ? targetsOf(net, visited, noun("head_tower")) : undefined);
 	const baseOf = (to: string) => net?.bases.find((b) => !b.box && b.id === to) ?? net?.bases.find((b) => !b.box && b.label === to);
@@ -88,49 +89,65 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 	/** The palette or the terminal layer closed over the item's card: the focus goes back to its primary control, or, for a card whose question ended while it was covered, to its one button, where Enter closes it (ZNI-F004). */
 	const refocus = () => active && shown.kind === "item" && idle() && card && (card.ended ? card.skip.focus() : card.enter() || card.el.focus());
 	const stage = h("div", { class: "zen-stage" }), live = h("p", { class: "zen-live", role: "status", "aria-live": "polite" });
-	const fs = mountFullscreen(deps.fs ?? domFs(later)), menu = mountMenu(deps.menu ?? {}, () => leave()), music = deps.music && mountMusic(deps.music);
+	const fs = mountFullscreen(deps.fs ?? domFs(later)), menu = mountMenu(deps.menu ?? {}), music = deps.music && mountMusic(deps.music);
 	const ripples = mountRipples(root, deps.ripple ?? domRipples(now)); // ink-water ripples under the pointer, on a canvas behind the content
-	const esc = h("p", { class: "zen-esc", role: "status", "aria-live": "polite" }); // the quiet line after a first Esc that nothing took
 	const update = h("p", { class: "zen-update", role: "status", "aria-live": "polite" }); // the quiet line while a new build waits for the breath (`upgrade`)
-	const clearEsc = () => (stopEsc(), (stopEsc = () => {}), (escAt = undefined), delete esc.dataset.on, (esc.textContent = ""));
 	const corner = h("div", { class: "zen-corner" }, fs.button, ...(music ? [music.el] : []), menu.el);
 	const autoBox = h("div", { class: "zen-auto", role: "group" }); autoBox.hidden = true;
 	const strip = h("p", { class: "zen-strip" }); // how many units work and how many are idle (the core's selector): nothing about what waits
 	strip.hidden = true;
 	const palette = mountPalette({ entries: () => paletteEntries(), inert: (on) => [stage, corner].forEach((el) => el.toggleAttribute("inert", on)), closed: () => refocus() });
-	root.replaceChildren(h("div", { class: "zen-drift", "aria-hidden": "true" }, h("i", null), h("i", null)), ripples.el, corner, ...(fs.hint ? [fs.hint] : []), live, esc, update, stage, strip, palette.el, ...(head.veil ? [head.veil] : [])); // the target list's veil lies over everything, the corner and the strip included
+	root.replaceChildren(h("div", { class: "zen-drift", "aria-hidden": "true" }, h("i", null), h("i", null)), ripples.el, corner, ...(fs.hint ? [fs.hint] : []), live, update, stage, strip, palette.el, ...(head.veil ? [head.veil] : [])); // the target list's veil lies over everything, the corner and the strip included
 	// The terminal layer (zenterm.ts) lies over all of it: what is under takes no focus while it is on, and the item's card gets it back on return.
 	const term = mountZenTerm(root, { terminals: deps.terminals, now, later, inert: (on) => [stage, corner].forEach((el) => el.toggleAttribute("inert", on)), closed: () => refocus() });
 	const openTerm = (key: string, armed?: boolean) => term.terminal({ key, armed }, net);
 	const circle = (words?: string) => h("div", { class: "zen-circle", ...(words ? { role: "img", "aria-label": words } : { "aria-hidden": "true" }) }, h("i", null), h("i", null), h("i", null)); // the ink washes inside the ring
 	const stopLine = () => (line?.stop(), (line = undefined), head.stop());
-	// A new build (the server was taken over by a newer pi-straw-boss) is the page's to load, but never under the boss (Z-D20, 「永遠不要打斷」): it waits, with one quiet line, until Zen is back on the breathing circle with nothing open, and at once while the page is hidden or Zen is not shown.
+	// A new build (the server was taken over by a newer pi-straw-boss) is the page's to load, but never under the boss (Z-D20, 「永遠不要打斷」): it waits, with one quiet line, until Zen is back on the breathing circle with nothing open, and at once while the page is hidden or Zen is not shown. Never while a reload would lose what he began: an answer in the kept card, a form in the log, the strip's draft, a dialog of Dashboard's.
 	let reload: (() => void) | undefined, stopPoll = () => {};
 	const resting = () => !active || (shown.kind === "companion" && onCircle() && !term.isOpen() && !palette.isOpen() && !menu.isOpen() && !music?.isOpen() && !head.isOpen()); // the pause after a card is not the breath yet
+	const held = begunIn(stage);
+	function unsent() {
+		const whole = active ? undefined : deps.newest?.();
+		if (whole) face.net(alertsOf(whole, now()), whole); // a question answered on Dashboard meanwhile leaves its kept card nothing to lose
+		const listed = shown.kind === "item" ? alerts.get(shown.item.key) : undefined;
+		const open = shown.kind !== "item" || (shown.outcome !== "answered" && listed && rankOf(listed) === 0 && questionOf(listed) === questionOf(shown.item));
+		return Boolean((open && (held() || card?.sending())) || uploading() || head.draft() || deps.unsent?.());
+	}
+	const ready = () => deps.online() && (document.hidden || resting()) && !unsent(); // while the stream is down every control is off, an answer begun in it too, and nothing tells it from one that is over
+	/** The quiet line, here and on Dashboard, which shows it while Zen is hidden. */
+	const tell = (text: string) => {
+		if (update.textContent === text) return;
+		update.textContent = text;
+		root.toggleAttribute("data-update", text !== ""); // the page keeps its foot clear for the line (zen.css)
+		deps.updating?.(text);
+	};
 	function flush() {
 		const go = reload;
 		reload = undefined;
 		stopPoll();
-		update.textContent = "";
-		root.removeAttribute("data-update");
+		tell("");
 		go?.();
 	}
 	function recheck() {
+		stopPoll();
 		if (!reload) return;
-		if (document.hidden || resting()) return flush();
+		if (ready()) return flush();
+		if (deps.online()) tell(unsent() ? m.zen_update_begun() : m.zen_update());
 		stopPoll = later(recheck, UPGRADE_MS);
 	}
 	/** Ink dissolving: the card that was on the page stays a moment longer, fading and blurring out, while the next thing begins. */
 	const fading = new Map<HTMLElement, () => void>(), reminded = new Set<string>(); // reminded: the cards that wait for Enter and were notified of while the page was away
 	const dissolve = (el: HTMLElement) => (el.dataset.gone = "", el.setAttribute("inert", ""), stage.append(el), void fading.set(el, later(() => (fading.delete(el), el.remove()), 1400)));
+	const guard = (key: string) => ({ key, at: now(), stamp: globalThis.performance?.now?.() ?? 0 });
 	/** What the stage draws changed: the sound goes out, the screen follows, and the one timer is set for the next moment the model may change. */
 	function apply(o: { screen: Screen; sound?: Sound; chained?: boolean }) {
 		if (!active) return;
 		const gone = view === "item" && (o.screen.kind !== "item" || o.screen.item.key !== card?.key || cardSig(o.screen.item) !== card?.sig) ? card?.el : undefined; // a card that leaves dissolves: the boss's answer or Not now ended it (the model never swaps one card for another)
 		shown = o.screen;
-		chain = o.chained && shown.kind === "item" ? { key: shown.item.key, at: now(), stamp: globalThis.performance?.now?.() ?? 0 } : chain?.key === (shown.kind === "item" ? shown.item.key : undefined) ? chain : undefined; // the card the chain took (Z-D22) keeps its guard while it is on the screen
+		chain = o.chained && shown.kind === "item" ? guard(shown.item.key) : chain?.key === (shown.kind === "item" ? shown.item.key : undefined) ? chain : undefined; // the card the chain took (Z-D22) keeps its guard while it is on the screen
 		// A run's approval card takes the confirm bar's dwell when it is drawn (ZF-8): an Enter within 400 ms of it, a repeating one, or one that began before it presses nothing.
-		if (shown.kind === "item" && shown.item.card?.kind === "run" && shown.item.card.dialog.approval && card?.key !== shown.item.key && chain?.key !== shown.item.key) chain = { key: shown.item.key, at: now(), stamp: globalThis.performance?.now?.() ?? 0 };
+		if (shown.kind === "item" && shown.item.card?.kind === "run" && shown.item.card.dialog.approval && card?.key !== shown.item.key && chain?.key !== shown.item.key) chain = guard(shown.item.key);
 		if (o.sound) deps.sound(o.sound);
 		if (shown.kind === "item") drawItem(shown);
 		else (card?.hist?.close(), card = undefined, shown.kind === "pause" ? drawPause() : drawCompany());
@@ -295,6 +312,8 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		if (card?.key !== s.item.key || card.sig !== cardSig(s.item) || view !== "item") {
 			card?.hist?.close(); // the card that goes takes its context with it: no mount, fetch, or watch for a card that is gone
 			card = makeCard(s.item);
+			const place = placeIn(card.el.querySelector<HTMLElement>(".zen-answer")!), enter = card.enter;
+			card.enter = () => place() || enter(); // he goes on where he was in it: after the palette, the terminal, or Dashboard
 			if (chain && stage.querySelector(".zen-card[data-result]:not([data-gone])")) card.el.dataset.chain = "";
 			stage.replaceChildren(card.el);
 			live.textContent = m.zen_asks({ name: s.item.card && s.item.card.kind !== "proposal" ? s.item.name : titleOf(s.item) });
@@ -361,14 +380,15 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			if (company!.composer) company!.composer.box.readOnly = Boolean(over); // the box keeps its draft but takes no typing: a session that lost control is off, not just unsendable (R2, ZNR)
 		}
 	}
+	/** Words that move to the companion's box go in front of a draft it has. */
+	const give = (words: string) => words && company && joinDraft(company.key, words);
 	/** An addressed tower as the companion (§5.3): the screen names it (its name, Direct · its base), its log with the live text, and its composer with the target button. A tower with no unit yet has the faint circle, one ash line, and a composer that posts through the head's route with `to`. */
 	function drawAddressed(c: { key: string; ws: string }) {
+		if (company?.ws === c.ws && company.composer?.sending()) c = company; // his words are on their way (the first ones wake it, and a live tower's key can change too): the box that sent them settles first and says how it went
 		stopLine();
-		if (view !== "companion" || company?.key !== c.key) {
-			const draft = company?.ws === c.ws ? company.composer?.box.value : undefined; // the tower woke while he typed: the words stay
-			openCompany(c);
-			if (draft) company!.composer!.box.value = draft;
-		}
+		const was = company?.ws === c.ws && company.key !== c.key ? company.key : `addr:${c.ws}`; // the key it had when he typed: it woke, or its key changed
+		if (view !== "companion" || company?.key !== c.key) openCompany(c);
+		if (was !== c.key) give(liftDraft(was)); // the words stay with the tower, those of an answer that came late too
 		view = "companion";
 		const u = locate(net, c.key), label = deps.label(c.ws) || baseOf(c.ws)?.label || c.ws;
 		company!.name.textContent = label;
@@ -378,7 +398,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		const facts = u ? composerUnit(u.u, { name: label, mk: u.u.mark, state: company!.state, online: deps.online() && can(u.base, "input"), away: !can(u.base, "input") }) : { name: label, control: true, live: true, mark: "idle" as const, online: deps.online(), wakes: true };
 		company!.composer?.update(facts);
 	}
-	/** The boss addressed a tower (a pick, or a typed `@<workspace> text` the server accepted): it is the companion for the rest of the visit, with the draft in its box and the focus (§5.3, ZF-6, ZF-7). */
+	/** The boss addressed a tower (a pick, or a typed `@<workspace> text` the server accepted): it is the companion until he leaves it, with the draft in its box and the focus (§5.3, ZF-6, ZF-7). */
 	function address(ws: string, draft = "") {
 		if (!active) return;
 		visited.includes(ws) && visited.splice(visited.indexOf(ws), 1);
@@ -389,7 +409,8 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		disposeCompany();
 		drawCompany();
 		const box = company?.composer?.box;
-		if (box) (draft && (box.value = draft), box.focus(), box.dispatchEvent?.(new Event("input")));
+		give(draft);
+		box?.focus();
 		live.textContent = m.zen_with({ name: company?.name.textContent ?? ws });
 	}
 	/** Back from an addressed tower to the circle: by the picker's head row the strip wakes with the input open (he chose to talk to the head); by Esc or Back to the breath it rests. */
@@ -423,7 +444,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		const ws = addressed && !histOpen ? c.ws : undefined, bare = Boolean(ws && c.key.startsWith("addr:"));
 		const toHeadRoute = (action: string, body: Record<string, unknown>) => (action === "input" ? answerPost(net?.head?.key ?? HEAD_KEY, deps.post)("input", { ...body, to: ws }) : Promise.resolve({ ok: false, status: 409, body: { reason: m.zen_no_tower_yet() } } as Answer));
 		const sent = bare ? toHeadRoute : answerPost(c.key, deps.post);
-		if (ws) co.picker = mountTarget({ rows: () => targets() ?? [], chosen: () => addressed ?? HEAD_KEY, pick: (t) => (t.ws === HEAD_KEY ? unaddress(true) : t.ws !== addressed && address(t.ws, co.composer?.box.value ?? "")) });
+		if (ws) co.picker = mountTarget({ rows: () => targets() ?? [], chosen: () => addressed ?? HEAD_KEY, pick: (t) => (t.ws === HEAD_KEY ? unaddress(true) : t.ws !== addressed && address(t.ws, liftDraft(co.key))) });
 		co.bare = bare;
 		co.composer = mounts.composer(composerRoot, c.key, sent, undefined, co.picker ? { target: { button: co.picker.button, to: () => undefined, placeholder: () => m.zen_target_placeholder({ name: deps.label(c.ws) || c.ws }) } } : {});
 		if (co.picker) (co.picker.button.isConnected || composerRoot.prepend(co.picker.button), root.append(co.picker.veil)); // a composer that has no row for it (a stand-in) still gets the button first
@@ -467,13 +488,6 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 	root.addEventListener("pointerdown", (e) => (tap(), head.tapAway(e.target)));
 	mountGestures(stage, { on: () => (!net?.head || term.isOpen() ? undefined : histOpen ? "history" : onCircle() ? "circle" : undefined), open: openHistory, close: closeHistory }); // the head's history opens by a wheel gesture up or a swipe up, and closes by a gesture down past the log's end
 	const companionRoute = (c: Company) => c.bare ? { view: "workspace" as const, ws: c.ws } : { view: "session" as const, ws: c.ws, key: c.key };
-	/** Leaving: the item's dialog opens over Standard, the companion's session opens, a pause just returns to the page. */
-	function leave() {
-		const item = shown.kind === "item" ? (alerts.get(shown.item.key) ?? shown.item) : undefined;
-		// Standard has no dialog for a card: a proposal is answered among its tower's notices, the others at the Link button, the Wi-Fi notice or the Link notices on the page itself.
-		if (item?.card) return deps.leave(item.card.kind === "proposal" ? { route: { view: "session", ws: item.card.ws, key: item.card.tower } } : {});
-		deps.leave(item ? { item } : shown.kind === "companion" && company ? { route: companionRoute(company) } : {});
-	}
 	/** What the palette lists now: the page's actions that make sense for what is on the screen, then the corner menu's preferences. */
 	function paletteEntries() {
 		const c = shown.kind === "companion" ? company : undefined, n = deps.companions?.().length ?? 0;
@@ -497,7 +511,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		live.textContent = to ? m.zen_with({ name: company?.name.textContent ?? to.key }) : m.zen_rest();
 		return true;
 	}
-	/** The palette's way back to the breathing circle for the rest of this visit. */
+	/** The palette's way back to the breathing circle. */
 	function rest() {
 		[picked, addressed] = [undefined, undefined];
 		swapCompany();
@@ -515,16 +529,20 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		cycle,
 		/** The palette key: opens the palette, or closes it; false while hidden or while the terminal layer has the keyboard. */
 		palette: () => (active && !term.isOpen() ? (palette.toggle(), true) : false),
-		/** Whether Zen is the page's face now; the first time, and on coming back, it draws what the model holds. */
+		/** Whether Zen is the page's face now; the first time, and on coming back, it draws what the model holds. The page opens on the circle unless told otherwise (Z-D16); from then on a switch away and back is that alone (boss, 2026-12-24: 「就當成一般的模式切換」): the card with what was picked and typed in it, the session for company, and the head's strip with its draft are as they were left. */
 		show() {
 			if (active) return;
 			active = true;
-			picked = deps.start?.(); // a visit starts at the circle unless told otherwise (Z-D16), read once per visit
+			if (!begun) [begun, picked] = [true, deps.start?.()];
 			ripples.on();
 			music?.show();
 			root.hidden = false;
-			view = undefined;
-			apply(model.update(alerts, true));
+			head.back();
+			const o = model.update(alerts, true), kept = o.screen.kind === "item" && card?.key === o.screen.item.key && card.sig === cardSig(o.screen.item);
+			if (view === "item" && !kept) view = undefined; // the card's question ended meanwhile: it is gone with no word, and its answer with it
+			if (company && o.screen.kind === "companion") deps.watch(company.bare ? null : company.key); // its log goes on; `apply` says so for a card's
+			apply(o);
+			if (kept && card && !card.el.dataset.result && card.el.dataset.sending === undefined) refocus();
 		},
 		hide() {
 			active = false;
@@ -532,21 +550,15 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			ripples.off();
 			root.hidden = true;
 			cancel();
-			clearEsc();
 			reminded.clear();
-			card?.hist?.close();
-			if (!card?.el.dataset.result && card?.el.dataset.sending === undefined) card = undefined;
 			stopLine();
 			menu.close();
 			music?.hide();
 			palette.close();
-			picked = undefined;
-			[addressed, visited.length] = [undefined, 0]; // the addressed tower goes with the visit (ZF-7): the next starts at the breath with the head
-			head.reset(); // the draft goes with the visit
-			disposeCompany();
-			view = undefined;
+			head.leave();
+			company?.picker?.close(false);
 			deps.watch(null);
-			flush(); // Zen is not shown: nothing here is interrupted, and Standard loads a new build at once
+			recheck(); // Zen is not shown: nothing here is interrupted, and a new build loads at once when nothing begun is lost
 		},
 		/** A snapshot: its alerts (rank 0 are the items) and the net. */
 		net(next: Map<string, Alert>, whole: Net) {
@@ -584,10 +596,9 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		},
 		/** The stream's state changed: a card answers only while it is live. */
 		refresh: () => active && apply(model.tick()),
-		visible: (on: boolean) => (ripples.visible(on), music?.visible(on), active ? apply(model.visible(on)) : void model.visible(on), on || flush()),
+		visible: (on: boolean) => (ripples.visible(on), music?.visible(on), active ? apply(model.visible(on)) : void model.visible(on), on || recheck()),
 		/**
-		 * Escape (zenkeys.ts has the table): it closes the menu, lets go of a field, cancels the question on the page (else "Not now"), or, when nothing above took it, is the first of the two that
-		 * leave. True when the key was Zen's, which is always while Zen shows: the page never goes up a route from here.
+		 * Escape (zenkeys.ts has the table): it closes the menu, lets go of a field, or cancels the question on the page (else "Not now"); it never leaves Zen. True when the key was Zen's, which is always while Zen shows: the page never goes up a route from here.
 		 */
 		escape(e: Pick<KeyboardEvent, "preventDefault"> & { repeat?: boolean }) {
 			if (!active) return false;
@@ -595,11 +606,9 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			e.preventDefault();
 			const at = document.activeElement as HTMLInputElement | null, inside = Boolean(at && at !== document.body && root.contains(at));
 			const type = inside ? (at!.getAttribute?.("type") ?? at!.type ?? "text") : "", editable = inside && (/^textarea$/i.test(at!.tagName) || (/^input$/i.test(at!.tagName) && !/^(checkbox|radio|range|button|submit|reset|file|color|image)$/i.test(type)));
-			const armed = escAt !== undefined && now() - escAt < ESC_MS;
 			const picking = head.picking() || Boolean(company?.picker?.isOpen());
-			const step = escStep({ pick: picking, back: Boolean(addressed) && shown.kind === "companion" && Boolean(company) && !histOpen, menu: menu.isOpen() || palette.isOpen() || Boolean(music?.isOpen()), history: Boolean(card?.hist?.isOpen()) || histOpen, reply: shown.kind === "item" && !shown.outcome && Boolean(card?.replying?.()) && !card?.sending(), head: head.isOpen(), rest: onCircle() && head.restable(), field: !editable ? "none" : at!.value !== "" ? "text" : "empty", item: shown.kind === "item" && !shown.outcome && Boolean(card && !card.sending()), ended: shown.kind === "item" && endedOf(shown.outcome) && Boolean(card && !card.sending()), over: Boolean(company?.over) && shown.kind === "companion", armed, repeat: e.repeat });
+			const step = escStep({ pick: picking, back: Boolean(addressed) && shown.kind === "companion" && Boolean(company) && !histOpen, menu: menu.isOpen() || palette.isOpen() || Boolean(music?.isOpen()), history: Boolean(card?.hist?.isOpen()) || histOpen, reply: shown.kind === "item" && !shown.outcome && Boolean(card?.replying?.()) && !card?.sending(), head: head.isOpen(), rest: onCircle() && head.restable(), field: !editable ? "none" : at!.value !== "" ? "text" : "empty", item: shown.kind === "item" && !shown.outcome && Boolean(card && !card.sending()), ended: shown.kind === "item" && endedOf(shown.outcome) && Boolean(card && !card.sending()), over: Boolean(company?.over) && shown.kind === "companion", repeat: e.repeat });
 			if (step === "none" || (step === "item" && dwelling())) return true; // Esc cancels the question or puts the card aside: not a card that was just drawn under the Esc that answered the one before (Z-D22)
-			if (step !== "hint") clearEsc();
 			if (step === "pick") head.closePick() || company?.picker?.close();
 			else if (step === "back") unaddress(false);
 			else if (step === "menu") (menu.close(), palette.close(), music?.close());
@@ -611,18 +620,8 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			else if (step === "item") card!.cancel() || card!.skip.click();
 			else if (step === "close") card!.skip.click(); // a card whose question ended: Esc closes it, as Enter and the button do
 			else if (step === "over") rest(); // a session that ended or lost control stays until the boss leaves: Esc is the way back to the breath
-			else if (step === "leave") leave();
-			else {
-				clearEsc();
-				escAt = now();
-				esc.textContent = m.zen_esc_hint();
-				esc.dataset.on = "";
-				const fade = later(() => delete esc.dataset.on, ESC_MS), gone = later(clearEsc, ESC_MS + 400); // the line fades as the window closes (zen.css), and its words go after
-				stopEsc = () => (fade(), gone());
-			}
 			return true;
 		},
-		leave,
 		/** H: expands or collapses the shown item's context; false when the screen has none. */
 		toggleHistory: () => active && !term.isOpen() && !menu.isOpen() && (shown.kind === "item" ? shown.outcome !== "answered" && Boolean(card?.toggle()) : histOpen ? closeHistory() : (onCircle() && head.recall()) || openHistory()), // on the circle a rested strip is called back first (a second H opens the history)
 		/** Enter off a control and off a box (hotkeys `talk`): ends a pause when one runs; on a card, goes to its primary control (a card whose question ended closes); on the breath, a session for company, or the head's history, takes the next card that waits (Z-D19) and, on the circle with none, unfolds the head tower's input; false when none. */
@@ -634,15 +633,8 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		/** A step an accepted answer left: the layer's terminal card (zenterm.ts). */
 		step: (s: StepOpen) => void (active && term.step(s, net)),
 		companion: () => (company ? { key: company.key, ws: company.ws } : undefined),
-		/** The server's build changed: `go` (the page's reload) runs at once on the breathing circle with nothing open or on a hidden page; else it waits, with a quiet line, and runs when Zen is back on the breath. */
-		upgrade(go: () => void) {
-			if (document.hidden || resting()) return go();
-			reload = go;
-			update.textContent = m.zen_update();
-			root.setAttribute("data-update", ""); // the page keeps its foot clear for the line (zen.css)
-			stopPoll();
-			stopPoll = later(recheck, UPGRADE_MS);
-		},
+		/** The server's build changed: `go` (the page's reload) runs at once on the breathing circle with nothing open or on a hidden page; else it waits, with a quiet line, and runs when Zen is back on the breath and nothing he began would be lost. A `hello` comes before its stream's first snapshot, so after a drop it is judged once the stream is live and drawn. */
+		upgrade: (go: () => void) => ((reload = go), recheck()),
 	};
 	/** A Zen key of the keymap (hotkeys.ts), done: the page hands every one of them to this one call. False when it had nothing to do (the key stays the browser's). */
 	const key = (hotkey: Hotkey) => (hotkey === "pause" ? face.tap() : hotkey === "talk" ? face.talk() : hotkey === "history" ? face.toggleHistory() : hotkey === "palette" ? face.palette() : face.cycle(hotkey === "next-companion" ? 1 : -1));

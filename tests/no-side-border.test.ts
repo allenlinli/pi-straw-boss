@@ -35,6 +35,10 @@ const ALLOWED: Record<string, string> = {
 	"style.css .supply-barracks": "the column divider between the supply cells and the barracks",
 	"style.css .ask-full": "the dashed hairline above a question's full text, inside the question",
 	"style.css .yard-bar": "the hairline under the yard's toolbar",
+	"style.css .roster-bar": "the hairline under the roster's title bar",
+	"style.css .ln-status": "the hairline under the roster's status line, which stays above the scrolling lines",
+	"style.css .ln-wait": "the row divider between two waiters of a line, inside the line's card",
+	"style.css .roster .ln-related": "the hairline between a line's waiters and what one run could do together, inside the line's card",
 	"style.css .auto-back .auto-back-rest": "the hairline above the folded rest of the Auto mode report",
 	"themes/raven/raven.css html[data-view=\"raven\"] .supply-tray .supply-cells": "the gold rule under the supply cells in the tray, a divider",
 	// Shapes drawn with a border, not a card's edge.

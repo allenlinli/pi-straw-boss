@@ -1,3 +1,4 @@
+import { readLines } from "../lineboard.ts";
 import type { Live, Ensured, TowersOptions } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
 import { join } from "node:path";
@@ -119,7 +120,9 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 	const tabless = (l: Live) => l.record.pane === "";
 	const place = (l: Live): Place => ({ paneId: l.record.pane, tabId: l.record.tab, workspaceId: l.record.workspace });
 	const dirOf = (workspace: string) => join(towerDir(slot, workspace));
+	/** The resource lines, as the server's last look found them. */
+	const lines = () => o.lines?.() ?? readLines(slot.stateDir, o.env, now);
 	const error = (code: string, text: string) => log.line("error", { code, text: phrase(text, 300) });
-	return { o, n, hub, run, slot, isHeadL, place, now, cfg, digest, error, headless, tabless, autoLine, towerState, headState, deadWatch, services, sleep, log, headLive, dirOf, waitsHeld, retry, kindOf, noteHead, timers, opening };
+	return { o, n, hub, run, slot, lines, isHeadL, place, now, cfg, digest, error, headless, tabless, autoLine, towerState, headState, deadWatch, services, sleep, log, headLive, dirOf, waitsHeld, retry, kindOf, noteHead, timers, opening };
 }
 export type TowersCore = ReturnType<typeof createTowersCore>;

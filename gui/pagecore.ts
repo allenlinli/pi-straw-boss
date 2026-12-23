@@ -1,16 +1,17 @@
 import type { Net } from "../src/contracts/snapshot.ts";
+import type { ModeName } from "../src/views.ts";
 import { type Alert, alertsOf, arrivals, unitOf } from "./alerts.ts";
 import { rulesOf } from "./faces.ts";
 import type { Hotkey } from "./hotkeys.ts";
 import { linkChime } from "./linkbar.ts";
-import { type Route, upOf, watchOf } from "./router.ts";
+import { formatRoute, type Route, upOf, watchOf } from "./router.ts";
 import { CONNECTING, type Status } from "./stream.ts";
 import type { StepOpen } from "./terminalthen.ts";
 import { unitsOf, waitingOf } from "./units.ts";
 import type { PageView } from "./view.ts";
 import type { PageMode } from "./mode.ts";
 import type { PairRequest } from "./pairs.ts";
-import { mountFace } from "./viewface.ts";
+import { mountFace, ownFace } from "./viewface.ts";
 import type { Exit, Term } from "./zentypes.ts";
 
 // What the page decides, apart from what it draws: the face (Zen or the device's theme), the route, the stream's state and watch, and where each snapshot goes. main.ts builds the parts (DOM, chunks, the stream) and hands them in;
@@ -18,15 +19,15 @@ import type { Exit, Term } from "./zentypes.ts";
 /** An Escape keydown, as far as the page reads it. */
 export interface Esc { key: string; defaultPrevented: boolean; isComposing: boolean; preventDefault(): void; stopPropagation(): void }
 /** The Zen layer, as the page drives it. `escape` says whether it took the key. `key`: a Zen key of the keymap (hotkeys.ts), true when the layer did it. */
-export interface ZenFace { key(hotkey: Hotkey): boolean; net(alerts: Map<string, Alert>, net: Net): void; /** The pair requests the server lists now (lanwait.ts); Zen shows one as a card. */ pairs(list: PairRequest[]): void; show(): void; hide(): void; refresh(): void; escape(e: Esc): boolean; /** A terminal in the layer's own screen (zenterm.ts). */ terminal(t: Term): void; /** A step an answer left, as the layer's terminal card. */ step(s: StepOpen): void; /** The server's build changed: `go` (the page's reload) runs when the layer is on the breathing circle with nothing open, or at once while hidden (zen.ts). */ upgrade(go: () => void): void }
+export interface ZenFace { key(hotkey: Hotkey): boolean; net(alerts: Map<string, Alert>, net: Net): void; /** The pair requests the server lists now (lanwait.ts); Zen shows one as a card. */ pairs(list: PairRequest[]): void; show(): void; hide(): void; refresh(): void; escape(e: Esc): boolean; /** A terminal in the layer's own screen (zenterm.ts). */ terminal(t: Term): void; /** A step an answer left, as the layer's terminal card. */ step(s: StepOpen): void; /** The server's build changed: `go` (the page's reload) runs when the layer is on the breathing circle with nothing open, or at once while hidden, and never while an answer begun would be lost (zen.ts). */ upgrade(go: () => void): void }
 /** The overlay layer (the dialogs and tiles), as the page drives it. */
-interface PanelsFace { /** A page key for the dialogs (layer.ts); false when it had nothing to do. */ hotkey(key: "next" | "zoom"): boolean; stack: { show(a: Alert): void; close(how?: "go"): boolean }; /** A step an answer left, as the dock's terminal card. */ step(s: StepOpen, net?: Net): void }
+interface PanelsFace { /** A page key for the dialogs (layer.ts); false when it had nothing to do. */ hotkey(key: "next" | "zoom"): boolean; stack: { /** The open dialog, if any, takes the focus. */ enter(): void; show(a: Alert): void; close(how?: "go"): boolean }; /** A step an answer left, as the dock's terminal card. */ step(s: StepOpen, net?: Net): void }
 /** The focus views (the base, the session's comms and dossier). */
 interface FocusFace { terminal(key: string): void }
 export interface PageIo {
 	view: Pick<PageView, "view" | "refresh" | "onChange">;
-	/** The Zen mode of this device (mode.ts). */
-	mode: Pick<PageMode, "on" | "enter" | "leave">;
+	/** The page's mode on this device (mode.ts). */
+	mode: Pick<PageMode, "now" | "set">;
 	/** The Zen layer's box. */
 	zenEl: Pick<HTMLElement, "hidden">;
 	/** The Zen layer once its chunk is here, or none yet. */
@@ -61,6 +62,9 @@ export interface PageIo {
 	withFocus(call: (f: FocusFace) => void): void;
 	/** The router moves the page to a route. */
 	go(route: Route): void;
+	/** How far down the page is scrolled, and to scroll it there at once. */
+	scrolled(): number;
+	scroll(y: number): void;
 	/** A modal (a confirmation, the lightbox, an open popover) holds the keyboard. */
 	modal(): boolean;
 	/** The question clip for new link notices that need the boss, when Sound effects is on. */
@@ -70,8 +74,10 @@ export interface PageIo {
 export function createPage(io: PageIo) {
 	let current: Route = { view: "map" }, latest: Net | undefined, pending: Net | undefined, shown: Net | undefined, status: Status = CONNECTING;
 	let known: Map<string, Alert> | undefined, heard: Map<string, Alert> | undefined, zenKey: string | null = null, watching: string | null = null, pairList: PairRequest[] = [];
-	// `zenOn()`: the page shows Zen while the mode is on and the route is not the settings page, which Zen never covers (it suspends the mode, ZNR-F004). `rules()`: the face's row (faces.ts).
-	const zenOn = () => io.mode.on() && current.view !== "settings", rules = () => rulesOf(zenOn() ? "zen" : io.view.view());
+	/** Where Dashboard was when the switch took the page off it: its route and how far down it was. Zen hides the page, which then has no height to be scrolled in. */
+	let place: { at: string; y: number } | undefined;
+	// `own()`: the mode's own look while the page shows it, which is never over the settings page (it sets the mode aside, ZNR-F004). `zenOn()`: that look is Zen. `rules()`: the face's row (faces.ts).
+	const own = () => ownFace({ mode: io.mode.now(), settings: current.view === "settings" }), zenOn = () => own() === "zen", rules = () => rulesOf(own() ?? io.view.view());
 	/** What the stream is asked to watch: the companion's session while Zen shows one, else the route's. */
 	const watch = () => (zenOn() && zenKey) || watchOf(current, latest?.head?.key);
 	function rewatch() {
@@ -91,7 +97,7 @@ export function createPage(io: PageIo) {
 		latest && badge(latest);
 		rewatch();
 	}
-	// Where the page's face moves (viewface.ts): the Zen button enters the mode, Esc Esc and the exits leave it for the theme, a theme's pick or follow never touches it, and the settings route suspends it.
+	// Where the page's face moves (viewface.ts): the mode switch goes to a mode, a session opened from Zen to Dashboard, a theme's pick or follow never touches it, and the settings route suspends it.
 	const face = mountFace({ view: io.view, mode: io.mode, settings: () => current.view === "settings", leaveSettings: io.leaveSettings, draw: () => (sync(), io.faced()) });
 	// Reminders and sounds follow every snapshot, a hidden page's above all: `heard` is apart from `known`, which the alert queue advances only while the page is shown, so a page that comes back still queues what arrived while it was hidden.
 	function snapshot(net: Net) {
@@ -127,13 +133,25 @@ export function createPage(io: PageIo) {
 		if (zenOn()) return io.withZen((z) => (zenOn() ? z.step(s) : openStep(s)));
 		io.withPanels((p) => p.step(s, latest));
 	}
+	/** The page goes to a mode, and to `route` when a session or page was opened from Zen. Whenever Zen's look is left, for any mode, the page under it is as it was: the newest snapshot, and with no route opened, an open dialog has the focus again and the page is scrolled to where it was while the route is the same. */
+	function toMode(name: ModeName, route?: Route) {
+		const left = zenOn(), was = place, here = current.view === "settings" ? place : { at: formatRoute(current), y: io.scrolled() }; // read before the face moves. The settings page keeps no place of its own: the switch leaves it
+		place = ownFace({ mode: name, settings: false }) === "zen" ? here : undefined;
+		face.to(name);
+		route && io.go(route);
+		if (zenOn()) return;
+		wake();
+		if (route || !left) return;
+		io.panels()?.stack.enter();
+		if (was?.at === formatRoute(current)) io.scroll(was.y);
+	}
 	return {
 		/** The route and the newest snapshot. */
 		get current() { return current },
 		get latest() { return latest },
 		/** The alert a unit raised in the snapshot Standard last drew, by key. */
 		alertOf: (key: string) => known?.get(key),
-		rules, zenOn, watch, face, snapshot, sync,
+		rules, own, zenOn, watch, face, snapshot, sync,
 		/** A card answers only while the stream is live. */
 		online: () => status.state === "live",
 		/** The stream's state changed. */
@@ -156,16 +174,11 @@ export function createPage(io: PageIo) {
 		},
 		openAlert, openSession,
 		openStep,
-		/** The way out of Zen (zen.ts): the theme's page first, then the item's dialog or the session's comms, and the newest snapshot. */
-		leaveZen({ item, route }: Exit) {
-			face.leave();
-			item && openAlert(item);
-			route && io.go(route);
-			wake();
-		},
-		/** The server's build changed (a newer pi-straw-boss took it over): the page loads the new one, but never under a Zen page in use (Z-D20): Zen waits for the breath with a quiet line, Standard, Geek, and a Zen that is not shown or not loaded reload at once. */
+		/** From Zen to Dashboard, or to the session or page opened from Zen. */
+		leaveZen: ({ route }: Exit) => toMode("dashboard", route),
+		/** The server's build changed (a newer pi-straw-boss took it over): the page loads the new one, but never under a Zen page in use (Z-D20), nor while the Zen layer keeps an answer begun: once loaded, the layer says when (zen.ts `upgrade`), at once under Dashboard with nothing to lose. A page that never showed Zen reloads at once. */
 		upgrade(go: () => void) {
-			const z = zenOn() ? io.zen() : undefined;
+			const z = io.zen();
 			z ? z.upgrade(go) : go();
 		},
 		/** The pair requests waiting at this computer (lanwait.ts reads them for the page); Zen draws one as a card, and Standard has its header notice. */
@@ -173,8 +186,8 @@ export function createPage(io: PageIo) {
 			pairList = list;
 			if (zenOn()) io.withZen((z) => z.pairs(list)); // a Zen that is not on is given the list when it comes on (`sync`)
 		},
-		/** The header's Zen button: the mode goes on (from the settings page, the page leaves it first). */
-		enterZen: () => face.enter(),
+		/** The mode switch (modeswitch.ts): the page goes to that mode (from the settings page, it leaves the page first). A press on the mode that shows already does nothing. */
+		pickMode: (name: ModeName) => void ((name === io.mode.now() && own() === ownFace({ mode: name, settings: false })) || toMode(name)),
 		/** A click on a system notification: Zen tells its one item itself; a trust question or a wait for the boss opens its dialog, any other alert its session. */
 		notified: (a: Alert) => rules().announce === "current" || Boolean(a.card) || (a.trust || a.wait ? openAlert(a) : openSession(a.ws, unitOf(a))), // a card (Zen's) has no dialog or session in Standard: the click only brings the page forward
 		/** The chime for new link notices: Zen makes no sound of its own accord. */
@@ -190,7 +203,7 @@ export function createPage(io: PageIo) {
 		openSettings: () => io.go({ view: "settings" }),
 		/** The phone's quick-switch drawer is off in Zen. */
 		noDrawer: () => !rules().drawer,
-		/** Escape closes the top dialog; with none open it goes up one route (the settings page steps back to where it was opened from); a modal takes it for itself. In Zen the layer takes it first, in the capture phase (so a field's own handler cannot keep it from the rule): one press closes the menu, lets go of a field, or cancels or skips the card, and two that nothing took, within 600 ms, leave (zenkeys.ts). */
+		/** Escape closes the top dialog; with none open it goes up one route (the settings page steps back to where it was opened from); a modal takes it for itself. In Zen the layer takes it first, in the capture phase (so a field's own handler cannot keep it from the rule): it closes the menu, lets go of a field, or cancels or skips the card, and never leaves Zen (zenkeys.ts). */
 		escape(e: Esc, capture: boolean) {
 			if (e.key !== "Escape" || e.defaultPrevented || io.modal()) return;
 			if (capture) return void (!e.isComposing && zenOn() && io.zen()?.escape(e) && e.stopPropagation());

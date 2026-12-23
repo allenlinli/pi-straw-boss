@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { MODES, VIEWS } from "../src/views.ts";
+import { MODE_FACES, VIEWS } from "../src/views.ts";
 import type { ThemeManifest } from "../gui/themes/manifest.ts";
 import { declarations, rulesOf, sheetRules } from "./css-rules.ts";
 import { reach, selectors, subject } from "./theme-selectors.ts";
@@ -113,7 +113,7 @@ test("8. Manifest keys and implemented code parts belong to the contract", () =>
 		}
 	}
 	assert.deepEqual([...keys].sort(), [...contract.manifest].sort());
-	if (contract.manifest.length) for (const face of [...VIEWS, ...MODES]) assert.ok(manifests.includes(join(face, "theme.json")), face);
+	if (contract.manifest.length) for (const face of [...VIEWS, ...MODE_FACES]) assert.ok(manifests.includes(join(face, "theme.json")), face);
 	const parts = gui("themes/theme.ts").split("interface ThemeParts {")[1]!;
 	for (const part of contract.parts) assert.match(parts, new RegExp(`^\\s*${part}\\?[:(]`, "m"));
 });
@@ -204,7 +204,7 @@ test("a layer order statement does not swallow the next selector", () => {
 const source = (view: string): ThemeManifest => JSON.parse(readFileSync(new URL(`../gui/themes/${view}/theme.json`, import.meta.url), "utf8"));
 
 test("each face names contract 1 and a theme colour; Standard supplies the first paint and default badge", () => {
-	for (const view of [...VIEWS, ...MODES]) {
+	for (const view of [...VIEWS, ...MODE_FACES]) {
 		const m = source(view);
 		assert.equal(m.contract, 1, view);
 		for (const p of ["day", "night"] as const) assert.match(typeof m.color === "string" ? m.color : m.color[p], /^#[\da-f]{6}$/i);
@@ -218,7 +218,7 @@ test("manifest loops reproduce the old gains within 0.5 dB and every effect reco
 	const { ambienceGain } = await import("../gui/ambience.ts");
 	const gains: Record<string, number> = { "raven/loop": 0.045, "storybook/day": 0.089, "storybook/night": 0.063 };
 	const seen: string[] = [];
-	for (const view of [...VIEWS, ...MODES]) {
+	for (const view of [...VIEWS, ...MODE_FACES]) {
 		const m = source(view);
 		for (const [key, clip] of Object.entries(m.ambience ?? {})) {
 			const id = `${view}/${key}`, gain = ambienceGain(clip.meanDbfs);

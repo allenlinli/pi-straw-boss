@@ -1,32 +1,32 @@
-import { randomBytes } from "node:crypto";
-import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { capDir, DEVICE_FRESH_MS, type Pressure, readDevice } from "./capacity.ts";
 import { type HeavyClass, type HeavyRules, heavySlots } from "./heavy.ts";
 import { levelCap } from "./heavycaps.ts";
 import { compareRank, isTier, orderKey, type Tier } from "./priority.ts";
-import { createLog, type Fact } from "./server/log.ts";
-import { awakeStep, heldDuration } from "./server/awake.ts";
+import { createLog } from "./server/log.ts";
+import { heldDuration, type Stamp } from "./server/awake.ts";
 import { FILES, fileOf, readOwnedText, slotOf } from "./server/record.ts";
 import { readSlotUse, type SlotUse, useText } from "./server/slotuse.ts";
 import { lockDirOf } from "./server/trainlock.ts";
+import { beatWatch, HEARTBEAT_MS, hex, JITTER_MS, lookWatch, type Pass, pidAlive, POLL_MS, type SlotLog, slotFiles, WAKE_ROW_MS } from "./slotfiles.ts";
+export { HEARTBEAT_MS, JITTER_MS, lookInWake, ordinal, pidAlive, POLL_MS, STALE_MS, WAKE_MAX_MS, WAKE_MS, WAKE_ROW_MS } from "./slotfiles.ts";
 
 // Heavy-job slots (docs/specs/2026-12-05-load-gate.md §4.2 to §4.4): one table for the machine, `<state dir>/locks/heavy/`, beside the train gate's named locks. A held slot is `<k>.lock`, made by the hard
 // link of a finished file (so it is never seen half written, and one process wins a number), whose body names its holder. Waiters write `wait/<id>.json` and take a free slot only when they are among
 // the first `free` in `orderKey` order (a 10-minute aging step; urgent first, no bypass). A boss-turn or tower request takes a slot at once, past the line, and counts as a holder. Liveness spawns
 // nothing: a holder refreshes its file's mtime every 30 s, and it is dead once `process.kill(pid, 0)` fails or its file is over 3 minutes old; a waiter refreshes its own file at each 2 s look.
-// The slots in force shrink with the device's pressure level (green all, amber one fewer, red one) and take nothing back. Everything here is synchronous file work but `take`'s sleep.
+// The slots in force shrink with the device's pressure level (green all, amber one fewer, red one) and take nothing back. Everything here is synchronous file work but `take`'s sleep. The file steps, the
+// heartbeats and the wake rule are slotfiles.ts's, which the resource lines (lines.ts) use too.
 // Wake safety (docs/specs/2026-12-09-load-allocation.md §4): a waiter's look over 60 s late, a holder's beat over 90 s late, or a first look that finds the device row 5 minutes to 6 hours old
 // means the machine slept or stood still. It marks the wake in the table's folder (`wake`, its mtime), and for 60 s after the mark every process's look evicts nothing (a holder or waiter counts while its
 // pid lives), reads a row up to 6 h old as the level it carries, and takes no slot; past the minute, while the server lives and has written no row since the mark, up to 5 minutes.
 // `heavy-taken` and `heavy-released` carry the awake time of the wait and the hold (`awakeMs`, server/awake.ts `awakeStep` summed over the looks and beats: a late one adds nothing unless the monotonic clock
 // visibly stopped, as macOS's runs on through a sleep) beside the wall time.
 
-export const HEARTBEAT_MS = 30_000, STALE_MS = 3 * 60_000, POLL_MS = 2_000, JITTER_MS = 500, SLOT_STEP_MIN = 10;
-/** A look over `WAKE_MS` past its interval (`POLL_MS + JITTER_MS`) is a wake, which lasts `WAKE_MS`, or up to `WAKE_MAX_MS` until the server writes a row; in it a device row up to `WAKE_ROW_MS` old gives its level, an older one green (fail open). */
-export const WAKE_MS = 60_000, WAKE_MAX_MS = 5 * 60_000, WAKE_ROW_MS = 6 * 3600_000;
-const WAKE = "wake", LOCK = /^([1-9]\d{0,3})\.lock$/, WAIT = /^[0-9a-f]{16}\.json$/, CLASSES: readonly string[] = ["test", "build", "browser"];
+export const SLOT_STEP_MIN = 10;
+const LOCK = /^([1-9]\d{0,3})\.lock$/, WAIT = /^[0-9a-f]{16}\.json$/, CLASSES: readonly string[] = ["test", "build", "browser"];
 
 /** The table's folder in the folder of the named locks (`lockDirOf` in server/trainlock.ts). */
 export const heavyDirOf = (lockDir: string) => join(lockDir, "heavy");
@@ -66,7 +66,7 @@ export function serverLives(stateDir: string): boolean {
 /** A table's readings of a state folder: the slot count (its level from a device row up to `rowMs` old) and whether the server that writes the row lives. */
 export const stateReadings = (stateDir: string, now: () => number) => ({ slots: (rowMs: number) => slotCountOf(stateDir, now(), rowMs), writer: () => serverLives(stateDir) });
 
-export type HeavyLog = (event: string, facts: Record<string, Fact>) => void;
+export type HeavyLog = SlotLog;
 /** Lines in the slot's server.log, made on the first event; a log that cannot be written loses the line. */
 export function heavyLog(stateDir: string, env: NodeJS.ProcessEnv): HeavyLog {
 	let log: ReturnType<typeof createLog> | undefined;
@@ -85,50 +85,17 @@ export type Attempt = { held: Held; off?: undefined } | Off | Waiting;
 export interface Ticket { id: string; queuedAt: number; /** One look: the waiter's file written or refreshed, the dead freed, a free slot taken when this request's turn has come; with the slots off, none and no waiter. */ try(): Attempt; leave(): void }
 export interface Look { holders: Holder[]; waiters: Waiter[]; count: SlotCount }
 export interface TableDeps { dir: string; /** The slot count, its level from a device row no older than `rowMs`. */ slots(rowMs: number): SlotCount; now?(): number; /** `performance.now()`: a gap is the larger of the two clocks', so a stall the wall clock hides (it was set back) still counts. */ mono?(): number; alive?(pid: number): boolean; log?: HeavyLog; heartbeatMs?: number; /** Whether the server that writes the device row lives; unknown ends a wake at its minute. */ writer?(): boolean }
-/** A pass over the table: `evict` frees the dead, `read` frees nothing, `wake` frees nothing and counts every entry whose pid lives, whatever its file's age. */
-type Pass = "evict" | "read" | "wake";
-type Stamp = { wall: number; mono: number };
 export type Table = ReturnType<typeof openTable>;
 
 const text = (v: unknown, max = 200) => typeof v === "string" && v.length <= max;
 const common = (b: Record<string, unknown>) => b.v === 1 && text(b.id, 64) && Number.isSafeInteger(b.pid) && (b.pid as number) > 0 && text(b.session) && text(b.name) && text(b.label) && CLASSES.includes(b.class as string) && isTier(b.tier) && text(b.head);
 const isBody = (b: unknown): b is Body => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && ((b as Body).cap === undefined || (Number.isSafeInteger((b as Body).cap) && (b as Body).cap! > 0)) && text((b as Body).since, 40) && [undefined, "boss", "tower"].includes((b as Body).bypass) && [undefined, "marked"].includes((b as Body).tree);
 const isWaiter = (b: unknown): b is Waiter => typeof b === "object" && b !== null && common(b as Record<string, unknown>) && Number.isFinite((b as Waiter).queuedAt);
-export const pidAlive = (pid: number) => {
-	try { return process.kill(pid, 0); }
-	catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
-};
-const mtimeOf = (file: string) => { try { return statSync(file).mtimeMs; } catch { return undefined; } };
-/** A mark up to a minute ahead counts as now after a clock rollback. */
-const wakeMark = (dir: string, wall: number) => { const m = mtimeOf(join(dir, WAKE)); return m !== undefined && m - wall > WAKE_MS ? undefined : m; };
-type WakeDeps = Pick<TableDeps, "dir" | "writer" | "log">;
-function markWake(d: WakeDeps, wall: number, facts: Record<string, Fact>) {
-	d.log?.("heavy-wake", facts);
-	const file = join(d.dir, WAKE);
-	try { if ((wakeMark(d.dir, wall) ?? -Infinity) < wall) (writeFileSync(file, "", { mode: 0o600 }), utimesSync(file, wall / 1000, wall / 1000)); } catch { /* unmarked */ }
-}
-/** A reservation can be the first look after sleep, before any slot request. Mark an old row only once, even if the server is gone. */
-export function lookInWake(d: WakeDeps, wall: number, rowAt: number | undefined, firstId?: string): boolean {
-	let mark = wakeMark(d.dir, wall);
-	if (firstId && rowAt !== undefined && wall - rowAt > DEVICE_FRESH_MS && wall - rowAt <= WAKE_ROW_MS && (mark === undefined || mark <= rowAt)) {
-		markWake(d, wall, { id: firstId, rowAgeMs: wall - rowAt, why: "row" });
-		mark = wakeMark(d.dir, wall);
-	}
-	return mark !== undefined && (wall - mark < WAKE_MS || (wall - mark < WAKE_MAX_MS && !(rowAt !== undefined && rowAt > mark) && !!d.writer?.()));
-}
 const nameOf = (h: { name: string; label: string }) => h.name || h.label;
-/** `1st`, `2nd`, `11th`: a waiter's place. */
-export const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
-const hex = (bytes: number) => randomBytes(bytes).toString("hex");
 
 export function openTable(d: TableDeps) {
 	const now = d.now ?? Date.now, mono = d.mono ?? (() => performance.now()), alive = d.alive ?? pidAlive, log = d.log ?? (() => {}), dir = d.dir, waitDir = join(dir, "wait");
-	const read = (file: string) => { try { return readFileSync(file, "utf8"); } catch { return undefined; } };
-	const parse = (raw: string | undefined): unknown => { try { return raw === undefined ? undefined : JSON.parse(raw); } catch { return undefined; } };
-	const list = (folder: string) => { try { return readdirSync(folder); } catch { return []; } };
-	const touch = (file: string) => { const t = now() / 1000; utimesSync(file, t, t); };
-	const live = (pid: number, file: string, pass: Pass) => { const at = mtimeOf(file); return at !== undefined && (pass === "wake" || now() - at <= STALE_MS) && alive(pid); };
-	const stamp = (): Stamp => ({ wall: now(), mono: mono() }), gapOf = (from: Stamp, to: Stamp) => Math.max(to.wall - from.wall, to.mono - from.mono);
+	const { read, parse, list, touch, live, sweep, link, finished } = slotFiles(dir, now, alive), stamp = (): Stamp => ({ wall: now(), mono: mono() });
 
 	/** The live holders by slot; with `evict`, a dead one's file is moved aside, checked to be the body judged dead, and removed (a live one moved by a race is linked back). */
 	function holders(pass: Pass): Holder[] {
@@ -136,7 +103,7 @@ export function openTable(d: TableDeps) {
 		for (const name of list(dir)) {
 			const m = LOCK.exec(name);
 			if (!m) {
-				if (evict && /\.(?:tmp|gone)$/.test(name) && now() - (mtimeOf(join(dir, name)) ?? now()) > STALE_MS) try { unlinkSync(join(dir, name)); } catch { /* gone */ } // a crashed writer's leftover
+				if (evict && /\.(?:tmp|gone)$/.test(name)) sweep(join(dir, name));
 				continue;
 			}
 			const file = join(dir, name), raw = read(file), body = parse(raw);
@@ -161,7 +128,7 @@ export function openTable(d: TableDeps) {
 		for (const name of list(waitDir)) {
 			const file = join(waitDir, name);
 			if (!WAIT.test(name)) {
-				if (evict && name.endsWith(".tmp") && now() - (mtimeOf(file) ?? now()) > STALE_MS) try { unlinkSync(file); } catch { /* gone */ }
+				if (evict && name.endsWith(".tmp")) sweep(file);
 				continue;
 			}
 			const body = parse(read(file));
@@ -173,54 +140,29 @@ export function openTable(d: TableDeps) {
 	}
 	/** Takes the lowest free slot number for `body`; the link fails for all but one process per number. */
 	function claim(body: Body, queuedAt: number, count: SlotCount | undefined, awakeMs = 0): Held | undefined {
-		const raw = JSON.stringify(body), temp = join(dir, `.${body.id}.${hex(4)}.tmp`);
-		writeFileSync(temp, raw, { mode: 0o600 });
-		touch(temp);
-		try {
+		const raw = JSON.stringify(body);
+		return finished(dir, body.id, raw, (temp) => {
 			const taken = new Set(list(dir).flatMap((n) => { const m = LOCK.exec(n); return m ? [Number(m[1])] : []; }));
 			for (let k = 1; k <= 9999; k++) if (!taken.has(k) && link(temp, k)) return hold(k, raw, body, queuedAt, count, awakeMs);
 			return undefined;
-		} finally {
-			try { unlinkSync(temp); } catch { /* linked into place, or never made */ }
-		}
+		});
 	}
-	/** `<k>.lock` made from the finished file `temp`; false when another process holds that number. */
-	function link(temp: string, k: number): boolean {
-		try {
-			linkSync(temp, join(dir, `${k}.lock`));
-			return true;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-			throw error;
-		}
-	}
-	/** Writes `raw` whole under another name and links it into `<k>.lock`: a lost holder taking its slot back. */
+	/** Links a new file of `raw` into `<k>.lock`: a lost holder taking its slot back. */
 	function relink(k: number, raw: string, id: string): boolean {
-		const temp = join(dir, `.${id}.${hex(4)}.tmp`);
-		try {
-			writeFileSync(temp, raw, { mode: 0o600 });
-			touch(temp);
-			return link(temp, k);
-		} catch {
-			return false; // the next beat tries again
-		} finally {
-			try { unlinkSync(temp); } catch { /* linked into place, or never made */ }
-		}
+		try { return finished(dir, id, raw, (temp) => link(temp, k)); } catch { return false; } // the next beat tries again
 	}
 	function hold(k: number, raw: string, body: Body, queuedAt: number, count: SlotCount | undefined, waitedAwake: number): Held {
-		const file = join(dir, `${k}.lock`), took = now();
-		let released = false, lost = false, beatAt = stamp(), heldAwake = 0;
+		const file = join(dir, `${k}.lock`), took = now(), every = d.heartbeatMs ?? HEARTBEAT_MS, beats = beatWatch(d, every, stamp(), { id: body.id, slot: k });
+		let released = false, lost = false;
 		// A holder whose file was taken over or swept while it stalled keeps running, and takes its slot back at a beat that finds the slot free, so it counts again (review F009).
 		const beat = () => {
 			if (released) return;
-			const at = stamp(), gap = gapOf(beatAt, at);
-			heldAwake += awakeStep(beatAt, at, d.heartbeatMs ?? HEARTBEAT_MS);
-			if ((beatAt = at), gap > (d.heartbeatMs ?? HEARTBEAT_MS) + WAKE_MS) markWake(d, at.wall, { id: body.id, slot: k, gapMs: Math.round(gap), why: "beat" });
+			beats.beat(stamp());
 			if (!lost && read(file) !== raw) (lost = true), log("heavy-lost", { id: body.id, slot: k, why: "taken" });
 			if (lost) return void (relink(k, raw, body.id) && ((lost = false), log("heavy-retaken", { id: body.id, slot: k })));
 			try { touch(file); } catch { /* the next beat tries again */ }
 		};
-		const timer = setInterval(beat, d.heartbeatMs ?? HEARTBEAT_MS);
+		const timer = setInterval(beat, every);
 		timer.unref?.();
 		log(body.bypass ? "heavy-bypass" : "heavy-taken", body.bypass ? { id: body.id, slot: k, class: body.class, why: body.bypass } : { id: body.id, slot: k, class: body.class, tier: body.tier, waitedMs: took - queuedAt, awakeMs: Math.round(waitedAwake), level: count?.level });
 		return {
@@ -230,7 +172,7 @@ export function openTable(d: TableDeps) {
 				released = true;
 				clearInterval(timer);
 				if (!lost && read(file) === raw) try { unlinkSync(file); } catch { /* gone */ }
-				const at = stamp(), awakeMs = heldAwake + awakeStep(beatAt, at, d.heartbeatMs ?? HEARTBEAT_MS);
+				const at = stamp(), awakeMs = beats.awake(at);
 				log("heavy-released", { id: body.id, slot: k, heldMs: Math.round(heldDuration(at.wall - took, awakeMs)), awakeMs: Math.round(awakeMs) });
 			},
 		};
@@ -240,20 +182,11 @@ export function openTable(d: TableDeps) {
 		const id = hex(8), queuedAt = now(), pid = req.pid ?? process.pid, waitFile = join(waitDir, `${id}.json`);
 		const who = { v: 1 as const, id, pid, session: req.session, ...(req.matched && { matched: req.matched, unit: req.unit ?? req.session }), name: req.name, label: req.label, class: req.class, tier: req.tier, head: req.head, ...(req.tree ? { tree: req.tree } : {}) };
 		const leave = () => { try { unlinkSync(waitFile); } catch { /* not waiting */ } };
-		let last: Stamp | undefined, awake = 0; // this ticket's previous look, and the awake time of its wait
-		const waking = (at: Stamp, read: SlotCount) => {
-			const first = !last, gap = last ? gapOf(last, at) : 0;
-			if (last) awake += awakeStep(last, at, POLL_MS + JITTER_MS);
-			if ((last = at), gap > POLL_MS + JITTER_MS + WAKE_MS) markWake(d, at.wall, { id, gapMs: Math.round(gap), why: "look" });
-			return lookInWake(d, at.wall, read.rowAt, first ? id : undefined);
-		};
+		const looks = lookWatch(d, id);
 		/** The waiter's file, written whole under another name and renamed into place, or refreshed. */
 		const enter = () => {
 			try { return touch(waitFile); } catch { /* not there yet, or removed as dead: written again */ }
-			const temp = join(waitDir, `.${id}.${hex(4)}.tmp`);
-			writeFileSync(temp, JSON.stringify({ ...who, queuedAt } satisfies Waiter), { mode: 0o600 });
-			touch(temp);
-			renameSync(temp, waitFile);
+			finished(waitDir, id, JSON.stringify({ ...who, queuedAt } satisfies Waiter), (temp) => renameSync(temp, waitFile));
 		};
 		return {
 			id, queuedAt, leave,
@@ -262,10 +195,10 @@ export function openTable(d: TableDeps) {
 				if (read.total <= 0) return (leave(), { off: true });
 				mkdirSync(waitDir, { recursive: true, mode: 0o700 });
 				// Outside a wake a row over 5 minutes old reads green; a count with no row time is taken as it is.
-				const wake = waking(at, read), count = wake || read.rowAt === undefined || at.wall - read.rowAt <= DEVICE_FRESH_MS ? read : { ...read, inForce: slotsInForce(read.total, "green"), level: "green" as const };
+				const wake = looks.waking(at, read.rowAt), count = wake || read.rowAt === undefined || at.wall - read.rowAt <= DEVICE_FRESH_MS ? read : { ...read, inForce: slotsInForce(read.total, "green"), level: "green" as const };
 				const body: Body = { ...who, since: new Date(now()).toISOString(), ...(req.bypass ? { bypass: req.bypass } : {}) };
 				if (req.bypass) {
-					const held = claim(body, queuedAt, undefined, awake);
+					const held = claim(body, queuedAt, undefined, looks.awake());
 					if (held) return { held };
 				}
 				enter();
@@ -275,7 +208,7 @@ export function openTable(d: TableDeps) {
 				if (!wake && place <= free) {
 					const threads = req.threads?.();
 					if (threads && Number.isSafeInteger(threads) && threads > 0) body.cap = levelCap(threads, count.level);
-					const held = claim(body, queuedAt, count, awake);
+					const held = claim(body, queuedAt, count, looks.awake());
 					if (held && threads !== undefined) held.threads = threads;
 					if (held) return (leave(), { held });
 				}
@@ -318,5 +251,7 @@ export function heavyLines(l: Look, now: number, use?: ReadonlyMap<string, SlotU
 	const parts = l.holders.map((h) => ((u) => `${h.label} (${h.name ? `${h.name}, ` : ""}${u ? useText(u) : `${min(h.since)} min`})`)(use?.get(h.id)));
 	return [`heavy ${l.holders.length}/${l.count.inForce}: ${[...parts, ...(l.waiters.length ? [`${l.waiters.length} waiting`] : [])].join(" · ")}`];
 }
-/** The heavy line of a state folder's table, read only (`/boss board`). */
-export const boardHeavy = (stateDir: string, now: number) => heavyLines(openTable({ dir: heavyDirOf(lockDirOf(stateDir)), now: () => now, slots: () => slotCountOf(stateDir, now) }).look(), now, readSlotUse(stateDir, now));
+/** A look at a state folder's table, read only. */
+export const heavyLook = (stateDir: string, now: number): Look => openTable({ dir: heavyDirOf(lockDirOf(stateDir)), now: () => now, slots: () => slotCountOf(stateDir, now) }).look();
+/** The heavy line of that table (`/boss board`). */
+export const boardHeavy = (stateDir: string, now: number) => heavyLines(heavyLook(stateDir, now), now, readSlotUse(stateDir, now));

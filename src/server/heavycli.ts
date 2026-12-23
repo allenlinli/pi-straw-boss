@@ -1,15 +1,14 @@
-import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
-import { resolveExe } from "../exe.mjs";
 import { type HeavyClass, heavyOf, matched as matchedOf } from "../heavy.ts";
 import { type Caps, capLine, capsOf } from "../heavycaps.ts";
-import { heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
+import { heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, type HeavyRequest, type Holder, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
 import { readJobThreads } from "../host/jobenv.ts";
 import { isTier } from "../priority.ts";
 import { endGroup } from "../procs/group.ts";
-import { forgetOwned, noteOwned } from "../procs/killguard.ts";
+import { forgetOwned } from "../procs/killguard.ts";
+import { codeOf, startProgram } from "../procs/program.ts";
 import { heldDuration } from "./awake.ts";
 import { megabytes, readSlotUse, useText } from "./slotuse.ts";
 import { lockDirOf } from "./trainlock.ts";
@@ -42,11 +41,10 @@ function listText(l: Look, now: number, use: ReturnType<typeof readSlotUse>): st
 }
 
 export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
-	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep, [sub, ...rest] = argv;
-	const table = () => io.table ?? openTable({ dir: heavyDirOf(lockDirOf(io.stateDir)), ...stateReadings(io.stateDir, now), now, log: heavyLog(io.stateDir, io.env) });
+	const now = io.now ?? Date.now, [sub, ...rest] = argv;
 	if (sub === "list") {
 		if (rest.some((r) => r !== "--json")) return usage(io, `unknown option ${rest.find((r) => r !== "--json")}`);
-		const l = table().look(), use = readSlotUse(io.stateDir, now());
+		const l = tableOf(io).look(), use = readSlotUse(io.stateDir, now());
 		io.out(rest.length ? `${JSON.stringify({ ...l, use: [...(use?.values() ?? [])] })}\n` : listText(l, now(), use));
 		return 0;
 	}
@@ -60,77 +58,78 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 	const program = rest.slice(i + 1), { class: cls, tier, session, bypass } = flags;
 	if (!CLASSES.includes(cls ?? "") || !isTier(tier) || !session?.trim() || session.length > 200 || (bypass !== undefined && bypass !== "boss" && bypass !== "tower") || !program.length) return usage(io, "heavy run needs --class, --tier, --session and a program after --");
 
-	let signalled: string | undefined, wake = () => {};
-	const stopped = new Promise<void>((done) => (wake = done));
-	(io.signals ?? ((leave) => (["SIGTERM", "SIGINT", "SIGHUP"] as const).forEach((signal) => process.on(signal, () => leave(signal)))))((signal) => ((signalled ??= signal), wake()));
-
-	let held: Held | undefined, caps: Caps | undefined;
+	const stop = stopOf(io), taken = await takeSlot(program, { class: cls as HeavyClass, tier, session, name: flags.name ?? "", ...(flags.label !== undefined ? { label: flags.label } : {}), ...(flags.matched !== undefined ? { matched: flags.matched } : {}), ...(bypass ? { bypass } : {}) }, io, stop);
+	if (taken === "stopped") return STOPPED;
+	const { held, caps } = taken;
 	try {
-		const t = table();
+		if (io.env.SB_HEAVY_SLOT_FILE) try { writeFileSync(io.env.SB_HEAVY_SLOT_FILE, `${JSON.stringify({ at: now(), held: Boolean(held) })}\n`, { mode: 0o600 }); } catch { /* the job's limit then counts from its queue */ } // a link job's time limit counts from here (jobs/exec.ts); nothing is printed
+		return await runProgram(program, held, { ...io, env: { ...io.env, ...Object.fromEntries(caps?.set ?? []) } }, stop.asked);
+	} finally {
+		held?.release(); // before the process's last line
+	}
+}
+
+/** The exit code of a wrapper that was told to end. */
+export const STOPPED = 128 + constants.signals.SIGTERM;
+/** The signal that asks this process to end: a promise to race a wait with, and whether it came. */
+export interface Stop { asked: Promise<void>; came(): boolean }
+export function stopOf(io: Pick<HeavyIo, "signals">): Stop {
+	let came = false, wake = () => {};
+	const asked = new Promise<void>((done) => (wake = done));
+	(io.signals ?? ((leave) => (["SIGTERM", "SIGINT", "SIGHUP"] as const).forEach((signal) => process.on(signal, () => leave(signal)))))(() => ((came = true), wake()));
+	return { asked, came: () => came };
+}
+const tableOf = (io: HeavyIo) => io.table ?? openTable({ dir: heavyDirOf(lockDirOf(io.stateDir)), ...stateReadings(io.stateDir, io.now ?? Date.now), now: io.now ?? Date.now, log: heavyLog(io.stateDir, io.env) });
+
+export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched"> { label?: string; /** A held slot whose command is idle until this program ended (turncli.ts): the program runs on it when none is free. */ lend?(holders: readonly Holder[]): { k: number; id?: string } | undefined }
+/** Waits for the program's heavy slot, with a progress line at once and then one a minute; nothing is held when it needs none (it runs inside a slot, or the slots are off) or the table cannot be read. The caps of the level it was taken at are said on `out`. */
+export async function takeSlot(program: readonly string[], ask: SlotAsk, io: HeavyIo, stop: Stop): Promise<{ held?: Held | undefined; lent?: { k: number; id?: string } | undefined; caps?: Caps | undefined } | "stopped"> {
+	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep, { session, tier, bypass } = ask;
+	let held: Held | undefined, lent: { k: number; id?: string } | undefined, level: Held["level"], caps: Caps | undefined, { matched } = ask;
+	try {
+		const t = tableOf(io);
 		if (!io.env.SB_HEAVY_HELD && t.count().total > 0) {
 			const head = (program[1] === "-c" ? program[2] ?? "" : program.join(" ")).replace(/\s+/g, " ").trim().slice(0, 80), cwd = io.cwd ?? process.cwd();
 			// sb's own wrapper passes no --matched (CONTRACT.md's form of pi-todo-ledger): the rule that matched is found again from the command.
-			if (flags.matched === undefined) try { const found = heavyOf(program[1] === "-c" ? program[2] ?? "" : program.join(" "), readHeavyConfig(io.stateDir).rules); if (found) flags.matched = matchedOf(found); } catch { /* no rule read: no matched */ }
-			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: flags.matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: (flags.name ?? "").slice(0, 80), label: (flags.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: cls as HeavyClass, tier, head, ...(bypass ? { bypass } : {}) });
+			if (matched === undefined) try { const found = heavyOf(program[1] === "-c" ? program[2] ?? "" : program.join(" "), readHeavyConfig(io.stateDir).rules); if (found) matched = matchedOf(found); } catch { /* no rule read: no matched */ }
+			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: ask.name.slice(0, 80), label: (ask.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: ask.class, tier, head, ...(bypass ? { bypass } : {}) });
 			try {
 				for (let told = -Infinity; ;) {
 					const a = ticket.try();
-					if (a.held || a.off) { held = a.held; break; } // turned off meanwhile: it runs with no slot (review F003)
-					if (now() - told >= BEAT_MS) (told = now(), io.out(`${JSON.stringify({ progress: { message: `waiting for a heavy slot: ${ordinal(a.place)} of ${a.waiting}${flags.matched ? ` · matched: ${flags.matched.slice(0, 100)}` : ""}` } })}\n`));
-					await Promise.race([sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stopped]);
-					if (signalled) return 128 + constants.signals.SIGTERM;
+					if (a.held || a.off) { held = a.held; level = held?.level; break; } // turned off meanwhile: it runs with no slot (review F003)
+					if ((lent = ask.lend?.(a.holders))) { level = a.count.level; break; }
+					if (now() - told >= BEAT_MS) (told = now(), io.out(`${JSON.stringify({ progress: { message: `waiting for a heavy slot: ${ordinal(a.place)} of ${a.waiting}${matched ? ` · matched: ${matched.slice(0, 100)}` : ""}` } })}\n`));
+					await Promise.race([sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stop.asked]);
+					if (stop.came()) return "stopped";
 				}
 			} finally {
 				ticket.leave();
 			}
-			if (held?.level && !bypass) try {
+			if (level && !bypass) try {
 				const command = program.map((w) => `'${w.replaceAll("'", `'\\''`)}'`).join(" "); // preserve argv: only the shell classifier decides whether a -c argument is code
-				caps = capsOf(command, { level: held.level, threads: held.threads ?? io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
+				caps = capsOf(command, { level, threads: held?.threads ?? io.threads?.() ?? readJobThreads(io.stateDir), env: io.env, rules: readHeavyConfig(io.stateDir).rules });
 				const log = io.log ?? heavyLog(io.stateDir, io.env), line = caps && capLine(caps);
-				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held.id, var: name, value: value.slice(0, 40) });
+				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: held?.id ?? lent?.id, var: name, value: value.slice(0, 40) });
 				if (line) io.out(`${line}\n`);
 			} catch { caps = undefined; } // no level read: the slot is held, with no caps
 		}
 	} catch (error) {
 		io.err(`sb: the heavy slots cannot be read (${(error as Error).message}); the command runs without one\n`);
 	}
-	try {
-		if (io.env.SB_HEAVY_SLOT_FILE) try { writeFileSync(io.env.SB_HEAVY_SLOT_FILE, `${JSON.stringify({ at: now(), held: Boolean(held) })}\n`, { mode: 0o600 }); } catch { /* the job's limit then counts from its queue */ } // a link job's time limit counts from here (jobs/exec.ts); nothing is printed
-		return await runProgram(program, held, { ...io, env: { ...io.env, ...Object.fromEntries(caps?.set ?? []) } }, stopped);
-	} finally {
-		held?.release(); // before the process's last line
-	}
+	return { held, lent, caps };
 }
 
 /** Runs the program in a group of its own (where there are groups); a signal to this process ends the group: SIGTERM, then SIGKILL after 4 s. */
 async function runProgram(program: string[], held: Held | undefined, io: HeavyIo, stopped: Promise<void>): Promise<number> {
-	let file: string;
+	const p = await startProgram(program, { cwd: io.cwd ?? process.cwd(), env: { ...io.env, SB_HEAVY_SLOT_FILE: undefined, ...(held ? { SB_HEAVY_HELD: String(held.k), SB_HEAVY_ID: held.id } : {}) }, platform: io.platform, err: io.err });
+	if (typeof p === "number") return p;
 	try {
-		file = resolveExe(program[0]!, { env: io.env });
-	} catch (error) {
-		io.err(`${(error as Error).message}\n`);
-		return 127;
-	}
-	const group = (io.platform ?? process.platform) !== "win32";
-	const child = spawn(file, program.slice(1), { cwd: io.cwd ?? process.cwd(), stdio: "inherit", detached: group, env: { ...io.env, SB_HEAVY_SLOT_FILE: undefined, ...(held ? { SB_HEAVY_HELD: String(held.k), SB_HEAVY_ID: held.id } : {}) } });
-	const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null; error?: Error }>((done) => {
-		child.once("exit", (code, signal) => done({ code, signal }));
-		child.once("error", (error) => done({ code: null, signal: null, error }));
-	});
-	const pid = child.pid;
-	if (pid === undefined) {
-		const ended = await exited;
-		io.err(`could not start ${program[0]}: ${ended.error?.message ?? "no process"}\n`);
-		return 1;
-	}
-	noteOwned(pid);
-	try {
-		const first = await Promise.race([exited, stopped.then(() => "stop" as const)]);
-		if (first !== "stop") return first.error ? (io.err(`could not start ${program[0]}: ${first.error.message}\n`), 1) : first.code ?? 128 + (first.signal ? constants.signals[first.signal] : 0);
-		await endGroup(child, { group, graceMs: GRACE_MS, sleep: realSleep });
-		await Promise.race([exited, realSleep(500)]);
-		return 128 + constants.signals.SIGTERM;
+		const first = await Promise.race([p.exited, stopped.then(() => "stop" as const)]);
+		if (first !== "stop") return first.error ? (io.err(`could not start ${program[0]}: ${first.error.message}\n`), 1) : codeOf(first);
+		await endGroup(p.child, { group: p.group, graceMs: GRACE_MS, sleep: realSleep });
+		await Promise.race([p.exited, realSleep(500)]);
+		return STOPPED;
 	} finally {
-		forgetOwned(pid);
+		forgetOwned(p.pid);
 	}
 }

@@ -39,6 +39,7 @@ import { runCapacity } from "./capcli.ts";
 import { USAGE } from "./cliusage.ts";
 import { runParkAll } from "./clipark.ts";
 import { runHeavy } from "./heavycli.ts";
+import { runTurn } from "./turncli.ts";
 import { runReload } from "./reloadcli.ts";
 import { runQueue } from "./queuecli.ts";
 
@@ -54,7 +55,7 @@ const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
 	queue: { value: ["workspace", "ids", "quarantine", "restore"], switch: ["dry-run"] },
 	attention: { value: [], switch: [] }, "tower-inventory": { value: [], switch: [] }, worktrees: { value: [], switch: ["json", "apply"] },
 	park: { value: [], switch: ["all", "json"] }, unpark: { value: [], switch: ["all", "json"] },
-	up: { value: ["timeout", "dir", "label", "reason"], switch: ["exact", "force"] }, serve: { value: [], switch: [] }, stop: { value: [], switch: [] }, status: { value: [], switch: [] },
+	up: { value: ["timeout", "dir", "label", "reason"], switch: ["exact", "force"] }, serve: { value: [], switch: [] }, stop: { value: [], switch: [] }, status: { value: [], switch: ["url"] },
 	restart: { value: ["reason", "by"], switch: ["downgrade", "force"] }, logs: { value: ["lines"], switch: ["follow"] }, prompt: { value: ["workspace", "state-dir"], switch: [] }, procs: { value: ["owner", "checkout"], switch: [] }, pane: { value: ["checkout"], switch: ["force"] }, ward: { value: ["item", "until"], switch: ["stop"] }, doctor: { value: ["session"], switch: ["json"] }, train: { value: [], switch: [] }, run: { value: ["by", "detach", "detach-reason", "acl-token"], switch: ["detached"] }, prune: { value: [], switch: ["dry-run"] }, owner: { value: [], switch: ["json"] },
 };
 // `train` has a word of its own, and each word its flags.
@@ -167,6 +168,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	const env = deps.env ?? process.env, out = deps.out ?? ((text) => void process.stdout.write(text)), err = deps.err ?? ((text) => void process.stderr.write(text));
 	if (argv[0] === "capacity") return ((slot) => runCapacity(argv.slice(1), { stateDir: slot.stateDir, logFile: fileOf(slot, "log"), now: Date.now, out, err }))(slotOf(deps.stateDir ?? stateDirOf(env), env)); // the load monitor's reports (capcli.ts)
 	if (argv[0] === "heavy") return runHeavy(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // heavy-job slots (heavycli.ts): a heavy MonitorCreate's wrapper, and the table
+	if (argv[0] === "turn") return runTurn(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // resource lines (turncli.ts): a command waits for its turn, and the table
 	if (argv[0] === "job") return runJobExec(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, err }); // a box's link job, started detached by its runner (jobs/exec.ts)
 	if (argv[0] === "reload") return runReload(argv.slice(1), { env, out, err, ask: (request) => askProcs(makeCtx({ env, slot: slotOf(deps.stateDir ?? stateDirOf(env), env), version: deps.version ?? VERSION, cli: deps.cli ?? selfPath(), by: "cli reload", ...deps.ctx }), request) }); // the reload pass (reloadcli.ts), its own words and flags
 	if (argv[0] === "pool") return runPool(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, out, err }); // the work pool (pool/cli.ts), its own words and flags
@@ -206,7 +208,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			case "queue": return await runQueue(ctx, flags, json, err);
 			case "tower-inventory": return (json(await legacyInventory(slot, env)), 0);
 			case "worktrees": case "prune": return await prune();
-			case "status": return (json(await describe(ctx)), 0);
+			case "status": return (json(await describe(ctx, { url: flags.url === true })), 0);
 			case "logs": return await logs();
 			case "stop": return await stopCommand();
 			case "restart": return await restartCommand();

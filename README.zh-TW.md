@@ -17,7 +17,7 @@
 
 <p align="center"><img src="docs/gui-teams-zh-TW.png" width="49%" alt="唯讀的團隊名冊，下方有一台無人值守裝置的加入申請"> <img src="docs/gui-zen-menu-zh-TW.png" width="49%" alt="禪模式選單顯示 Straw Link 運作中，點這一列就能開啟團隊"></p>
 
-<p align="center"><img src="docs/gui-phone-map-zh-TW.png" width="27%" alt="手機上的「團隊」在工作地圖上方"> <img src="docs/gui-phone-teams-zh-TW.png" width="27%" alt="配對手機上的名冊列出各裝置的角色、上線狀態與信任等級"> <img src="docs/gui-phone-zen-menu-zh-TW.png" width="27%" alt="手機的禪模式選單，「團隊」在「離開禪」上方"></p>
+<p align="center"><img src="docs/gui-phone-map-zh-TW.png" width="27%" alt="手機上的「團隊」在工作地圖上方"> <img src="docs/gui-phone-teams-zh-TW.png" width="27%" alt="配對手機上的名冊列出各裝置的角色、上線狀態與信任等級"> <img src="docs/gui-phone-zen-menu-zh-TW.png" width="27%" alt="手機的禪模式選單，有 Straw Link 狀態與「團隊」入口"></p>
 
 ![展開對話中的待辦清單，任務旁會顯示點數](docs/gui-todo.png)
 

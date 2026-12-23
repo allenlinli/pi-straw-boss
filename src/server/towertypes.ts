@@ -20,6 +20,7 @@ import type { StowTimers } from "./towerstow.ts";
 import type { KidsPort } from "./runkids.ts";
 import type { WaitDigest, WaitList } from "./waitlist.ts";
 import type { LinkWaits } from "./linkwaits.ts";
+import type { LineReading } from "../lineboard.ts";
 import type { MainFact } from "./unitstop.ts";
 import type { UnitStopInput } from "../link/holdertypes.ts";
 import type { Runs } from "./runs.ts";
@@ -91,6 +92,8 @@ export interface TowersOptions {
 	expose?: (towers: Towers) => void;
 	/** The wait router (linkwaits.ts): a run's `waitsOn` and `ally_escalate`, and the press of a link card, act through it. */
 	waits?: Pick<LinkWaits, "sent" | "escalate" | "pressed" | "handleOf" | "newId" | "delegateCard">;
+	/** The server's last reading of the resource lines (linewatch.ts); without it, or before its first look, they are read when somebody asks. */
+	lines?: () => LineReading[] | undefined;
 }
 export interface Ensured { id: string; workspace: string; label: string; tab?: string; pane?: string; opened: boolean; resident?: true; live: boolean }
 export interface TowerRow { workspace: string; label: string; id: string; state: "waiting" | "registering" | "live"; queue: number; service?: ServiceStatus }

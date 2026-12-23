@@ -113,6 +113,20 @@ A main's unit card shows where its train cars stand, including which check a car
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-car-card.png" width="34%" alt="A main's cars and their current stages"> <img src="/pi-straw-boss/docs/img/gui-car-yard.png" width="64%" alt="Yard showing the selected train's steps and cars"></p>
 
+## Lines for shared machines
+
+**Lines**, in the strip above the map (behind **⋯** on a phone), shows who uses each shared machine or database now, for how long, who is next, and why somebody jumped the line. It also lists the computer's heavy jobs.
+Each agent's card says its own place, such as `box2: no. 2`.
+
+You can act on a line yourself:
+
+- **Change** moves an entry to the front, one earlier or one later, or takes it off the line.
+- **Pause** keeps the next one from starting, for a time or until **Go on** is pressed. What runs now goes on.
+- **Stop** ends a turn after you confirm. A command is stopped unfinished. An agent that works there by hand is told to stop, but sb does not end what it started there.
+
+The button shows a number only when a turn is over its limit and its agent does not answer. Open that agent, or stop its turn.
+[Resource lines](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#resource-lines) has the rules.
+
 ## Opening and closing
 
 - **+ New base**, the last card on the map, opens a base in a folder you pick, with one chatter and no tower. The folder picker stays inside your home folder and skips hidden folders.
@@ -125,7 +139,7 @@ The same operations are typed commands too: `/boss open`, `/boss close`, `/boss 
 
 ## Views
 
-Each device picks its view on the settings page: Auto, Standard, Geek, Raven Keep, or Storybook. Zen is not a view but a mode you enter from any of them (below).
+Each device picks its view on the settings page: Auto, Standard, Geek, Raven Keep, or Storybook. The view is how **Dashboard**, the whole page, looks; Zen is the page's other mode (below).
 `/boss gui view <name>` sets the default for devices on Auto; no page, paired phones included, can change it.
 
 - **Standard** is the map above.
@@ -147,9 +161,10 @@ Look beside the animal icons to read a unit’s state: pencil for work, envelope
 ## Zen
 
 Zen is for the hours when you are answering the net rather than steering it.
-The **Zen** button in the header, beside the gear, enters it from any view (on a phone it is an ensō; in Geek it reads `[Zen]`).
-This device stays in Zen across reloads until you leave it; another open tab is never switched.
-Leaving shows your own view again: Standard, Geek, Raven Keep, or Storybook. The settings page sets Zen aside while it is open.
+The switch at the start of the header picks the mode, **Dashboard** or **Zen**, and stays in the same place in both (on a phone it shows two icons: a grid and a circle).
+This device stays in Zen across reloads until you switch back; another open tab is never switched.
+Switching keeps what you were doing: the card with your unsent answer, the message to the head tower, the session beside you, and how far you had scrolled in Dashboard.
+**Dashboard** shows your own view again: Standard, Geek, Raven Keep, or Storybook. The settings page sets Zen aside while it is open.
 
 When something waits for you, Zen shows that one thing alone: no map.
 A card never takes the screen by itself: one quiet line says how many wait, and **Enter**, or a tap on the line, takes the next, blocking questions first.
@@ -166,7 +181,7 @@ A companion session shows its live log and composer.
 | --- | --- |
 | Enter | Takes the next card; then presses its main button (Allow, Trust, the first choice, Run), never inside a text field. On a card that waits for you, it picks the first row and moves on to **Send**. |
 | Enter or Space | Ends the breathing pause early |
-| Esc | Answers or skips the card; a second Esc within 600 ms leaves Zen for your view |
+| Esc | Closes a menu, folds an input, or cancels or skips the card. It never leaves Zen |
 | `[` or `]` | Steps to a session to keep you company |
 | H | Opens *Context* on a card: the unit's session log inside the card, read-only, while you can still answer |
 | ⌘K (Ctrl+K off a Mac) | Opens a command palette for the page's actions |
@@ -181,7 +196,7 @@ If the page is hidden or out of focus, **Remind** can send one system notificati
 
 Open **⋯ → Straw Link** to check the status and visit **Teams**.
 Back returns to Zen.
-For the full **Link** list, leave Zen: join requests, relay outages and other notices stay on that list and never interrupt a card.
+For the full **Link** list, switch to Dashboard: join requests, relay outages and other notices stay on that list and never interrupt a card.
 
 ### Headless runs
 With headless tower runs on, a dialog a run waits on is a card on this computer's page only, queued for Enter like any other: Allow or Deny, an option and Send, or a field and Send. An approval card holds off a fast or held Enter for 400 ms.
@@ -192,7 +207,7 @@ See [Headless runs in Zen](/pi-straw-boss/docs/reference/how-it-works/browser-vi
 Sound effects follow the settings page's Sound effects switch (off by default): a singing bowl when an item takes the screen, a wooden fish when one is done.
 Put audio files in `~/.pi/agent/straw-boss-music/` and Zen shows a ♪ in the corner that plays them on a loop, while the Background sound switch is on.
 
-<p align="center"><img src="/pi-straw-boss/docs/img/gui-zen-menu.png" width="49%" alt="The Zen menu shows the Straw Link status and a link to Teams above Leave Zen"> <img src="/pi-straw-boss/docs/img/gui-zen-music.png" width="49%" alt="The Zen view with a music folder: the ♪ switch and the open track list"></p>
+<p align="center"><img src="/pi-straw-boss/docs/img/gui-zen-menu.png" width="49%" alt="The Zen menu shows the Straw Link status and a link to Teams"> <img src="/pi-straw-boss/docs/img/gui-zen-music.png" width="49%" alt="The Zen view with a music folder: the ♪ switch and the open track list"></p>
 
 The head tower lives under Zen's breathing circle; see [The head tower](/pi-straw-boss/docs/guide/head-tower/).
 

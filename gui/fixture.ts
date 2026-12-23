@@ -21,6 +21,7 @@ import { openThen } from "./terminalthen.ts";
 import { kindsFromUrl } from "./demo-kinds.ts";
 import { asksFromUrl } from "./demo-asks.ts";
 import { trainsFromUrl } from "./demo-trains.ts";
+import { linesFromUrl } from "./demo-lines.ts";
 import { installAutoDemo } from "./demo-auto.ts";
 import { RUN_STATES, runsFromUrl, runsHeadless } from "./demo-runs.ts";
 
@@ -160,6 +161,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	if (headNow && waitDemo === "cards" && net.head?.service) Object.assign(net.head.service, { memory: { rev: 1, standing: 0, decisions: 0, waits: 1, bossWaits: [headCardWait(Date.now())], proposals: [] } }); // `?waits=cards&head=<state>`: the head tower's own card, in the head's words (Q3)
 	boardFromUrl(net, Date.now(), (change) => ((net = structuredClone(net)), change(net), current?.send("message", net))); // `?board` (demo-board.ts)
 	trainsFromUrl(net, Date.now()); // `?trains=<state>` (demo-trains.ts)
+	linesFromUrl(net, Date.now(), (change) => ((net = structuredClone(net)), change(net), current?.send("message", net))); // `?lines=<state>` (demo-lines.ts)
 	kindsFromUrl(net); // `?kinds`: one unit of every kind (demo-kinds.ts)
 	asksFromUrl(net, Date.now()); // `?asks`: the open questions to the boss (demo-asks.ts)
 	const allyParam = new URLSearchParams(location.search).get("ally"), allyScenes = (allyParam ?? "").split(","); allyDemo(net.link!, allyParam, Date.now(), (ms, change) => void setTimeout(() => ((net = structuredClone(net)), change(net.link!), (net.link!.units[0]!.at = Date.now() - 5_000), current?.send("message", net)), ms)); // `?ally=idle|crashed|trust|held|closing|rerun|stale|long|gone|mate|units|teams`, a comma list (`ask,teams`): the states of the ci-box ally base's unit card (demo-ally.ts)
@@ -243,9 +245,8 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	// `?zen=idle&end=<ms>` ends the companion's session that long on, `&lost=<ms>` takes its control: Zen keeps the screen (Z-D20).
 	for (const [name, change] of [["end", (u: Unit) => ((u.ended = true), (u.control = false), (u.mark = "done"))], ["lost", (u: Unit) => (u.control = false)]] as const) { const at = new URLSearchParams(location.search).get(name); if (at !== null) setTimeout(() => linkIo.change((n) => change(units(n).find((x) => x.key === "a1")!)), Number(at)); }
 	if (zen === "idle" || zen === "alone" || zen === "blocking" || zen === "chain" || zen?.startsWith("head") || isLinkState(zen) || runsHeadless(zen, new URLSearchParams(location.search))) quietUntil = Date.now() + ((zen ?? "").startsWith("head") || runsHeadless(zen, new URLSearchParams(location.search)) || zen === "blocking" || zen === "chain" || isLinkState(zen) ? 900_000 : 90_000); // the strip fades over minutes: nothing waits for a quarter of an hour
-	// A visit starts at the breathing circle (Z-D16): `idle` and `palette` start their first visit as if the boss had stepped to billing-main with `]`; a later visit starts at the circle, as the page does.
-	let first = zen === "idle" || zen === "palette";
-	const zenStart = () => (first ? ((first = false), { key: "a1", ws: "w1" }) : undefined);
+	// A loaded page starts at the breathing circle (Z-D16): `idle` and `palette` start as if the boss had stepped to billing-main with `]`.
+	const zenStart = () => (zen === "idle" || zen === "palette" ? { key: "a1", ws: "w1" } : undefined);
 	setInterval(() => ((clock = Date.now()), advance() && current?.send("message", net)), tick);
 	const control: Control = {
 		// The overlay a drop or silence brings up is modal over this toolbar too, so the demo restores itself: a drop a few seconds on, a silence a few seconds after the watchdog has noticed it.

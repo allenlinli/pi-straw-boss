@@ -34,7 +34,7 @@ function words({ kind, reason, by, status, retry }: ReturnType<typeof resultOf>,
 }
 export const said = (r: Answer, cancelled = false) => words(resultOf(r), cancelled);
 /** `focus` returns when the panel comes back; `lost` when a disabled control is enabled again. */
-interface Panel extends DialogState { copy?: string; first?: () => HTMLButtonElement | HTMLInputElement | undefined; el: HTMLElement; note: HTMLElement; send?: HTMLButtonElement; cancel?: HTMLButtonElement; controls: (HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement)[]; pick: () => Pick | undefined; focus?: HTMLElement; lost?: HTMLButtonElement | HTMLInputElement; away?: boolean }
+interface Panel extends DialogState { copy?: string; first?: () => boolean; el: HTMLElement; note: HTMLElement; send?: HTMLButtonElement; cancel?: HTMLButtonElement; controls: (HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement)[]; pick: () => Pick | undefined; focus?: HTMLElement; lost?: HTMLButtonElement | HTMLInputElement; away?: boolean }
 
 /** A long question scrolls inside its card on a phone (style.css, the card's `max-height`): `data-more` is set while more of it lies below, with the words the cue says, so a list that ends under the Send row is never taken for the whole list. */
 function cue(el: HTMLElement) {
@@ -142,8 +142,8 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 		if (x?.focus && (!document.activeElement || document.activeElement === document.body)) x.focus.focus();
 	};
 	return {
-		/** Focus the chosen or first option of the first question. */
-		enter() { const to = cur && !cur.done ? cur.first?.() : undefined; return Boolean(to && !to.disabled && (to.focus(), true)); },
+		/** The focus goes into the form (askkeys.ts `wire`). */
+		enter: () => Boolean(cur && !cur.done && cur.first?.()),
 		/** Press the panel's Cancel; when it cannot be pressed, Zen's Esc skips the card instead. */
 		cancel() { const b = cur && !cur.done ? cur.cancel : undefined; return Boolean(b && !b.disabled && (b.click(), true)); },
 		sending: () => busy, // any answer from this panel set is on its way (the panel on show may be another by then)

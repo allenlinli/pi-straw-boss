@@ -1,10 +1,10 @@
-import { type Choice, type Face, viewOf, type View } from "../src/views.ts";
+import { type Choice, type Face, type ModeFace, viewOf, type View } from "../src/views.ts";
 import { type Phase, phaseNow } from "./phase.ts";
 import { pageThemes, type ManifestMap } from "./themes/manifest.ts";
 import { createPrefs, KEYS } from "./prefs.ts";
 
 // The page's theme: Standard (the Tokyo Night palette with its motion), Geek (black, monospace, AAA contrast, nothing moves; themes/geek), or Raven Keep (themes/raven). Zen is no theme but a mode (mode.ts,
-// docs/specs/2026-11-26-storybook-theme/spec.md Part A): the page's face (`data-view` on <html>) is Zen while the mode is on and the route is not the settings page (`zen()`, which pagecore.ts says), and the theme otherwise.
+// docs/specs/2026-11-26-storybook-theme/spec.md Part A): the page's face (`data-view` on <html>) is Zen while that is the mode and the route is not the settings page (`own()`, which pagecore.ts says), and the theme otherwise.
 // The choice is the device's: Auto, Standard, Geek, or Raven Keep in localStorage `sb.view`. An explicit theme wins; Auto (also a missing or invalid value, a legacy `zen` included)
 // follows the server's default when the boss set one (`/boss gui view`), else the OS, Geek when it asks for more contrast (prefers-contrast: more).
 // The server's default is not the device's to write: it comes in the page's `<meta name="sb-view">` (read here before the first paint, so a following page shows it with
@@ -46,15 +46,15 @@ export function domEnv(): ViewEnv {
 	};
 }
 
-/** `zen`: whether the page shows Zen now (the mode is on and the route is not the settings page; pagecore.ts `zenOn`). Without it the face is the theme. */
+/** `own`: the mode's own look, while the page shows one (viewface.ts `ownFace`, by pagecore.ts). Without it the face is the theme. */
 /** `phase`: Storybook's day or night now (phase.ts), read at each draw. */
-export function mountView(env: ViewEnv = domEnv(), zen: () => boolean = () => false, phase: () => Phase = () => phaseNow()) {
+export function mountView(env: ViewEnv = domEnv(), own: () => ModeFace | undefined = () => undefined, phase: () => Phase = () => phaseNow()) {
 	// Standard's colour is the one the page came with: boot.js may already have painted a theme's (Zen's, the theme's) over it, and kept the original in data-standard (RV-F002).
 	const listeners: ((view: View, cause: Cause) => void)[] = [], serverListeners: ((server: Choice) => void)[] = [], standard = env.meta?.dataset?.standard ?? env.meta?.content ?? "";
 	const prefs = createPrefs(env.storage), read = () => choiceOf(prefs.get("view")); // storage refused: the OS decides
 	let choice = read(), server = choiceOf(env.server?.content), shown: View | undefined;
 	const now = () => resolve(choice, env.media.matches, server);
-	const face = (): Face => (zen() ? "zen" : now());
+	const face = (): Face => own() ?? now();
 	/** A `pick` tells the listeners every time, even when the theme it resolves to is the one shown; a `follow` only when the theme changed. */
 	function apply(cause?: Cause) {
 		const view = now(), shows = face();
@@ -123,6 +123,3 @@ export function mountPick(group: HTMLElement, view: PageView, label?: (server: C
 	view.onStored(() => (view.reread(), sync()));
 	sync();
 }
-
-/** The header's Zen button (`#zen-enter`): in every theme's header, the settings page's included, while the shell shows; a press turns the mode on (viewface.ts `enter`). */
-export const mountZenEnter = (button: Pick<HTMLElement, "addEventListener">, enter: () => void) => button.addEventListener("click", () => enter());

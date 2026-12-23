@@ -5,6 +5,7 @@ import { carriesSlip } from "../carslip.ts";
 import { type Fork, forksDir, readFork } from "../fork.ts";
 import { bodyOf, fieldsOf, type Party, ROLE_WORDS, stamp } from "../header.ts";
 import type { Pane, Session } from "../herdr.ts";
+import { headsUpText, type LineReading, linesIn, linesSection, requestedLine } from "../lineboard.ts";
 import { startOf } from "../startof.ts";
 import { isManifest, trainFromRequest, trainLabel } from "../trainrole.ts";
 export { isManifest };
@@ -21,6 +22,7 @@ import { raisedWait } from "./allywait.ts";
 import { type DirectCall, directLine, directRoute, directSlip, directWait, isSlipCall, type RouteDeps, type SlipDeps, type WaitDeps } from "./towerdirect.ts";
 import { type DirectKind, readTowerRuns } from "./towerruns.ts";
 import { directNotice, isHandedNotice, type NoticeDeps } from "./towernotice.ts";
+import { cliCommand } from "./version.ts";
 import { closeTrain, directTrain, openedTrain, type TrainDeps, trainEnded } from "./towertrain.ts";
 
 // The quiet gate of a tower identity's intake (docs/specs/2026-11-28-tower-quiet.md; boss 2026-11-28 「塔台只要有辦法查帳就好」): a `call_tower` milestone is recorded in the logbook (logbook.ts) and wakes no run, unless
@@ -80,7 +82,7 @@ function sortOne(text: string, from: string, asked: Parameters<typeof sortCall>[
 }
 
 /** `sleep` waits between looks at a busy logbook lock; `lock` is the lock's own deps (trainlock.ts), for a test. */
-export interface GateDeps { slot: Slot; now(): number; log(event: string, facts: Record<string, string>): void; notice(workspace: string, text: string, key: string): boolean; sleep?(ms: number): Promise<void>; lock?: LockDeps }
+export interface GateDeps { slot: Slot; now(): number; log(event: string, facts: Record<string, string>): void; notice(workspace: string, text: string, key: string): boolean; /** The resource lines (lineboard.ts). */ lines?(): LineReading[]; sleep?(ms: number): Promise<void>; lock?: LockDeps }
 /** One message at the intake: the service, its connection and net reading, and the intake's own steps (queue the event and wake, remember the message as seen). */
 /** `queue` takes sb's note for the run, on the same event; `slip` is what the direct path of a car slip reads (towerdirect.ts), absent where the tower opens no integrator; `wait`, `route`, `train` and `notice` are a device wait's, a route's, a train's, and a car notice an integrator hands on. */
 export interface Intake { record: ServiceRecord; client?: IntercomLike; read?(): Promise<{ sessions: Session[]; ps: Pane[] }>; queue(note?: string, dlv?: string): void; seen(): void; slip?: SlipDeps; wait?: WaitDeps; route?: RouteDeps; train?: TrainDeps; notice?: NoticeDeps }
@@ -107,6 +109,7 @@ export function createGate(d: GateDeps) {
 	const inflight = new Map<string, { hash: string; job: Promise<boolean> }>();
 	/** The trains whose close after a done milestone is under way (towertrain.ts `closeTrain`), by session id. */
 	const closing = new Set<string>();
+	const lineRows = () => { try { return d.lines?.() ?? []; } catch { return []; } }; // lines that cannot be read answer nothing
 	const sleep = d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
 	let own: string | undefined;
 	/** The logbook lock, or why it could not be had. */
@@ -153,7 +156,7 @@ export function createGate(d: GateDeps) {
 	};
 	const netOf = (i: Intake) => (i.read ? i.read() : Promise.reject(new Error("no net reader"))).catch((cause: Error) => cause);
 	/** Whether the call wakes a run, by what the net and the boards say; the open heads-ups are compared later, with the write (quiet-F010). A net that cannot be read wakes it: the safe way to be wrong. */
-	const classify = async (i: Intake, from: Session, sort: Extract<Sort, { wake: boolean }>, e: Omit<BookEntry, "seq">): Promise<Verdict> => {
+	const classify = async (i: Intake, from: Session, sort: Extract<Sort, { wake: boolean }>, e: Omit<BookEntry, "seq">, body: string): Promise<Verdict> => {
 		if (sort.book === "milestone") {
 			if (sort.wake) return { wake: true, why: "it answers the tower's request" };
 			// A milestone from a main whose pane says a tower opened it (`sb_opened_by`) is its done report: the tower relays it and closes the main.
@@ -162,6 +165,9 @@ export function createGate(d: GateDeps) {
 			return net.ps.find((p) => p.pane_id === net.sessions.find((s) => s.id === from.id)?.herdrLocation?.paneId)?.tokens?.sb_opened_by ? { wake: true, why: "a main a tower opened" } : { wake: false };
 		}
 		if (sort.wake) return { wake: true, why: "a session this tower asked" };
+		// A call whose first line is `line: box2` asks the tower to change something there (docs/specs/2026-12-23-baton.md, The tower).
+		const at = requestedLine(body, lineRows());
+		if (at) return { wake: true, why: "line", clash: { short: `it asks about the line ${at.look.line}`, notice: `A request about a resource line, yours to decide with tower_line; answer its sender. Now:\n${linesSection([at], d.now()).lines.join("\n")}` } };
 		if (!e.resources?.length) return { wake: false };
 		const net = await netOf(i);
 		if (net instanceof Error) return { wake: true, why: `the boards could not be read: ${cutText(net.message, 80)}` };
@@ -169,10 +175,10 @@ export function createGate(d: GateDeps) {
 		return board ? { wake: true, why: "board", clash: board } : { wake: false };
 	};
 	/** The sender's line after a call that woke nothing: a heads-up is answered; a milestone only when its sender expects a reply. */
-	const answer = (i: Intake, from: Session, fields: Record<string, string>, e: BookEntry) =>
+	const answer = (i: Intake, from: Session, fields: Record<string, string>, e: BookEntry, lines: readonly LineReading[]) =>
 		e.kind === "milestone"
 			? fields.reply === "expected" ? reply(i, from, fields, "sb: recorded your milestone in the tower's logbook; a milestone wakes no tower run, so no answer comes. If you need one, call_tower again with why blocked.") : Promise.resolve()
-			: reply(i, from, fields, e.resources?.length
+			: reply(i, from, fields, lines.length ? headsUpText(lines, (x) => x.session === from.id || x.to === from.id, d.now(), cliCommand()) : e.resources?.length
 				? `sb: recorded your heads-up for the tower (open until ${hhmm(e.until!)}); no clash seen with the open heads-ups or your workspace's boards, so no tower run woke. Go ahead.`
 				: `sb: recorded your heads-up for the tower (open until ${hhmm(e.until!)}); it names nothing sb can compare (a port, branch, database, host, or deploy target), so no clash can be seen and no tower run woke. Go ahead.`);
 	/**
@@ -189,8 +195,10 @@ export function createGate(d: GateDeps) {
 			return true;
 		}
 		const base = { kind: sort.book, workspace: ws, label: i.record.label, at: now, from: { id: from.id, name: cutText(from.name ?? from.id, 80) }, text: cutText(body), msg: baseId(message.id), hash, ...(fields.reply === "expected" ? { reply: true as const } : {}) };
-		const draft = sort.book === "heads-up" ? { ...base, resources: resourcesOf(body), until: untilOf(body, now) } : base;
-		const read = over?.verdict ?? (await classify(i, from, sort, draft)), held = sort.book === "heads-up" ? await lock() : undefined;
+		// A resource with a line needs no comparison: the line says who goes when. The answer names it, or the sender's place in it.
+		const named = sort.book === "heads-up" ? linesIn(body, lineRows()) : [], names = new Set(named.map((r) => r.look.line));
+		const draft = sort.book === "heads-up" ? { ...base, resources: resourcesOf(body).filter((r) => !names.has(r)), until: untilOf(body, now) } : base;
+		const read = over?.verdict ?? (await classify(i, from, sort, draft, body)), held = sort.book === "heads-up" ? await lock() : undefined;
 		let verdict: Verdict, e: BookEntry;
 		try {
 			// One step, with nothing awaited: the open heads-ups of every slot as they are now, then the write, so two heads-ups whose reads overlapped still see each other (quiet-F010).
@@ -210,11 +218,12 @@ export function createGate(d: GateDeps) {
 		if (e.woke) {
 			d.log("tower-gate-wake", { workspace: ws, kind: e.kind, from: from.id, seq: String(e.seq), why });
 			i.queue([e.clashNote ?? e.clash, over?.note].filter(Boolean).join("\n") || undefined);
+			if (named.length && why !== "line") void answer(i, from, fields, e, named).catch(fail);
 			return true;
 		}
 		i.seen();
 		d.log("tower-gate-quiet", { workspace: ws, kind: e.kind, from: from.id, seq: String(e.seq) }); // a test waits for it
-		void answer(i, from, fields, e).catch(fail);
+		void answer(i, from, fields, e, named).catch(fail);
 		return true;
 	};
 	/** Queue the route guidance on the call itself so the run takes both in one turn; a net that cannot be read queues the call with a notice that says so, and the run reads the topics with board_read. */

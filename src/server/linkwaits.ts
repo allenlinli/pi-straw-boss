@@ -82,6 +82,8 @@ export interface LinkWait extends WaitMarks {
 	toldTo?: Who[];
 	toldAt?: number;
 	claimedBy?: Who;
+	/** In: when this side last sent a note in its thread. */
+	noted?: number;
 	/** The card on the boss's list (`W<n>`) and whether it is another wait's card this one folded into. */
 	card?: string;
 	folded?: true;
@@ -253,7 +255,7 @@ export function createLinkWaits(d: WaitsDeps) {
 	 */
 	const movable = (ws: string, w: LinkWait, now: number) => ((e) => (e && (e.state === "open" || e.state === "answered") ? e.state === "open" && !e.press && !e.parked : !!w.folded))(readMemory(d.slot, ws, now).memory.entries.find((x) => x.id === w.card));
 	/** A sweep's own marks (`gone`, `nudged`): no state change, so the wait's `at` stays when its state last changed. */
-	const mark = (ws: string, n: number, patch: WaitMarks & Pick<LinkWait, 'claimedBy' | 'toldTo'>) => change(ws, (l) => void Object.assign(l.entries.find((e) => e.n === n) ?? {}, patch));
+	const mark = (ws: string, n: number, patch: WaitMarks & Pick<LinkWait, 'claimedBy' | 'toldTo' | 'noted'>) => change(ws, (l) => void Object.assign(l.entries.find((e) => e.n === n) ?? {}, patch));
 	const signals = waitSignals(d, mark);
 	const mainsOf = async (ws: string) => waitMains(ws, await d.net(), d.deviceId());
 	const flushLine = async (ws: string, w: LinkWait) => {
@@ -543,6 +545,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		const wire: WaitWire = { id: randomBytes(16).toString("hex"), state: "open", owner: "", what: waitWhat(text.split("\n")[0] ?? "") || w.what, handle: handle(from), kind: "notice", re: w.wait };
 		const sent = await receipts.deliver(ws, [{ team: w.team, device: w.device, text, wait: wire }], { n: w.n, label, writer: from });
 		if (!sent.ok) throw new Error(`The note on L${w.n} was not sent to ${label} (${sent.error ?? "no reason"})`);
+		mark(ws, w.n, { noted: d.now() });
 		d.log("link-wait-note", { ws, n: w.n });
 		if (sent.queued) return `Your note on L${w.n} is queued for ${label}; the server retries it. L${w.n} stays ${w.state}.`;
 		return `Your note on L${w.n} went to ${label}: the main that waits on it there gets it. L${w.n} stays ${w.state}; answer it with done or declined when it is finished.`;
@@ -812,10 +815,10 @@ export function createLinkWaits(d: WaitsDeps) {
 				if (sent.queued) return `L${w.n} is ${state}; your decision is queued for ${restrictLabel(w.label)}.`;
 				return state === "done" ? `L${w.n} is done. Your answer goes to ${restrictLabel(w.label)} as the boss's delegate's (yours), not the boss's.` : `L${w.n} is ${state}. The card goes to the boss on ${restrictLabel(w.label)}, with your words as the reason.`;
 			}
+			if ((w.kind === "reply" || w.kind === "notice") && message?.trim()) throw new Error(`L${w.n} is a ${w.kind}: nothing goes back for it, so your message would be lost. L${w.n} stays open. Send the message with call_tower standing {device}, then close L${w.n} with an empty message`);
 			const text = message?.trim() || `${who.name} on ${d.selfLabel()} ${state === "done" ? "marked it done" : "declined it"}.`;
 			let queued = false;
 			if (w.kind !== "reply" && w.kind !== "notice" && (w.kind !== "incident" || message?.trim())) {
-			if ((w.kind === "reply" || w.kind === "notice") && message?.trim()) throw new Error(`L${w.n} is a ${w.kind}: nothing goes back for it, so your message would be lost. L${w.n} stays open. Send the message with call_tower standing {device}, then close L${w.n} with an empty message`);
 				const sent = await answer(ws, w, state, text, from);
 				queued = sent.queued === true;
 				if (!sent.ok) throw new Error(`L${w.n} stays open: the answer to ${restrictLabel(w.label)} was not sent (${sent.error ?? "no reason"})`);

@@ -3,7 +3,7 @@ import { resolveExe } from "../exe.mjs";
 import { heavyOf } from "../heavy.ts";
 import type { Holder as SlotHolder } from "../heavyslots.ts";
 import { JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
-import { type Attempt, type End, type Entry, graceOf, type Leader, type Line, lineNames, lineOf, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
+import { type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
 import { afterText, forecast, forecastText, frontText, holderText, lineText, leftText, missText, parseAfter, parseRange, parseSpan, pauseText, rangeText, spanText } from "../linetext.ts";
 import { tierOf } from "../priority.ts";
 import { type Left, openFamily } from "../procs/family.ts";
@@ -181,7 +181,7 @@ function capClock(cap: number, now: () => number) {
 /** Runs the program inside its turn: its heavy slot when it needs one, its cap, the end of all it started, and the turn passed on. `lost`: the turn went on while this process stood still, and nothing ran; `back`: this process was
  * told to end before the program started, and the place is kept. No `turn`: the program runs inside an outer one. */
 async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io: TurnIo, stop: Stop): Promise<number | "lost" | "back"> {
-	const now = io.now ?? Date.now, grace = () => graceOf(io.stateDir, io.env, GRACE_MS);
+	const now = io.now ?? Date.now;
 	const change = async (what: () => unknown) => { try { return await settle(what, PASS_MS) !== undefined; } catch { return false; } };
 	const pass = async (how: End, ms?: number, behind?: readonly Left[]) => { if (turn && !(await change(() => turn.end(how, ms, behind)))) await change(() => turn.leave(how, ms, true)); }; // a turn that cannot be passed on is freed as a dead one's is
 	const back = async () => { if (turn) await change(() => turn.back()); return "back" as const; };
@@ -197,7 +197,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 		if (typeof p === "number") return (held?.release(), await pass("failed"), p);
 		noted.add(p.pid);
 		const leaderOf = (pid: number): Leader => { const started = startOf(pid); return { pid, ...(started ? { started } : {}) }; }, leader = leaderOf(p.pid), guard = p.group ? guardProgram(leader) : undefined;
-		const drop = async () => { p.drop(); await endGroup(p.child, { group: p.group, graceMs: grace(), sleep: realSleep }); await Promise.race([p.exited, realSleep(500)]); guard?.ended(); };
+		const drop = async () => { p.drop(); await endGroup(p.child, { group: p.group, graceMs: GRACE_MS, sleep: realSleep }); await Promise.race([p.exited, realSleep(500)]); guard?.ended(); };
 		let over = false, written = JSON.stringify({ groups: [] });
 		/** The program's own end; what it started may run on, till `passBy` at most. */
 		let own: { exit: Exit; code: number; ms: number; passBy?: number } | undefined;
@@ -260,7 +260,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 			if (first !== "ended" && !(first === "cap" && done?.passBy !== undefined)) { // a program that ended by itself before its cap keeps what it left
 				if (first === "cap") io.err(`sb: «${req.what}» reached its cap of ${spanText(req.cap)} and is stopped\n`);
 				if (first === "killed") io.err(`sb: the program was ended by ${done!.exit.signal}, so what it left running is stopped: ${leftText(family!.left())}\n`);
-				if (family) gone = await family.end(grace()); else await endGroup(p.child, { group: false, graceMs: grace(), sleep: realSleep });
+				if (family) gone = await family.end(GRACE_MS); else await endGroup(p.child, { group: false, graceMs: GRACE_MS, sleep: realSleep });
 				await Promise.race([p.exited, realSleep(500)]);
 			}
 			held?.release();

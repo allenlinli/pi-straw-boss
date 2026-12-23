@@ -9,7 +9,7 @@ import { isTier, type Tier } from "./priority.ts";
 export const TURN_BOSS = "SB_TURN_BOSS", TURN_TODO = "SB_TURN_TODO";
 /** The turns a program runs in (server/turncli.ts). */
 export const TURN_HELD = "SB_TURN_HELD";
-/** Their names, `<line>:<entry>` each. A server or a session started inside a turn carries them on after it: whether one still stands is the line's to say (`graceOf`, lines.ts). */
+/** Their names, `<line>:<entry>` each. A server or a session started inside a turn carries them on after it: whether one still stands is the line's to say (server/turncli.ts). */
 export const heldTurns = (env: NodeJS.ProcessEnv) => (env[TURN_HELD] ?? "").split(" ").filter(Boolean);
 const CALLS = /\bturn\s+run\b/;
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Entry, graceOf, HISTORY_RUNS, KEEP_MS, LINE_STEP_MIN, type Line, lineOf, openLine, type Ticket, trimPast, type Turn, type TurnRequest } from "../src/lines.ts";
+import { type Entry, HISTORY_RUNS, KEEP_MS, LINE_STEP_MIN, type Line, openLine, type Ticket, trimPast, type Turn, type TurnRequest } from "../src/lines.ts";
 import { forecast, lineText, missText, parseAfter, parseRange, parseSpan, rangeText } from "../src/linetext.ts";
 import { takeLock } from "../src/server/trainlock.ts";
 import { STALE_MS } from "../src/slotfiles.ts";
@@ -428,11 +428,4 @@ test("a turn whose program ended is held by what that left running until its las
 	assert.deepEqual(b.line.past().map((r) => [r.what, r.end, r.ms]), [["a", "done", 5000]]);
 	assert.equal(next.end("done", 1000, behind.slice(0, 1)), true);
 	assert.match(text(), /last: «b» done, 1 s; said 60 s; left running then: 4711 node\n/);
-});
-
-test("the shorter grace holds only while the outer turn stands (review 2, F007)", () => {
-	const state = mkdtempSync(join(process.env.SB_TEST_ROOT!, "grace-")), line = lineOf(state, "box2", {}), turn = line.enter(req("outer"))!.try().turn!, env = { SB_TURN_HELD: `db1:00000001 box2:${turn.id}` };
-	assert.deepEqual([graceOf(state, env, 4000), graceOf(state, {}, 4000), graceOf(state, { SB_TURN_HELD: "Box 2:x" }, 4000)], [2000, 4000, 4000]);
-	turn.end("done", 1);
-	assert.equal(graceOf(state, env, 4000), 4000, "a session started inside the turn carries its name on");
 });

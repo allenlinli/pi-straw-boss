@@ -34,7 +34,7 @@ export interface Inherit {
 	tell(text: string, level?: "info" | "warning"): void;
 }
 type Kind = "finished" | "ping" | "cut" | "running" | "idle" | "worktree" | "persistent";
-export interface Run { id: string; name: string; session: string; kind: Kind; pane?: string; worktree?: { path?: string; branch?: string }; exit?: { type: string; message?: string; errorMessage?: string }; cut?: Cut }
+export interface Run { id: string; name: string; session: string; kind: Kind; pane?: string; worktree?: { path?: string; branch?: string }; exit?: { type: string; message?: string; errorMessage?: string; staleReport?: true }; cut?: Cut }
 
 /** The child's last assistant text: the result pi-herdr-agents would have delivered. Read from the end of the file, at most 8 MB. */
 export function lastText(file: string): string {
@@ -60,6 +60,7 @@ export function lastText(file: string): string {
 	return "";
 }
 export { encoded };
+export const reportLabel = (stale: unknown) => stale === true ? "Older text, written before the child's last work, not a final report:" : "Its last message, which is its report:";
 
 /** The runs of `file`'s artifacts folder that are this session's own first launches, sorted. `skip`: ids already handled, tracked, or reported. */
 export function sortRuns(file: string, ps: Pane[], skip: (id: string) => boolean): Run[] {
@@ -91,7 +92,7 @@ export function sortRuns(file: string, ps: Pane[], skip: (id: string) => boolean
 		if (existsSync(`${session}.exit`)) {
 			const exit = readJson(`${session}.exit`) as Run["exit"] & Record<string, unknown>;
 			const type = typeof exit?.type === "string" ? exit.type : "done";
-			out.push({ id, name, session, kind: type === "ping" ? "ping" : "finished", exit: { type, ...(typeof exit?.message === "string" ? { message: exit.message } : {}), ...(typeof exit?.errorMessage === "string" ? { errorMessage: exit.errorMessage } : {}) } });
+			out.push({ id, name, session, kind: type === "ping" ? "ping" : "finished", exit: { type, ...(exit?.staleReport === true && { staleReport: true }), ...(typeof exit?.message === "string" ? { message: exit.message } : {}), ...(typeof exit?.errorMessage === "string" ? { errorMessage: exit.errorMessage } : {}) } });
 			continue;
 		}
 		if (pane) {
@@ -108,7 +109,7 @@ export function sortRuns(file: string, ps: Pane[], skip: (id: string) => boolean
 export function message(runs: Run[], first: boolean): string {
 	const parts = [first ? "Straw Boss: you were revived, and these are the subagents you launched before you died. Their watchers died with your old process, so pi-herdr-agents delivers none of what follows by itself." : "Straw Boss: more of the subagents you launched before you died have finished."];
 	const of = (k: Kind) => runs.filter((r) => r.kind === k);
-	for (const r of of("finished")) parts.push(`Finished${r.exit?.type === "error" ? " with an error" : ""}: ${r.name} (run ${r.id}, sessionPath ${r.session}).${r.exit?.errorMessage ? ` Its error: ${plain(r.exit.errorMessage).replace(/\n/g, " ").slice(0, 400)}.` : ""} Its last message, which is its report:\n${encoded(r.name, lastText(r.session))}`);
+	for (const r of of("finished")) parts.push(`Finished${r.exit?.type === "error" ? " with an error" : ""}: ${r.name} (run ${r.id}, sessionPath ${r.session}).${r.exit?.errorMessage ? ` Its error: ${plain(r.exit.errorMessage).replace(/\n/g, " ").slice(0, 400)}.` : ""} ${reportLabel(r.exit?.staleReport)}\n${encoded(r.name, lastText(r.session))}`);
 	for (const r of of("ping")) parts.push(`Asked for help: ${r.name} (run ${r.id}). Its question:\n${encoded(r.name, r.exit?.message ?? "")}\nAnswer it with subagent_resume {sessionPath: "${r.session}", name: "${r.name.replace(/"/g, "'")}", message: <your answer>}.`);
 	const cut = of("cut");
 	if (cut.length) parts.push(["Cut off (its pane is gone and it never finished): resume each with subagent_resume, once, with its sessionPath, name, and the message given:", ...cut.map((r) => `- ${r.name} (run ${r.id}): sessionPath ${r.session}; ${r.cut ? `its last turn: ${describe(r.cut)}; ` : ""}message ${JSON.stringify(FOLLOW_UP_REVIVE)}`)].join("\n"));

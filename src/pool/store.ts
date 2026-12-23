@@ -232,15 +232,26 @@ export function updateItem(stateDir: string, key: string, id: string, n: number 
 }
 // Hand claim n to a closing main's successor: transactSteps moves the record holder (row 22) then its sidecar under one lock.
 // Nothing changes if the claim number or state folder differs or the successor already holds it.
-export function handItem(stateDir: string, key: string, id: string, n: number, to: string, now: number): Item | undefined {
-	const p = poolAt(stateDir, key), mine = (r: WorkRecord) => ((it) => (it?.state === "claimed" && it.claim?.n === n && it.claim.by !== to && r.local.holder?.kind === "session" ? it : undefined))(p && itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir)));
+export function handItem(stateDir: string, key: string, id: string, n: number, to: string, now: number, from?: string): Item | undefined {
+	const p = poolAt(stateDir, key), mine = (r: WorkRecord) => ((it) => (it?.state === "claimed" && it.claim?.n === n && it.claim.by !== to && (!from || it.claim.by === from) && r.local.holder?.kind === "session" ? it : undefined))(p && itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir)));
 	const was = p && isItemId(id) ? p.store.get(id, REACH) : undefined;
 	if (!p || !was || !mine(was)) return undefined;
 	let out: Item | undefined;
 	try {
 		p.store.transactSteps(id, "pool", [
 			(r) => (mine(r) && r.local.holder?.kind === "session" ? handOp(r, { ...r.local.holder, session: to }, now) : { refused: true as const, code: "holder" as const, reason: `claim ${n} changed meanwhile` }),
-			(r) => { const side = readSide(p.folder, id)!; writeSide(p.folder, id, { ...side, claim: { ...side.claim!, by: to } }); out = itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir)); return r; },
+			(r) => {
+				const side = readSide(p.folder, id)!;
+				writeSide(p.folder, id, { ...side, claim: { ...side.claim!, by: to } });
+				out = itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir));
+				// A factory exit also hands over claims with no ledger row yet. Keep the move id and the original task so a retry uses the same receipt.
+				if (from && out?.claim && out.claim.imported === undefined) {
+					const file = claimFile(stateDir, key, id, n), move = JSON.parse(readFileSync(file, "utf8"));
+					if (move?.kind !== "todo/move-v1" || move.from !== `pool:${key}` || move.tasks?.[0]?.uid !== out.claim.uid) throw new Error(`Invalid pool claim file ${file}`);
+					put(file, { ...move, to });
+				}
+				return r;
+			},
 		]);
 	} catch (error) { if (error instanceof StepRefused) return undefined; throw busy(id, error); }
 	return out;

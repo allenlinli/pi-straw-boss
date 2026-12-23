@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { factoryPrioritySource } from "./factoryrecord.ts";
 import { forkPrioritySource, rememberForkPriority } from "./forktext.ts";
 import { claimSource } from "./pool/store.ts";
 import { writeJson } from "./server/record.ts";
@@ -39,7 +40,7 @@ export function handedTasks(state: string, c: LedgerChange, adopted: (file: stri
 	const file = resolve(c.cwd, String(p.path ?? p.session));
 	if (p.append === true) {
 		if (typeof p.path !== "string") return [];
-		return forkPrioritySource(state, file, to) ?? claimSource(state, file, to);
+		return forkPrioritySource(state, file, to) ?? factoryPrioritySource(state, file, to) ?? claimSource(state, file, to);
 	}
 	const carry = readCarry(state, to);
 	if (typeof p.session === "string") {

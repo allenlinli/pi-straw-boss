@@ -6,7 +6,7 @@ import { CONFIRM_MS, LOOKS } from "./dead.ts";
 import { type HerdrRun, type Pane, panes, type Session, type Sleep } from "./herdr.ts";
 import { herdrOperations } from "./terminal/herdr.ts";
 import type { TerminalOperations } from "./terminal/operations.ts";
-import { encoded, lastText, RESULT } from "./inherit.ts";
+import { encoded, lastText, reportLabel, RESULT } from "./inherit.ts";
 import { artifacts, readJson } from "./netdata.ts";
 import { tracked } from "./orphan.ts";
 import { DAY_MS, LOOP_MS, sessionHeader } from "./revive.ts";
@@ -240,7 +240,7 @@ export function childRevive(d: ChildRevive) {
 	function watch(m: Mark, ps: Pane[], list: Session[] | undefined, now: number): void {
 		const exit = `${m.file}.exit`;
 		if (existsSync(exit)) {
-			const x = readJson(exit) as { type?: unknown; message?: unknown; errorMessage?: unknown };
+			const x = readJson(exit) as { type?: unknown; message?: unknown; errorMessage?: unknown; staleReport?: unknown };
 			if (typeof x.type !== "string") return; // read mid-write: the next look reads it whole (review RV-F007)
 			const type = x.type === "ping" || x.type === "error" ? x.type : "done";
 			mark({ ...m, step: "delivered", at: now });
@@ -248,7 +248,7 @@ export function childRevive(d: ChildRevive) {
 			const head = `Straw Boss: subagent ${said(m.name)}, which Straw Boss revived after its pi died, `;
 			const text = type === "ping"
 				? `${head}asked for help (sessionPath ${m.file}). pi-herdr-agents no longer watches it, so Straw Boss brings this. Its question:\n${encoded(m.name, typeof x.message === "string" ? x.message : "")}\n${typeof launch !== "string" && launch.worktree ? worktreeWords(launch).trim() : `Answer it with subagent_resume {sessionPath: ${JSON.stringify(m.file)}, name: ${said(m.name)}, message: <your answer>}.`}`
-				: `${head}finished${type === "error" ? " with an error" : ""} (sessionPath ${m.file}). pi-herdr-agents no longer watches it, so Straw Boss brings its result.${type === "error" && typeof x.errorMessage === "string" ? ` Its error: ${line(x.errorMessage).slice(0, 400)}.` : ""} Its last message, which is its report:\n${encoded(m.name, lastText(m.file))}`;
+				: `${head}finished${type === "error" ? " with an error" : ""} (sessionPath ${m.file}). pi-herdr-agents no longer watches it, so Straw Boss brings its result.${type === "error" && typeof x.errorMessage === "string" ? ` Its error: ${line(x.errorMessage).slice(0, 400)}.` : ""} ${reportLabel(x.staleReport)}\n${encoded(m.name, lastText(m.file))}`;
 			send(RESULT, text, { name: m.name, sessionFile: m.file, kind: type === "ping" ? "ping" : "finished", revived: true }, true);
 			rmSync(exit, { force: true }); // pi-herdr-agents' watcher consumes it too
 			if (m.pane) closing.set(m.file, { pane: m.pane, looks: 0 });

@@ -4,6 +4,7 @@ import { joinLocal } from "./board.ts";
 import { lineEntries } from "./boardline.ts";
 import { integratorOf, keptIntegrators, liveIntegrator } from "./integrator.ts";
 import { leadOf, leadProject } from "./lead.ts";
+import { factoryReceiver } from "./factory.ts";
 import { inside } from "./link/routing.ts";
 import { candidates, handovers, lastWriter, mainsOf, selectMains, successorOf } from "./peertargets.ts";
 import { checkReleasePair, liveReleaser } from "./release.ts";
@@ -63,7 +64,10 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 			const { sessions, ps } = await read();
 			if (to === "lead") {
 				const lead = leadOf(guiDir, project.project, sessions, ps);
-				if (!lead) throw new Error(`Project ${project.project} (${project.from}) has no lead. Use call_tower, or to: main with of.`);
+				if (!lead) {
+					const receiver = factoryReceiver(guiDir, project.project);
+					throw new Error(`Project ${project.project} (${project.from}) has no lead.${receiver ? ` ${receiver} took the remaining work.` : ""} Use call_tower, or to: main with of.`);
+				}
 				return after(lead.session.id, `the lead of project ${project.project}`);
 			}
 			if (to === "releaser") {

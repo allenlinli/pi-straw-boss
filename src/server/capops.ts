@@ -21,6 +21,8 @@ import { autoLook, type PlaceDeps, syncRemote } from "../pool/place.ts";
 import { inTestRun } from "./testguard.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { createWorked } from "./worked.ts";
+import type { LocalNet } from "../factory.ts";
+import { wrapLists } from "./wraplist.ts";
 import type { Towers } from "./towertypes.ts";
 export { createMainActivity } from "./mainactivity.ts";
 export { workerPointsOf } from "./workerwire.ts";
@@ -130,6 +132,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 		cancelPush: async (a, item) => { const p = o.place?.(); return p ? (await p.send(a.team, a.device, { op: "cancel", pushId: a.pushId, item }), true) : false; } });
 	// The local load monitor (loadsampler.ts) samples once a minute on its own timer; the watch reads its latest sample (a test's seams bring their own load).
 	const sampler = o.over ? undefined : startLoadSampler({ dir: join(capDir(boardDir), "load"), now: o.now, log: o.log });
+	let net: LocalNet | undefined;
 	const watch = createCapWatch({
 		dir: capDir(boardDir), stateDir: o.stateDir, now: o.now, mono: () => performance.now(), every: o.every ?? 60_000, log: o.log, budget: () => readBudget(o.stateDir), adjust: () => ((a) => a && (({ v: _v, ...rest }) => rest)(a))(readAdjust(o.stateDir)), stale: () => readStale(o.stateDir), unattended: o.unattended, allies: o.allies,
 		load: (slept) => loadOf(sampler?.latest(), o.now(), () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() }), process.platform, performance.now(), slept), holds: () => readHolds(join(o.stateDir, "link"), o.now()),
@@ -143,8 +146,10 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			// The same pane facts as the ally board, kept in memory only. Never substitute a session id for a missing name.
 			const mains = new Set(panes.filter(p => p.tokens?.sb_role === "main").map(p => p.pane_id));
 			o.activity?.(facts, new Map(sessions.flatMap(x => mains.has(x.herdrLocation?.paneId ?? "") && cwds.get(x.id) ? [[x.id, { cwd: cwds.get(x.id)!, name: x.name ?? "" }] as const] : [])));
+			net = { sessions, ps: panes };
 			return facts;
 		},
+		wrapLists: async (facts, caps, now) => { if (net) await wrapLists(o.stateDir, net, facts, caps, now, o.tellSession); },
 		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: (facts, caps, dev, items) => pool.tick(facts, caps, dev, items), poolItems: () => ((items) => items && { items, link: poolLinks(o.stateDir) })(devicePool(o.stateDir)),
 		grant: (session, text, kind) => o.tellSession(session, text, kind === "grant" ? "capacity_grant" : undefined).then((r) => r === "delivered" || r === "queued", () => false), // the launch queue's notices (capqueue.ts)
 		alive: () => (cwds.size ? new Set(cwds.keys()) : undefined), // every session of the reading, a main of another Herdr slot's too

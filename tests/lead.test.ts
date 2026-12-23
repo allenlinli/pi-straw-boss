@@ -447,7 +447,7 @@ test("the lead's section reaches the holder alone, when it takes the seat and at
 	assert.match(text, /## Lead/);
 	assert.match(text, /boss_open_main/);
 	assert.ok(back.active?.includes("boss_open_main"));
-	for (const never of ["wrap list", "boss_close_wrapped"]) assert.ok(!text.includes(never), `no ${never} from the opening grant`);
+	assert.ok(text.includes("wrap list") && text.includes("boss_close_wrapped"));
 });
 
 test("the releaser is long-lived too: the nothing-armed wake and the re-arm text reach it; train and car actions stay refused", async () => {

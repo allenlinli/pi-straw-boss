@@ -1,6 +1,6 @@
 import { activeFiles, reclaim, withdraw } from "./queue/withdraw.ts";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { safeSession } from "./board.ts";
 import { nameKey, type Pressure, readCaps, writeJson } from "./capacity.ts";
@@ -28,6 +28,18 @@ function readTicket(dir: string, n: string, id: string): Ticket | undefined {
 	if (t?.v !== 1 || t.id !== id || typeof t.session !== "string" || !safeSession(t.session) || typeof t.name !== "string" || !isTier(t.tier) || !fin(t.queuedAt) || !fin(t.points)) return undefined;
 	const granted = g && fin(g.at) && (g.level === "green" || g.level === "amber" || g.level === "red") ? { at: g.at, level: g.level as Pressure, ...(g.why === "maxwait" ? { why: "maxwait" as const } : {}), ...(g.untold === true ? { untold: true as const } : {}) } : undefined;
 	return { v: 1, ...(t.launch === "main" && { launch: "main" }), id, session: t.session, name: keep(t.name), key: keyOf(t.name), tier: t.tier, points: t.points, queuedAt: t.queuedAt, ...(Number.isSafeInteger(t.todo) ? { todo: t.todo as number } : {}), ...(typeof t.uid === "string" && UID.test(t.uid) && { uid: t.uid }), ...(needs.length ? { needs } : {}), ...(fin(t.unused) && t.unused > 0 ? { unused: t.unused } : {}), ...(granted ? { granted } : {}), ...(fin(t.starting) ? { starting: t.starting } : {}) };
+}
+/** A shortcut around the boss's confirm needs positive evidence, not the UI's best-effort queue read. */
+export function launchQueueClear(dir: string, session: string): boolean {
+	let names: string[];
+	try { names = readdirSync(dir); } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT"; }
+	for (const name of activeFiles(dir, names)) {
+		const id = name.slice(0, -5);
+		if (!ID.test(id)) continue;
+		const ticket = readTicket(dir, name, id);
+		if (!ticket || ticket.session === session) return false;
+	}
+	return true;
 }
 /** Storage reads for mutations: never persist a borrowed tier as the ticket's floor. */
 function stored(dir: string): Ticket[] {

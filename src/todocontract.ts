@@ -65,8 +65,11 @@ export async function askPhases(events: Events | undefined, session: string, ite
 	if (!isObject(got) || !matches(got, session) || !isObject(got.items)) return undefined;
 	return Object.fromEntries(Object.entries(got.items).filter(([uid, r]) => validPhase(r, session, uid))) as Record<string, PhaseReport>;
 }
-export async function askBranches(events: Events | undefined, session: string, fresh = false, ms = 20_000): Promise<BranchEntry[] | undefined> {
+export async function askBranches(events: Events | undefined, session: string, fresh = false, ms = 20_000, strict = false): Promise<BranchEntry[] | undefined> {
 	const got = await settle(events, BRANCHES_EVENT, session, fresh, ms);
 	if (!isObject(got) || !Array.isArray(got.branches)) return undefined;
-	return got.branches.filter((b): b is BranchEntry => isObject(b) && typeof b.ref === "string" && Number.isSafeInteger(b.id) && strings(b.cleanup));
+	const rows = got.branches.filter((b): b is BranchEntry => isObject(b) && typeof b.ref === "string" && Number.isSafeInteger(b.id) && strings(b.cleanup));
+	// A partial answer can supply cleanup hints, never permission to skip the boss's confirm.
+	if (strict && (!matches(got, session) || rows.length !== got.branches.length || rows.some(b => b.session !== session || !b.ref))) return;
+	return rows;
 }

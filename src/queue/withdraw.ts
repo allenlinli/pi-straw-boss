@@ -6,8 +6,8 @@ const receipt = /^(q_[0-9a-f]{10})\.(\d{1,16})\.withdrawn$/;
 const list = (dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } };
 
 /** A grant write that raced a withdrawal cannot bring that ticket back. Only the server clears receipts. */
-export function activeFiles(dir: string): string[] {
-	const names = list(dir), hidden = new Set(names.flatMap(n => { const m = receipt.exec(n); return m ? [`${m[1]}.json`] : []; }));
+export function activeFiles(dir: string, names = list(dir)): string[] {
+	const hidden = new Set(names.flatMap(n => { const m = receipt.exec(n); return m ? [`${m[1]}.json`] : []; }));
 	return names.filter(n => n.endsWith(".json") && !hidden.has(n));
 }
 

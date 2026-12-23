@@ -9,8 +9,8 @@ import { isTier, type Tier } from "./priority.ts";
 export const TURN_BOSS = "SB_TURN_BOSS", TURN_TODO = "SB_TURN_TODO";
 /** The turns a program runs in (server/turncli.ts). */
 export const TURN_HELD = "SB_TURN_HELD";
-/** The grace a wrapper gives its program between SIGTERM and SIGKILL: half inside a turn, so it has ended its program before that turn's own grace ends the wrapper. */
-export const graceOf = (env: NodeJS.ProcessEnv, ms: number) => (env[TURN_HELD] ? ms / 2 : ms);
+/** Their names, `<line>:<entry>` each. A server or a session started inside a turn carries them on after it: whether one still stands is the line's to say (`graceOf`, lines.ts). */
+export const heldTurns = (env: NodeJS.ProcessEnv) => (env[TURN_HELD] ?? "").split(" ").filter(Boolean);
 const CALLS = /\bturn\s+run\b/;
 
 /** What an entry takes from a todo. */

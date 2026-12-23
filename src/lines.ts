@@ -8,6 +8,7 @@ import type { Stamp } from "./server/awake.ts";
 import { LOCK_NAME, lockDirOf, takeLock } from "./server/trainlock.ts";
 import { beatWatch, HEARTBEAT_MS, hex, lookWatch, mtimeOf, pidAlive, type SlotLog, slotFiles, WAKE_ROW_MS } from "./slotfiles.ts";
 import { startOf as realStartOf } from "./startof.ts";
+import { heldTurns } from "./turnmark.ts";
 
 // Resource lines (docs/specs/2026-12-23-baton.md): who uses a shared machine or database next. One folder per line, `<state dir>/locks/lines/<line>/`, beside the heavy-job slots and with their file steps,
 // heartbeats and wake rule (slotfiles.ts): `<k>.lock` is a turn, `wait/<id>.json` a waiter, `line.json` the tower's width and pause, `history.json` the actual times. Unlike a heavy slot a turn is a promise
@@ -328,5 +329,10 @@ export function openLine(d: LineDeps) {
 }
 const existsNow = (file: string) => mtimeOf(file) !== undefined;
 
+/** The grace a wrapper gives its program between SIGTERM and SIGKILL: half inside a turn that stands, so it has ended its program before that turn's own grace ends the wrapper. */
+export function graceOf(stateDir: string, env: NodeJS.ProcessEnv, ms: number): number {
+	const stands = (held: string) => { const [line = "", id] = held.split(":"); try { return lineOf(stateDir, line, env).look().holders.some((h) => h.entry?.id === id); } catch { return false; } };
+	return heldTurns(env).some(stands) ? ms / 2 : ms;
+}
 /** The lines of a state folder, by name. */
 export const lineNames = (stateDir: string): string[] => slotFiles("", Date.now, pidAlive).list(linesDirOf(lockDirOf(stateDir))).filter((n) => LOCK_NAME.test(n)).sort();

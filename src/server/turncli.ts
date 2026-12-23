@@ -3,7 +3,7 @@ import { resolveExe } from "../exe.mjs";
 import { heavyOf } from "../heavy.ts";
 import type { Holder as SlotHolder } from "../heavyslots.ts";
 import { JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
-import { type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
+import { type Attempt, type End, type Entry, graceOf, type Leader, type Line, lineNames, lineOf, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
 import { afterText, forecast, forecastText, frontText, holderText, lineText, missText, parseAfter, parseRange, parseSpan, pauseText, rangeText, spanText } from "../linetext.ts";
 import { tierOf } from "../priority.ts";
 import { openFamily } from "../procs/family.ts";
@@ -11,7 +11,7 @@ import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { codeOf, type Exit, guardProgram, startProgram } from "../procs/program.ts";
 import { startOf } from "../startof.ts";
-import { graceOf, TURN_BOSS, TURN_HELD, TURN_TODO, todoMark } from "../turnmark.ts";
+import { heldTurns, TURN_BOSS, TURN_HELD, TURN_TODO, todoMark } from "../turnmark.ts";
 import { awakeStep, type Stamp } from "./awake.ts";
 import { type HeavyIo, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
 import { LOCK_NAME } from "./trainlock.ts";
@@ -123,7 +123,6 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 		io.err(`sb: this process stood still and its turn on ${asked.line} went on; the program did not start and waits again\n`);
 	}
 }
-const heldTurns = (env: NodeJS.ProcessEnv) => (env[TURN_HELD] ?? "").split(" ").filter(Boolean);
 const broken = (io: TurnIo, line: string, error: unknown) => (io.err(`sb: the line ${line} cannot be read or written (${(error as Error).message}), so the program does not run\n`), 1);
 
 /** Repeats a change of the line while another process is in its step, which lasts a few file calls; undefined after `ms`, or once this process is told to end. */
@@ -177,7 +176,7 @@ function capClock(cap: number, now: () => number) {
 /** Runs the program inside its turn: its heavy slot when it needs one, its cap, the end of all it started, and the turn passed on. `lost`: the turn went on while this process stood still, and nothing ran; `back`: this process was
  * told to end before the program started, and the place is kept. No `turn`: the program runs inside an outer one. */
 async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io: TurnIo, stop: Stop): Promise<number | "lost" | "back"> {
-	const now = io.now ?? Date.now, graceMs = graceOf(io.env, GRACE_MS);
+	const now = io.now ?? Date.now, grace = () => graceOf(io.stateDir, io.env, GRACE_MS);
 	const change = async (what: () => unknown) => { try { return await settle(what, PASS_MS) !== undefined; } catch { return false; } };
 	const pass = async (how: End, ms?: number) => { if (turn && !(await change(() => turn.end(how, ms)))) await change(() => turn.leave(how, ms)); }; // a turn that cannot be passed on is freed as a dead one's is
 	const back = async () => { if (turn) await change(() => turn.back()); return "back" as const; };
@@ -193,7 +192,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 		if (typeof p === "number") return (held?.release(), await pass("failed"), p);
 		noted.add(p.pid);
 		const leaderOf = (pid: number): Leader => { const started = startOf(pid); return { pid, ...(started ? { started } : {}) }; }, leader = leaderOf(p.pid), guard = p.group ? guardProgram(leader) : undefined;
-		const drop = async () => { p.drop(); await endGroup(p.child, { group: p.group, graceMs, sleep: realSleep }); await Promise.race([p.exited, realSleep(500)]); guard?.ended(); };
+		const drop = async () => { p.drop(); await endGroup(p.child, { group: p.group, graceMs: grace(), sleep: realSleep }); await Promise.race([p.exited, realSleep(500)]); guard?.ended(); };
 		let over = false, written = "[]";
 		const family = p.group ? openFamily({
 			...leader, held: () => p.child.exitCode === null && p.child.signalCode === null, ...(io.send ? { send: io.send } : {}),
@@ -237,7 +236,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 			let gone = true;
 			if (first !== "ended") {
 				if (first === "cap") io.err(`sb: ${done ? `what «${req.what}» left behind` : `«${req.what}»`} reached its cap of ${spanText(req.cap)} and is stopped\n`);
-				if (family) gone = await family.end(graceMs); else await endGroup(p.child, { group: false, graceMs, sleep: realSleep });
+				if (family) gone = await family.end(grace()); else await endGroup(p.child, { group: false, graceMs: grace(), sleep: realSleep });
 				await Promise.race([p.exited, realSleep(500)]);
 			}
 			held?.release();

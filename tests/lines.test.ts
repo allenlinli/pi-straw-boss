@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Entry, HISTORY_RUNS, KEEP_MS, LINE_STEP_MIN, type Line, openLine, type Ticket, trimPast, type Turn, type TurnRequest } from "../src/lines.ts";
+import { type Entry, graceOf, HISTORY_RUNS, KEEP_MS, LINE_STEP_MIN, type Line, lineOf, openLine, type Ticket, trimPast, type Turn, type TurnRequest } from "../src/lines.ts";
 import { forecast, lineText, missText, parseAfter, parseRange, parseSpan, rangeText } from "../src/linetext.ts";
 import { takeLock } from "../src/server/trainlock.ts";
 import { STALE_MS } from "../src/slotfiles.ts";
@@ -408,4 +408,11 @@ test(`${RUNS} random runs with kills, caps, stale holders and sleeps: programs o
 	for (let seed = FIRST; seed < FIRST + RUNS; seed++) for (const [k, n] of Object.entries(simulate(seed))) sum[k] = (sum[k] ?? 0) + n;
 	if (RUNS >= 200) for (const k of ["runs", "kills", "caps", "lost", "back", "stale", "sleeps", "unguarded"]) assert.ok(sum[k]! >= 20, `the runs met too few of ${k}: ${JSON.stringify(sum)}`);
 	console.log(JSON.stringify(sum));
+});
+
+test("the shorter grace holds only while the outer turn stands (review 2, F007)", () => {
+	const state = mkdtempSync(join(process.env.SB_TEST_ROOT!, "grace-")), line = lineOf(state, "box2", {}), turn = line.enter(req("outer"))!.try().turn!, env = { SB_TURN_HELD: `db1:00000001 box2:${turn.id}` };
+	assert.deepEqual([graceOf(state, env, 4000), graceOf(state, {}, 4000), graceOf(state, { SB_TURN_HELD: "Box 2:x" }, 4000)], [2000, 4000, 4000]);
+	turn.end("done", 1);
+	assert.equal(graceOf(state, env, 4000), 4000, "a session started inside the turn carries its name on");
 });

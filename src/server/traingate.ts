@@ -15,7 +15,7 @@ import { heavyOf } from "../heavy.ts";
 import { capLine, capsOf } from "../heavycaps.ts";
 import { type Attempt, heavyDirOf, heavyLog, type Held, JITTER_MS, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
 import { readJobThreads } from "../host/jobenv.ts";
-import { graceOf } from "../turnmark.ts";
+import { graceOf } from "../lines.ts";
 
 // The train gate wrapper (docs/specs/2026-11-07-train-workers.md §8): `cli.mjs train gate --spec <file>` is the process a train's `MonitorCreate` runs for a `run` step. It reads the step's frozen spec, waits while a load, lock, lane or target
 // wait is unresolved, runs the command in a process group of its own with the lock held in this process, verifies it, and ends with one outcome line and an exit code (0 passed, 1 failed, 3 refused, 143 stopped). Every line is one JSON object of at
@@ -241,7 +241,7 @@ export const lastLine = (text: string) => text.split(/\r?\n/).map((l) => l.trim(
 interface Ended { code: number | null; signal: string | null; error?: Error; stopped?: boolean; timedOut?: boolean }
 
 export async function runGate(specFile: string, deps: GateDeps): Promise<number> {
-	const d = { ...deps, beatMs: deps.beatMs ?? BEAT_MS, graceMs: deps.graceMs ?? graceOf(deps.env, GRACE_MS), kill: deps.kill ?? killGroup };
+	const d = { ...deps, beatMs: deps.beatMs ?? BEAT_MS, kill: deps.kill ?? killGroup };
 	const groupAlive = (pid: number) => {
 		try {
 			d.kill(-pid, 0);
@@ -340,7 +340,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 			while (!over && groupAlive(child.pid)) await realSleep(20);
 			return !over;
 		})();
-		const quick = await Promise.race([gone, clock.sleep(d.graceMs).then(() => false)]);
+		const quick = await Promise.race([gone, clock.sleep(d.graceMs ?? graceOf(stateDir, d.env, GRACE_MS)).then(() => false)]);
 		over = true;
 		if (!quick && groupAlive(child.pid)) {
 			signal("SIGKILL");

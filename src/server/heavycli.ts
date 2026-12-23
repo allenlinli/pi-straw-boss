@@ -5,11 +5,11 @@ import { type HeavyClass, heavyOf, matched as matchedOf } from "../heavy.ts";
 import { type Caps, capLine, capsOf } from "../heavycaps.ts";
 import { heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, type HeavyRequest, type Holder, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
 import { readJobThreads } from "../host/jobenv.ts";
+import { graceOf } from "../lines.ts";
 import { isTier } from "../priority.ts";
 import { endGroup } from "../procs/group.ts";
 import { forgetOwned } from "../procs/killguard.ts";
 import { codeOf, startProgram } from "../procs/program.ts";
-import { graceOf } from "../turnmark.ts";
 import { heldDuration } from "./awake.ts";
 import { megabytes, readSlotUse, useText } from "./slotuse.ts";
 import { lockDirOf } from "./trainlock.ts";
@@ -120,14 +120,14 @@ export async function takeSlot(program: readonly string[], ask: SlotAsk, io: Hea
 	return { held, lent, caps };
 }
 
-/** Runs the program in a group of its own (where there are groups); a signal to this process ends the group: SIGTERM, then SIGKILL after 4 s (2 s inside a turn on a resource line). */
+/** Runs the program in a group of its own (where there are groups); a signal to this process ends the group: SIGTERM, then SIGKILL after 4 s (2 s inside a standing turn on a resource line). */
 async function runProgram(program: string[], held: Held | undefined, io: HeavyIo, stopped: Promise<void>): Promise<number> {
 	const p = await startProgram(program, { cwd: io.cwd ?? process.cwd(), env: { ...io.env, SB_HEAVY_SLOT_FILE: undefined, ...(held ? { SB_HEAVY_HELD: String(held.k), SB_HEAVY_ID: held.id } : {}) }, platform: io.platform, err: io.err });
 	if (typeof p === "number") return p;
 	try {
 		const first = await Promise.race([p.exited, stopped.then(() => "stop" as const)]);
 		if (first !== "stop") return first.error ? (io.err(`could not start ${program[0]}: ${first.error.message}\n`), 1) : codeOf(first);
-		await endGroup(p.child, { group: p.group, graceMs: graceOf(io.env, GRACE_MS), sleep: realSleep });
+		await endGroup(p.child, { group: p.group, graceMs: graceOf(io.stateDir, io.env, GRACE_MS), sleep: realSleep });
 		await Promise.race([p.exited, realSleep(500)]);
 		return STOPPED;
 	} finally {

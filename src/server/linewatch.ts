@@ -55,6 +55,8 @@ export function createLineWatch(d: LineWatchDeps) {
 
 	async function look(line: Line, slept: number, sessions: () => Promise<LiveSession[]>): Promise<LineReading> {
 		let s = line.see();
+		/** Whether the server tells the session that an entry left the line: a waiting command says it itself. */
+		const toTell = (e: Entry) => !(e.kind === "command" && alive(e.pid));
 		/** Writes into an entry that is still there. */
 		const mark = (id: string, over: (e: Entry) => Entry) => changed(line, (t) => { const at = t.find(id); if (at) t.put(over(at.entry), at.k); });
 		const again = async (work: () => Promise<unknown>) => { await work(); s = line.see(); };
@@ -63,9 +65,10 @@ export function createLineWatch(d: LineWatchDeps) {
 			const at = d.now(), look = t.look();
 			for (const { id } of [...look.holders.flatMap((h) => h.entry ?? []), ...look.waiters.map((w) => w.entry)]) {
 				const { entry, k } = t.find(id)!, moved = { ...entry, ...(entry.lateAt === undefined ? {} : { lateAt: entry.lateAt + slept }) };
-				for (const f of ["startedAt", "told", "asked"] as const) if (entry[f] !== undefined) moved[f] = Math.min(at, entry[f] + slept);
+				for (const f of ["startedAt", "told", "asked", "left"] as const) if (entry[f] !== undefined) moved[f] = Math.min(at, entry[f] + slept);
 				t.put(moved, k);
 			}
+			for (const e of s.over) if (e.left !== undefined && toTell(e)) t.put({ ...e, left: Math.min(at, e.left + slept) });
 		}));
 		// A pi that lives and has another session now, or a pid that is another process's: its session is gone.
 		const list = () => sessions().catch((): LiveSession[] => []);
@@ -82,13 +85,14 @@ export function createLineWatch(d: LineWatchDeps) {
 		}
 		if (s.due) await again(() => changed(line, () => {}));
 
-		for (const e of s.over) if (e.news !== undefined && !(e.kind === "command" && alive(e.pid)) && (await send(`over:${e.id}`, () => tell(e, e.news!)))) await changed(line, (t) => t.out({ ...e, news: undefined } as Entry)); // a waiting command says it itself
+		for (const e of s.over) if (e.news !== undefined && toTell(e) && (await send(`over:${e.id}`, () => tell(e, e.news!)))) await changed(line, (t) => t.out({ ...e, news: undefined } as Entry));
 		const { look: l } = s, now = d.now(), ran = ranOf(now), entries = [...l.holders.flatMap((h) => (h.entry && !h.gone ? [h.entry] : [])), ...l.waiters.flatMap((w) => (w.kept && w.entry.kind === "join" ? [] : [w.entry]))]; // a command's session may live without its process
-		for (const e of entries) {
-			const offered = e.kind === "join" && e.state === "offered" && e.told === undefined;
-			if (!offered && e.news === undefined) continue;
+		const isNew = (e: Entry) => e.kind === "join" && e.state === "offered" && e.told === undefined;
+		for (const was of entries) if (isNew(was) || was.news !== undefined) {
+			const e = ((now) => [...now.holders, ...now.waiters])(line.look()).find((x) => x.entry?.id === was.id)?.entry, offered = e !== undefined && isNew(e); // as it is now: a turn may have passed while others were told
+			if (!e || (!offered && e.news === undefined)) continue;
 			const ok = await send(`${offered ? "offer" : "news"}:${e.id}`, () => tell(e, [e.news, offered ? offerText(e) : undefined].filter(Boolean).join("\n")));
-			if (ok) await mark(e.id, ({ news, unread: _u, ...x }) => ({ ...x, ...(news !== e.news && news !== undefined ? { news } : {}), ...(offered && x.state === "offered" ? { told: d.now() } : {}) }));
+			if (ok) await mark(e.id, ({ news, unread: _u, ...x }) => ({ ...x, ...(news !== e.news && news !== undefined ? { news } : {}), ...(offered && x.state === "offered" ? { told: d.now() } : {}), ...(x.left !== undefined ? { left: d.now() } : {}) })); // its 15 minutes count from here
 			else if (ok === false && offered && !e.unread) await mark(e.id, (x) => (x.state === "offered" ? { ...x, unread: true } : x));
 		}
 

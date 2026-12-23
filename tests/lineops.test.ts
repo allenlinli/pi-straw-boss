@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join as path } from "node:path";
 import { test } from "node:test";
-import { askYield, attach, cap, drop, order, pairsOf, pause, resume, start, suggest } from "../src/lineops.ts";
-import { ANSWER_MS, type Entry, KEEP_MS, type Ticket, type Turn } from "../src/lines.ts";
+import { askClosed, askYield, attach, cap, drop, join, order, pairsOf, pause, placeText, resume, start, suggest } from "../src/lineops.ts";
+import { ANSWER_MS, type Entry, KEEP_MS, type Ticket, type Turn, WORD_MS } from "../src/lines.ts";
 import { lineText } from "../src/linetext.ts";
 import { resourcesOf } from "../src/server/logbook.ts";
 import { HOUR, LINE, MIN, taker, world } from "./line-world.ts";
@@ -48,9 +48,11 @@ test("not started within 5 minutes: the next one goes and the entry stands right
 	assert.deepEqual(w.over().map(([what, end]) => [what, end]), [["uat", "dropped"]]);
 	assert.match(String(w.over()[0]![2]), /«uat» left the line box2: its turn came twice and nobody started it/);
 	w.pass(KEEP_MS + MIN, d.look);
+	assert.equal(w.over().length, 1);
+	w.pass(WORD_MS, d.look);
 	assert.equal(w.line.see().due, true, "for whoever looks next");
 	w.change(() => {});
-	assert.deepEqual([w.over(), readdirSync(path(w.root, LINE, "wait"))], [[], []], "a word nobody could send goes after 15 minutes");
+	assert.deepEqual([w.over(), readdirSync(path(w.root, LINE, "wait"))], [[], []], "a word nobody could send goes after a day");
 });
 
 test("an offer nobody else could use stands as long as it takes; one missed by two entries in turn goes back and forth, not to the first for ever", () => {
@@ -191,6 +193,81 @@ test("a carrier may agree after its start, before the others attach, and only fo
 	b.agree("gate b", two);
 	b.end("done");
 	assert.deepEqual([w.seen(), w.over().map(([what, end]) => [what, end])], [["offered one"], [["two", "done"]]]);
+});
+
+test("a join says which of the ids it names count, which are not attached to it, and which attached entry it leaves out", () => {
+	const w = world(), a = w.session("A"), b = w.session("B"), hold = w.command("hold").ticket.try().turn!, one = a.join("one"), two = a.join("two"), carrier = b.join("gate b");
+	a.attach(one, carrier);
+	assert.match(b.agree("gate b", one, "deadbeef"), new RegExp(`; when it ends done, that counts for ${one} too; deadbeef is not attached to this entry, and counts only after \`cli\\.mjs turn attach deadbeef --to ${carrier}\`$`));
+	const text = b.agree("gate b", two);
+	assert.doesNotMatch(text, /that counts for/);
+	assert.match(text, new RegExp(`${two} is not attached to this entry[^;]*; ${one} counts on it and is not in its --carries, so it gets a run of its own$`), "it withdrew, and is told");
+	hold.end("done");
+});
+
+test("a holder that joins again to say whose work it does keeps its cap, its extension, and what was asked and told about it", () => {
+	const w = world(), a = w.session("A"), id = a.join("uat");
+	a.start();
+	w.change((t) => { const at = t.find(id)!; t.put({ ...at.entry, asked: 5, raised: 6 }, at.k); });
+	const text = w.change((t) => join(t, LINE, { what: "uat", key: "uat", session: "A", est: { low: 2 * HOUR, high: 4 * HOUR }, cap: 5 * HOUR, tier: "normal", head: "", carries: ["deadbeef"] }, a.by, w.wall.now())).text;
+	const e = w.entry(id)!;
+	assert.deepEqual([e.cap, e.asked, e.raised, e.carries], [30 * MIN, 5, 6, ["deadbeef"]]);
+	assert.match(text, /has the turn on box2: 2–4 h, cap 30 min as before; deadbeef is not attached to this entry, so nothing counts for it$/);
+});
+
+test("the line says whether a carrier agreed or was only asked, and one that agreed is not asked again", () => {
+	const w = world(), a = w.session("A"), b = w.session("B"), hold = w.command("hold").ticket.try().turn!, one = a.join("one"), two = a.join("two"), carrier = b.join("gate b"), list = () => lineText(w.line.look(), [], w.wall.now(), () => 0), where = (id: string) => w.change((t) => placeText(t.look(), id, w.wall.now()));
+	a.attach(one, carrier);
+	assert.match(list(), /«one» [^\n]* carried by «gate b», asked/);
+	assert.equal(where(one), `it stands aside for ${carrier}, whose session was asked to carry it`);
+	b.agree("gate b", one);
+	assert.match(list(), /«one» [^\n]* carried by «gate b», agreed/);
+	assert.equal(where(one), `it stands aside for ${carrier}, whose session agreed to carry it`);
+	assert.equal(w.entry(carrier)!.news, undefined, "said by now");
+	a.attach(two, carrier);
+	b.agree("gate b", one);
+	assert.match(w.entry(carrier)!.news!, new RegExp(`^«two»[^\n]*--carries ${one},${two}\\.[^\n]*$`), "the other one is still a question");
+	b.agree("gate b", one, two);
+	hold.end("done");
+	w.change(() => {});
+	assert.doesNotMatch(w.change((t) => start(t, LINE, b.by, carrier, w.wall.now())).text, /counts on/);
+	const c = w.command("c"), d = a.join("d");
+	a.attach(d, c.id);
+	c.ticket.leave();
+	assert.equal(w.entry(w.command("c", { carries: [d] }).id)!.news, undefined, "nor a turn run that says it");
+});
+
+test("a turn run that has no process any more is dropped with turn end, and the question about its closed todo says so; one that waits is stopped by its monitor", async () => {
+	const w = world(), a = w.session("A"), hold = w.command("hold").ticket.try().turn!, carrier = a.join("gate b"), one = w.command("one", { session: "A", todo: "t_1" }), two = w.command("two", { session: "A", todo: "t_1" });
+	a.attach(one.id, carrier);
+	await askClosed([w.line], new Set(["t_1"]));
+	assert.match(w.entry(one.id)!.news!, new RegExp(`Not needed any more\\? \`cli\\.mjs turn end ${one.id}\` drops it\\.`));
+	assert.match(w.entry(two.id)!.news!, /Stop its monitor, and it leaves the line/);
+	assert.throws(() => a.end("done", two.id), /stop its monitor/);
+	assert.match(a.end("done", one.id), /«one» \([0-9a-f]+\) left the line box2/);
+	assert.deepEqual(w.seen(), ["held hold", "gate b", "two"]);
+	assert.equal(one.ticket.try().over!.end, "dropped", "its process had not looked yet");
+	assert.deepEqual([w.seen(), w.over()], [["held hold", "gate b", "two"], []]);
+	a.attach(two.id, carrier);
+	w.gone.add(two.pid);
+	a.end("done", two.id);
+	assert.deepEqual([w.seen(), w.over()], [["held hold", "gate b"], []], "nobody is left to tell");
+	hold.end("done");
+});
+
+test("an attached turn run started again before its old process looked runs once: the old one sees that the entry is another's", () => {
+	const w = world(), hold = w.command("hold").ticket.try().turn!, old = w.command("gate a"), carrier = w.command("gate b");
+	w.change((t) => attach(t, LINE, { session: "s-gate a", pid: old.pid, owns: () => true }, old.id, carrier.id, w.wall.now()));
+	const again = w.command("gate a");
+	assert.equal(again.id, old.id);
+	hold.end("done");
+	const a = old.ticket.try();
+	assert.deepEqual([a.turn, a.over?.pid], [undefined, again.pid]);
+	const turn = again.ticket.try().turn!;
+	assert.ok(turn);
+	assert.ok(old.ticket.try().over);
+	assert.deepEqual(w.seen(), ["held gate a", "gate b"], "and leaves no entry behind");
+	turn.end("done");
 });
 
 test("a carrying run that failed, hit its cap or left the line: each carried entry is back in its old place for its own run, and its session is told", () => {

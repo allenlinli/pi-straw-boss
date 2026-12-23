@@ -3,9 +3,9 @@ import { resolveExe } from "../exe.mjs";
 import { heavyOf } from "../heavy.ts";
 import type { Holder as SlotHolder } from "../heavyslots.ts";
 import { JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
-import { able, type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, ownsIn, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
+import { able, type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, ownsIn, Refused, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
 import { afterText, forecast, forecastText, holderText, lineText, leftText, missText, pauseText, rangeText, ranOf, spanText } from "../linetext.ts";
-import { withCli } from "../lineops.ts";
+import { carriesText, withCli } from "../lineops.ts";
 import { type Left, openFamily } from "../procs/family.ts";
 import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
@@ -62,16 +62,18 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 		if (!entered) return STOPPED;
 		ticket = entered;
 	} catch (error) {
+		if (error instanceof Refused) return (io.err(`sb: ${error.message}; the program did not run\n`), 1);
 		return broken(io, asked.line, error);
 	}
-	const hint = missText(line.past(), req.key, req.est);
+	const hint = missText(line.past(), req.key, req.est), carries = carriesText(line.look(), ticket.entry.id, req.carries);
 	if (ticket.back) io.err(`sb: back in its earlier place on ${asked.line}\n`);
 	if (hint) io.err(`sb: ${hint}\n`);
+	if (carries) io.err(`sb: ${withCli(carries, cliCommand())}\n`);
 	for (;;) {
 		const turn = await waitTurn(ticket, asked, io, stop);
-		if (turn && "state" in turn) { // no turn comes to this process: the entry was attached to another run, or the tower dropped it
+		if (turn && "state" in turn) { // no turn comes to this process: the entry was attached to another run, started again by another process, or dropped
 			const look = line.look(), by = [...look.holders, ...look.waiters].find((x) => x.entry?.id === turn.with)?.entry;
-			io.err(`sb: ${turn.with === undefined ? turn.news && withCli(turn.news, cliCommand()) || `the entry left the line ${asked.line}` : `the program did not run: «${turn.what}» (${turn.id}) now counts on ${by ? `«${by.what}» of ${by.name ?? by.session}` : "the run of"} (${turn.with}), and sb tells this session how that ended`}\n`);
+			io.err(`sb: ${turn.with === undefined ? !turn.end ? `the program did not run: another turn run of yours has the place of «${turn.what}» (${turn.id}) now` : turn.news && withCli(turn.news, cliCommand()) || `the entry left the line ${asked.line}` : `the program did not run: «${turn.what}» (${turn.id}) now counts on ${by ? `«${by.what}» of ${by.name ?? by.session}` : "the run of"} (${turn.with}), and sb tells this session how that ended`}\n`);
 			return turn.end && turn.end !== "done" ? STOPPED : ATTACHED;
 		}
 		if (!turn) {

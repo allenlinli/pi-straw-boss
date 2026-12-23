@@ -449,6 +449,26 @@ test("a waiting turn run that is attached to another run ends with a code of its
 	assert.deepEqual([await again.code, w.has("a.txt")], [0, true]);
 });
 
+test("turn run names the ids in --carries that are not attached to it, and refuses a circle in plain words", { skip: SKIP }, async (t) => {
+	const w = world(t), hold = w.turn("hold", "while [ ! -e go ]; do sleep 0.05; done", { args: ["--carries", "deadbeef"] }), id = (what: string) => w.line().look().waiters.find((x) => x.entry.what === what)?.entry.id;
+	await until(() => hold.progress().some((x) => x.includes("runs")), "the holder");
+	w.ends.push(() => hold.stop());
+	assert.match(hold.said.join(""), /^sb: deadbeef is not attached to this entry, and counts only after `[^`]+ turn attach deadbeef --to [0-9a-f]{8}`$/m);
+	const a = w.turn("a", "echo > a.txt");
+	await until(() => id("a"), "a");
+	const first = id("a")!, b = w.turn("b", "exit 0", { args: ["--after", first] });
+	await until(() => id("b"), "b");
+	const second = id("b")!;
+	a.stop();
+	assert.equal(await a.code, 143);
+	const circle = w.turn("a", "echo > a.txt", { args: ["--after", second] });
+	assert.equal(await circle.code, 1);
+	assert.equal(circle.said.at(-1), `sb: --after ${second} waits for «a» itself, so neither would ever run; the program did not run\n`);
+	b.stop();
+	writeFileSync(join(w.base, "go"), "");
+	assert.deepEqual([await b.code, await hold.code, w.has("a.txt")], [143, 0, false]);
+});
+
 test("a turn run of a session that holds a joined turn on the line runs at once, inside it; another session's waits", { skip: SKIP }, async (t) => {
 	const w = world(t), as = (session: string) => ({ ...w.env, PI_SESSION_ID: session, [SESSION_PID]: String(process.pid) }), call = (...argv: string[]) => runTurn(argv, { stateDir: w.state, env: as("holder"), cwd: w.base, out: () => {}, err: () => {} });
 	await call("join", "--line", "box2", "--what", "UAT", "--est", "10-20m");

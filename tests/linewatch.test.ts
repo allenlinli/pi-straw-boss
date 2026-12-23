@@ -7,11 +7,11 @@ import { HOUR, LINE, MIN, taker, world } from "./line-world.ts";
 
 // What the sb server says about the lines, to whom, and when it says nothing (src/server/linewatch.ts), on the clock of line-world.ts.
 
-function server(over: { unreachable?: Set<string>; noTower?: { on: boolean } } = {}) {
+function server(over: { unreachable?: Set<string>; noTower?: { on: boolean }; telling?(to: string): void } = {}) {
 	const w = world(), said: string[] = [], tower: string[] = [], heads: string[] = [], live = new Map<string, LiveSession>();
 	const make = () => createLineWatch({
 		names: () => [LINE], open: () => w.line, now: w.wall.now, log: () => {}, cli: "node sb.mjs", sessions: async () => [...live.values()], head: (s) => (heads.push(s), w.heirs.get(s) ?? s), startOf: async (p) => w.startOf(p), alive: (p) => !w.gone.has(p),
-		tell: async (to, text) => (over.unreachable?.has(to) ? false : (said.push(`${to}: ${text}`), true)),
+		tell: async (to, text) => (over.telling?.(to), over.unreachable?.has(to) ? false : (said.push(`${to}: ${text}`), true)),
 		tellTower: async (ws, text) => (over.noTower?.on ? false : (tower.push(`${ws}: ${text}`), true)),
 	});
 	let watch = make();
@@ -178,6 +178,79 @@ test("the session of an attached turn run hears how the carrying run ended, thou
 	assert.deepEqual(said.map((x) => x.slice(0, 5)).sort(), ["s-one", "s-two"]);
 	assert.match(said.join("\n"), /s-one: sb: «gate b» ended done on box2, and its run carried your «one» too/);
 	assert.match(said.join("\n"), /s-two: sb: The run of «gate b», [^]* never said that it did your work too: «two» is back in its old place[^]*same --key within 15 minutes/);
+});
+
+test("a carrier whose program runs by now is not told to stop it: the word is dropped, also when the turn came while others were told; a word to a running program still goes out", async () => {
+	const w = server(), a = w.here("A"), hold = taker(w.command("hold").ticket), carrier = w.command("gate b"), run = taker(carrier.ticket), one = a.join("gate a");
+	hold.look();
+	a.attach(one, carrier.id);
+	assert.match(w.entry(carrier.id)!.news!, /If you do its work too, and only while it still waits \(`cli\.mjs turn list`\), stop its monitor and start turn run again, [^\n]* --carries [0-9a-f]+\. Once it runs, leave it alone\. No answer/);
+	hold.got.turn!.end("done");
+	await w.run(5000, [run.look]);
+	assert.ok(run.got.turn);
+	assert.deepEqual([w.take(), w.entry(carrier.id)!.news], [[], undefined]);
+	w.change((t) => askYield(t, LINE, undefined, "ws02 is down", w.wall.now()));
+	await w.run(5000, [run.look]);
+	assert.match(w.take().join("\n"), /^s-gate b: sb: the tower asks «gate b»/);
+	let telling = (_to: string) => {};
+	const m = server({ telling: (to) => telling(to) }), x = m.here("X").join("x", { after: { at: m.wall.now() + HOUR } }), first = m.command("first").ticket.try().turn!, late = m.command("late");
+	m.change((t) => suggest(t, LINE, [late.id, x], "both gate MP-1"));
+	telling = (to) => { if (to === "X") { first.end("done"); assert.ok(late.ticket.try().turn); } };
+	await m.run(5000);
+	assert.deepEqual(m.take().map((s) => s.slice(0, 2)), ["X:"]);
+});
+
+test("an entry whose session could not be told that its work was not done stays for the word, and its 15 minutes count from then, awake; a day without an answer ends it", async () => {
+	for (const how of ["back", "never"] as const) {
+		const unreachable = new Set(["s-one"]), w = server({ unreachable }), b = w.here("B"), carrier = b.join("gate b"), one = w.command("one");
+		w.change((t) => attach(t, LINE, { session: "s-one", pid: one.pid, owns: () => true }, one.id, carrier, w.wall.now()));
+		assert.ok(one.ticket.try().over);
+		w.gone.add(one.pid);
+		b.start();
+		b.end("done");
+		await w.run(how === "back" ? HOUR : 23 * HOUR, [], MIN);
+		assert.deepEqual(w.seen(), ["kept one"]);
+		if (how === "never") { await w.run(2 * HOUR, [], MIN); w.change(() => {}); assert.deepEqual([w.seen(), w.entry(one.id)], [[], undefined]); continue; }
+		w.wall.advance(30 * HOUR);
+		await w.run(10_000);
+		assert.deepEqual([w.seen(), w.take().length], [["kept one"], 0], "asleep");
+		unreachable.clear();
+		await w.run(MIN);
+		assert.match(w.take().join("\n"), /^s-one: sb: The run of «gate b»[^]*same --key within 15 minutes/);
+		await w.run(5 * MIN);
+		w.wall.advance(HOUR);
+		await w.run(8 * MIN);
+		assert.deepEqual(w.seen(), ["kept one"], "13 minutes awake");
+		await w.run(3 * MIN);
+		assert.deepEqual(w.seen(), []);
+	}
+});
+
+test("the word that an entry left the line is kept a day for a session that cannot be reached, and the hours the computer slept do not count", async () => {
+	const unreachable = new Set(["A"]), w = server({ unreachable }), id = w.here("A").join("uat");
+	w.change((t) => drop(t, LINE, id, "not needed", w.wall.now()));
+	await w.run(20 * HOUR, [], MIN);
+	w.wall.advance(60 * HOUR);
+	await w.run(2 * HOUR, [], MIN);
+	unreachable.clear();
+	await w.run(2 * MIN);
+	assert.match(w.take().join("\n"), /^A: sb: the tower took «uat»/);
+	assert.deepEqual(w.over(), []);
+});
+
+test("an entry that stays only for its word holds nobody: after its 15 minutes nothing counts on its run, and what waited for it goes", async () => {
+	const unreachable = new Set(["s-gate b"]), w = server({ unreachable }), a = w.here("A"), hold = taker(w.command("hold").ticket), one = a.join("gate a"), carrier = w.command("gate b"), after = w.command("after", { after: { entry: carrier.id } });
+	hold.look();
+	a.attach(one, carrier.id);
+	carrier.ticket.leave();
+	w.gone.add(carrier.pid);
+	const look = () => void after.ticket.try();
+	await w.run(14 * MIN, [hold.look, look]);
+	assert.deepEqual(w.seen(), ["held hold", "kept gate b", "carried gate a", "unmet after"]);
+	assert.equal(w.line.stands(carrier.id), true, "for an entry on another line");
+	await w.run(2 * MIN, [hold.look, look]);
+	assert.deepEqual(w.seen(), ["held hold", "gate a", "kept gate b", "after"]);
+	assert.equal(w.line.stands(carrier.id), false);
 });
 
 test("the hours a computer slept count for no joined turn: not against its cap, not as its actual time, not as a missed offer", async () => {

@@ -21,7 +21,8 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
        cli.mjs turn order ENTRY --before ENTRY [--line NAME]
   run        for a command: waits for the turn, runs the program and passes the turn on; put it in MonitorCreate
   join       for work that is not one command (a UAT, a dev server, steps with a decision between them): enters the line, and sb wakes
-             this session at its turn; start takes it within 5 minutes, end passes it on, and before its start end leaves the line
+             this session at its turn; start takes it within 5 minutes, end passes it on, and before its start end leaves the line;
+             end ENTRY also drops an attached turn run, which has no monitor to stop
   extend     more time for a joined turn, once, up to half its cap; at the cap sb asks you, and never takes the turn itself
   attach     asks another entry to do this one's work in its run. When that session agrees (--carries) and its run ends done, both are done;
              else you get your old place back. A waiting turn run that is attached ends with 125, and sb tells its session how it went
@@ -34,9 +35,9 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
   --key      names a repeated job: its actual times are kept under it, and its place for 15 minutes (default: --what)
   --after    not before a time of day or a date and time, or after another entry (its id in turn list); others pass meanwhile
   --urgent   goes to the front, behind the running turn; the reason is shown in turn list
-  --carries  the attached entries whose work this run does too, by id: say it only when it is true. To say it later, join or run again
-             with the same --key
-exit of run: the program's own, 124 at the cap, 125 attached to another run (the program did not run), 2 usage, 127 program not found,
+  --carries  the attached entries whose work this run does too, by id: say it only when it is true. To say it later, join again with the
+             same --key, or, while it still waits, stop its monitor and run again
+exit of run: the program's own, 124 at the cap, 125 attached to another run, or started again elsewhere (the program did not run), 2 usage, 127 program not found,
              143 stopped or dropped
 exit of the others: 0, 1 refused or not your turn yet, 2 usage
 `;

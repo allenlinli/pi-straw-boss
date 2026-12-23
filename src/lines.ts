@@ -24,7 +24,7 @@ import { startOf as realStartOf } from "./startof.ts";
 //   behind that one, and after a second miss it leaves the line. A miss counts only when the sb server tried to tell the session, so nobody loses a place while the server is down, and the turn still passes.
 // - A turn taken with `turn start` never passes by itself while its session lives. A session that is gone keeps it for 15 minutes, for a revival or a successor to take it back (`adopt`).
 // An entry whose process is gone before its program started (it waited in line, or for a heavy slot inside its turn) keeps its place for 15 minutes, is passed over meanwhile, and the same session's next `turn run`
-// with the same key takes it back. An entry names its todo and never touches it.
+// with the same key takes it back. When its session has a word to hear first, that entry stays for the word, a day at most, and has its 15 minutes from then; past them it holds back nobody (`parted`). An entry names its todo and never touches it.
 // Fields this version does not know are kept when an entry moves on, and a lock it cannot read as an entry counts as held: a newer sb may share the folder.
 
 /** The aging step of a line, in minutes (heavy slots: 10): turns run 10 to 45 minutes, so a `high` entry stands 30 minutes before a `normal` one that came at the same time, and `normal` 30 before `low`. */
@@ -32,6 +32,8 @@ export const LINE_STEP_MIN = 30;
 export const KEEP_MS = 15 * 60_000, HISTORY_RUNS = 20, HISTORY_KEYS = 50;
 /** How long a joined entry has to start its turn, and a holder to answer at its cap. */
 export const ANSWER_MS = 5 * 60_000;
+/** How long an entry whose process is gone, or a word that one left the line, stays for a word its session could not be told yet. */
+export const WORD_MS = 24 * 3600_000;
 const LOCK = /^([1-9]\d{0,3})\.lock$/, WAIT = /^[0-9a-f]{8,32}\.json$/, ID = /^[0-9a-f]{8,32}$/;
 
 /** How long a run takes, in ms. */
@@ -90,7 +92,7 @@ export interface Turn {
 	/** Gives the turn up before its program started; the place is kept. */ back(): true | undefined;
 	/** Leaves the lock to what is left of the program: the next look frees the turn once that is gone. Until it is written, the turn would be kept as `dead`. */ leave(how: End, ms?: number): true | undefined;
 }
-export interface Attempt { turn?: Turn; /** The entry waits here no longer: dropped (`end`), or attached to another's run. */ over?: Entry; /** 1 for the next; the kept and the unmet are not counted. */ place: number; waiting: number; look: LineLook; /** Another process was in the line's step: look again at once. */ busy?: true; /** The computer just woke: no turn passes yet. */ wake?: true }
+export interface Attempt { turn?: Turn; /** The entry waits here no longer: dropped (`end`), attached to another's run, or in the hands of another process (`pid`). */ over?: Entry; /** 1 for the next; the kept and the unmet are not counted. */ place: number; waiting: number; look: LineLook; /** Another process was in the line's step: look again at once. */ busy?: true; /** The computer just woke: no turn passes yet. */ wake?: true }
 export interface Ticket { entry: Entry; /** Its earlier place was taken back. */ back: boolean; /** One look: takes the turn when it has come. */ try(): Attempt; /** Leaves the line; the place is kept. */ leave(): void }
 
 export interface LineDeps {
@@ -108,8 +110,11 @@ export interface Table {
 	/** Takes an entry off the line: its word, when it has one, stays for the server to send. */ out(entry: Entry, k?: number): void;
 	/** Enters, or takes the session's own place for this key back. */ place(req: TurnRequest, kind: Entry["kind"], by: Pick<Entry, "pid" | "started">): { entry: Entry; back: boolean };
 	/** Keeps the time a turn took. */ keep(entry: Entry, end: End, ms: number): void; configure(over: { width?: number; pause?: Pause | undefined }): void;
+	/** Whether an entry's process is there. */ here(entry: Entry): boolean;
 	/** Removes the line's files; false when somebody is in it. */ remove(): boolean;
 }
+/** A call the line turns down, which is no fault of its files. */
+export class Refused extends Error {}
 export type Line = ReturnType<typeof openLine>;
 
 /** The folder of the lines in the folder of the named locks. */
@@ -138,6 +143,12 @@ const programsOf = (e: Entry) => [e.program, ...(Array.isArray(e.groups) ? e.gro
 const waiting = ({ takenAt: _t, program: _p, guard: _g, groups: _gs, startedAt: _s, end: _e, ran: _r, behind: _b, passBy: _pb, offeredAt: _o, told: _to, unread: _u, yield: _y, extended: _x, asked: _a, raised: _ra, news, left: _l, pin: _pi, ...e }: Entry, over: Partial<Entry>): Entry => ({ ...e, ...(e.state !== "held" && news !== undefined ? { news } : {}), state: "waiting", ...over }); // a word to a holder was about its turn
 /** The tier an entry stands at: a reason given with `--urgent` and the boss's own turn go to the front as an urgent todo does, by arrival among themselves. */
 export const lineTier = (e: Pick<Entry, "tier" | "urgent" | "boss">): Tier => (e.urgent || e.boss ? "urgent" : e.tier);
+
+/** An entry without the lines of its word that ask for a `--carries` it says by now. */
+export function unasked({ news, ...e }: Entry): Entry {
+	const left = news?.split("\n").filter((x) => !/--carries ([0-9a-f,]+)/.exec(x)?.[1]!.split(",").every((id) => e.carries?.includes(id)));
+	return { ...e, ...(left?.length ? { news: left.join("\n") } : {}) };
+}
 
 /** The last runs a line keeps: 20 per key, of the 50 keys that ran last. */
 export function trimPast(rows: readonly Past[]): Past[] {
@@ -186,7 +197,7 @@ export function openLine(d: LineDeps) {
 		for (const name of list(waits)) {
 			const file = join(waits, name), at = mtimeOf(file);
 			if (at === undefined || !WAIT.test(name)) continue;
-			const entry = parse(read(file)), kept = wake || now() - (isEntry(entry) ? entry.left ?? at : at) <= KEEP_MS; // a word written into the entry meanwhile keeps no place longer
+			const entry = parse(read(file)), kept = wake || now() - (isEntry(entry) ? entry.left ?? at : at) <= (isEntry(entry) && entry.left !== undefined && entry.news !== undefined ? WORD_MS : KEEP_MS);
 			if (!isEntry(entry) || `${entry.id}.json` !== name) { if (entry === undefined && !kept) expired.push(file); continue; } // another version's entry is left alone
 			const joined = entry.kind === "join" && entry.left === undefined;
 			if (entry.end) { if (kept) over.push(entry); else expired.push(file); }
@@ -212,8 +223,10 @@ export function openLine(d: LineDeps) {
 		}
 		return { waiters, holders: holders.map(({ k, entry, gone, lapsed }): Holder => ({ k, ...(entry ? { entry } : {}), ...(gone ? { gone } : {}), ...(lapsed ? { lapsed } : {}) })).sort((a, b) => a.k - b.k), dead, expired, over, away };
 	}
+	/** Whether an entry whose process is gone had its 15 minutes: it stays only for a word to its session, and nobody waits for it. */
+	const parted = (e: Entry) => e.with === undefined && e.left !== undefined && now() - e.left > KEEP_MS;
 	/** Whether an entry of any line of this computer still waits, keeps its place, or runs. */
-	const stands = (id: string) => list(d.root).some((name) => LOCK_NAME.test(name) && ((s) => s.waiters.some((w) => w.entry.id === id) || s.holders.some((h) => h.entry?.id === id))(scan(join(d.root, name))));
+	const stands = (id: string) => list(d.root).some((name) => LOCK_NAME.test(name) && ((s) => s.waiters.some((w) => w.entry.id === id && !parted(w.entry)) || s.holders.some((h) => h.entry?.id === id))(scan(join(d.root, name))));
 
 	function config(): { width: number; pause?: Pause } {
 		const c = parse(read(join(dir, "line.json"))), p = object(c) && object(c.pause) ? c.pause : undefined;
@@ -227,7 +240,7 @@ export function openLine(d: LineDeps) {
 		const { ranks } = orderKey(waiters.map(({ entry: e }) => ({ id: e.id, queuedAt: e.queuedAt, tier: lineTier(e) })), edges, LINE_STEP_MIN);
 		const unmet = (e: Entry) => {
 			const other = prerequisite(e), { at } = condition(e) ?? {};
-			return other !== undefined ? (by.has(other) ? ranks.get(e.id)!.blocked : stands(other)) : Boolean(e.after) && !(num(at) && at <= now()); // a condition this version does not know holds the entry back
+			return other !== undefined ? (by.has(other) ? !parted(by.get(other)!.entry) && ranks.get(e.id)!.blocked : stands(other)) : Boolean(e.after) && !(num(at) && at <= now()); // a condition this version does not know holds the entry back
 		};
 		const list = [...ranks.values()].sort(compareRank).map(({ id }) => ((w) => ({ ...w, ...(unmet(w.entry) ? { unmet: true as const } : {}), ...(w.entry.with !== undefined ? { carried: true as const } : {}) }))(by.get(id)!));
 		// The places somebody gave, in the order they were given.
@@ -248,8 +261,8 @@ export function openLine(d: LineDeps) {
 		const before = look.waiters.slice(0, Math.max(0, look.waiters.findIndex((w) => w.entry.id === id))).filter(able).length;
 		return { place: before + 1, waiting: Math.max(before + 1, look.waiters.filter((w) => !w.kept && !w.carried).length), come: at >= 0 && at < free(look) };
 	}
-	/** Whether the entry `id` still carries others: not once its process is gone while the line is free, or they would wait for nobody. */
-	const carrying = (look: LineLook, id: string) => look.holders.some((h) => h.entry?.id === id) || look.waiters.some((w) => w.entry.id === id && !(w.kept && free(look) > 0));
+	/** Whether the entry `id` still carries others: not once its process is gone while the line is free or for 15 minutes, or they would wait for nobody. */
+	const carrying = (look: LineLook, id: string) => look.holders.some((h) => h.entry?.id === id) || look.waiters.some((w) => w.entry.id === id && !(w.kept && (free(look) > 0 || parted(w.entry))));
 	/** Whether `tend` has something to do: a dead turn or an old place to clear, a session just found gone, a carried entry whose run is over, a joined entry to offer to, an offer to withdraw. */
 	const due = (s: ReturnType<typeof scan>, look: LineLook) => s.away.length > 0 || s.dead.length > 0 || s.expired.length > 0 || look.waiters.some((w) => w.entry.with !== undefined && !carrying(look, w.entry.with)) || look.waiters.filter(able).slice(0, free(look)).some((w) => w.entry.kind === "join")
 		|| look.holders.some((h) => h.entry?.state === "offered" && (look.pause || (h.lapsed && (!alive(h.entry.pid) || look.waiters.some(able)))));
@@ -268,8 +281,8 @@ export function openLine(d: LineDeps) {
 	/** Puts an entry back in its place. A command's process is gone or goes: the place is kept from now. Its waiter's file is there before its lock goes, so no look misses it in both. */
 	const putBack = (e: Entry, over: Partial<Entry> = {}) => put(waiting(e, { ...(e.kind === "join" ? {} : { left: now() }), ...over }));
 	const back = (e: Entry, k: number, over?: Partial<Entry>) => { putBack(e, over); remove(lockFile(k)); };
-	/** Takes an entry off the line. What its session has to hear stays as a waiter's file that says `end`, for 15 minutes at most. */
-	const out = (e: Entry, k?: number) => { if (e.end && e.news !== undefined) put({ ...waiting(e, {}), end: e.end, news: e.news }); else remove(waitFile(e.id)); if (k !== undefined) remove(lockFile(k)); };
+	/** Takes an entry off the line. What its session has to hear stays as a waiter's file that says `end`, for a day at most. */
+	const out = (e: Entry, k?: number) => { if (e.end && e.news !== undefined) put({ ...waiting(e, {}), left: now(), end: e.end, news: e.news }); else remove(waitFile(e.id)); if (k !== undefined) remove(lockFile(k)); };
 	/** Links an entry into the first free number within the width; its waiter's file goes after. Places given beside it are spent: when it comes back into the line, nobody stands with it any more. */
 	function take(e: Entry, width: number): number | undefined {
 		const k = finished(dir, e.id, JSON.stringify(e), (temp) => { for (let n = 1; n <= width; n++) if (link(temp, n)) return n; return undefined; });
@@ -391,10 +404,10 @@ export function openLine(d: LineDeps) {
 	function place(req: TurnRequest, kind: Entry["kind"], by: Pick<Entry, "pid" | "started">): { entry: Entry; back: boolean } {
 		unstarted(scan(dir).dead);
 		const old = scan(dir).waiters.filter(({ entry: e }) => (d.owns ?? ((a, b) => a === b))(e.session, req.session) && e.key === req.key && (e.left !== undefined || !alive(e.pid) || (kind === "join" && e.kind === "join"))).sort((a, b) => a.entry.queuedAt - b.entry.queuedAt)[0]?.entry;
-		if (old && req.after && "entry" in req.after && waitsFor(lookOf(scan(dir)), req.after.entry, old.id)) throw new Error(`--after ${req.after.entry} waits for «${old.what}» itself`);
+		if (old && req.after && "entry" in req.after && waitsFor(lookOf(scan(dir)), req.after.entry, old.id)) throw new Refused(`--after ${req.after.entry} waits for «${old.what}» itself, so neither would ever run`);
 		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, carries: _c, started: _st, ...kept } = old ?? ({} as Partial<Entry>);
 		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...req, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), queuedAt: old?.queuedAt ?? now() };
-		put(entry);
+		put(unasked(entry));
 		log(old ? "turn-back" : "turn-joined", { id: entry.id, kind, tier: lineTier(entry), key: entry.key, lowMs: entry.est.low, highMs: entry.est.high, capMs: entry.cap });
 		return { entry, back: Boolean(old) };
 	}
@@ -407,7 +420,8 @@ export function openLine(d: LineDeps) {
 		return {
 			entry, back,
 			try(): Attempt {
-				const wake = looks.waking(stamp(), d.rowAt?.());
+				const wake = looks.waking(stamp(), d.rowAt?.()), theirs = table.find(id)?.entry;
+				if (theirs && theirs.pid !== pid) { const look = lookOf(scan(dir, wake)); return { ...judge(look, id), look, over: theirs }; } // attached, and started again before this look
 				try { touch(file); } catch { (mkdirSync(waitDir, { recursive: true, mode: 0o700 }), publish(file, waitDir, id, entry)); } // removed, or this turn was lost: its place stands
 				const s = scan(dir, wake), look = lookOf(s), { come, ...at } = judge(look, id), over = s.over.find((e) => e.id === id), aside = s.waiters.find((w) => w.entry.id === id && w.entry.pid === pid && w.entry.left !== undefined)?.entry;
 				if (over) return (remove(file), { ...at, look, over });
@@ -416,8 +430,8 @@ export function openLine(d: LineDeps) {
 				const took = step((): Turn | undefined => {
 					tend();
 					const sure = lookOf(scan(dir));
-					if (!judge(sure, id).come) return undefined;
-					const disk = parse(read(file)), body: Entry = { ...(isEntry(disk) && disk.id === id ? disk : entry), state: "held", pid, takenAt: now() }, k = take(body, sure.width);
+					if (!judge(sure, id).come || table.find(id)!.entry.pid !== pid) return undefined;
+					const disk = parse(read(file)), { news: _n, ...rest } = isEntry(disk) && disk.id === id ? disk : entry, body: Entry = { ...rest, state: "held", pid, takenAt: now() }, k = take(body, sure.width); // a word to one that waits asks nothing of a program that runs
 					return k === undefined ? undefined : hold(k, body, looks.awake());
 				});
 				return { ...at, look, ...(!took ? { busy: true as const } : took.done ? { turn: took.done } : {}) };
@@ -432,13 +446,14 @@ export function openLine(d: LineDeps) {
 
 	let removed = false;
 	const table: Table = {
-		past, put, back, out, place, keep, look: () => lookOf(scan(dir)),
-		find(id) { const s = scan(dir), h = s.holders.find((x) => x.entry?.id === id), entry = h?.entry ?? s.waiters.find((w) => w.entry.id === id)?.entry; return entry && { entry, ...(h ? { k: h.k } : {}) }; },
+		past, put, back, out, place, keep, look: () => lookOf(scan(dir, waking())),
+		find(id) { const s = scan(dir, waking()), h = s.holders.find((x) => x.entry?.id === id), entry = h?.entry ?? s.waiters.find((w) => w.entry.id === id)?.entry; return entry && { entry, ...(h ? { k: h.k } : {}) }; },
 		configure(over) {
 			const c = parse(read(join(dir, "line.json"))), next = { v: 1, ...(object(c) ? c : {}), ...over };
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 			publish(join(dir, "line.json"), dir, "line", next);
 		},
+		here: (e) => alive(e.pid),
 		remove() {
 			const s = scan(dir);
 			if (s.holders.length || s.dead.length || list(waitDir).length) return false;

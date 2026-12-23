@@ -99,10 +99,12 @@ export function afterText(after: After, l: LineLook, now: number): string {
 export const frontText = (e: Entry) => (e.urgent ? `urgent: ${e.urgent}` : e.boss ? "front: a turn the boss started" : e.tier === "urgent" ? "urgent, by its todo" : undefined);
 /** Who was put where, while the other one still waits. */
 const pinText = (e: Entry, l: LineLook) => { const at = e.pin?.before ?? e.pin?.behind, other = l.waiters.find((w) => w.entry.id === at)?.entry; return other && `put ${e.pin!.before === undefined ? "behind" : "before"} «${other.what}»`; };
+/** Whether the session of the run an entry counts on said that it does this work too. */
+export const agreed = (l: LineLook, e: Entry) => [...l.holders, ...l.waiters].some((x) => x.entry?.id === e.with && x.entry?.carries?.includes(e.id));
 /** Why a waiter does not stand where its age and tier put it, or is passed over. */
 export function whyText({ entry: e, kept, unmet, carried }: Waiter, l: LineLook, now: number): string[] {
 	const carrier = [...l.holders, ...l.waiters].find((x) => x.entry?.id === e.with)?.entry;
-	return [frontText(e), pinText(e, l), e.misses ? "missed its turn once" : undefined, carried ? `carried by ${carrier ? `«${carrier.what}»` : e.with}` : undefined, unmet && e.after ? afterText(e.after, l, now) : undefined, kept ? `its ${e.kind === "join" ? "session is gone" : "turn run ended"}; the place stands 15 minutes` : undefined].filter((x) => x !== undefined);
+	return [frontText(e), pinText(e, l), e.misses ? "missed its turn once" : undefined, carried ? `carried by ${carrier ? `«${carrier.what}»` : e.with}, ${agreed(l, e) ? "agreed" : "asked"}` : undefined, unmet && e.after ? afterText(e.after, l, now) : undefined, kept ? `its ${e.kind === "join" ? "session is gone" : "turn run ended"}; the place stands ${e.left !== undefined && e.news !== undefined ? "until sb told its session" : "15 minutes"}` : undefined].filter((x) => x !== undefined);
 }
 const END = { done: "done", failed: "failed", cap: "stopped at its cap", stopped: "stopped", dead: "its turn run died", dropped: "dropped" } as const;
 /** `4711 node, 4712 dotnet and 3 more`: what a program left running. */

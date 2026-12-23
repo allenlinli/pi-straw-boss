@@ -1,5 +1,5 @@
-import { able, type Entry, type Line, type LineLook, type Pause, type Table, type TurnRequest, waitsFor } from "./lines.ts";
-import { forecast, forecastText, rangeText, ranOf, spanText } from "./linetext.ts";
+import { able, type Entry, type Line, type LineLook, type Pause, type Table, type TurnRequest, unasked, waitsFor } from "./lines.ts";
+import { agreed, forecast, forecastText, rangeText, ranOf, spanText } from "./linetext.ts";
 import { ordinal } from "./slotfiles.ts";
 
 // What a session does with its joined entries (`cli.mjs turn join`, `start`, `end`, `extend`, `attach`) and what the tower does with a line (`tower_line`, linetool.ts; `turn order` for a project lead), as changes of one line's table inside
@@ -36,14 +36,14 @@ export function adopt(t: Table, by: Caller): number {
 	return mine.length;
 }
 
-/** The caller's joined entry: the one named, else its only one on the line. */
-function own(t: Table, line: string, by: Caller, id: string | undefined): { entry: Entry; k?: number } {
+/** The caller's joined entry: the one named, else its only one on the line. `ending`: a turn run may be named too once it has no process, so no monitor to stop. */
+function own(t: Table, line: string, by: Caller, id: string | undefined, ending = false): { entry: Entry; k?: number } {
 	adopt(t, by);
 	const mine = entriesOf(t.look()).filter((e) => e.kind === "join" && by.owns(e.session));
 	if (id !== undefined) {
 		const found = t.find(id);
 		if (!found) throw new Error(`no entry ${id} waits or has the turn on ${line}: it left the line, or its turn is over`);
-		if (found.entry.kind !== "join") throw new Error(`${id} is a turn run: stop its monitor to end or leave it, or run it again with the same --key for another estimate`);
+		if (found.entry.kind !== "join" && !(ending && found.entry.left !== undefined)) throw new Error(`${id} is a turn run: stop its monitor to end or leave it, or run it again with the same --key for another estimate`);
 		if (!by.owns(found.entry.session)) throw new Error(`${id} is another session's (${found.entry.name ?? found.entry.session})`);
 		return found;
 	}
@@ -60,24 +60,33 @@ export const capText = (e: Entry, ms: number) => `${quoted(e)} has had the turn 
 /** Where an entry stands, in words. */
 export function placeText(look: LineLook, id: string, now: number): string {
 	const list = look.waiters.filter(able), at = list.findIndex((w) => w.entry.id === id), me = look.waiters.find((w) => w.entry.id === id);
-	if (me?.carried) return `it stands aside for ${me.entry.with}, whose run carries it`;
+	if (me?.carried) return `it stands aside for ${me.entry.with}, whose session ${agreed(look, me.entry) ? "agreed" : "was asked"} to carry it`;
 	const times = forecastText(forecast(look, now, ranOf(now)).get(id));
 	return `${at < 0 ? "waiting for its --after; others pass meanwhile" : `${ordinal(at + 1)} in line`}, ${times}${look.pause ? `; the line is paused: ${look.pause.why}` : ""}`;
 }
 
-/** Joins with work that is not one command. A second join with the same key changes the estimate and cap of the entry it finds, in its place, and says whose work its run does too: that a holder may still say. */
+/** What an entry's `--carries` comes to: which ids count, which are not attached to it, and which attached entries it leaves out. */
+export function carriesText(look: LineLook, id: string, carries: readonly string[] = []): string | undefined {
+	const on = look.waiters.filter((w) => w.entry.with === id).map((w) => w.entry.id), yes = carries.filter((x) => on.includes(x)), loose = carries.filter((x) => !on.includes(x)), out = on.filter((x) => !carries.includes(x));
+	return [
+		yes.length && `when it ends done, that counts for ${yes.join(", ")} too`,
+		...loose.map((x) => `${x} is not attached to this entry, ${look.holders.some((h) => h.entry?.id === id && h.entry.state === "held") ? "so nothing counts for it" : `and counts only after \`cli.mjs turn attach ${x} --to ${id}\``}`),
+		...out.map((x) => `${x} counts on it and is not in its --carries, so it gets a run of its own`),
+	].filter(Boolean).join("; ") || undefined;
+}
+/** Joins with work that is not one command. A second join with the same key changes the estimate and cap of the entry it finds, in its place, and says whose work its run does too: that a holder may still say, at the cap it has. */
 export function join(t: Table, line: string, req: TurnRequest, by: Caller, now: number): { id: string; text: string; back: boolean } {
 	adopt(t, by);
 	const has = t.look().holders.find((h) => h.entry?.kind === "join" && h.entry.key === req.key && by.owns(h.entry.session))?.entry;
 	if (has?.state === "held" && !req.carries) throw new Error(`${has.id} ${quoted(has)} has the turn on ${line} already: cli.mjs turn end ${has.id} passes it on`);
-	const too = req.carries ? `; when it ends done, that counts for ${req.carries.join(", ")} too` : "";
+	const too = (id: string) => ((text) => (text ? `; ${text}` : ""))(carriesText(t.look(), id, req.carries));
 	if (has) {
-		const { carries: _c, asked: _a, raised: _r, ...rest } = has;
-		t.put({ ...rest, est: req.est, cap: req.cap, ...(req.carries ? { carries: req.carries } : {}) }, t.find(has.id)!.k);
-		return { id: has.id, back: true, text: `${has.state === "held" ? `${quoted(has)} has the turn on ${line}: ${rangeText(req.est)}, cap ${spanText(req.cap)}` : `your turn on ${line} is here: ${startHint(has)}`}${too}` };
+		const held = has.state === "held", cap = held ? has.cap : req.cap, { carries: _c, ...rest } = has;
+		t.put(unasked({ ...rest, est: req.est, cap, ...(req.carries ? { carries: req.carries } : {}) }), t.find(has.id)!.k);
+		return { id: has.id, back: true, text: `${held ? `${quoted(has)} has the turn on ${line}: ${rangeText(req.est)}, cap ${spanText(cap)} as before` : `your turn on ${line} is here: ${startHint(has)}`}${too(has.id)}` };
 	}
 	const { entry, back } = t.place(req, "join", by);
-	return { id: entry.id, back, text: `${quoted(entry)} ${back ? "is back in its place" : "joined"} on ${line} as ${entry.id}: ${placeText(t.look(), entry.id, now)}${too}` };
+	return { id: entry.id, back, text: `${quoted(entry)} ${back ? "is back in its place" : "joined"} on ${line} as ${entry.id}: ${placeText(t.look(), entry.id, now)}${too(entry.id)}` };
 }
 
 /** Takes the turn that was offered. */
@@ -92,10 +101,10 @@ export function start(t: Table, line: string, by: Caller, id: string | undefined
 
 /** Passes the turn on; an entry that has not started leaves the line instead. `yielded`: it made way before it was done, and goes back in right behind the next one. */
 export function end(t: Table, line: string, by: Caller, id: string | undefined, how: "done" | "failed" | "yielded", now: number): string {
-	const { entry: e, k } = own(t, line, by, id);
+	const { entry: e, k } = own(t, line, by, id, true);
 	if (e.state !== "held" || k === undefined) {
 		if (how === "yielded") throw new Error(`${e.id} ${quoted(e)} has not started, so it holds up nobody`);
-		t.out(e, k);
+		t.out(e.kind === "command" && t.here(e) ? { ...e, end: "dropped", news: `«${e.what}» left the line ${line}: its session ended it` } : e, k); // attached a moment ago: its process hears it at its next look
 		return `${quoted(e)} (${e.id}) left the line ${line}`;
 	}
 	if (how === "yielded") {
@@ -121,7 +130,7 @@ export function extend(t: Table, line: string, by: Caller, id: string | undefine
 }
 
 /** How a carrier says that it does the work of `ids` too. */
-const agreeHow = (e: Entry, ids: readonly string[]) => `${e.kind === "join" ? "join again" : "stop its monitor and start turn run again, with a program that does it all,"} with the same --key, a range and cap for all, and --carries ${ids.join(",")}`;
+const agreeHow = (e: Entry, ids: readonly string[]) => `${e.kind === "join" ? "join again" : "and only while it still waits (`cli.mjs turn list`), stop its monitor and start turn run again, with a program that does it all,"} with the same --key, a range and cap for all, and --carries ${ids.join(",")}${e.kind === "join" ? "" : ". Once it runs, leave it alone"}`;
 /** Asks another entry's run to carry this one's work: it stands aside, and is done with that run when its session agreed (`carries`) and it ended done; else it has its old place back. */
 export function attach(t: Table, line: string, by: Caller, id: string | undefined, to: string, now: number): string {
 	const mine = id !== undefined ? t.find(id) : own(t, line, by, id), carrier = t.find(to);
@@ -144,7 +153,7 @@ export function attach(t: Table, line: string, by: Caller, id: string | undefine
 export async function askClosed(lines: Iterable<Line>, uids: ReadonlySet<string>): Promise<void> {
 	const open = (l: LineLook) => l.waiters.map((w) => w.entry).filter((e) => e.todo !== undefined && uids.has(e.todo) && !e.closed);
 	for (const line of lines) if (open(line.look()).length) await changed(line, (t) => {
-		for (const e of open(t.look())) t.put(add({ ...e, closed: true }, `the todo ${e.title ? `«${e.title}» ` : ""}of your ${quoted(e)} (${e.id}) is closed, and the entry still waits on ${line.name}. Not needed any more? ${e.kind === "join" ? `\`cli.mjs turn end ${e.id}\` drops it` : "Stop its monitor, and it leaves the line"}. No answer keeps its place.`));
+		for (const e of open(t.look())) t.put(add({ ...e, closed: true }, `the todo ${e.title ? `«${e.title}» ` : ""}of your ${quoted(e)} (${e.id}) is closed, and the entry still waits on ${line.name}. Not needed any more? ${e.kind === "join" || e.left !== undefined ? `\`cli.mjs turn end ${e.id}\` drops it` : "Stop its monitor, and it leaves the line"}. No answer keeps its place.`));
 	});
 }
 

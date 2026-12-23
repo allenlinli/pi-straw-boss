@@ -35,6 +35,8 @@ const FIELDS: Record<CarState, { name: string; optional?: boolean; ok: (v: unkno
 		{ name: "version", optional: true, ok: (v) => text(v, 128), help: "must be a non-empty string" },
 		{ name: "reason", optional: true, ok: (v) => text(v, MAX_REASON), help: `must be 1 to ${MAX_REASON} characters` },
 		{ name: "commit", ok: (v) => typeof v === "string" && SHA_RE.test(v), help: "must be 40 hex" },
+		// The server's own word (carbook.ts): the targets whose read-back showed this version when the car landed.
+		{ name: "verified", optional: true, ok: (v) => Array.isArray(v) && v.length <= 64 && v.every(isName), help: "must be a list of target names" },
 	],
 };
 
@@ -60,6 +62,8 @@ export interface CarFile {
 	clash?: Clash;
 	effectiveTier?: Tier;
 	retained?: Retained;
+	/** The train this car's last ride was on, when it is a retake that rides one tier higher for it. */
+	bumped?: string;
 	v: 1; project: string; app: string;
 	car: { tickets: string[]; branch: string; head: string };
 	/** The session id the slip named and the tower's forward confirmed: the one every notice goes to. */
@@ -112,10 +116,11 @@ export function addState(file: CarFile, set: { state: CarState; fields: Record<s
 /** What a car file is refused for: its shape, each state's fields, and the order of the states. */
 export function validateCarFile(value: unknown): string[] {
 	if (!isObject(value)) return ["sb: car file must be an object"];
-	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states", "retained", "effectiveTier", "clash", "todo", "then", "sent"].includes(k)).map((k) => `sb: car.${k} is not a field`);
+	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states", "retained", "effectiveTier", "bumped", "clash", "todo", "then", "sent"].includes(k)).map((k) => `sb: car.${k} is not a field`);
 	if (value.clash !== undefined && !validClash(value.clash)) out.push('sb: car.clash is not a clash result');
 	if (value.effectiveTier !== undefined && (typeof value.effectiveTier !== "string" || !Object.hasOwn(points, value.effectiveTier))) out.push("sb: car.effectiveTier must be light, medium or heavy");
 	if (value.retained !== undefined && (!isObject(value.retained) || typeof value.retained.head !== "string" || !SHA_RE.test(value.retained.head) || typeof value.retained.tier !== "string" || !Object.hasOwn(points, value.retained.tier))) out.push("sb: car.retained needs the previous head and tier");
+	if (value.bumped !== undefined && !isCode(value.bumped)) out.push("sb: car.bumped must name a train code");
 	if (value.todo !== undefined && !isCarTodo(value.todo)) out.push("sb: car.todo must be a todo's uid or none");
 	if (value.then !== undefined && !(Array.isArray(value.then) && value.then.length <= MAX_THEN && value.then.every((s) => text(s, MAX_THEN_CHARS)))) out.push(`sb: car.then must be a list of at most ${MAX_THEN} steps`);
 	if (value.sent !== undefined && !isoTime(value.sent)) out.push("sb: car.sent must be an ISO time with its zone");
@@ -187,8 +192,8 @@ export interface Attempt { at: string; outcome: Outcome; answer?: string }
 export interface StateNotice { id?: string; attempts: Attempt[]; deliveredAt?: string; escalatedAt?: string; /** Settled for a coordinator that wrapped (landed milestone or rework sent to the tower). */ recordedAt?: string; /** Its sender was away and nobody else had to hear it; a sender that comes back still does. */ waivedAt?: string; tower?: Attempt[] }
 /** `<car file>.notice.json`: per state, what the server sent and what the broker answered (the server is its one writer). */
 export interface NoticeRecord { v: 1; states: Partial<Record<CarState, StateNotice>>; /** Where the sender's todo stands. */ todo?: CarTodo }
-/** What the session that holds the car's todo has made of each state (server/cartodos.ts): the todo it found when the slip named none (`none` when it found none), the session it is with now when it moved, and each move that is done. */
-export interface CarTodo { uid?: string; holder?: string; done: Partial<Record<CarState | "then", { at: string; how: string; id?: number }>> }
+/** What the session that holds the car's todo has made of each state (server/cartodos.ts): the todo it found when the slip named none (`none` when it found none), the session it is with now when it moved, and each move that is done; `releaser`: the project's releaser has the landing (server/landingword.ts). */
+export interface CarTodo { uid?: string; holder?: string; done: Partial<Record<CarState | "then" | "releaser", { at: string; how: string; id?: number }>> }
 const MAX_ATTEMPTS = 64, MAX_ANSWER = 600;
 function attemptRefusals(value: unknown, path: string): string[] {
 	if (!isObject(value)) return [`${path} must be an object`];

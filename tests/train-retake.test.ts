@@ -51,8 +51,9 @@ test("a returned car keeps its old weight across test-only retakes, not across a
 		assert.match(String(rowRefusal({ ...higherRow, tier: "medium" })), /below the declared tier/);
 		assert.match(String(receiptRisk(higherValue, higher, { ...higherRow, tier: "medium" }, true, oldReceipt)), /keep tier heavy/);
 		await sendBack(higher);
-		head("new.test.ts"); const mixed = head("new.ts"); assert.equal((await receive(mixed, "medium")).retained, undefined);
+		head("new.test.ts"); const mixed = head("new.ts"), retake = await receive(mixed, "medium"); assert.equal(retake.retained, undefined);
 		assert.equal(w.book.viewOf("acme", "web", mixed)?.file.effectiveTier, "heavy", "the ordinary one-tier bump is recorded at receipt");
+		assert.deepEqual([retake.bumped, w.book.viewOf("acme", "web", mixed)?.file.bumped], [{ tier: "heavy", train: CODE }, CODE], "with the train it came from, so the integrator reads no old train (car settle, 2026-12-23)");
 		await sendBack(mixed);
 		writeYard(w.stateDir, { v: 1, project: "acme", updated: at, writer: { session: INTEG, pid: 111, started: at }, trains: [] });
 		const last = head("only.spec.ts"); assert.deepEqual((await receive(last, "light")).retained, { head: mixed, tier: "heavy" });
@@ -60,6 +61,7 @@ test("a returned car keeps its old weight across test-only retakes, not across a
 		const unknown = head("other.ts"), other = (h: string) => w.book.noteForward({ fwd: "e".repeat(16), from: COORD, to: [INTEG], text: slip({ head: h, tickets: "T-99", accept: "none" }) });
 		other(unknown); await sendBack(unknown);
 		const next = head("other.spec.ts"); other(next);
-		assert.equal((await w.integ.set({ state: "received", car: { head: next, project: "acme" }, fields: { train: CODE, departs: "next" } })).retained, undefined);
+		const door = await w.integ.set({ state: "received", car: { head: next, project: "acme" }, fields: { train: CODE, departs: "next" } });
+		assert.deepEqual([door.retained, door.bumped, w.book.viewOf("acme", "web", next)?.file.effectiveTier], [undefined, undefined, "light"], "a car no train carried is no retake");
 	} finally { w.done(); }
 });

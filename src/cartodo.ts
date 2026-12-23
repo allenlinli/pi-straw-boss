@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { namesTicket } from "./carline.ts";
 import type { Move, MoveReport } from "./server/cartodos.ts";
 import type { ServerCall } from "./server-call.ts";
-import { linksIn, sameLink } from "./todo/handed.ts";
+import { linksIn, ridingLinks, sameLink } from "./todo/handed.ts";
 
 // The session's half of a car's todo (docs/specs/2026-12-23-car-settle.md): the moves the server says are due (server/cartodos.ts) are made in this session's own ledger through its events (pi-todo-ledger CONTRACT.md, "Hand a todo over"), and
 // told back. The ledger is always asked before sb writes a line of its own to the session: only an untouched file shows the ledger that another pi has taken the session over. Everything here can be repeated.
@@ -13,7 +13,7 @@ export const ABSENT_LOOKS = 3, BLOCKED_LOOKS = 8;
 
 type Row = { id: number; uid?: string };
 interface Reply { ok: boolean; changed?: boolean; id?: number; status?: string; released?: Row[]; cleared?: Row[]; code?: string; refusal?: string; movedTo?: string }
-interface Task { id: number; uid?: string; subject: string; status: string; ticket?: string; waitsOn: string[] }
+interface Task { id: number; uid?: string; subject: string; status: string; ticket?: string; waitsOn: string[]; /** The links it was handed over to that have not landed. */ rides: string[]; train?: { project: string; code: string } }
 interface Due { moves: Move[]; landed: { link: string; line: string; at: string }[] }
 
 export interface CarTodosDeps {
@@ -31,10 +31,17 @@ function tasksOf(snapshot: unknown): Task[] {
 	const tasks = isObject(snapshot) && Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
 	return tasks.flatMap((t): Task[] => (isObject(t) && Number.isSafeInteger(t.id) && typeof t.subject === "string" ? [{
 		id: t.id as number, subject: t.subject, status: String(t.status), ...(typeof t.uid === "string" ? { uid: t.uid } : {}),
-		...(isObject(t.metadata) && typeof t.metadata.ticket === "string" ? { ticket: t.metadata.ticket } : {}), waitsOn: isObject(t.metadata) ? linksIn(t.metadata.waitsOn) : [],
+		...(isObject(t.metadata) && typeof t.metadata.ticket === "string" ? { ticket: t.metadata.ticket } : {}), waitsOn: isObject(t.metadata) ? linksIn(t.metadata.waitsOn) : [], rides: ridingLinks(t), ...trainOf(t.metadata),
 	}] : []));
 }
+/** The train an integrator's `train` todo departs. */
+function trainOf(metadata: unknown): Pick<Task, "train"> {
+	const sb = isObject(metadata) && isObject(metadata.sb) ? metadata.sb : undefined;
+	return sb?.kind === "train" && typeof sb.project === "string" && typeof sb.train === "string" ? { train: { project: sb.project, code: sb.train } } : {};
+}
 const isOpen = (t: Task) => t.status === "pending" || t.status === "in_progress";
+/** The links whose landing means something to this todo: those it waits on, and those it was handed over to. */
+const linksOf = (t: Task) => (isOpen(t) ? t.waitsOn : t.rides);
 /** The todo a car went with when its slip named none: the open one that waits on the car; of several, or of one that has not begun, only the one that names a ticket of the car, since other work may wait for the same landing. */
 export function waitingOn(tasks: readonly Task[], link: string, tickets: readonly string[]): Task | undefined {
 	const waiting = tasks.filter((t) => isOpen(t) && t.uid && t.waitsOn.some((l) => sameLink(l, link)));
@@ -72,7 +79,7 @@ export function createCarTodos(d: CarTodosDeps) {
 		const released = (rows: readonly Row[] | undefined, line: string, own?: string) => { for (const r of rows ?? []) if (!own || r.uid !== own) free.set(r.id, line); };
 		for (const move of moves) {
 			if (old) break;
-			const { find } = move, list = tasks(), item = find ? waitingOn(list, find.link, find.tickets)?.uid : move.item;
+			const { find } = move, list = tasks(), item = !find ? move.item : ("train" in find ? list.find((t) => isOpen(t) && t.train?.project === find.project && t.train.code === find.train) : waitingOn(list, find.link, find.tickets))?.uid;
 			const tell = (said: MoveReport) => d.call({ cmd: "cars-moved", session: d.me(), move: move.id, said });
 			if (find && !item) { await tell({ none: true }); continue; }
 			// A successor that has not taken the list over yet cannot say anything of the todo.
@@ -94,10 +101,10 @@ export function createCarTodos(d: CarTodosDeps) {
 		}
 		for (const { link, line, at } of landed) {
 			if (old) break;
-			if (!tasks().some((t) => isOpen(t) && t.waitsOn.some((l) => sameLink(l, link)))) continue; // a move above has cleared it
+			if (!tasks().some((t) => linksOf(t).some((l) => sameLink(l, link)))) continue; // a move above has cleared it
 			const reply = await ask(`${link} ${at}`, "todo:settle", { link, line, at });
 			if (!reply && absent) break;
-			if (reply?.ok) released(reply.released, `${link.slice(0, 13)} ${line}`);
+			if (reply?.ok) released(reply.released, link.startsWith("car:") ? `${link.slice(0, 13)} ${line}` : line);
 		}
 		say(free, notes.filter(Boolean), tasks());
 	}
@@ -109,10 +116,10 @@ export function createCarTodos(d: CarTodosDeps) {
 	}
 
 	return {
-		/** What the session's question for its cars carries: that it moves its own todos, and the cars its open ones wait on. */
+		/** What the session's question for its cars carries: that it moves its own todos, and the cars and trains they wait on or went with. */
 		question(): Record<string, unknown> {
 			if (old) return {};
-			return { todos: true, links: [...new Set(tasksOf(d.snapshot()).filter(isOpen).flatMap((t) => t.waitsOn.filter((l) => l.startsWith("car:"))))].slice(0, 200) };
+			return { todos: true, links: [...new Set(tasksOf(d.snapshot()).flatMap((t) => linksOf(t).filter((l) => /^(?:car|train):/.test(l))))].slice(0, 200) };
 		},
 		async answered(reply: Record<string, unknown>): Promise<void> {
 			const moves = Array.isArray(reply.moves) ? (reply.moves as Move[]) : [], landed = Array.isArray(reply.landed) ? (reply.landed as Due["landed"]) : [];

@@ -52,16 +52,15 @@ async function world(o: { then?: string[]; todo?: string; successor?: Record<str
 	return { w, sent, wrapped, live, checkout, ask, work, set, tick, file, start: async () => { w.cars.book.flush(); const book = new CarBook(w.deps as never); await book.restored; notices = start(book); w.tick(60 * SECOND); return book; } };
 }
 
-test("received: the sender is told nothing until its todo moved, then in a note that wakes nobody", async () => {
+test("received: the sender is told at once in a note that wakes nobody, and its todo is handed over", async () => {
 	const t = await world();
 	await t.ask();
 	await t.set("received");
 	await t.tick();
-	assert.equal(t.sent.length, 0, "the todo first");
 	assert.deepEqual(await t.work(), ["todo:hand-over"]);
 	await t.tick();
 	assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), [[COORD, true]]);
-	assert.match(t.sent[0]!.text, /^received: your car T-15 .* rides train 1106m.*\. Todo #3 is handed over with it; a return opens it again\./);
+	assert.match(t.sent[0]!.text, /^received: your car T-15 .* rides train 1106m.*\. sb hands its todo over to the train once each of its cars is received; a return opens it again\./);
 });
 
 test("landed without steps: the sender gets no message, and no gate waits for one", async () => {

@@ -192,7 +192,7 @@ test("A5, A6: train check from an app's own repository reads the project's apps.
 	const apps = (accept: string[]) => (mkdirSync(join(project, ".straw-boss"), { recursive: true }), writeFileSync(join(project, ".straw-boss", "apps.json"), JSON.stringify({ apps: [{ name: "web", dir: "apps/web", integration: { base: "develop", accept } }] })));
 	const go = async (head: string, branch = "fix/t-15") => {
 		const slipFile = join(dir, "slip.txt"), out: string[] = [], err: string[] = [];
-		writeFileSync(slipFile, slip({ head, branch, "tested-on": head, accept: "none" }));
+		writeFileSync(slipFile, `${slip({ head, branch, "tested-on": head, accept: "none" })}\nthen: none`);
 		const code = await run(["train", "check", "--accept", "none", "--slip", slipFile], { out: (t) => out.push(t), err: (t) => err.push(t), stateDir: join(dir, "state"), train: { cwd: app } });
 		return { code, refusals: (JSON.parse(out.join("")) as { refusals: string[] }).refusals, err: err.join("") };
 	};

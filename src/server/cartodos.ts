@@ -3,6 +3,7 @@ import { type CarFile, type CarState, type CarTodo, endOf, type NoticeRecord, no
 import { isCode, shortCode } from "../train/spec.ts";
 import type { CarBook, ForwardRecord } from "./carbook.ts";
 import { iso } from "./phrase.ts";
+import type { TrainEnd } from "./waitresolve.ts";
 
 // The sender's todo follows its car (docs/specs/2026-12-23-car-settle.md): from the receipt it is handed over, a return opens it again, a landing settles it, and what the sender still does comes back as a new todo. The car book says what is due
 // (`carMoves`, pure); the session that holds the todo writes it in its own ledger, because no other process writes a session's file, and says so (`cars-moved`). It asks with the `cars-rows` it sends every 15 s anyway, so a restart or a lost
@@ -11,13 +12,16 @@ import { iso } from "./phrase.ts";
 /** One life of a car as the moves are read from it, with the key it has in the book. */
 export interface TodoLife { project: string; key: string; file: CarFile; notice?: NoticeRecord }
 export type MoveEvent = "todo:hand-over" | "todo:reopen" | "todo:settle" | "todo:follow-up";
-/** One write a session asks its ledger for. `item` is the todo's uid; without one, `find` says how the session tells which todo went with the car. `own`: the session sent the car itself, so a list without the todo has lost it. */
-export interface Move { id: string; event: MoveEvent; item?: string; find?: { link: string; tickets: string[] }; own?: true; /** The sender was told of this state already, so sb says what it moved. */ late?: true; fields: Record<string, unknown> }
+/** One write a session asks its ledger for. `item` is the todo's uid; without one, `find` says how the session tells which todo went with the car, or which `train` todo departed. `own`: the session sent the car itself, so a list without the todo has lost it. */
+export interface Move { id: string; event: MoveEvent; item?: string; find?: { link: string; tickets: string[] } | { project: string; train: string }; own?: true; /** The sender was told of this state already, so sb says what it moved. */ late?: true; fields: Record<string, unknown> }
 type Step = CarState | "then";
+/** A train that was opened: its integrator's `train` todo ends there, since the train's session holds the train from then on. `at` is when its present session was opened. */
+export interface Departure { project: string; code: string; session: string; integrator: string; at: string }
+const departed = (t: Departure): Move => ({ id: createHash("sha256").update(JSON.stringify([t.project, t.code, t.session])).digest("hex").slice(0, 24), event: "todo:hand-over", find: { project: t.project, train: t.code }, fields: { to: `train:${t.code}`, receipt: `opened as session ${t.session}`, line: `train ${shortCode(t.code)}, session ${t.session.slice(0, 8)}`, at: t.at } });
 interface Due { move: Move; holder: string; step: Step; lives: TodoLife[] }
 
 /** How long a notice waits for the todo to move first, so that its words can name it. */
-export const HOLD_MS = 60_000;
+export const HOLD_MS = 30_000;
 /** A session that asked within this time moves its own todos. */
 const ASKED_MS = 60_000;
 /** After a start the sessions have not asked yet: a notice waits this long for the first ask. */
@@ -94,6 +98,10 @@ export interface TodosDeps {
 	now(): number;
 	/** The session a coordinator's work went on to; the coordinator itself when none. */
 	successor(id: string): string | Promise<string>;
+	/** The trains this server knows as opened. */
+	departures?(): Iterable<Departure>;
+	/** How the train of a `train:` link ended, once it has. */
+	over?(link: string): Promise<TrainEnd | undefined>;
 	/** A move was made: the notices look again. */
 	kick?(): void;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
@@ -106,6 +114,8 @@ export class CarTodos {
 	private readonly since: number;
 	private readonly asked = new Map<string, number>();
 	private readonly heirs = new Map<string, { at: number; id: string }>();
+	/** The departures whose todo is done. Not kept over a restart: a move made twice writes nothing. */
+	private readonly gone = new Set<string>();
 	constructor(deps: TodosDeps) { this.d = deps; this.since = deps.now(); }
 
 	private due(): Due[] { const { lives, forwards } = this.d.book.todoRead(); return carMoves(lives, forwards); }
@@ -121,21 +131,31 @@ export class CarTodos {
 	/** Whether it is too early after a start to say that a session does not. */
 	early(): boolean { return this.d.now() - this.since < FIRST_ASK_MS; }
 
-	/** The moves of one session, and which of the cars its todos wait on have landed. `links` are the `car:` links of its open todos. */
+	private departures(): { move: Move; train: Departure }[] { return [...(this.d.departures?.() ?? [])].filter((t) => isCode(t.code)).map((train) => ({ train, move: departed(train) })).filter(({ move }) => !this.gone.has(move.id)); }
+	/** Whether this session, or the one that took over from it, moves its own todos now; just after a start nobody has had the time to ask. */
+	private present(holder: string): boolean { return this.early() || this.settles(holder) || this.settles(this.heirs.get(holder)?.id ?? ""); }
+
+	/** The moves of one session, and which of the cars and trains its todos wait on have landed. `links` are those of its todos. */
 	async ask(session: string, links: unknown): Promise<{ moves: Move[]; landed: { link: string; line: string; at: string }[] }> {
 		const now = this.d.now();
 		this.asked.set(session, now);
 		for (const [id, at] of this.asked) if (now - at > ASKED_MS) this.asked.delete(id);
 		const moves: Move[] = [];
 		for (const { holder, move } of this.due()) if (holder === session || (await this.heir(holder)) === session) moves.push(holder === session ? { ...move, own: true } : move);
-		const wanted = (Array.isArray(links) ? links : []).filter((l): l is string => typeof l === "string" && /^car:[a-f\d]{7,40}$/.test(l)).slice(0, 200);
+		for (const { move, train } of this.departures()) if (train.integrator === session || (await this.heir(train.integrator)) === session) moves.push(train.integrator === session ? { ...move, own: true } : move);
+		const wanted = (Array.isArray(links) ? links : []).filter((l): l is string => typeof l === "string" && /^(?:car:[a-f\d]{7,40}|train:\d{4}-\d\d-\d\d-[a-z]{1,2})$/.test(l)).slice(0, 200);
+		// A train has no return, so when exactly it ended orders nothing.
+		const trains: { link: string; line: string; at: string }[] = [];
+		for (const link of wanted) if (link.startsWith("train:")) { const end = await this.d.over?.(link); if (end) trains.push({ link, line: `train ${shortCode(link.slice(6))} ended${end === "none" ? " and landed nothing, so check what waited for it" : ""}`, at: iso(now) }); }
 		const landings = wanted.length ? this.d.book.todoRead().lives.flatMap(({ file }) => { const end = endOf(file); return end?.state === "landed" ? [{ head: file.car.head, end }] : []; }) : [];
-		return { moves, landed: wanted.flatMap((link) => { const hit = landings.filter((l) => l.head.startsWith(link.slice(4))); return hit.length && hit.every((l) => l.head === hit[0]!.head) ? [{ link, line: landedLine(hit[0]!.end), at: hit[0]!.end.at }] : []; }) };
+		return { moves, landed: [...trains, ...wanted.flatMap((link) => { if (link.startsWith("train:")) return []; const hit = landings.filter((l) => l.head.startsWith(link.slice(4))); return hit.length && hit.every((l) => l.head === hit[0]!.head) ? [{ link, line: landedLine(hit[0]!.end), at: hit[0]!.end.at }] : []; })] };
 	}
 	/**
 	 * What came of one move. It takes a session's word without its secret, like the read it answers: the word can only end the offer of a move of a car this session (or the one it took over from) sent, and no notice of a return rests on it.
 	 */
 	async moved(session: string, id: unknown, said: MoveReport): Promise<boolean> {
+		const left = this.departures().find((x) => x.move.id === id);
+		if (left && (left.train.integrator === session || (await this.heir(left.train.integrator)) === session)) { this.gone.add(left.move.id); return true; }
 		const due = this.due().find((x) => x.move.id === id);
 		if (!due || (due.holder !== session && (await this.heir(due.holder)) !== session)) return false;
 		const to = word(said.moved), uid = word(said.uid);
@@ -160,20 +180,23 @@ export class CarTodos {
 	}
 	/** Whether the steps after this landing still have to become a todo. */
 	owes(entry: StateEntry): boolean { return this.due().some((x) => x.step === "then" && x.lives.some((l) => l.file.states.includes(entry))); }
-	/** What is still due of a car's life, in words (trainsettled.ts). */
+	/** What is still due of a train's departure, in words (trainsettled.ts). */
+	openTrain(project: string, code: string): string[] { return this.departures().some(({ train }) => train.project === project && train.code === code && this.present(train.integrator)) ? ["its departure todo has not moved"] : []; }
+	/** What is still due of a car's life and can be done now, in words (trainsettled.ts). The move of a session that is away, or cannot make it, waits in the book and holds nobody up. */
 	open(file: CarFile): string[] {
 		const same = (f: CarFile) => f.app === file.app && f.car.head === file.car.head && f.states[0]?.at === file.states[0]?.at;
-		return this.due().filter((x) => x.lives.some((l) => same(l.file))).map((x) => (x.step === "then" ? "its steps after the landing are no todo yet" : `its todo has not moved (${x.step})`));
+		return this.due().filter((x) => this.present(x.holder) && x.lives.some((l) => same(l.file))).map((x) => (x.step === "then" ? "its steps after the landing are no todo yet" : `its todo has not moved (${x.step})`));
 	}
 	/** How a state is told to a session that moves its own todos (the table of docs/specs/2026-12-23-car-settle.md). */
 	voice(file: CarFile, entry: StateEntry): Voice {
 		const step: Step = entry.state === "landed" && file.then?.length ? "then" : entry.state;
 		const life = this.d.book.todoRead().lives.find((l) => l.file.states.includes(entry)), record: CarTodo = life ? recordOf(life) : { done: {} }, uid = life && uidOf(life);
 		if (entry.state === "landed" && step !== "then" && uid) return { quiet: true };
+		// The train's departure waits for this word, and nobody has to act on it: it is said at once, ahead of the todo.
+		if (entry.state === "received") return { note: true, next: uid === "none" ? "No todo went with it: complete the one this car finishes, if it has no other step." : "sb hands its todo over to the train once each of its cars is received; a return opens it again. If nothing else is left, call boss_wrap." };
 		if (this.d.now() - Math.max(time(entry.at), this.since) < HOLD_MS && this.due().some((x) => x.step === step && x.lives.some((l) => l.file.states.includes(entry)))) return { wait: true };
 		const id = record.done[step]?.id, todo = id === undefined ? undefined : `todo #${id}`;
 		switch (entry.state) {
-			case "received": return { note: true, next: todo ? `${cap(todo)} is handed over with it; a return opens it again. If nothing else is left, call boss_wrap.` : uid && uid !== "none" ? "Its todo is handed over once the todo's other cars are received." : "No todo went with it: complete the one this car finishes, if it has no other step." };
 			case "returned": case "dropped": return { note: false, next: `Rework the car, then send a new car slip.${todo ? ` ${cap(todo)} is open again.` : ""}` };
 			case "landed":
 				if (step === "then") return { note: false, next: todo ? `What you still do is ${todo}.` : `You still do: ${file.then!.join("; ")}` };

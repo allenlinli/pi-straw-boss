@@ -56,7 +56,7 @@ export interface ForwardRecord { inherited?: string; fwd: string; from: string; 
 export interface CarRef { project?: string; app?: string; head: string; tickets?: string[]; branch?: string; coordinator?: string }
 export interface SetRequest { secret: unknown; state: CarState; car: CarRef; fields?: Record<string, unknown> }
 /** `notice` is the line the coordinator is sent for the state: the integrator's wait for a `returned` notice hands it to the tower when this server's book is gone before it was delivered (#13). */
-export interface SetResult { clash?: Clash; retained?: CarFile["retained"]; state: CarState; at: string; file: string; coordinator: string; notice?: string; /** Set on a `received` the server could not check against the base (the remote of the checkout was not read): why. */ unchecked?: string; /** Set on a `received` that joined the car to an open train (carjoin.ts): which, and whether the train was told. */ joined?: string }
+export interface SetResult { clash?: Clash; retained?: CarFile["retained"]; /** A retake: the tier the car rides at, and the train it came back from. */ bumped?: { tier: NonNullable<CarFile["effectiveTier"]>; train: string }; state: CarState; at: string; file: string; coordinator: string; notice?: string; /** Set on a `received` the server could not check against the base (the remote of the checkout was not read): why. */ unchecked?: string; /** Set on a `received` that joined the car to an open train (carjoin.ts): which, and whether the train was told. */ joined?: string }
 interface Held extends ReceiptLife { notice?: NoticeRecord; /** The slip block it was received from: what a restart checks again before it takes the car back (carrehydrate.ts). */ slip?: string }
 /** The check at `received` run before the queue (`precheck`): for which car, and why it was not checked when it could not be. */
 interface Checked { clash?: Clash; head: string; app: string; unchecked?: string }
@@ -254,6 +254,7 @@ export class CarBook {
 	appNamesOf(checkout: string | undefined) { return this.landing.appNamesOf(checkout); }
 	noteTrain(t: Omit<TrainRecord, "at">, replaces?: string): void { this.landing.noteTrain(t, replaces); }
 	trainOf(project: string, code: string) { return this.landing.trainOf(project, code); }
+	departures() { return this.landing.departures(); }
 	/** Only for the opener. A later forward of the same head cannot replace the slip the server actually received. Include transfers by head. */
 	deploymentReceipts(project: string, code: string, sender: string, heads: string[]): DeploymentReceipt[] {
 		return [...(this.cars.get(project)?.values() ?? [])].flatMap(life => {
@@ -537,6 +538,8 @@ export class CarBook {
 			if ("refusal" in plan) throw refusal(plan.refusal);
 			const session = this.trainOf(project, code)?.session ?? this.d.openOf?.(project, code)?.main;
 			checkDeployment(this.d.stateDir, project, code, file.app, session, plan.targets, fields.version);
+			delete fields.verified;
+			if (plan.targets.length) fields.verified = [...plan.targets];
 		}
 		let next: CarFile;
 		if (state === 'received' && checked?.app === file.app && checked.clash) file = {...file, clash:checked.clash};
@@ -556,7 +559,7 @@ export class CarBook {
 		this.keep(project, name, stored, before, label);
 		let notice: string | undefined;
 		try { notice = stateLine(next, entry); } catch { notice = undefined; }
-		return { state, ...(state === 'received' && next.clash ? {clash:next.clash} : {}), ...(weight.retained ? { retained: weight.retained } : {}), at: entry.at, file: name, coordinator: next.coordinator, ...(notice ? { notice } : {}), ...(unchecked ? { unchecked } : {}), ...(joins ? { join: joins } : {}) };
+		return { state, ...(state === 'received' && next.clash ? {clash:next.clash} : {}), ...(weight.retained ? { retained: weight.retained } : {}), ...(weight.bumped && weight.effectiveTier ? { bumped: { tier: weight.effectiveTier, train: weight.bumped } } : {}), at: entry.at, file: name, coordinator: next.coordinator, ...(notice ? { notice } : {}), ...(unchecked ? { unchecked } : {}), ...(joins ? { join: joins } : {}) };
 	}
 
 	/** The cars a start took back that were received and have not ended, of which the book holds no life now: what carrehydrate.ts takes back or returns (todo #256). */

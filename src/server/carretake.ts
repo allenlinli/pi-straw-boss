@@ -2,6 +2,7 @@ import { carRepos, readAppIntegration } from "../train/appsconfig.ts";
 import { readYard, yardPath } from "../train/board.ts";
 import { type CarFile, endOf, type Forward, type SlipFacts } from "../train/cars.ts";
 import { bumpedTier, heavierTier, type Tier, declarationRefusal } from "../train/risk.ts";
+import { isCode } from "../train/spec.ts";
 import type { BookDeps } from "./carcontext.ts";
 
 /** Whitelist test source names, not directories: a build script or production module under tests/ does not qualify. */
@@ -18,7 +19,7 @@ export function testsOnly(raw: string): boolean {
 export interface ReceiptLife { file: CarFile; handover?: { session: string; path: readonly string[]; forward: Forward } }
 export const holderOf = (life: ReceiptLife) => life.handover?.session ?? life.file.states[0]?.by.session;
 
-export type ReceiptWeight = Pick<CarFile, "effectiveTier" | "retained">;
+export type ReceiptWeight = Pick<CarFile, "effectiveTier" | "retained" | "bumped">;
 /** The tier an ending car rode with: what the integrator's yard gave it on its train, else what the car has already. */
 export function rideTier(yardOf: () => ReturnType<typeof readYard>, file: CarFile): Pick<CarFile, "effectiveTier"> {
 	const train = endOf(file)?.carrier ?? file.states.find((s) => s.state === "received")?.train;
@@ -36,7 +37,10 @@ export async function receiptWeight(d: BookDeps, lives: Iterable<ReceiptLife>, p
 	if (!previous) return { effectiveTier: declared };
 	const { file } = previous, end = endOf(file), head = file.car.head;
 	if (!end || (end.state !== "returned" && end.state !== "dropped")) return { effectiveTier: declared };
-	const ordinary = { effectiveTier: bumpedTier(declared) };
+	// The train it comes back from, written on the new car: nobody looks an old train up for it (docs/specs/2026-12-23-car-settle.md). A car no train carried is no retake.
+	const from = end.carrier ?? file.states.find((s) => s.state === "received")?.train;
+	if (!isCode(from)) return { effectiveTier: declared };
+	const ordinary = { effectiveTier: bumpedTier(declared), bumped: from };
 	if (head === slip.head) return ordinary;
 	const tier = rideTier(() => readYard(yardPath(d.stateDir, project)), file).effectiveTier ?? file.effectiveTier ?? file.retained?.tier;
 	if (!tier) return ordinary;

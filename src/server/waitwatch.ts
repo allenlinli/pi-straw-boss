@@ -24,7 +24,7 @@ export interface WaitDelivery {
 export interface WaitDeps {
 	stateDir: string; now(): number; waitCars?(): readonly CarFile[];
 	waitDelivery?(): Promise<WaitDelivery | undefined>;
-	/** Whether a session clears its waits on landed cars itself, and wakes when that lets a todo go on (cartodos.ts). */
+	/** Whether a session clears its waits on landed cars and ended trains itself, and wakes when that lets a todo go on (cartodos.ts). */
 	settles?(session: string): boolean;
 	/** Where the car of a `car:` link is (carbook.ts). */
 	fate?(link: string): ReturnType<CarBook['fate']>;
@@ -146,7 +146,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					continue;
 				}
 				if (!w.session) continue;
-				if (!w.item && !w.inferred && f.state === 'landed' && l.startsWith('car:') && d.settles?.(target)) continue; // that session clears it itself (cartodo.ts)
+				if (!w.item && !w.inferred && f.state === 'landed' && /^(?:car|train):/.test(l) && d.settles?.(target)) continue; // that session clears it itself (cartodo.ts)
 				const k = key(target, l, f.state), previous = last(l, f.state);
 				// The cap may outlive the claim. Remember the landing at claim time, not at the first look.
 				if (claim && f.state === 'landed' && beforeClaim(w, l)) {

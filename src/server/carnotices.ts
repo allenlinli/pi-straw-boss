@@ -42,6 +42,8 @@ export interface NoticeDeps {
 	successor?(coordinator: string): string | Promise<string>;
 	/** The sender's todos (cartodos.ts): how a session that moves its own is told, and the moves nobody is left to make. */
 	todos?: Pick<CarTodos, "settles" | "early" | "voice" | "owes" | "close">;
+	/** What else a look tells once the notices are done: the landings to the releasers (landingword.ts). */
+	after?(): Promise<void>;
 	/** What a sender still does after a landing goes to the pool when no session holds its list any more; false when the pool cannot take it. */
 	post?(file: CarFile, entry: StateEntry): Promise<boolean>;
 	/** Whether the direct path takes car slips and their notices (`towerRuns.direct`, docs/specs/2026-12-02-tower-direct.md): off, a coordinator that cannot be told goes to the tower as before. */
@@ -82,6 +84,7 @@ export class CarNotices {
 			do {
 				this.again = false;
 				for (const item of this.d.book.pending()) await this.step(item);
+				await this.d.after?.();
 			} while (this.again);
 		} finally { this.busy = false; }
 	}

@@ -1,5 +1,5 @@
 import { releaseReached } from '../pool/releases.ts';
-import { constants } from 'node:fs';
+import { constants, readdirSync } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MainCap } from '../capacity.ts';
@@ -10,10 +10,11 @@ import { projectLinks } from '../pool/waitstore.ts';
 import { parseLinks } from '../pool/links.ts';
 import type { LinkState } from '@weihung1017/work-store/rules';
 import { endOf as trainEnd, MAX_BOARD_BYTES, MAX_END_BYTES, trainboardDir, validateBoard, validateEnd, validateYard, type Board, type BoardEnd, type Yard } from '../train/board.ts';
-import { archiveIndex } from '../train/archive.ts';
+import { archiveDir, archiveIndex } from '../train/archive.ts';
 import { endOf, type CarFile, type StateEntry } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
 
+export type TrainEnd = 'landed' | 'none';
 type State = 'open' | 'landed' | 'dropped' | 'returned' | 'ambiguous';
 export interface Fact { state: State; detail?: string; unknown?: true; knownOpen?: true; owners?: string[] }
 const OPEN: Fact = { state: 'open' }, LANDED: Fact = { state: 'landed' };
@@ -124,5 +125,18 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 			case 'ticket': return fromStore(link);
 			default: return OPEN;
 		}
+	};
+}
+
+/** How the train of a `train:<code>` link ended, once it has: with a landing, or with none (then it is in the archive, and nothing it carried will land). Each train is looked up at most once a minute (cartodos.ts asks for the sessions that wait on one). */
+export function trainEnds(stateDir: string, cars: () => readonly CarFile[], now: () => number): (link: string) => Promise<TrainEnd | undefined> {
+	const known = new Map<string, { at: number; over?: TrainEnd }>();
+	const archived = (code: string) => { try { return readdirSync(archiveDir(stateDir)).some(p => isName(p) && archiveIndex(stateDir, p).lines.has(code)); } catch { return false; } };
+	return async (link) => {
+		const had = known.get(link);
+		if (had && (had.over || now() - had.at < 60_000)) return had.over;
+		const fact = await waitResolver(stateDir, [], [], cars())(link), over = fact.state === 'landed' ? 'landed' : fact.state === 'open' && archived(link.slice(6)) ? 'none' : undefined;
+		known.set(link, { at: now(), ...(over && { over }) });
+		return over;
 	};
 }

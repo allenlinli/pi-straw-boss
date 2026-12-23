@@ -12,6 +12,9 @@ import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
 import { waitDelivery } from './waitdelivery.ts';
 import { CarNotices, TICK_MS } from "./carnotices.ts";
 import { postSteps } from "./carsteps.ts";
+import { landingWord } from "./landingword.ts";
+import { trainEnds } from "./waitresolve.ts";
+import { seatMain } from "../seat.ts";
 import { CarTodos, type MoveReport } from "./cartodos.ts";
 import { roleFiles } from "../roles.ts";
 import { endedByWrap } from "../wraprecord.ts";
@@ -142,9 +145,9 @@ function knownHostsOfUser(): string {
 
 /** The book and the sender of this server; the sender runs on a 5 s timer until the server leaves. */
 export function startCars(o: StartCars): Cars {
-	let notices: CarNotices | undefined;
+	let notices: CarNotices | undefined, todos: CarTodos | undefined;
 	// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base, and a restart reads the apps.json a held car is checked against.
-	const archiver = trainArchiver({ stateDir: o.slot.stateDir, now: o.now, log: o.log, opens: archivedOpens(o.slot), skip: () => o.keepTrains?.() === true,
+	const archiver = trainArchiver({ stateDir: o.slot.stateDir, now: o.now, log: o.log, opens: archivedOpens(o.slot), skip: () => o.keepTrains?.() === true, todos: { open: (file) => todos?.open(file) ?? [], openTrain: (project, code) => todos?.openTrain(project, code) ?? [] },
 		book: { lifeOn: (project, code, app, head) => book.lifeOn(project, code, app, head), viewOf: (project, app, head) => book.viewOf(project, app, head) } });
 	const checkoutOf = async (seen: Look) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd;
 	const book = new CarBook({
@@ -157,13 +160,15 @@ export function startCars(o: StartCars): Cars {
 	o.stops.push(() => book.flush());
 	// A coordinator that cannot be told, whose work a live session took over (a rotation or a handover), has the notice sent there by code (docs/specs/2026-12-02-tower-direct.md §3).
 	const wrapped = (id: string) => endedByWrap(o.slot.stateDir, id), successor = async (id: string, path?: string[]) => successorOf(id, handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), "", path);
-	const todos = new CarTodos({ book, now: o.now, successor, log: o.log, kick: () => notices?.kick() });
+	const ends = trainEnds(o.slot.stateDir, () => book.waitCars(), o.now);
+	todos = new CarTodos({ book, now: o.now, successor, departures: () => book.departures(), over: ends, log: o.log, kick: () => notices?.kick() });
 	// A sender that wrapped or died left its steps after the landing to nobody: they go to the pool of the integrator's project.
 	const post = async (file: CarFile, entry: StateEntry) => {
 		const checkout = (await workspaces(o.run)).find((w) => w.workspace_id === entry.by.workspace)?.worktree?.checkout_path;
 		try { return postSteps(o.slot.stateDir, checkout, file, entry, `session:${file.coordinator}`, o.now()); } catch (error) { o.log("cars-steps", { error: (error as Error).message.slice(0, 200) }); return false; }
 	};
-	notices = new CarNotices({ book, todos, post, wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
+	const releaser = async (project: string) => ((sessions) => sessions && panes(o.run).then((ps) => seatMain(o.slot.stateDir, "releasers", project, "releaser", sessions, ps)?.session.id))(await o.client()?.listSessions());
+	notices = new CarNotices({ book, todos, post, after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
 	notices.start();
 	o.stops.push(() => notices?.stop());
 	// The received cars the saved copy brought back are taken back, or returned, once the broker can say who is live (todo #256); the look stops when none is left.

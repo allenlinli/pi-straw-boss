@@ -363,7 +363,8 @@ test("train workers: no uat stage and no UAT page in the integrator or the train
 	}
 	const integrator = read("integrator.md");
 	assert.ok(integrator.includes("equal the forward's `fwd-from`"), "the coordinator is the forward's fwd-from, not the header's sender");
-	assert.ok(integrator.includes("One `train` todo per forming train (`metadata.sb`, `v`: 1") && integrator.includes("`in_progress` first (sb holds it until each `received` notice is told) and only then the manifest's call, `completed` on the answer with `result`"), "the train todo's lifecycle (the answer is sb's or the tower's: docs/specs/2026-12-02-tower-direct.md, 3.2)");
+	assert.ok(integrator.includes("One `train` todo per forming train (`metadata.sb`, `v`: 1") && integrator.includes("`in_progress` first (sb holds it until each `received` notice is told) and only then the manifest's call. sb completes it at the open. Still open: `completed` with `result`"), "the train todo's lifecycle: it ends at the departure (docs/specs/2026-12-23-car-settle.md), by the integrator's own call where the ledger cannot do it");
+	assert.ok(integrator.includes("sb sends the releaser each landing from the cars' records; add only holds"));
 	for (const term of ["`received`", "`returned`", "`train check`", "`--accept <evidence>`", "`departs`", "`integration.maxTrains`", "`strict`", "`train:`", "`why: shared`", "`metadata.sb`", "you do not supervise it", "idle"]) assert.ok(integrator.includes(term), `integrator.md names ${term}`);
 	for (const state of ["`landed`", "`dropped`", "`returned`"]) assert.ok(read("train.md").includes(state), `train.md names ${state}`);
 });

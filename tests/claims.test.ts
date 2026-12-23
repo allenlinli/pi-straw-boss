@@ -452,3 +452,19 @@ test("words beside a blocker do not hide it: what blocks the todo is worked on, 
 	const done = (at: number) => stateOf(new Branch().list(NOW - 5 * DAY, [row(1, { blockedBy: [2] }), row(2, { subject: "tidy" })]).delta(at, row(2, { subject: "tidy", status: "completed" })));
 	assert.deepEqual([done(NOW - 2 * HOUR), done(NOW - 30 * HOUR)], ["worked", "unworked"], "its end gives a day, as a link's does");
 });
+
+test("F103: a blocker that is worked on, or not known, wins over a wait that ended, that nobody can resolve, or that ran out", () => {
+	const car = `car:${"a".repeat(40)}`, over = (h: number) => ({ waitsOn: "Molly", until: new Date(NOW - h * HOUR).toISOString() });
+	const of = (md: object, blocker: object = { owner: "w" }) => new Branch().list(NOW - 20 * DAY, [row(1, { blockedBy: [2], metadata: md }), row(2, { subject: "tidy", ...blocker })]);
+	const twice = (blocker?: object) => of({}, blocker).delta(NOW - 9 * DAY, row(1, { blockedBy: [2], metadata: over(100) })).delta(NOW - 4 * DAY, row(1, { blockedBy: [2], metadata: over(2) }));
+	const lost = { ...links("unknown"), dark: new Map([[`link ${uid(1)}`, NOW - 9 * DAY]]) }, busy = { kids: [kid("w")] };
+	for (const [what, b, w] of [["nothing", of({}), {}], ["words", of({ waitsOn: "after the API" }), {}], ["a car that landed", of({ waitsOn: car }), links("ended", NOW - 3 * DAY)], ["a link nobody can resolve", of({ waitsOn: car }), lost], ["two times that ran out", twice(), {}]] as [string, Branch, Partial<World>][]) {
+		assert.deepEqual([stateOf(b, { ...w, ...busy }), asks(b, { ...w, ...busy })], ["waiting", []], what);
+		assert.notEqual(stateOf(b, w), "waiting", `${what}, and nobody works on the blocker`);
+	}
+	const far = { metadata: { waitsOn: "todo:bbbbbbbb#7" } }, link = (l: string): LinkFact => (l === car ? { state: "ended", at: NOW - 3 * DAY } : { state: "unknown" });
+	assert.equal(stateOf(of({ waitsOn: car }, far), { link: (_t, l) => link(l) }), "unknown", "what the blocker waits on is not known");
+	assert.equal(stateOf(twice(far), links("unknown")), "unknown");
+	assert.deepEqual(asks(of({ waitsOn: car }), { ...links("open"), ...busy }), [], "an old open link beside a blocker that is worked on");
+	assert.deepEqual(asks(of({ waitsOn: car }), links("open")).map((i) => i.kind), ["link"]);
+});

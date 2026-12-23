@@ -230,9 +230,11 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	const loose = w.kids?.some((k) => !open.some((t) => named(t, k)) && w.now - k.since < DAY), known = new Map<string, Verdict>(), commits = new Map<string, number>();
 	const dark = new Set<string>(), hidden = (t: { key: string }, why: keyof typeof DARK): boolean => { const key = `${why} ${t.key}`; dark.add(key); return ran(w.dark?.get(key) ?? w.now) < DARK[why]; };
 	let circles = 0;
+	/** What another todo of this list is to one that waits on it. */
+	const stand = (v: Verdict): Verdict => (v.state === "worked" || v.state === "waiting" ? WAITING : v.state === "unknown" ? FAR : IDLE);
 	const linked = (t: Track, link: string, seen: ReadonlySet<string>): Verdict => {
 		const ref = link.startsWith("todo:") ? link.slice(5) : undefined, own = ref && (ref.startsWith("t_") ? h.tracks.get(ref) : ref.startsWith(`${me}#`) ? [...h.tracks.values()].find((x) => x.id === Number(ref.slice(9)) && !x.key.startsWith("moved:")) : undefined);
-		if (own) return own.closed !== undefined ? { state: "idle", ended: own.closed } : ((v) => (v.state === "worked" || v.state === "waiting" ? WAITING : v.state === "unknown" ? FAR : IDLE))(verdict(own, seen));
+		if (own) return own.closed !== undefined ? { state: "idle", ended: own.closed } : stand(verdict(own, seen));
 		const f = w.link(t, link);
 		return f.state === "open" ? WAITING : f.state === "unknown" ? FAR : f.state === "ended" && f.at !== undefined ? { state: "idle", ended: f.at } : IDLE;
 	};
@@ -242,16 +244,20 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		const v = any(all.map(([, x]) => x)), holds = all.flatMap(([l, x]) => (x.state === "waiting" || x.state === "unknown" ? [l] : []));
 		return { ...v, on: holds.length && holds.length <= ON && holds.every((l) => l.startsWith("todo:")) ? holds : undefined };
 	};
-	/** R2 and R3: what its wait stands on, then what blocks it. A time holds beside anything that does not. */
+	/** R2 and R3: what its wait and its blockers stand on. A blocker that is worked on, or not known, wins over a wait that ended or ran out; a time holds beside anything that does not. */
 	const waits = (t: Track, seen: ReadonlySet<string>): Verdict => {
-		const links = parseLinks(t.wait), set = t.waitAt ?? t.since, timed = t.until !== undefined && t.rounds <= 2 && w.now < Math.min(t.until, set + WEEK), over: Verdict | undefined = t.until !== undefined && t.rounds >= 2 ? { state: "lead" } : undefined;
-		if (links && links !== "invalid") {
-			const v = upon(links.links.map((l) => [l, linked(t, l, seen)])), outside = links.links.filter((l) => !l.startsWith("todo:"));
-			if (v.state !== "waiting" && timed) return WAITING;
-			if (v.state === "idle" && v.ended === undefined && over) return over;
-			return v.state === "waiting" && outside.length && w.now - set >= WEEK ? { ...v, late: outside.join(" ") } : v.state === "unknown" ? { ...v, late: links.links.join(" ") } : v;
+		const parsed = parseLinks(t.wait), links = parsed && parsed !== "invalid" ? parsed.links.map((l): [string, Verdict] => [l, linked(t, l, seen)]) : undefined;
+		const blocks = t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b): [string, Verdict] => [linkOf(b), b.closed !== undefined ? { state: "idle", ended: b.closed } : stand(verdict(b, seen))]);
+		const all = upon([...(links ?? []), ...blocks]), set = t.waitAt ?? t.since, over = t.until !== undefined && t.rounds >= 2;
+		if (all.state === "waiting") {
+			const old = w.now - set >= WEEK && !blocks.some(([, v]) => v.state === "waiting") ? (links ?? []).flatMap(([l, v]) => (v.state === "waiting" && !l.startsWith("todo:") ? [l] : [])) : [];
+			return { ...all, ...(old.length && { late: old.join(" ") }) };
 		}
-		if (timed) return WAITING;
+		if (t.until !== undefined && t.rounds <= 2 && w.now < Math.min(t.until, set + WEEK)) return WAITING;
+		if (links) {
+			const lost = links.flatMap(([l, v]) => (v.state === "unknown" ? [l] : []));
+			return all.state === "unknown" ? { ...all, ...(lost.length && { late: lost.join(" ") }) } : over && all.ended === undefined ? { state: "lead" } : all;
+		}
 		const own = t.wait?.split(/\s+/).filter((x) => /^(?:loop|monitor):/.test(x)) ?? [];
 		if (own.length && !w.armed && hidden(t, "look")) return BLIND;
 		if (own.some((x) => w.armed?.has(x) && (x.startsWith("monitor:") || t.fired === undefined)) && w.now - set < WEEK) return WAITING;
@@ -259,8 +265,8 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		const nameless = w.asks?.some((a) => a.id === undefined && a.uid === undefined);
 		if (w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) || (nameless && t.wait)) return WAITING;
 		if (nameless && hidden(t, "look")) return BLIND; // it names no todo and this one names no wait
-		if (over) return over;
-		return any([...(t.fired !== undefined ? [{ state: "idle" as const, ended: t.fired }] : []), upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [linkOf(b), b.closed !== undefined ? { state: "idle", ended: b.closed } : ((v) => (v.state === "worked" ? WAITING : v.state === "unknown" ? FAR : v.state === "lead" ? IDLE : v))(verdict(b, seen))]))]);
+		if (over && all.state === "idle") return { state: "lead", ended: all.ended };
+		return any([all, ...(t.fired !== undefined ? [{ state: "idle" as const, ended: t.fired }] : [])]);
 	};
 	const asksFor = (t: Track) => (t.ticket !== undefined || t.pool !== undefined) && (t.status === "in_progress" || t.tickets.some((x) => held.has(x))), shown = (t: Track) => t.status === "in_progress" || asksFor(t);
 	const verdict = (t: Track, from: ReadonlySet<string> = new Set()): Verdict => {

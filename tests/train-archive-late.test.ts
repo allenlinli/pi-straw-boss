@@ -88,21 +88,29 @@ test("a returned car keeps the tier its yard row gave it, for when the yard list
 
 // ---- the server
 
-async function served(env: NodeJS.ProcessEnv, body: (w: TowerWorld, code: string) => Promise<void>) {
+/** A server beside one settled train. `look` is one whole look of the server's own; the server makes its first by itself. */
+async function served(env: NodeJS.ProcessEnv, body: (w: TowerWorld, code: string, look: () => Promise<void>) => Promise<void>) {
 	const w = new TowerWorld(), now = Date.now(), code = `${new Date(now).toISOString().slice(0, 10)}-a`;
 	Object.assign(w.env, env);
 	plantTrain(w.slot.stateDir, code, [sha(1)], { updated: new Date(now - 5 * 60_000).toISOString(), steps: LANDED });
 	plantCar(w.slot.stateDir, sha(1), { end: "landed", train: code, at: new Date(now - 4 * 60_000).toISOString() });
-	await w.start({ gui: false, archiveMs: 20, prune: { every: () => () => {} } });
-	try { await body(w, code); } finally { await w.close(); }
+	let look: (() => Promise<void>) | undefined, every = 0;
+	await w.start({ gui: false, archiveEvery: (fn, ms) => ((look = fn, every = ms), () => {}), prune: { every: () => () => {} } });
+	try {
+		await until(() => look !== undefined, "the server looks for finished trains");
+		assert.equal(every, 60_000);
+		await body(w, code, look!);
+	} finally { await w.close(); }
 }
-test("a server moves a settled train at its first look, and goes on looking", () => served({}, async (w, code) => {
+test("a server moves a settled train at its first look, and goes on looking", () => served({}, async (w, code, look) => {
 	await until(() => isArchived(w.slot.stateDir, "acme", code) && !existsSync(liveFolder(w.slot.stateDir, "acme", code)), "the train left");
+	await look(); // the first look is over
 	const next = code.replace(/a$/, "b");
 	plantTrain(w.slot.stateDir, next, [], { updated: new Date().toISOString(), steps: LANDED });
-	await until(() => isArchived(w.slot.stateDir, "acme", next), "a later look moves the next one");
+	await look();
+	assert.equal(isArchived(w.slot.stateDir, "acme", next), true, "a later look moves the next one");
 }));
-test("with the merge train off the server moves nothing", () => served({ STRAW_BOSS_INTEGRATION: "off" }, async (w, code) => {
-	await new Promise((done) => setTimeout(done, 200));
-	assert.equal(isArchived(w.slot.stateDir, "acme", code), false);
+test("with the merge train off the server moves nothing", () => served({ STRAW_BOSS_INTEGRATION: "off" }, async (w, code, look) => {
+	await look();
+	assert.deepEqual([isArchived(w.slot.stateDir, "acme", code), existsSync(liveFolder(w.slot.stateDir, "acme", code))], [false, true]);
 }));

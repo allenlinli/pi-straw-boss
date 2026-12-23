@@ -29,7 +29,7 @@ import { dispatcherLookup, unitLabel } from "./dispatcher.ts";
 import { towerOpener } from "./opentower.ts";
 import type { PruneStart } from "./stateprune.ts";
 import { startPrunes } from "./worktreeprunedaily.ts";
-import { startArchiver } from "./trainarchive.ts";
+import { type Every, startArchiver } from "./trainarchive.ts";
 import { integrationOff } from "../trainswitch.ts";
 import { createLedgerSweep, type LedgerSweepOptions } from "./ledgersweep.ts";
 import { createLinkService, type LinkService, operateGranted, type ServiceDeps } from "../link/service.ts";
@@ -131,8 +131,8 @@ export interface ServerOptions {
 	unitsMs?: number;
 	/** Test seams for the daily cleanup and morning head event. */
 	prune?: Pick<PruneStart, "alive" | "every">;
-	/** How often finished trains are looked for (trainarchive.ts; tests). */
-	archiveMs?: number;
+	/** How the look for finished trains is repeated (trainarchive.ts; tests). */
+	archiveEvery?: Every;
 	ledgerSweep?: Pick<LedgerSweepOptions, "every" | "exec">;
 	watch?: HerdrWatch;
 	herdr?: HeadlessDeps;
@@ -897,7 +897,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		stops.push(prune.stop);
 		// The first look for finished trains comes after the first sweep: what is past its keep time goes and is not moved first.
 		void prune.first.catch((error: Error) => recordError("state-prune", error.message)).then(() => {
-			if (slot.primary && !maintenanceLeaving()) stops.push(startArchiver({ look: () => meter.run("train-archive", () => cars!.archiver!.look()) }, (event, facts) => log.line(event, facts), o.archiveMs));
+			if (slot.primary && !maintenanceLeaving()) stops.push(startArchiver({ look: () => meter.run("train-archive", () => cars!.archiver!.look()) }, (event, facts) => log.line(event, facts), o.archiveEvery));
 		});
 		if (ledgerSweep) stops.push(ledgerSweep.start());
 	}

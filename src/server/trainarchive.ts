@@ -271,11 +271,13 @@ export function trainArchiver(d: ArchiverDeps) {
 }
 export type TrainArchiver = ReturnType<typeof trainArchiver>;
 
-/** Looks once a minute until the server stops. A look that is slow is not joined by a second one. */
-export function startArchiver(archiver: Pick<TrainArchiver, "look">, log: ArchiverDeps["log"], every = LOOK_MS): () => void {
-	const look = () => void archiver.look().catch((error: Error) => log("train-archive-error", { error: error.message.slice(0, 200) }));
-	const timer = setInterval(look, every);
-	timer.unref();
-	look();
-	return () => clearInterval(timer);
+/** Calls `look` every `ms` and gives the way to stop it (tests give their own and call it themselves). */
+export type Every = (look: () => Promise<void>, ms: number) => () => void;
+const timed: Every = (look, ms) => { const timer = setInterval(() => void look(), ms); timer.unref(); return () => clearInterval(timer); };
+/** Looks at once and then once a minute until the server stops. A look that is slow is not joined by a second one. */
+export function startArchiver(archiver: Pick<TrainArchiver, "look">, log: ArchiverDeps["log"], every: Every = timed): () => void {
+	const look = async () => { try { await archiver.look(); } catch (error) { log("train-archive-error", { error: (error as Error).message.slice(0, 200) }); } };
+	const stop = every(look, LOOK_MS);
+	void look();
+	return stop;
 }

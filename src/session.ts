@@ -9,7 +9,7 @@ import { isHead, isSub, type Place, panes, place, report, tabs, TOWER_LABEL, wai
 import type { createHost } from "./host.ts";
 import type { IntegrationWatch } from "./integration.ts";
 import type { Membership } from "./membership.ts";
-import { dutyOfAgent, isMainKind, type MainKind } from "./duty.ts";
+import { dutyOfAgent, isLongLived, isMainKind, type MainKind } from "./duty.ts";
 import type { MainDuty } from "./mainduty.ts";
 import { orphans } from "./orphan.ts";
 import { registerWithdrawal } from "./queue/withdraw-bus.ts";
@@ -285,7 +285,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 				} else if (!claimed) await membership.adoptOpener();
 				mainDuty.migrate(pi.getSessionName());
 				if (rotated && live()) finishRotation(rotated, taken.promoted ? undefined : taken.text);
-				if (resumed && taken.promoted && event.reason === "startup" && mainDuty.now() === "standing") pi.sendMessage({ customType: ARM_MESSAGE, content: `Straw Boss: a Herdr restart resumed this standing main. ${REARM_TEXT}`, display: true }, { triggerTurn: true });
+				if (resumed && taken.promoted && event.reason === "startup" && isLongLived(mainDuty.now())) pi.sendMessage({ customType: ARM_MESSAGE, content: `Straw Boss: a Herdr restart resumed this ${mainDuty.now() === "releaser" ? "release" : "standing"} main. ${REARM_TEXT}`, display: true }, { triggerTurn: true });
 			};
 			return promotion();
 		};

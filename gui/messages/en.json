@@ -1494,6 +1494,7 @@
 	"kind_integrator": "integrator",
 	"kind_releaser": "releaser",
 	"kind_standing": "on watch",
+	"lead_mark": "project lead",
 	"kind_worker": "worker",
 	"kind_scout": "scout",
 	"kind_planner": "planner",

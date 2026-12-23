@@ -11,6 +11,8 @@ export const isCoordinatorDuty = (v: unknown): v is CoordinatorDuty => typeof v 
 /** A main's kind: a coordinator kind, or `worker`, a main opened for a teammate's device (docs/specs/2026-11-26-ally-workers.md), whose kind is fixed and which draws as a plain main (a worker kind draws on a subagent only). */
 export type MainKind = CoordinatorDuty | "worker";
 export const isMainKind = (v: unknown): v is MainKind => isCoordinatorDuty(v) || v === "worker";
+/** The kinds that mind something with no end: they get the "nothing armed" wake and the re-arm text (docs/specs/2026-12-23-lead.md, slice 1). */
+export const isLongLived = (v: unknown): boolean => v === "standing" || v === "releaser";
 export const isWorkerDuty = (v: unknown): v is Exclude<Duty, CoordinatorDuty> => typeof v === "string" && (WORKER_DUTIES as readonly string[]).includes(v);
 export const isGraph = (v: unknown): v is Graph => typeof v === "string" && (GRAPHS as readonly string[]).includes(v);
 /** A todo's `metadata.graph` as mains write it (review 6's live values) → a graph; anything else has none. */

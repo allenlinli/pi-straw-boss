@@ -10,7 +10,7 @@ import { poolEnabled } from "./pool/store.ts";
 
 const LABEL_GRACE_MS = 10_000;
 const LOCATION_LABELS = ["tab", "workspace"] as const;
-const PROMPTS = ["main", "tower", "member", "member-no-main", "train", "integrator", "releaser", "standing", "worker"];
+const PROMPTS = ["main", "tower", "member", "member-no-main", "train", "integrator", "releaser", "standing", "lead", "worker"];
 /** What a run was briefed with: the role and a main's kind. A plan's graph is no part of it (docs/specs/2026-11-23-lite-main.md §1): the dispatch rules are main.md's, for a coordinator and an integrator; a standing main has a prompt of its own. */
 interface Briefed { name: string | undefined; duty: string }
 /** A steer's `details`: what it tells, and what it was written against (`null`: it replaces the whole role prompt, whatever the model held; every steer since 0.83.0 is one); it signs the role prompt it carries (`sig`). */
@@ -24,11 +24,11 @@ export const POOL_LINE = " `todo move` to `pool`; `pool post` with `for` or `dev
 export function createBriefing({ pi, cfg, s, role, guiDir, tell }: Kit, mainDuty: MainDuty) {
 	pi.registerMessageRenderer(ENTRY, roleView);
 	let prompts: Record<string, string> = {}, files: PromptSet | undefined;
-	/** The files of a role's prompt, in order: a main's is `main.md`, then its kind's addendum; a standing main's is `standing.md` alone (docs/specs/2026-11-26-standing-prompt.md: main.md's dispatch and done rules are not its own). */
-	const partsOf = (name: string, duty: string): string[] => (name !== "main" ? [name] : duty === "standing" || duty === "releaser" || duty === "worker" ? [duty] : ["main", ...(duty === "integrator" ? ["integrator"] : [])]);
+	/** The files of a role's prompt, in order: a main's is `main.md`, then its kind's addendum; a standing main's is `standing.md` alone, with `lead.md` while it holds the project's lead seat (docs/specs/2026-11-26-standing-prompt.md: main.md's dispatch and done rules are not its own). */
+	const partsOf = (name: string, duty: string): string[] => (name !== "main" ? [name] : duty === "lead" ? ["standing", "lead"] : duty === "standing" || duty === "releaser" || duty === "worker" ? [duty] : ["main", ...(duty === "integrator" ? ["integrator"] : [])]);
 	const stateOf = (): Briefed => {
 		const current = role();
-		return { name: current === "member" && !s.mainId ? "member-no-main" : current, duty: current === "main" ? mainDuty.now() : "" };
+		return { name: current === "member" && !s.mainId ? "member-no-main" : current, duty: current === "main" ? ((duty) => (duty === "standing" && s.lead ? "lead" : duty))(mainDuty.now()) : "" };
 	};
 	// A rewritten section invalidates the system prompt cache (0.81.0: 53 full rewrites, about 8.9M cache-write tokens in 48 h). Once the role's location labels are ready, the rendered bytes are pinned
 	// for the rest of the session, a boss_duty change included (docs/specs/2026-11-23-lite-main.md §2). Role and kind changes, including ones on a different branch, reach the agent as messages.
@@ -63,7 +63,7 @@ export function createBriefing({ pi, cfg, s, role, guiDir, tell }: Kit, mainDuty
 	/** Steers what changed from `was` to `now`, if anything: a role or a kind gets its whole prompt, which replaces the section's, as does an unknown `was`. */
 	const steerChange = (was: Briefed | undefined, now: Briefed) => {
 		if ((was && same(was, now)) || (!now.name && !section?.base.name && !was?.name)) return;
-		const text = wholeText(now), lead = !was ? "Some of your Straw Boss role updates may be missing or out of order." : now.name !== was.name ? "Your Straw Boss role changed." : `Your kind is now ${now.duty}.`;
+		const text = wholeText(now), lead = !was ? "Some of your Straw Boss role updates may be missing or out of order." : now.name !== was.name ? "Your Straw Boss role changed." : now.duty === "lead" ? "You now hold your project's lead seat." : was.duty === "lead" && now.duty === "standing" ? "You no longer hold your project's lead seat." : `Your kind is now ${now.duty}.`;
 		steer(`${lead} Follow only these Straw Boss role instructions, replacing the system section and any earlier role updates:\n\n${text}`, null, now, sign(text));
 	};
 	/** Tells a running agent what changed since what it holds, unless a steer still waits in pi's queue. */

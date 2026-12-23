@@ -8,6 +8,7 @@ import { attachLedger } from "./ledger-fake.ts";
 import { active, adopted, manual, monitor, transferId } from './transfer-world.ts';
 import { repos } from "./topic-fixture.ts";
 import { forksDir, readFork } from "../src/fork.ts";
+import { leadSessions } from "../src/lead.ts";
 import { readHolds, setHold } from "../src/link/holds.ts";
 import { owedOf } from "../src/owed.ts";
 import { recordPath } from "../src/roles.ts";
@@ -140,6 +141,14 @@ test("a rotation replaces the session in its own pane: the new id is the tab's m
 	assert.equal(next.entries.some((e) => e.customType === ENTRY && (e.data as { rotation?: unknown }).rotation === null), true);
 	await m.commands.get("sb-rotate")!.handler("whatever", ctxOf(m)).catch(() => {});
 	assert.equal(told(next).length, 1);
+});
+
+test("a lead's rotation keeps its project's seat, with no question to the boss (docs/specs/2026-12-23-lead.md)", async () => {
+	const { m, handoff, runtime } = await main({ entries: [{ customType: ENTRY, data: { duty: "standing", dutyFrom: null, dutyWhy: "leads", dutyAt: 7, lead: { project: "pi-straw-boss", at: 7 } } }] });
+	assert.deepEqual([...leadSessions(world.stateDir)], ["main-1"]);
+	await rotate(m, { handoff, reason: "the topic ended" });
+	assert.deepEqual([...leadSessions(world.stateDir)], [NEXT]);
+	assert.equal(runtime.next()!.dialogs.length, 0);
 });
 
 const brief = { plan: 'Finish the report.\nNo publication.', next: '#1 verify the totals' };

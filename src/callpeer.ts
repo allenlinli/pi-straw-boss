@@ -3,6 +3,7 @@ import { Type } from "typebox";
 import { joinLocal } from "./board.ts";
 import { lineEntries } from "./boardline.ts";
 import { integratorOf, keptIntegrators, liveIntegrator } from "./integrator.ts";
+import { leadOf, leadProject } from "./lead.ts";
 import { inside } from "./link/routing.ts";
 import { candidates, handovers, lastWriter, mainsOf, selectMains, successorOf } from "./peertargets.ts";
 import { checkReleasePair, liveReleaser } from "./release.ts";
@@ -13,9 +14,9 @@ import { checkoutProject, repoRoot } from "./train/appsconfig.ts";
 // `call_peer`: a session's way to a peer of the sb net, found by sb when it is called (the boss, 2026-11-26: 「sb 包一個工具，當下找 main」, then 「agent 在同一個 sb net 找彼此，應該都可以有語法糖包好吧？intercom 直接呼叫通常是備用的」).
 
 export const PEER_TOOL = "call_peer";
-const TARGETS = ["sender", "caller", "main", "integrator", "releaser"] as const;
+const TARGETS = ["sender", "caller", "main", "integrator", "releaser", "lead"] as const;
 type To = (typeof TARGETS)[number];
-export const PEER_DESCRIPTION = "Message sender (last writer), caller (opener), main (your tab; of: name/item/tab/board_read session ID or unique 8+ prefix), or project integrator/releaser. ask for reply.";
+export const PEER_DESCRIPTION = "Message sender (last writer), caller (opener), main (your tab; of: name/item/tab/board_read session ID or unique 8+ prefix), or project integrator/releaser/lead. ask for reply.";
 export const peerParameters = () => Type.Object({
 	// An enum, not a union of literals: 89 bytes fewer on every turn (pi-ai's validator checks `enum`).
 	to: Type.Unsafe<To>(Type.String({ enum: TARGETS })),
@@ -56,21 +57,32 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 			if (integratorOf(by)) return { id: (await openTower(undefined, false)).id, what: "the tower that opened you" };
 			return after(by, "who opened you");
 		}
-		if (to === "integrator" || to === "releaser") {
-			const project = checkoutProject(cfg.cwd());
+		if (to === "integrator" || to === "releaser" || to === "lead") {
+			const project = to === "lead" ? leadProject(cfg.cwd()) : checkoutProject(cfg.cwd());
 			if (!project.ok) throw new Error(project.refusal);
 			const { sessions, ps } = await read();
+			if (to === "lead") {
+				const lead = leadOf(guiDir, project.project, sessions, ps);
+				if (!lead) throw new Error(`Project ${project.project} (${project.from}) has no lead. Use call_tower, or to: main with of.`);
+				return after(lead.session.id, `the lead of project ${project.project}`);
+			}
 			if (to === "releaser") {
 				const opened = integratorOf(s.openedBy);
 				if (opened && opened !== project.project) throw new Error(`Integrator project ${opened} differs from checkout ${project.project}`);
-				return liveReleaser(guiDir, project.project, sessions, ps);
+				const found = liveReleaser(guiDir, project.project, sessions, ps);
+				return after(found.id, found.what);
 			}
-			const found = liveIntegrator(ps, sessions, project.project);
-			if (found && "refusal" in found) throw new Error(found.refusal);
-			const root = repoRoot(cfg.cwd()), kept = found ? [found] : keptIntegrators(ps, sessions, (p) => Boolean(p.cwd && (repoRoot(p.cwd) === root || inside(p.cwd, root))));
+			// One that handed over to a live integrator still answers as one until it steps down: only its successor counts then, and one whose successor is no integrator is reached there too.
+			const over = sessions.filter((x) => next(x.id) !== x.id && sessions.some((y) => y.id === next(x.id))), closing = new Set(over.map((x) => x.herdrLocation?.paneId)), root = repoRoot(cfg.cwd());
+			const look = (ss: typeof sessions, panes: typeof ps) => {
+				const found = liveIntegrator(panes, ss, project.project);
+				if (found && "refusal" in found) throw new Error(found.refusal);
+				return found ? [found] : keptIntegrators(panes, ss, (p) => Boolean(p.cwd && (repoRoot(p.cwd) === root || inside(p.cwd, root))));
+			};
+			const current = over.length ? look(sessions.filter((x) => !over.includes(x)), ps.filter((p) => !closing.has(p.pane_id))) : [], kept = current.length ? current : look(sessions, ps);
 			if (kept.length !== 1) throw new Error(`Project ${project.project} (${project.from}) has ${kept.length ? `${kept.length} integrators: ${kept.map((k) => `${k.session.name ?? k.session.id} (${k.session.id.slice(0, 8)})`).join("; ")}` : "no live integrator"}. Name one with to: main and of, or use call_tower.`);
 			if (role() === "main" && s.duty === "releaser") checkReleasePair(guiDir, project.project, me(), kept[0]!.pane);
-			return { id: kept[0]!.session.id, what: `the integrator of project ${project.project}` };
+			return after(kept[0]!.session.id, `the integrator of project ${project.project}`);
 		}
 		if (of === undefined) {
 			if (role() === "main") throw new Error("You are your tab's main: name another main with of (its session ID from board_read, name, todo item key, or tab).");

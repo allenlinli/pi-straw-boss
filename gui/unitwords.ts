@@ -16,9 +16,9 @@ export const liveNote = (...args: Parameters<typeof liveLine>) => describe(liveL
 
 const KIND: Record<string, () => string> = { coordinator: m.kind_coordinator, integrator: m.kind_integrator, releaser: m.kind_releaser, standing: m.kind_standing, worker: m.kind_worker, scout: m.kind_scout, planner: m.kind_planner, reviewer: m.kind_reviewer };
 const GRAPH: Record<string, () => string> = { "single-loop": m.graph_single, "fan-out/fan-in": m.graph_fan, "orchestrator-worker": m.graph_orch };
-/** Kinds stay the same across themes. A main's plan graph follows its kind or role. */
-export const roleWord = (role: string, duty?: string, graph?: string): string => {
-	const kind = duty && Object.hasOwn(KIND, duty) ? KIND[duty]!() : roleName(role);
+/** Kinds stay the same across themes. The project lead's mark follows the standing kind, then a main's plan graph. */
+export const roleWord = (role: string, duty?: string, graph?: string, lead?: boolean): string => {
+	const word = duty && Object.hasOwn(KIND, duty) ? KIND[duty]!() : roleName(role), kind = lead && duty === "standing" ? `${word} · ${m.lead_mark()}` : word;
 	return role === "main" && graph && Object.hasOwn(GRAPH, graph) ? `${kind} · ${GRAPH[graph]!()}` : kind;
 };
 export const waitTitle = (role: string, place: string) => `${roleName(role)} · ${place}`;

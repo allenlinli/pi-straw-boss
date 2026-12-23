@@ -183,13 +183,14 @@ export interface SuccessorEnv {
 	/** Told the successor's id as soon as it joined, before anything is handed to it: the todo carry and the heir mark (carry.ts) are written then; a throw stops the handover. */
 	heir?(main: string, tab: string, pane: string): void;
 }
-export interface SuccessorRequest { monitors?: boolean; waits?: string; from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; openedBy?: string }
+export interface SuccessorRequest { monitors?: boolean; waits?: string; from: { id: string; name: string }; handoff: string; todosPath?: string; fromFile?: string; carry?: boolean; reason: string; duty?: MainKind; /** The project whose lead seat goes with the handover (lead.ts). */ lead?: string; openedBy?: string }
 export interface Successor { tab: string; pane: string; main: string; name: string }
 
 /** The successor's first prompt: the handoff file to read, and who handed over. Facts only; the session-rotation rule says the rest. */
 export const successorPrompt = (r: SuccessorRequest) => [
 	`Straw Boss: main ${r.from.name} (session ${r.from.id}) opened this tab for you with boss_handover and handed its work over to you; its reason: ${r.reason}.`,
 	...instructions(r, 'handover'),
+	...(r.lead ? [`The lead seat of project ${r.lead} passes to you with this handover; the boss is not asked again, and you take no step for it.`] : []),
 	r.duty === "releaser" ? "Take over as coordinator first. Tell the old main with call_peer (to: caller) to give up release duty. Claim boss_duty releaser before any release work; if occupied, stop and report the hold." : `Your kind is already ${r.duty ?? "coordinator"} and your name is the old main's. Then tell ${r.from.name} with call_peer (to: caller) that you took over; it gives up its role after that.`,
 ].join("\n");
 

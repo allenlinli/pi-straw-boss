@@ -23,7 +23,7 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 		fillPlate(root.querySelector(".plate")!, u?.role ?? info?.role ?? "member", mk, undefined, u?.duty);
 		const ally = !u && info?.role === "ally", eventRun = !u && info?.role === "run"; // an ally or event run's comms: a unit only its tower's chip lists (src/net.ts)
 		text(root, "h3", ally ? m.ally_run({ device: name }) : eventRun ? m.event_run({ id: name }) : name);
-		text(root, ".role", u ? roleWord(u.role, u.duty, u.todo?.graph) : roleName(info?.role ?? "session"));
+		text(root, ".role", u ? roleWord(u.role, u.duty, u.todo?.graph, u.lead) : roleName(info?.role ?? "session"));
 		say(root, ".state", closed(u, state) ? undefined : u?.note, mk, u ? (u.service && !u.service.run ? statusLine(u.service, mk) : undefined) : ally ? m.ally_state() : eventRun ? m.event_run_state() : m.not_in_net()); // a tower the server runs says "standing by", as the map does
 		const note = root.querySelector<HTMLElement>(".d-note")!;
 		note.hidden = state !== "recent" && state !== "unknown";

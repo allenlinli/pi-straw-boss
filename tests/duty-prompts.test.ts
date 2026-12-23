@@ -13,11 +13,11 @@ const lines = (text: string) => text.trim().split("\n").length;
 const sentences = (text: string) => text.replace(/\{\{\w+\}\}/g, "X").split(/(?<=[.!?:;])\s+|\n+/).map((x) => x.replace(/^[-#\s]+/, "").replace(/\s+/g, " ").trim().toLowerCase()).filter((x) => x.length > 24);
 const duplicates = (text: string) => { const seen = new Set<string>(), dup: string[] = []; for (const x of sentences(text)) (seen.has(x) ? dup.push(x) : seen.add(x)); return dup; };
 // What a main runs, as briefing.ts composes it: main.md, then the kind addendum; a standing main runs standing.md alone (docs/specs/2026-11-26-standing-prompt.md).
-const compose = (duty: "coordinator" | "integrator" | "standing", off: boolean) => strip((duty === "standing" ? ["standing"] : ["main", ...(duty === "integrator" ? ["integrator"] : [])]).map(read).join("\n\n"), off);
+const compose = (duty: "coordinator" | "integrator" | "standing" | "lead", off: boolean) => strip((duty === "lead" ? ["standing", "lead"] : duty === "standing" ? ["standing"] : ["main", ...(duty === "integrator" ? ["integrator"] : [])]).map(read).join("\n\n"), off);
 
 test("no composed prompt (kind x integration) holds a sentence twice, and main.md and the kind addendum repeat nothing of planning.md", () => {
 	const plan = new Set(sentences(read("planning")));
-	for (const duty of ["coordinator", "integrator", "standing"] as const) for (const off of [false, true]) assert.deepEqual(duplicates(compose(duty, off)), [], `${duty} off=${off}`);
+	for (const duty of ["coordinator", "integrator", "standing", "lead"] as const) for (const off of [false, true]) assert.deepEqual(duplicates(compose(duty, off)), [], `${duty} off=${off}`);
 	for (const name of ["main", "standing"]) assert.deepEqual(sentences(read(name)).filter((x) => plan.has(x)), [], `${name} repeats planning.md`);
 });
 
@@ -35,6 +35,24 @@ test("size caps: standing.md renders within 2,800 characters and 13 lines, integ
 		assert.ok(lines(standing) <= 13 && standing.length <= 2800, `standing off=${off}: ${lines(standing)} lines, ${standing.length} characters`);
 	}
 	assert.equal(lines(read("integrator")), 15); // One line on naming the actual carrier when ending a transferred car; one on `train clash` when assembling (C2, 2026-12-07).
+});
+
+// The project lead (docs/specs/2026-12-23-lead.md, slice 1; 2026-12-23, measured, new): lead.md follows standing.md for the seat's holder alone.
+test("lead.md says who does what and what the seat does not grant, within 768 characters, and promises nothing slice 1 lacks", () => {
+	const lead = strip(read("lead"), false).trim(), off = strip(read("lead"), true);
+	assert.ok(lead.length <= 768, `${lead.length} characters`);
+	for (const term of ["nobody needs your go", "Leave alone what runs well", "`call_peer`", "`integrator`", "`releaser`", "panes, revival, load, ports, databases", "no delegate of the boss", "merges, deploys, acceptance and access to data need his words as before"]) assert.ok(lead.includes(term), term);
+	for (const term of ["boss_open_main", "boss_close_wrapped", "grant that", "pool", "must"]) assert.ok(!lead.includes(term), `lead.md says nothing of ${term}`);
+	assert.doesNotMatch(off, /integrator|releaser|train|\bcar/, "with integration off it names no peer that cannot be there");
+	assert.match(off, /`call_peer`: `main` with `of`\. The tower allocates/);
+	assert.ok(!/lead/i.test(read("standing")), "a standing main without the seat reads nothing of it");
+});
+
+test("the integrator and the releaser name the lead as a direct peer; the release cut follows the project's workflow, cars and feature work never go to base; the tower allocates resources", () => {
+	assert.match(read("integrator"), /`call_peer` `to: lead` if the project has one/);
+	assert.match(read("releaser"), /the `lead` if the project has one, directly with `call_peer`/);
+	assert.match(read("releaser"), /Never merge cars or feature work to base, run a train, decide car fates or delegate those actions\. The release cut and its back-merge follow the project's release workflow and its approvals/);
+	for (const name of ["tower", "tower-run"]) assert.match(read(name), /You allocate resources \(panes, revival, load, ports, databases\)/);
 });
 
 test("standing.md carries what every standing turn needs and none of main.md's dispatch, done, car, or pairing rules", () => {

@@ -108,7 +108,7 @@ export function mountPanels(deps: PanelDeps) {
 		el.setAttribute("aria-label", `${a.name}: ${doing(a.note, a.mark)}`);
 		fillPlate(el.querySelector(".plate")!, a.role, a.mark, undefined, locate(deps.net?.(), unitOf(a))?.u.duty);
 		text(el, "h3", a.name);
-		text(el, ".role", ((u) => (u ? roleWord(u.role, u.duty) : roleName(a.role)))(locate(deps.net?.(), unitOf(a))?.u));
+		text(el, ".role", ((u) => (u ? roleWord(u.role, u.duty, undefined, u.lead) : roleName(a.role)))(locate(deps.net?.(), unitOf(a))?.u));
 		say(el, ".state", a.note, a.mark, a.gone ? m.left_net() : undefined);
 		text(el, ".where", deps.label(a.ws));
 		text(el, ".tag", a.gone ? m.tag_gone() : ({ waiting: m.tag_question, error: m.tag_error, done: m.tag_finished }[a.mark as "done"] ?? m.tag_update)());

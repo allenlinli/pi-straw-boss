@@ -49,6 +49,8 @@ test("roleWord: the kind word is the same in every theme; a main's graph follows
 	assert.equal(roleWord("main", "integrator", "single-loop"), "整合員 · 單一迴圈");
 	assert.equal(roleWord("main", "standing"), "值守");
 	assert.equal(roleWord("main", "releaser"), "發布者");
+	assert.equal(roleWord("main", "standing", "single-loop", true), "值守 · 專案統籌 · 單一迴圈", "the project lead");
+	assert.equal(roleWord("main", "coordinator", undefined, true), "協調者", "only a standing main leads");
 	assert.equal(roleWord("member", undefined, "orchestrator-worker"), "聊天者", "no kind and no graph for a chatter");
 	assert.equal(roleWord("main", undefined, "orchestrator-worker"), "主智慧體 · 多工編排");
 	locale = "en";
@@ -66,6 +68,8 @@ test("operate: the sanitizer keeps duty, todo.graph and the duty event, and drop
 	assert.equal(unit(kept).duty, "standing");
 	assert.equal(unit(kept).todo?.graph, "fan-out/fan-in");
 	assert.deepEqual([kept.events![0]!.kind, kept.events![0]!.from, kept.events![0]!.to], ["duty", "coordinator", "standing"]);
+	assert.equal(unit(sanitizeNet({ bases: [base({ duty: "standing", lead: true })] }, rw)!).lead, true);
+	assert.equal(unit(sanitizeNet({ bases: [base({ duty: "standing", lead: "yes" })] }, rw)!).lead, undefined);
 	const odd = sanitizeNet({ bases: [base({ duty: "wizard", todo: { done: 0, total: 1, graph: "chain" } })] }, rw)!;
 	assert.equal(unit(odd).duty, undefined);
 	assert.equal(unit(odd).todo?.graph, undefined);

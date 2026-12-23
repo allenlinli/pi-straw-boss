@@ -16,6 +16,7 @@ import type { Session } from "../intercom/session.ts";
 import { type GuiLink, homeLink } from "../link/guiport.ts";
 import type { OperateHost } from "./operatehost.ts";
 import type { AskOps } from "./askops.ts";
+import { leadSessions } from "../lead.ts";
 import { type Found, type Net, netSource, type Ref, type TowerView } from "../net.ts";
 import type { TowerPanel } from "../control.ts";
 import type { HeadSeam } from "../nethead.ts";
@@ -245,7 +246,7 @@ export function createGuiHost(o: GuiHostOptions) {
 	};
 	const boardDir = join(slot.stateDir, "board");
 	/** One source (and read queue) for the GUI and watchdog, even if the watchdog reads before the GUI starts. */
-	const sharedNet = () => (current ??= netSource({ ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, hub: theHub(), board: boardSeam({ dir: boardDir, now: () => cfg.now() }), trainyard: trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard }) }));
+	const sharedNet = () => (current ??= netSource({ ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), hub: theHub(), board: boardSeam({ dir: boardDir, now: () => cfg.now() }), trainyard: trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard }) }));
 	// The watchdog routes' view of the readings (watchread.ts): the listeners outlive a GUI that stops and starts, and one that throws is not the page's problem.
 	const watchers = new Set<(net: Net) => void>();
 	let lastNet: Net | undefined;

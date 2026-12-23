@@ -1,5 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { ARM_TEXT, HELD_ARM_TEXT } from "./moments.ts";
+import { isLongLived } from "./duty.ts";
 import type { Kit } from "./state.ts";
 import type { Probe } from "./stillruns.ts";
 
@@ -51,9 +52,9 @@ export interface WakeSpec {
 export const idleWake = (now: () => number, spec: WakeSpec) => ({ ...spec, clock: idleClock(now, spec.idleMs) });
 export type Wake = ReturnType<typeof idleWake>;
 
-/** The standing main's wake: idle 2 hours with nothing armed (no boss_watch watch, monitor, loop, or subagent of its own; a read that fails counts as armed), told once per idle period to re-arm what it minds. */
+/** The wake of a standing main and a releaser: idle 2 hours with nothing armed (no boss_watch watch, monitor, loop, or subagent of its own; a read that fails counts as armed), told once per idle period to re-arm what it minds. */
 export const armWake = (now: () => number, duty: () => string, probe: Pick<Probe, "strict">, held?: () => boolean) =>
-	idleWake(now, { idleMs: ARM_IDLE_MS, eligible: () => duty() === "standing", ready: async () => !(await probe.strict()).length, customType: ARM_MESSAGE, text: () => (held?.() ? HELD_ARM_TEXT : ARM_TEXT), underAuto: true });
+	idleWake(now, { idleMs: ARM_IDLE_MS, eligible: () => isLongLived(duty()), ready: async () => !(await probe.strict()).length, customType: ARM_MESSAGE, text: () => (held?.() ? HELD_ARM_TEXT : ARM_TEXT), underAuto: true });
 
 /** Looks once a minute (`cfg.idleLook` in a test): `first` before any wake (rotclose.ts: an old main that handed over gets none), then the first wake this main is eligible for. Returns the look. */
 export function idleWakes({ pi, cfg, s, role }: Kit, wakes: Wake[], first?: (ctx: ExtensionContext) => Promise<boolean>) {

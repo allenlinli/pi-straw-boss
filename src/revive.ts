@@ -3,7 +3,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rea
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { classify, type DeadState, type DeadVerdict } from "./dead.ts";
-import { type CoordinatorDuty, isCoordinatorDuty, type MainKind } from "./duty.ts";
+import { type CoordinatorDuty, isCoordinatorDuty, isLongLived, type MainKind } from "./duty.ts";
 import { type HerdrRun, type Pane, panes, type Session } from "./herdr.ts";
 import { integratorOf } from "./integrator.ts";
 import { REARM_TEXT } from "./moments.ts";
@@ -331,7 +331,7 @@ export function reviveHandoff(i: { row: DeadRow; tower: { id: string; name: stri
 		`3. ${r.openedBy && !r.openedBy.startsWith("integ:") ? `Tell ${line(r.openedBy).slice(0, 60)} (the session that asked for your work) that you are back.` : "Tell whoever waits on you that you are back."}`,
 		"4. Your subagents: Straw Boss checks the runs you launched and sends you one message about them; act on it.",
 	];
-	if (r.kind === "standing") lines.push(REARM_TEXT);
+	if (isLongLived(r.kind)) lines.push(REARM_TEXT);
 	if (i.held) lines.push(i.held);
 	if (i.waits.length) lines.push("Waits you hold:", ...i.waits.map((w) => `- ${w}`));
 	if (i.missed.length) lines.push("Messages that could not reach you while you were down (each as it was sent):", ...i.missed.map((m) => `- from ${line(m.from).slice(0, 60)} at ${new Date(m.at).toISOString()}: ${line(m.text)}`));

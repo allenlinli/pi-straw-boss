@@ -23,6 +23,7 @@ import { opener } from "./opener.ts";
 import { handoff as deliverHandoff, type Delivery } from './transfer/handoff.ts';
 import { gatherDead, ReviveRefused, revivedText, rowLine, sessionsDir } from "./revive.ts";
 import { closedOutLines } from "./closeout.ts";
+import { leadAsk } from "./lead.ts";
 import type { Reach } from "./reach.ts";
 import type { ServerLook } from "./server-look.ts";
 import type { Kit } from "./state.ts";
@@ -92,6 +93,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				return { content: [{ type: "text", text }], details };
 			},
 		});
+	const askLead = leadAsk({ pi, cfg, s, guiDir, me }, { duty: mainDuty, read, remote: () => Boolean(s.remoteOrigin || link.remoteScope()) });
 	const standingTwinWarning = async (name = pi.getSessionName() || s.ownName) => {
 		const folded = foldName(name), id = me();
 		const net = folded && !s.remoteOrigin ? await read().catch(() => undefined) : undefined, workspace = net?.ps.find((p) => p.pane_id === s.at.paneId)?.workspace_id;
@@ -200,12 +202,14 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		// A main's kind (docs/specs/2026-11-09-agent-kinds.md §3). `integrator` is left out while integration is off.
 		addDuty() {
 			const kinds = COORDINATOR_DUTIES.filter((d) => (d !== "integrator" && d !== "releaser") || mainDuty.integrationOn());
-			tool("boss_duty", `Switch duty: coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system or machine indefinitely, not finishing tasks. New prompt by message.`,
-				Type.Object({ duty: Type.String({ enum: kinds }), reason: Type.String({ description: "Why now, one line, ≤200 chars." }) }),
-				async ({ duty, reason }) => {
-					const { from, already } = mainDuty.change(duty, reason);
-					if (already) return { text: `Your kind is already ${duty}${duty === "standing" ? await standingTwinWarning() : ""}`, details: { duty } };
-					return { text: `Your kind is now ${duty} (was ${from ?? "none"}).${duty === "standing" ? await standingTwinWarning() : ""}`, details: { duty, from: from ?? null } };
+			tool("boss_duty", `Switch duty: coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system or machine indefinitely, not finishing tasks. New prompt by message. lead (standing): take or give up the seat that coordinates this project's mains; the boss confirms.`,
+				Type.Object({ duty: Type.String({ enum: kinds }), reason: Type.String({ description: "Why now, one line, ≤200 chars." }), lead: Type.Optional(Type.Boolean()) }),
+				async ({ duty, reason, lead }, signal, ctx) => {
+					const why = mainDuty.check(duty, reason, lead);
+					if (lead && !s.lead) await askLead(why, signal, ctx);
+					const { from, already } = mainDuty.change(duty, reason, lead), seat = s.lead ? ` You hold the lead seat of project ${s.lead}.` : lead === false ? " You hold no lead seat." : "";
+					if (already) return { text: `Your kind is already ${duty}${seat && `.${seat}`}${duty === "standing" ? await standingTwinWarning() : ""}`, details: { duty } };
+					return { text: `Your kind is now ${duty} (was ${from ?? "none"}).${seat}${duty === "standing" ? await standingTwinWarning() : ""}`, details: { duty, from: from ?? null } };
 				});
 		},
 		// A main's own session rotation (docs/specs/2026-11-23-tower-revive.md §8): it opens its successor itself, with the handoff file as the new pi's first prompt; no /new, no boss.
@@ -251,7 +255,8 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 						} catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
 						const next = await deliverHandoff({ pi, s, guiDir, me, cfg }, {
 							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next),
-						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) });
+						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) });
+						mainDuty.passLead(next.main);
 						const forked = (await forks?.inherit(next.main, ctx)) || ""; // the handoff was delivered: the forks change owner at the handover's commit point, never before (fork-review-F008)
 						noteLedger(guiDir, { kind: "handover", id: next.main, session: me(), workspace: s.at.workspaceId }, cfg.now(), (text) => tell(text, "warning")); // the ledger's `handover` (server/ledger.ts): the successor's id
 						const told = await openTower(undefined, false).then((tower) => post(tower.id, handedNotice(name, me(), next), "call_tower", "tower", false, undefined, "milestone", { handedTo: next.main })).then((r) => r.status === "sent", () => false);

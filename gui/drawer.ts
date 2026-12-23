@@ -79,7 +79,7 @@ export function mountDrawer(off: () => boolean = () => false) {
 			mark(el, r.mark);
 			fillPlate(el.querySelector(".plate")!, r.role, r.mark, undefined, locate(latest, r.key)?.u.duty);
 			text(el, ".name", r.name);
-			text(el, ".role", ((u) => (u ? roleWord(u.role, u.duty) : roleName(r.role)))(locate(latest, r.key)?.u));
+			text(el, ".role", ((u) => (u ? roleWord(u.role, u.duty, undefined, u.lead) : roleName(r.role)))(locate(latest, r.key)?.u));
 			text(el, ".dstate", shortState(r.mark, r.ended));
 			say(el, ".note", r.note, r.mark, r.note ? undefined : "");
 			// Quit is the map's (quit.ts: the same confirmation, request, and refusals), for a main that is idle.

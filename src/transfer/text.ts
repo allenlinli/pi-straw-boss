@@ -1,5 +1,5 @@
 import { carryLines } from '../carry.ts';
-import type { MainKind } from '../duty.ts';
+import { isLongLived, type MainKind } from '../duty.ts';
 import { REARM_TEXT } from '../moments.ts';
 import { keepMonitors } from './monitor.ts';
 
@@ -21,7 +21,7 @@ export function instructions(r: RotationInstructions, mode: 'rotate' | 'handover
 	return [
 		...ledger,
 		`Read the handoff file ${r.handoff} now and follow it as your session-rotation rule describes: take up the handoff todo and file it names. Keep its replies owed.`,
-		r.monitors ? keepMonitors : r.duty === 'standing' ? REARM_TEXT : 'Check MonitorList and LoopList before acting. A handoff is not a request to rerun a command.',
+		r.monitors ? keepMonitors : isLongLived(r.duty) ? REARM_TEXT : 'Check MonitorList and LoopList before acting. A handoff is not a request to rerun a command.',
 	];
 }
 

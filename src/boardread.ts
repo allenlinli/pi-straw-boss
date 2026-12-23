@@ -11,6 +11,7 @@ import { capDir, capSection, type MainCap, readCaps, readDevice, rowCap } from "
 import { holdSections } from "./hold.ts";
 import { commanding, sessionMark, subagentsOfAll } from "./netdata.ts";
 import type { Pane, Session } from "./herdr.ts";
+import { leadSessions } from "./lead.ts";
 import { inside } from "./link/routing.ts";
 import type { Link } from "./link/runtime.ts";
 import { netMembers, nameOf } from "./reach.ts";
@@ -60,7 +61,7 @@ export async function readBoard(o: BoardReadInput): Promise<BoardData> {
 		// And as the allies get them: an auto-filled entry as the main's name and done count only.
 		if (scope) rows = rows.filter((r) => scope.project !== undefined && r.cwd !== undefined && inside(r.cwd, scope.project)).map((r) => (r.now === undefined ? r : { ...r, ...forAllies({ now: r.now, items: r.items, src: r.src ?? "set", count: r.count, who: r.who }, scope.shareTickets === true) }));
 		// The kind is the one board_read's section towers and tower_list show: the main's `sb_duty` (`netMembers`), null for a train, an ended entry, and a main that publishes none.
-		const kinds = new Map(mains.map((m) => [m.session, m.duty]));
+		const kinds = new Map(mains.map((m) => [m.session, m.duty])), leads = scope ? new Set<string>() : leadSessions(dirname(o.dir)); // the project lead (lead.ts), never in a remote turn
 		// Capacity (docs/specs/2026-11-24-capacity.md): the sb server's device row, its numbers on each main's row and in section `capacity`; its stale mark replaces the board's own.
 		// A snooze's reason (docs/specs/2026-11-28-stale-snooze.md) is the main's own words for this computer: `snoozed`, with its time as ISO, never in a remote turn; so are its launches in the red gate's queue (`queued`).
 		const dev = readDevice(capDir(o.dir), o.now), cap = (s: string) => (({ snoozes, queued, ...c }) => ({ ...c, ...(queued && !scope ? { queued } : {}), ...(snoozes && !scope ? { snoozed: snoozes.map((x) => ({ ...(x.todo !== undefined ? { todo: x.todo } : {}), until: new Date(x.until).toISOString(), ...(x.watch !== undefined ? { watch: x.watch } : {}), why: x.why })) } : {}) }))(rowCap(dev, s, o.now));
@@ -69,7 +70,7 @@ export async function readBoard(o: BoardReadInput): Promise<BoardData> {
 		const topicOf = (r: { session: string; role?: string }) => ((t) => (t && holdsTopic({ role: r.role ?? "main", duty: kinds.get(r.session) ?? null }) ? { topic: topicView(t), ...(t.pick && { model: boardModel(t.pick) }) } : {}))(topics.get(r.session));
 		// The replies a main owes (owed.ts): who asked, when, and the first words; this computer's own, never in a remote turn.
 		const owed = scope ? new Map() : readOwed(owedDir(dirname(o.dir)), o.now), owedOf = (r: { session: string }) => ((list) => (list?.length ? { owed: list.map((i: { from: string; at: number; text: string }) => ({ from: i.from, at: new Date(i.at).toISOString(), text: i.text })) } : {}))(owed.get(r.session));
-		out.local = rows.map((r) => ({ ...(r.role ? { role: r.role } : {}), workspace: r.workspace, tab: r.tab, main: r.main || (o.selectors ? r.who || (!scope ? r.session : "") : ""), ...(o.selectors ? { ...(r.count ? { count: r.count } : {}), ...(!scope ? { session: r.session, ...(o.selectors === "repos" && r.cwd ? { repo: basename(repoAt(r.cwd)?.repo ?? r.cwd) } : {}) } : {}) } : {}), kind: kinds.get(r.session) ?? null, ...topicOf(r), ...owedOf(r), state: r.state, ...(!scope && r.activity && { activity: r.activity }), ...(r.now ? { now: r.now } : {}), items: r.items, ...(r.lineChangedSecondsAgo !== undefined ? { lineChangedSecondsAgo: r.lineChangedSecondsAgo } : {}), ...((c) => ({ ...c, stale: !r.activity && (c.stale ?? r.stale) }))(cap(r.session)) })).map(({ stale, ...r }) => (stale ? { ...r, stale: true } : r));
+		out.local = rows.map((r) => ({ ...(r.role ? { role: r.role } : {}), workspace: r.workspace, tab: r.tab, main: r.main || (o.selectors ? r.who || (!scope ? r.session : "") : ""), ...(o.selectors ? { ...(r.count ? { count: r.count } : {}), ...(!scope ? { session: r.session, ...(o.selectors === "repos" && r.cwd ? { repo: basename(repoAt(r.cwd)?.repo ?? r.cwd) } : {}) } : {}) } : {}), kind: kinds.get(r.session) ?? null, ...(kinds.get(r.session) === "standing" && leads.has(r.session) ? { lead: true as const } : {}), ...topicOf(r), ...owedOf(r), state: r.state, ...(!scope && r.activity && { activity: r.activity }), ...(r.now ? { now: r.now } : {}), items: r.items, ...(r.lineChangedSecondsAgo !== undefined ? { lineChangedSecondsAgo: r.lineChangedSecondsAgo } : {}), ...((c) => ({ ...c, stale: !r.activity && (c.stale ?? r.stale) }))(cap(r.session)) })).map(({ stale, ...r }) => (stale ? { ...r, stale: true } : r));
 		if (dev) out.capacity = capSection(dev, o.now, new Set(rows.map((r) => r.session)));
 		if (!scope) { const pool = poolList(dirname(o.dir),o.now,false,12,{ id: o.reader, tower: o.readerTower }); out.pool=pool.items; out.poolCounts=pool.counts; }
 		Object.assign(out, holdSections(capDir(o.dir), o.now)); // device holds (docs/specs/2026-11-26-device-hold.md): `held` on a held box, `holds` on one that holds one

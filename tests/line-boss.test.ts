@@ -134,7 +134,7 @@ test("the boss stops a turn: a joined one is off the line at once, and a running
 	assert.deepEqual(await w.act("stop", { entry: b }), [409, "changed"], "it has no turn");
 	assert.throws(() => w.change((t) => stop(t, LINE, "deadbeef", 0)), /no entry deadbeef/);
 	w.change((t) => drop(t, LINE, b, "gone", 0));
-	assert.match(String(w.over().at(-1)![2]), /^the tower took/, "a tower's drop still says so");
+	assert.match(String(w.over().find((x) => x[0] === "b")![2]), /^the tower took/, "a tower's drop still says so");
 });
 
 test("each session's place: the turn it has first, then its nearest place among those who can take one", () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { drop, order, pause, resume, stop } from "../src/lineops.ts";
+import { drop, order, pairsOf, pause, resume, stop } from "../src/lineops.ts";
 import { ANSWER_MS, forecast, placesOf, ranOf, unanswered } from "../src/lineforecast.ts";
 import type { LineReading } from "../src/lineboard.ts";
 import { pauseText } from "../src/linetext.ts";
@@ -50,7 +50,7 @@ test("the view of one reading is made once, whoever asks, and carries the heavy 
 	const view = linesView(rows, heavy);
 	assert.equal(linesView(rows, heavy), view);
 	assert.equal(reads, 2);
-	assert.deepEqual(view.heavy, { total: 3, inForce: 2, holders: [{ id: "h1", session: "S", name: "web", label: "web vitest", since: Date.UTC(2026, 11, 24, 1) }], waiters: [{ id: "h2", session: "T", label: "api tsc", since: 5 }] });
+	assert.deepEqual(view.heavy, { inForce: 2, holders: [{ id: "h1", session: "S", name: "web", label: "web vitest", since: Date.UTC(2026, 11, 24, 1) }], waiters: [{ id: "h2", session: "T", label: "api tsc", since: 5 }] });
 	assert.equal(linesView(w.reading(), () => { throw new Error("unreadable"); }).heavy, undefined);
 });
 
@@ -84,6 +84,36 @@ test("the boss moves an entry, and the page's next reading has it at once; an en
 	assert.equal(w.log.length, 3, "each act of his is in the server's log");
 	w.none();
 	assert.deepEqual(await w.act("pause"), [404, "not_found"], "it makes no line");
+});
+
+test("a move he asked for from an older look is refused when the entry stands ahead already, so it never goes back", async () => {
+	const w = desk();
+	w.command("gate").ticket.try();
+	const [a, b, e] = ["a", "b", "e"].map((x) => w.command(x).id);
+	w.change((t) => order(t, LINE, e!, a!, w.wall.now()));
+	assert.deepEqual(await w.act("move", { entry: e, before: b }), [409, "changed"]);
+	assert.deepEqual(w.view().waiters.map((x) => x.entry.what), ["e", "a", "b"]);
+});
+
+test("a stop is for the turn it was pressed on: an entry that is back in line before its program started does not carry it into the next turn", async () => {
+	for (const back of ["itself", "found dead"]) {
+		const w = desk(), gate = w.command("gate", { session: "S" }), run = gate.ticket.try().turn!;
+		assert.deepEqual(await w.act("stop", { entry: gate.id }), [200, undefined]);
+		if (back === "itself") run.back(); else (w.gone.add(gate.pid), w.change(() => {}));
+		assert.deepEqual([w.entry(gate.id)!.state, w.entry(gate.id)!.stop], ["waiting", undefined], back);
+		w.gone.add(gate.pid);
+		const again = w.command("gate", { session: "S" });
+		assert.equal(again.id, gate.id);
+		assert.equal(again.ticket.try().turn!.stopped(), false, back);
+	}
+});
+
+test("related entries are found with each entry's names read once, however many wait", () => {
+	const w = world();
+	for (let i = 0; i < 12; i++) w.command(`load ${i} of db-main`);
+	let read = 0;
+	const pairs = pairsOf(w.line.look(), (text) => (read++, [text.slice(-7)]));
+	assert.deepEqual([pairs.length, read], [66, 12]);
 });
 
 test("the boss's pause says it is his, ends by itself when he gave a time, and no tower is asked about one without an end", async () => {

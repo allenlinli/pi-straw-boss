@@ -66,7 +66,7 @@ test("the page's snapshot carries the lines from the server's reading, an act fr
 	assert.deepEqual([token("wA:p1"), token("wA:p2")], ["使用 box2 中", undefined], "an earlier server's is gone");
 	const shown = async () => (await firstSnapshot(w)).lines!, at = await shown();
 	assert.deepEqual(at.lines.map((l) => [l.line, l.holders.map((h) => h.entry!.what), l.waiters.map((x) => x.entry.what)]), [["box2", ["uat"], ["smoke"]]]);
-	assert.equal(typeof at.heavy!.total, "number");
+	assert.equal(typeof at.heavy!.inForce, "number");
 	const gui = JSON.parse(readFileSync(join(w.slot.dir, "gui.json"), "utf8")) as GuiRecord, act = (op: string, body: object) => postServer(gui, `line/${op}`, { line: "box2", ...body }, 5000);
 	assert.equal((await act("pause", { why: "maintenance" })).status, 200);
 	assert.equal((await shown()).lines[0]!.pause!.why, "maintenance");

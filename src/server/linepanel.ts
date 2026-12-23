@@ -12,7 +12,7 @@ export interface LinePanelDeps { watch(): Watch | undefined; now(): number; log(
 
 const ID = /^[0-9a-f]{8,32}$/, MAX_MIN = 7 * 24 * 60, WHY_MAX = 300;
 class Refused extends Error { readonly status: number; readonly code: string; constructor(status: number, code: string, reason: string) { super(reason); this.status = status; this.code = code; } }
-const changed = () => new Refused(409, "changed", "The line changed meanwhile: that entry is not there any more.");
+const changed = () => new Refused(409, "changed", "The line changed meanwhile: that entry is not where you saw it.");
 const id = (v: unknown): string => { if (typeof v !== "string" || !ID.test(v)) throw new Refused(400, "bad_request", "Name the entry by its id."); return v; };
 
 /** The change a request asks for, its fields checked before the line is touched. */
@@ -27,6 +27,8 @@ function workOf(op: string, line: string, json: Record<string, unknown>, now: nu
 				waiter(t, entry);
 				if (other === undefined || other === entry) return "it is the first already";
 				waiter(t, other);
+				const stood = t.look().waiters.map((w) => w.entry.id);
+				if (stood.indexOf(entry) < stood.indexOf(other)) throw changed(); // it stands ahead already: before `other` it would go back
 				return order(t, line, entry, other, now, undefined, "boss");
 			};
 		}

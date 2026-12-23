@@ -240,9 +240,9 @@ export function stop(t: Table, line: string, id: string, now: number): string {
 
 /** Waiting entries of one line that one run could serve: the same project and key, or a branch, train, database, host or port they both name. */
 export function pairsOf(look: LineLook, named: (text: string) => readonly string[]): { a: Entry; b: Entry; why: string; names?: string[] }[] {
-	const list = look.waiters.filter((w) => !w.carried).map((w) => w.entry), out: ReturnType<typeof pairsOf> = [];
-	list.forEach((a, i) => list.slice(i + 1).forEach((b) => {
-		const both = named(`${a.what} ${a.title ?? ""}`).filter((x) => named(`${b.what} ${b.title ?? ""}`).includes(x));
+	const list = look.waiters.filter((w) => !w.carried).map((w) => w.entry), names = list.map((e) => named(`${e.what} ${e.title ?? ""}`)), out: ReturnType<typeof pairsOf> = [];
+	list.forEach((a, i) => list.slice(i + 1).forEach((b, j) => {
+		const both = names[i]!.filter((x) => names[i + 1 + j]!.includes(x));
 		if (a.project !== undefined && a.project === b.project && a.key === b.key) out.push({ a, b, why: `both run ${a.key} of ${a.project}` });
 		else if (both.length) out.push({ a, b, why: `both name ${both.slice(0, 2).join(", ")}`, names: both.slice(0, 2) });
 	}));

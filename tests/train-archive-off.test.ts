@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { archiveCommand, archivedCodes } from "../src/server/archivecli.ts";
+import { lockArchive } from "../src/server/archivelock.ts";
+import { takeLock } from "../src/server/trainlock.ts";
+import { archivePath, leavingDir, liveFolder, offMarker } from "../src/train/archive.ts";
+import { carsDir, trainboardDir, writeBoard } from "../src/train/board.ts";
+import { carFileName } from "../src/train/cars.ts";
+import { ago, archiver, boardOf, cleanStates, filesOf, HOUR, liveCodes, MIN, newState, plantCar, plantTrain, sha } from "./train-archive-rig.ts";
+
+// `train archive --off` beside a server that moves trains (docs/specs/2026-12-23-train-archive.md, "The way back"): whichever comes first, each train is whole in one place, and a train's archive file goes only when the train is whole in the live folder.
+
+afterEach(cleanStates);
+const A = "2026-11-20-a", B = "2026-11-20-b", one = sha(1);
+/** One finished train, still live. */
+function ended() {
+	const dir = newState();
+	plantTrain(dir, A, [one]);
+	plantCar(dir, one, { end: "landed" });
+	return { dir, before: filesOf(trainboardDir(dir)) };
+}
+interface Said { on: boolean; back: number; failed: { code: string; error: string }[]; busy?: string }
+async function off(dir: string, waitMs?: number): Promise<{ exit: number } & Said> {
+	const out: string[] = [], exit = await archiveCommand({ off: true, json: true }, { stateDir: dir, env: { HOME: dir }, out: (t) => out.push(t), ...(waitMs !== undefined ? { waitMs } : {}) });
+	return { exit, ...JSON.parse(out.join("")) as Said };
+}
+
+test("the switch turned at a train's last look keeps the train live", async () => {
+	const { dir, before } = ended();
+	let looks = 0;
+	const w = archiver(dir, { alive: () => (++looks === 2 && writeFileSync(offMarker(dir), ""), false) });
+	assert.equal(await w.look(), 0);
+	assert.equal(looks, 2, "the switch was turned at the last look");
+	assert.deepEqual([filesOf(trainboardDir(dir)), existsSync(join(leavingDir(dir, "acme"), A)), archivedCodes(dir)], [before, false, []]);
+});
+
+for (const at of ["written", "listed", "out", "departure", "cars"] as const) test(`--off that starts at step "${at}" of a move and does not wait loses nothing`, async () => {
+	const { dir, before } = ended();
+	let asked: ReturnType<typeof off> | undefined;
+	const w = archiver(dir, { step: (name) => { if (name === at) asked = off(dir, 0); } });
+	await w.look();
+	const first = await asked!;
+	assert.ok(first.exit === 0 || first.busy, "it put everything back, or says that a server is at work");
+	if (first.exit) assert.equal((await off(dir)).exit, 0);
+	assert.deepEqual([filesOf(trainboardDir(dir)), archivedCodes(dir), w.events().filter((e) => e === "train-archive-error")], [before, [], []]);
+});
+
+test("--off touches nothing while a server stays at work on the archive, and a server moves nothing while --off is at work", async () => {
+	const { dir, before } = ended(), w = archiver(dir);
+	assert.equal(await w.look(), 1);
+	const kept = filesOf(join(dir, "trainarchive")), held = await lockArchive(dir);
+	assert.ok(held.ok);
+	const said = await off(dir, 0);
+	assert.deepEqual([said.exit, said.back, said.busy], [1, 0, `the archive is in use by process ${process.pid}`]);
+	assert.deepEqual([filesOf(trainboardDir(dir)), readFileSync(archivePath(dir, "acme", A), "utf8")], [{}, kept[join("acme", `${A}.json`)]]);
+	held.release();
+	assert.deepEqual([(await off(dir)).back, filesOf(trainboardDir(dir))], [1, before]);
+
+	const next = ended(), v = archiver(next.dir), busy = await lockArchive(next.dir);
+	assert.ok(busy.ok);
+	assert.equal(await v.look(), 0);
+	assert.deepEqual([filesOf(trainboardDir(next.dir)), v.logs.map((l) => l.facts.guard)], [next.before, ["lock"]]);
+	busy.release();
+	assert.equal(await v.look(), 1);
+});
+
+test("the lock of a server that died is no hindrance", async () => {
+	const { dir, before } = ended();
+	await archiver(dir).look();
+	assert.ok(takeLock(join(dir, "trainarchive", "lock~"), "archive", { train: "archive", step: 0, pid: 999_999, started: "never" }).ok);
+	assert.deepEqual([(await off(dir, 0)).exit, filesOf(trainboardDir(dir))], [0, before]);
+});
+
+test("a car that two archived trains carried comes back in the life it lived last", async () => {
+	const { dir } = ended(), w = archiver(dir);
+	plantCar(dir, one, { end: "returned", at: ago(HOUR) });
+	assert.equal(await w.look(), 1);
+	plantTrain(dir, B, [one]);
+	plantCar(dir, one, { end: "landed", train: B, at: ago(2 * MIN) });
+	const car = join(carsDir(dir, "acme"), carFileName("web", one)), last = readFileSync(car, "utf8");
+	assert.equal(await w.look(), 1);
+	assert.deepEqual([(await off(dir)).back, readFileSync(car, "utf8"), liveCodes(dir)], [2, last, [A, B]]);
+});
+
+test("a file that was written as the train left comes back into a live folder that a session has made again; a train that lacks a file keeps its archive", async () => {
+	const { dir } = ended(), live = liveFolder(dir, "acme", A), out = join(leavingDir(dir, "acme"), A);
+	assert.equal(await archiver(dir).look(), 1);
+	mkdirSync(out, { recursive: true });
+	writeFileSync(join(out, "late.json"), "late");
+	writeBoard(dir, boardOf(A, [one], { round: 2 }));
+	assert.equal((await off(dir)).exit, 0);
+	assert.deepEqual([readFileSync(join(live, "late.json"), "utf8"), existsSync(out), JSON.parse(readFileSync(join(live, "board.json"), "utf8")).round], ["late", false, 2]);
+
+	const other = ended(), cars = carsDir(other.dir, "acme");
+	assert.equal(await archiver(other.dir).look(), 1);
+	renameSync(cars, `${cars}.was`);
+	writeFileSync(cars, "no folder");
+	const said = await off(other.dir);
+	assert.deepEqual([said.exit, said.back, said.failed.map((f) => f.code), archivedCodes(other.dir)], [1, 0, [A], [{ project: "acme", codes: [A] }]]);
+});

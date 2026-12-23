@@ -1,15 +1,17 @@
 import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate as yieldNow, setTimeout as sleep } from "node:timers/promises";
-import { addLine, type ArchivedOpen, type ArchivedTrain, archivedCar, archiveDir, archivedRead, archiveOff, archivePath, departurePath, folderText, headsOf, lineOf, leavingDir, liveFolder, noticeFile, readArchived, readText, restoreTrain, there, writeArchived } from "../train/archive.ts";
+import { addLine, type ArchivedOpen, type ArchivedTrain, archivedCar, archiveDir, archivedRead, archiveOff, archivePath, departurePath, folderText, headsOf, lineOf, leavingDir, liveFolder, noticeFile, readArchived, readText, restoreTrain, stayLive, there, writeArchived } from "../train/archive.ts";
 import { type Board, type BoardRead, boardReadOf, boardState, carsDir, endOf as boardEnd, readYard, trainboardDir, trainFiles, type Writer, yardPath } from "../train/board.ts";
 import { carFileName, type CarView, endOf as carEnd } from "../train/cars.ts";
 import { compareCodes, FOLDER_CODE_RE, isCode, isName } from "../train/spec.ts";
 import { carsFolderOk } from "../trainboard.ts";
+import { lockArchive } from "./archivelock.ts";
 import { writerAlive } from "./traingate.ts";
+import type { Taken } from "./trainlock.ts";
 import { type SettledCar, trainSettled } from "./trainsettled.ts";
 
-// Moves finished trains out of the live folder (docs/specs/2026-12-23-train-archive.md). A train goes once it is settled (trainsettled.ts), or an hour after its end with what is missing in the log; four guards keep it longer. The move writes
+// Moves finished trains out of the live folder (docs/specs/2026-12-23-train-archive.md). A train goes once it is settled (trainsettled.ts), or an hour after its end with what is missing in the log; five guards keep it longer. The move writes
 // the archive file, then takes the live folder out by one rename, so a stop at any point leaves the train whole in the live folder or in the archive. The primary server alone runs it, a slice of a few milliseconds at a time.
 
 /** How often the server looks. */
@@ -37,7 +39,7 @@ export interface ArchiverDeps {
 	/** Called after each step of a move (tests stop the server there). */
 	step?(name: "written" | "listed" | "out" | "departure" | "cars"): void;
 }
-type Guard = "session" | "stack" | "unreadable" | "back";
+type Guard = "session" | "stack" | "unreadable" | "back" | "lock";
 interface Snapshot { files: Record<string, string>; cars: Record<string, string>; departure?: string; read: BoardRead & { ok: true } }
 /** What the other live trains of a project and its yard say: the codes that have not ended, the bases they stand on, and every car file one of them carries. `unsure` when a board or a stack does not read, `yardUnsure` when the yard does not. */
 interface Others { codes: Set<string>; bases: Set<string>; cars: Set<string>; unsure?: string; yardUnsure?: true }
@@ -56,7 +58,10 @@ export function trainArchiver(d: ArchiverDeps) {
 	const inUse = (project: string, code: string) => (using.get(keyOf(project, code)) ?? 0) > 0;
 	/** Whether a train that is in the archive too was put back a moment ago, by this server or another on the state folder: its live board was written then. */
 	const cameBack = (project: string, code: string, now: number) => { const at = lstatSync(join(liveFolder(stateDir, project, code), "board.json"), { throwIfNoEntry: false })?.mtimeMs; return at !== undefined && Math.abs(now - at) < BACK_MS; };
-	let looking: Promise<number> | undefined, sliceAt = 0;
+	let looking: Promise<number> | undefined, sliceAt = 0, lock: Taken | undefined;
+	/** The archive's lock (archivelock.ts), asked for once a look, at the first train that goes, and held until the look ends. */
+	const locked = async (): Promise<boolean> => (lock ??= await lockArchive(stateDir)).ok;
+	const unlock = () => { if (lock?.ok) lock.release(); lock = undefined; };
 	const breathe = async () => { if (performance.now() - sliceAt >= SLICE_MS) (await yieldNow(), sliceAt = performance.now()); };
 
 	/** Says once why an ended train stays. */
@@ -142,6 +147,7 @@ export function trainArchiver(d: ArchiverDeps) {
 		const endedAt = boardEnd(board, read.end)?.at ?? board.updated, cars = settledCars(board, { ...kept?.cars, ...snap.cars }, others), missing = trainSettled(cars, now);
 		if (missing.length && now - Date.parse(endedAt) < LONGEST_WAIT_MS) return false;
 		if ((before && cameBack(project, code, now)) || (missing.length && now - lastWord(cars) < BACK_MS)) return hold(project, code, "back", missing.join("; "));
+		if (!(await locked())) return hold(project, code, "lock", "`train archive --off` or another server is at work on the archive");
 		await breathe();
 		const open = d.opens?.of(project, code) ?? kept?.open;
 		const train: ArchivedTrain = {
@@ -153,8 +159,9 @@ export function trainArchiver(d: ArchiverDeps) {
 		addLine(stateDir, project, lineOf(stateDir, train)!);
 		d.step?.("listed");
 		await breathe();
-		// The last look and the rename are one step: nothing of this process comes between them, and a write of another process is caught after it.
-		if (stopped() || inUse(project, code) || alive(board.writer, board) || stackedOn(othersOf(project, code, ended), code) || !unchanged(snap, snapshot(project, code))) {
+		// The last look and the rename are one step: nothing of this process comes between them, and a write of another process is caught after it. The switch is asked last. When `train archive --off` turns it after that, the command waits for the
+		// lock, so it finds this train whole in the archive.
+		if (inUse(project, code) || alive(board.writer, board) || stackedOn(othersOf(project, code, ended), code) || !unchanged(snap, snapshot(project, code)) || stopped()) {
 			if (!before) rmSync(archivePath(stateDir, project, code), { force: true });
 			return false;
 		}
@@ -173,12 +180,7 @@ export function trainArchiver(d: ArchiverDeps) {
 		if (!there(dir)) return false; // a late word took it back
 		const live = liveFolder(stateDir, project, code), kept = readArchived(stateDir, project, code), now = folderText(dir);
 		if (!kept || "refusal" in kept || "refusal" in now) {
-			// Nothing whole says it left, so it comes back; a live folder that is there already keeps its own files.
-			if (!there(live)) renameSync(dir, live);
-			else {
-				for (const name of readdirSync(dir)) if (!there(join(live, name))) renameSync(join(dir, name), join(live, name));
-				rmSync(dir, { recursive: true });
-			}
+			stayLive(stateDir, project, code); // nothing whole says it left
 			d.log("train-archive-undone", { project, code });
 			return false;
 		}
@@ -229,7 +231,7 @@ export function trainArchiver(d: ArchiverDeps) {
 				await breathe();
 			}
 			// What an earlier server left on its way out.
-			for (const code of names(leavingDir(stateDir, project)).filter(isCode)) try { await clear(project, code, ended); } catch (error) { failed(project, code, error); }
+			for (const code of names(leavingDir(stateDir, project)).filter(isCode)) try { if (await locked()) await clear(project, code, ended); } catch (error) { failed(project, code, error); }
 			for (const code of [...ended.keys()]) {
 				if (stopped()) return moved;
 				let gone = false;
@@ -245,7 +247,7 @@ export function trainArchiver(d: ArchiverDeps) {
 
 	return {
 		/** One look over the live trains; a look under way is waited for instead. Returns how many left. */
-		look: (): Promise<number> => (looking ??= look().finally(() => { looking = undefined; })),
+		look: (): Promise<number> => (looking ??= look().finally(() => { unlock(); looking = undefined; })),
 		/**
 		 * Keeps a train live while the book sets one of its cars, and brings it back first when it is in the archive: every check of a late word then reads the live folder, as it did before the train left. The caller ends the use. Throws when a train
 		 * that is in the archive cannot be put back whole.

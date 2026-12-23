@@ -1834,6 +1834,7 @@ When the integrator sets a car of a train that has left, the server first puts t
 
 To go back to a version before the archive, run `cli.mjs train archive --off` first.
 It stops the archiving in every server on the state directory and puts every train back as it was; `--on` starts it again.
+If a server is still moving trains after 30 seconds, the command puts nothing back, names that process and exits 1; run it again.
 
 ##### Idle Git worktrees
 

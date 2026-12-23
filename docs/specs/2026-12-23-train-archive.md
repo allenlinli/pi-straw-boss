@@ -16,7 +16,7 @@ A train goes to the archive once it is **settled**: it ended (`land` completed, 
 
 One hour after the end (`LONGEST_WAIT_MS`) the train goes all the same, and the log names what was missing (`train-archive-missing`).
 
-Four guards keep an ended train longer. Each is named in the log once (`train-archive-held`):
+Five guards keep an ended train longer. Each is named in the log once (`train-archive-held`):
 
 | Guard | Why |
 |---|---|
@@ -24,6 +24,7 @@ Four guards keep an ended train longer. Each is named in the log once (`train-ar
 | `stack` | An open train is stacked on it. That train's guard reads this one's end, head and removed cars at each publish and at its re-cut, and it may run an older sb that knows no archive. A board or `stack.json` of the project that cannot be read holds them too, since it may name any base. |
 | `unreadable` | Its `end.json` or `stack.json` does not read, or its folder holds something that is not a small regular file. Nothing is moved that cannot be moved whole. |
 | `back` | A late `train_car` brought it back in the last 10 minutes (below), or, past the hour, one of its cars was set in the last 10 minutes and its notice is still on its way. |
+| `lock` | Another process holds the archive's lock: `train archive --off`, or a second server on the state folder. |
 
 A train that has not ended, or whose board does not read, never goes.
 
@@ -35,11 +36,15 @@ A train that has not ended, or whose board does not read, never goes.
 - `index.jsonl`, one line per train, the last line of a code counts: code, app, when and how it ended, its session, and each car's tickets, head, coordinator and end. Lookups by car or ticket read this file and no train.
 - `.leaving/<code>/`, the live folder on its way out.
 
+`<state>/trainarchive/lock~/archive.lock` is one lock for the whole archive, of the kind the train steps use (`trainlock.ts`). The lock of a process that is gone is taken over.
+
 ## The move
+
+The server takes the archive's lock for the first train of a look that goes, and holds it until the look ends.
 
 1. Write `<code>.json` under a temporary name, flush it, rename it.
 2. Add its line to `index.jsonl`.
-3. Compare the live files with what was read. If anything changed, take 1 back and leave the train for the next look.
+3. Compare the live files with what was read, and look at the switch. If anything changed or archiving is off, take 1 back and leave the train where it is.
 4. Rename the live folder to `.leaving/<code>`. This is the moment it leaves, and it is one rename.
 5. Compare `.leaving/<code>` with `<code>.json` once more, write `<code>.json` again if a write slipped in, then remove the departure file, the car files and the folder.
 
@@ -95,6 +100,10 @@ A car file on no live board and in no yard goes 30 days after its last state, wi
 ## The way back to 0.186.0
 
 `node dist/server/cli.mjs train archive --off` stops the archiving, also in a running server, and moves every archived train back whole. Then install 0.186.0, which reads them as if they had never left. `train archive --on` starts it again. `train archive` alone prints how many trains it holds and whether it is on.
+
+The command turns the switch and then takes the archive's lock, so it and a move are never under way at once. A server that is moving a train finishes that one, and the command waits up to 30 seconds for it. If the lock is not free by then, the command puts nothing back, says which process holds it and exits 1, and it can run again. With the lock it restores every train, the newest first, so a car that two trains carried comes back in the life it lived last. It deletes a train's archive file only when it sees the train whole in the live folder right before: its files, its cars and their notices, and its departure settings.
+
+A second look at the switch after the rename would not have been enough. A server can be held up for longer than any wait while it removes the car files of a train, and those would be gone from a train the command had already put back.
 
 An older sb beside the new one sees an archived train as one it has already deleted. Its lookups refuse or find nothing. Only one rule is weaker there: an older tower session would let a code be used again more than a day after its open, until it reloads. A code names its day, so that takes a deliberate reuse.
 

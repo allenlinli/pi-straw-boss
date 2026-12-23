@@ -226,6 +226,15 @@ export async function writeArchived(stateDir: string, train: ArchivedTrain): Pro
 	return file;
 }
 
+/** Takes back the folder of a train that was on its way out: whole, by one rename, or only the files that a live folder which is there by now lacks. */
+export function stayLive(stateDir: string, project: string, code: string): void {
+	const leaving = join(leavingDir(stateDir, project), code), live = liveFolder(stateDir, project, code);
+	if (!there(leaving)) return;
+	if (!there(live)) return renameSync(leaving, live);
+	for (const name of readdirSync(leaving)) if (!there(join(live, name))) renameSync(join(leaving, name), join(live, name));
+	rmSync(leaving, { recursive: true });
+}
+
 /** A live file is never written over. */
 const fill = (file: string, text: string, folders: string[]) => { if (!there(file)) writePrivate(file, text, folders); };
 /**
@@ -238,9 +247,7 @@ export function restoreTrain(stateDir: string, project: string, code: string): A
 	if (!kept) return undefined;
 	if ("refusal" in kept) throw new Error(`the archive of train ${code} cannot be read (${kept.refusal})`);
 	const { train } = kept, root = trainboardDir(stateDir), live = liveFolder(stateDir, project, code), folders = [root, join(root, project)];
-	// On its way out when the server stopped: its own folder comes back.
-	const leaving = join(leavingDir(stateDir, project), code);
-	if (!there(live) && there(leaving)) renameSync(leaving, live);
+	stayLive(stateDir, project, code);
 	if (!there(live)) {
 		const temp = join(backDir(stateDir, project), `${code}.${process.pid}`);
 		rmSync(temp, { recursive: true, force: true });

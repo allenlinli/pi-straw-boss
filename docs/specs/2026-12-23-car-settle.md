@@ -98,7 +98,7 @@ At the first start sb handles today's waits once: a todo waiting on a landed car
 - **A todo that waits and is not the one that sent the car** is freed by the landing and its main is woken. sb does not close it: only the main knows if the landing was all it waited for.
 - **The landing message waits for the last car of the train**, ten minutes at most after its last landing, so that the releaser gets one message and not one per car.
 - **A train waits only for a todo that a session can move now.** The move of a session that is away stays in the car book for three days, and the train goes without it.
-- **A wrapped sender's `then:` steps** become one pool item of the integrator's project. Only a returned car, or steps the pool cannot take, reach the tower. The steps stay due until the pool or the tower has them. A sender that only went away, as for a slow reload, keeps them for ten minutes before the pool gets them. For a slip from before `then:`, the pool item carries the old todo's own text, since nobody has that list any more.
+- **A wrapped sender's `then:` steps** become one pool item of the integrator's project. Only a returned car, or steps the pool cannot take, reach the tower. The steps stay due until the pool or the tower has them. A sender that only went away, as for a slow reload, keeps them for ten minutes before the pool gets them; steps its list already has stay there. The pool or the tower takes the steps alone: when the sender comes back, its todo is still settled and what it blocks goes on. For a slip from before `then:`, the pool item carries the old todo's own text, since nobody has that list any more.
 - **A landing that no releaser takes for an hour** is told to the integrator's tower, in one note a day for a project, which wakes nobody. The next releaser still gets it, for three days.
 - **A main that a tower opened closes by itself only while the boss has not written to it.** That goes on through a rotation and a handover. An unsent draft in its editor also makes the wrap ask him.
 
@@ -108,16 +108,17 @@ A main may wrap at `received`, so its list, its role record and its close-out ca
 
 | Work | What holds it | At the landing | When the car comes back |
 |---|---|---|---|
-| a pool item | its claim, which names the cars the work rides in | done | open again with the reason; the tower is told to place that item, not a copy |
+| a pool item | its claim, by the cars it names and by the slips that carry its todo | done | open again with the reason; the tower is told to place that item, not a copy |
 | a ticket | its local claim, while a car of that main for the ticket rides | after half an hour the tower is asked to close it at the source if it is still in progress | free at once; the tower has the return |
 | what waits on the todo (`waitsOn: todo:`) | the car book | told that it landed | told that it came back, and why |
 | the `then:` steps | the car book | one pool item, or the tower | |
 
+- **The holder's list is not asked alone.** It names a car only once it has recorded the receipt, and its session may have died before that. So the claim, the waits and the return notice also ask the slips that carry the todo, answered or not.
 - The claim is asked for its cars before its holder is looked at. A holder that only died keeps the item for the usual half hour, since it may come back to its reopened todo.
 - **A car that nothing here knows is no proof of a landing.** The item opens again and says to look whether it landed.
 - A session may delete a handed-over todo or clear its list. That gives nothing back while the car rides.
 - **What somebody must act on is told however old it is**, for as long as the car book has the car (three days after its end): a return, or steps after a landing. The computer may have slept over a weekend. Any other notice ends after a day.
-- A car that a restart cannot match to its train is not returned, since the train may still run. Its slip is on the resend list for a day; after that the tower is told once, which is kept with the car. Until the car has an end, its pool item stays claimed.
+- A car that a restart cannot match to its train is not returned, since the train may still run. Its slip is on the resend list for a day. A day after the first start that left it so, the tower is told once. Both times are kept with the car, so a later start does not begin the day again; a car that is taken back starts afresh. Until the car has an end, its pool item stays claimed.
 
 ### Where the work is now
 
@@ -145,7 +146,7 @@ One function answers this for the todo, the pool item, the ticket, the waits and
 - **Moving a todo asks for more**: its return opens nothing only when the later slip for the branch carries *that* todo. Row 6 with another todo or none opens it again and says so, while the pool item, which holds the work and not the todo, stays with B.
 - A sender is told that there is nothing to rework only for rows 6 and 7. In rows 8 and 10 the later car may be something else that was sent before the return was read.
 
-`tests/car-random.test.ts` lives random days of a sender through sb's own code and checks what must hold at their end, with seeds that failed before. `tests/ledger-contract.test.ts` holds the fake todo list of these tests to pi-todo-ledger's code where that is found.
+`tests/car-random.test.ts` lives random days of a sender through sb's own code and checks what must hold at their end, with seeds that failed before. Some of the days have a sender that dies between its slip and the receipt, for minutes, hours or good, and a second main that takes the item. With `SB_LEDGER` set to a checkout of pi-todo-ledger, the tests of this scene run on its code instead of the fake list. `tests/ledger-contract.test.ts` holds the fake todo list of these tests to pi-todo-ledger's code where that is found.
 
 ## Beside an older sb
 

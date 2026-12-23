@@ -6,7 +6,7 @@ import { stamp } from "../header.ts";
 import { withNext } from "../moments.ts";
 import { type Attempt, type CarFile, type CarState, RETRY_MS, stateLine, type StateEntry, type StateNotice } from "../train/cars.ts";
 import type { CarBook } from "./carbook.ts";
-import { type CarTodos, followUp, type Steps, type Voice } from "./cartodos.ts";
+import { type CarTodos, followUp, replacedWord, type Steps, type Voice } from "./cartodos.ts";
 
 // The sb server's sender of car notices (docs/specs/2026-11-07-train-workers.md §5.5, D14): for every car state without a told notice it sends one intercom message to the coordinator's session id under a `car_notice` header, writes what the broker
 // answered, tries again at 30 s, 2 min and 5 min, and when the coordinator is not live, or the retries are spent, tells the tower of the setter's workspace once with a `blocked` call. The records are keyed by (car, state), so a state is sent once while the
@@ -38,7 +38,7 @@ export interface NoticeDeps {
 	/** The session a coordinator's work went on to, after one rotation or handover after another (peertargets.ts `successorOf`); the coordinator itself when none. */
 	successor?(coordinator: string): string | Promise<string>;
 	/** The sender's todos (cartodos.ts): how a session that moves its own is told, and the moves nobody is left to make. */
-	todos?: Pick<CarTodos, "settles" | "early" | "voice" | "steps" | "close">;
+	todos?: Pick<CarTodos, "settles" | "early" | "voice" | "steps" | "replaced" | "close">;
 	/** What else a look tells once the notices are done: the landings to the releasers (landingword.ts). */
 	after?(): Promise<void>;
 	/** What a sender still does after a landing goes to the pool when no session holds its list any more; false when the pool cannot take it. */
@@ -159,8 +159,8 @@ export class CarNotices {
 	}
 	/** What the sender still does after a landing and no todo holds yet. */
 	private steps({ file, entry }: Item): Steps | undefined { return entry.state !== "landed" ? undefined : this.d.todos ? this.d.todos.steps(entry) : file.then?.length ? followUp(file, entry) : undefined; }
-	/** A state its sender has nothing to do about: the car is the train's, or it is home and nothing is to follow. */
-	private needsNobody(item: Item): boolean { return item.entry.state === "received" || (item.entry.state === "landed" && !this.steps(item)); }
+	/** A state its sender has nothing to do about: the car is the train's, it is home and nothing is to follow, or a later car has its place. */
+	private needsNobody(item: Item): boolean { return item.entry.state === "received" || (item.entry.state === "landed" && !this.steps(item)) || this.d.todos?.replaced(item.entry)?.car !== undefined; }
 	/** Whether the steps after a landing are a pool item now. */
 	private async toPool(item: Item): Promise<boolean> { const steps = this.steps(item); return steps !== undefined && await this.d.post?.(item.file, item.entry, steps) === true; }
 	/** A coordinator that could not be told: its successor hears it, else a state that needs nobody is recorded, steps after a landing go to the pool, and the rest goes to the tower. */
@@ -197,7 +197,8 @@ export class CarNotices {
 	/** The notice line of a state, with the train it concerns (the received state of the same car names it), and the coordinator's next step: the same words when the tower relays it (RV-F002). */
 	private line(item: Item, voice?: Voice): string {
 		const { file, entry } = item, line = stateLine(file, entry), steps = entry.state !== "landed" ? undefined : file.then?.length ? file.then.join("; ") : this.steps(item)?.lines.slice(1).join(" ");
-		return voice && "next" in voice ? `${line.replace(/[\s.]+$/, "")}. ${voice.next}` : `${withNext(entry.state, line)}${steps ? ` You still do: ${steps}` : ""}`;
+		const by = this.d.todos?.replaced(entry), next = voice && "next" in voice ? voice.next : by && replacedWord(by.head);
+		return next ? `${line.replace(/[\s.]+$/, "")}. ${next}` : `${withNext(entry.state, line)}${steps ? ` You still do: ${steps}` : ""}`;
 	}
 
 	/** One `blocked` call to the tower of the setter's workspace, naming the car, the state, the coordinator and the notice text. It counts once the tower's mailbox has it. */
@@ -223,7 +224,8 @@ export class CarNotices {
 			why = `${why}; its successor ${next} did not take it (${done.attempt.answer ?? done.attempt.outcome})`;
 		}
 		const to = this.d.tower(workspace), by = entry.by;
-		const pooled = absent && state !== "landed" ? this.d.item?.(file) : undefined, route = pooled ? `Its pool item ${pooled} opens again with the reason: place that one, no second copy.` : ROUTE_REWORK;
+		// A later slip that waits for its answer has nobody left to ask for it.
+		const later = this.d.todos?.replaced(entry), pooled = absent && state !== "landed" ? this.d.item?.(file) : undefined, route = later ? `Its later slip for this branch (head ${later.head}) has no answer yet: see that the integrator answers it. There is nothing to rework.` : pooled ? `Its pool item ${pooled} opens again with the reason: place that one, no second copy.` : ROUTE_REWORK;
 		const rework = absent === "gone" && (state === "returned" || state === "dropped") ? ` Head: ${file.car.head}. ${route}` : "";
 		const text = absent === "wrapped"
 			? state === "landed" ? `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head}: ${this.line(item)}. Its coordinator ${file.coordinator} wrapped and the pool did not take these steps: route them.`

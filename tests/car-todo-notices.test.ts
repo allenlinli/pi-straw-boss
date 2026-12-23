@@ -10,7 +10,7 @@ import { CarTodos, type Move } from "../src/server/cartodos.ts";
 import { readBook } from "../src/server/logbook.ts";
 import { slipBlock } from "./train-guard-rig.ts";
 import { type CarWorld, carWorld, COORD, INTEG, repo } from "./train-car-rig.ts";
-import { SHA_A } from "./train-fixtures.ts";
+import { SHA_A, SHA_B } from "./train-fixtures.ts";
 
 // The table of docs/specs/2026-12-23-car-settle.md over the real car book, its commands and its notice sender: what the sender of a car hears of each state, and what becomes of its todo.
 
@@ -169,6 +169,25 @@ for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a la
 		assert.deepEqual(back.sent.map((s) => s.to), ["sb-tower-wa"]);
 		assert.match(back.sent[0]!.text, /gate red/);
 		assert.match(back.sent[0]!.text, pooled ? new RegExp(`${it.id} opens again with the reason: place that one, no second copy`) : /Route rework to the main/, "one place hands the work out again");
+	}
+});
+
+test("F004 a return whose place a later slip has taken tells nobody to rework it: a live sender hears it in a note; of a wrapped one the tower hears only that the later slip waits for its answer", async () => {
+	for (const o of [{ wrapped: false, answered: false }, { wrapped: true, answered: false }, { wrapped: true, answered: true }]) {
+		const t = await world(), { w } = t;
+		await t.set("received"); await t.work(); await t.tick();
+		t.sent.length = 0;
+		if (o.wrapped) (t.live.delete(COORD), t.wrapped.add(COORD));
+		w.tick(SECOND);
+		w.cars.book.noteForward({ fwd: "f".repeat(16), from: COORD, to: [INTEG], text: `${slipBlock({ head: SHA_B })}\ntodo: ${T}` });
+		w.tick(SECOND);
+		if (o.answered) await w.integ.set({ car: { project: "acme", head: SHA_B }, state: "received", fields: { train: "2026-11-06-m", departs: "next train" } });
+		await t.set("returned");
+		if (!o.wrapped) assert.deepEqual(await t.work(), []);
+		await t.tick();
+		assert.equal(w.cars.book.fate(`car:${SHA_A}`), "rides", "work a pool item left with the first car is with the second");
+		assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), o.answered ? [] : [o.wrapped ? ["sb-tower-wa", undefined] : [COORD, true]]);
+		if (!o.answered) assert.match(t.sent[0]!.text, o.wrapped ? /gate red\. Its coordinator \S+ wrapped\. Its later slip for this branch \(head b{40}\) has no answer yet: see that the integrator answers it\. There is nothing to rework\.$/ : /gate red\. Your later slip for this branch \(head b{12}\) takes its place: there is nothing to rework\.$/);
 	}
 });
 

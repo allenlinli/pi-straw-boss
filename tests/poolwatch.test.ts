@@ -241,7 +241,7 @@ for (const end of ["landed", "returned", "none"] as const) test(`a holder that w
 	const car = emptyCar({ project: "acme", app: "web", tickets: ["MP-1"], branch: "fix", head, coordinator: "gone-9" }), by = { session: "integ", name: "integ", role: "main" as const };
 	car.states.push({ state: "received", at: "2026-12-24T00:00:00Z", by, train: "2026-12-24-ha", departs: "next" });
 	const cars = [car];
-	w.deps.fate = CarBook.prototype.fate.bind({ waitCars: () => cars, unconfirmed: new Map() } as never);
+	w.deps.fate = CarBook.prototype.fate.bind({ waitCars: () => cars, unconfirmed: new Map(), todoRead: () => ({ lives: [], forwards: [] }) } as never);
 	const watch = createPoolWatch(w.deps), look = async () => { w.step(MIN); await watch.tick(w.facts, w.caps); return readItem(w.dir, w.key, it.id)!; };
 	assert.equal((await look()).state, "claimed", "the car rides");
 	if (end === "landed") car.states.push({ state: "landed", at: "2026-12-24T01:00:00Z", by, version: "1", commit: head });

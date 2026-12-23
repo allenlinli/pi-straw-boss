@@ -10,6 +10,7 @@ import { isAbsolute, join } from "node:path";
 import { trainRestartRule } from "./carrestartrule.ts";
 import type { TodoLife } from "./cartodos.ts";
 import { type Fate, fateOf } from "./carfate.ts";
+import { cameBack, replacedBy } from "./carplace.ts";
 import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
@@ -77,7 +78,9 @@ export class CarBook {
 	/** Where the car of a `car:` link is, a car the start took back too: still riding, home with the reason, or landed; undefined for one this book does not know (any more), or whose end a start cut: the files answer then (carfate.ts). */
 	fate(link: string): Fate {
 		const head = link.replace(/^car:/, ""), known = [...this.waitCars().map((file) => ({ file, endedAt: undefined })), ...[...this.unconfirmed.values()].map((u) => ({ file: u.delivery?.file ?? u.file, endedAt: u.endedAt }))].filter(({ file }) => file.car.head.startsWith(head));
-		return fateOf(known.map(({ file, endedAt }) => ({ file, unread: endedAt !== undefined && !endOf(file) })));
+		// A car that came back after a later slip took its place is where that slip is.
+		const { lives, forwards } = this.todoRead(), now = known.map(({ file, endedAt }) => { const life = lives.find((l) => l.file === file), by = life && cameBack(life) && replacedBy(life, lives, forwards); return { file: by?.car?.file ?? file, waits: by && !by.car, unread: endedAt !== undefined && !endOf(file) }; });
+		return now.some((c) => c.waits) ? "rides" : fateOf(now);
 	}
 	private readonly registration: CarRegistration;
 	private forwards: ForwardRecord[] = [];

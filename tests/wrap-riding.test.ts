@@ -48,7 +48,7 @@ async function wrapped(kind: "posted" | "dispatched", busy = false) {
 	const facts: MainFacts[] = [{ session: "other", name: "other", workspace: "w1", role: "main", state: "idle", workers: [], paneStatus: "idle", duty: "coordinator", worked: now - 20 * MIN }];
 	const deps: PoolWatchDeps = {
 		stateDir: dir, now: () => clock, log: () => {}, tell: async (to, text) => (told.push(`${to}: ${text}`), true), tellTower: async (_w, text) => (told.push(`tower: ${text}`), true), tellHead: async () => true, cwdOf: () => r.sb, live: () => new Set(["other"]),
-		fate: CarBook.prototype.fate.bind({ waitCars: () => cars, unconfirmed: new Map() } as never),
+		fate: CarBook.prototype.fate.bind({ waitCars: () => cars, unconfirmed: new Map(), todoRead: () => ({ lives: [], forwards: [] }) } as never),
 	};
 	const watch = createPoolWatch(deps);
 	const look = async (ms = MIN) => { clock += ms; await watch.tick(facts, [{ v: 1, session: "other", updated: clock, doing: [], ready: [], open: 0 }]); return readItem(dir, key, it.id)!; };

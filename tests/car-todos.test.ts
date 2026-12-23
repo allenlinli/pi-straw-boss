@@ -66,7 +66,41 @@ test("one of several cars comes back: the todo stays with the sender until a rep
 	const repaired = life(C, [["received", 50]], { sent: at(45) });
 	assert.deepEqual(due([back, rides, repaired]).map(([e, , f]) => [e, f.to, f.at]), [["todo:hand-over", `car:${B} car:${C}`, at(50)]]);
 	const late = life(A, [["received", 14], ["returned", 30]]);
-	assert.deepEqual(events([late, repaired]), ["todo:reopen", "todo:hand-over"], "both due at once: in this order, each at its own time");
+	assert.deepEqual(events([late, repaired]), ["todo:hand-over"], "a return the sender has already answered with a new car opens nothing");
+	const api = life(C, [["received", 50]], { branch: "fix-api", sent: at(45) });
+	assert.deepEqual(events([late, api]), ["todo:reopen", "todo:hand-over"], "a car sent since for another branch: both due at once, in this order, each at its own time");
+});
+
+test("F004 a newer head sent before the first is answered: the return of the older one opens nothing, in either order of the answers, with a third head too", () => {
+	const slips = [forward(A, 0), forward(B, 5)], a = life(A, [["returned", 10]], { sent: at(0) }), b = (min: number, record?: CarTodo) => life(B, [["received", min]], { sent: at(5), record });
+	// The older one is answered first.
+	assert.deepEqual(events([a], slips), [], "the newer slip is not answered yet");
+	assert.deepEqual(due([a, b(11)], slips).map(([e, , f]) => [e, f.to, f.at]), [["todo:hand-over", `car:${B}`, at(11)]]);
+	// The newer one first.
+	assert.deepEqual(events([b(9)], slips), ["todo:hand-over"]);
+	assert.deepEqual(events([b(9, done("received")), a], slips), [], "its return leaves the todo with the car that rides");
+	// Both were in: the todo went with the older one, or with both, and stays with the newer one alone.
+	const was = life(A, [["received", 3], ["returned", 20]], { sent: at(0), record: done("received") });
+	assert.deepEqual(events([was], slips), []);
+	assert.deepEqual(due([was, b(11, done("received"))], slips).map(([e, , f]) => [e, f.to, f.at]), [["todo:hand-over", `car:${B}`, at(20)]], "the car that came back holds nobody's dependents any more");
+	// A third head.
+	const all = [...slips, forward(C, 12)], second = life(B, [["received", 11], ["returned", 13]], { sent: at(5), record: done("received") });
+	assert.deepEqual(events([a, second], all), []);
+	assert.deepEqual(due([a, second, life(C, [["received", 14]], { sent: at(12) })], all).map(([e, , f]) => [e, f.to, f.at]), [["todo:hand-over", `car:${C}`, at(14)]]);
+	const third = life(C, [["received", 14], ["dropped", 30]], { sent: at(12), record: done("received") });
+	assert.deepEqual(due([a, second, third], all).map(([e, , f]) => [e, f.link]), [["todo:reopen", `car:${C}`]], "the last one that came back opens it");
+	assert.deepEqual(events([a], [forward(A, 0), forward(B, 5, T2)]), ["todo:reopen"], "a later car of another todo takes no place of this one's");
+	assert.deepEqual(events([a], []), ["todo:reopen"], "nor does a slip the server has lost, or that nobody answered in a day");
+});
+
+test("F011 the same head sent again, with its branch corrected or while it rides, holds nothing up", () => {
+	const twice = [forward(A, 0, T, "typo"), forward(A, 5)], a = life(A, [["received", 10]], { sent: at(5) });
+	assert.deepEqual(events([], twice), []);
+	assert.deepEqual(events([a], twice), ["todo:hand-over"]);
+	assert.deepEqual(events([life(A, [["returned", 3]], { branch: "typo", sent: at(0) })], twice), [], "returned for its branch, and already sent again with the right one");
+	assert.deepEqual(events([a, life(B, [["received", 11]], { branch: "fix-api" })], [forward(A, 0), forward(A, 20)]), ["todo:hand-over"], "a slip sent again after the receipt is of the car that rides");
+	const back = life(A, [["received", 10], ["returned", 15]], { sent: at(5), record: done("received", "returned") }), rides = life(B, [["received", 11]], { branch: "fix-api", sent: at(9) });
+	assert.deepEqual(events([back, rides], [forward(A, 20)]), [], "sent again after its return, it is a new trip that waits for its answer");
 });
 
 test("a slip without a todo: the session is asked which one waited on the car", () => {

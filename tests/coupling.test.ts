@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { until, World } from "./fakes.ts";
 
-// The tower and the mains go together (index.ts, the guard): a live tower promotes each tab's earliest member, and a tower that quits, or stays
+// The tower and the mains go together (panefull.ts, the guard): a live tower promotes each tab's earliest member, and a tower that quits, or stays
 // gone past the grace a /reload gets, clears every main. A main stays while its tower may still be opening, and a tower outlives its last main.
 // Herdr's events start the checks (`deps`, no sweep); the tests that move the clock past a grace use `swept`, a fast sweep standing in for the
 // timer a check sets, since the fake clock does not move real timers.

@@ -29,7 +29,7 @@ import type { ReloadSelf, SbFacts } from "./reloadself.ts";
 // Enter guard asks it what the editor would submit (`probe`, probe.ts), and it answers with a class and at most a command name, never the draft (for a command draft, and only when the probe carries a nonce, also the HMAC of the line under it: one-tap, runs.ts; and only when it carries `flags`, an operate session's, whether a command draft is a `!` shell line or a /boss command). It relays
 // the documents the session shows with its dialogs (documents.ts) and hands a form answer for one of them to their owner. The composer's `/` menu
 // asks it (`commands`) for the session's commands that match what is typed, and it answers with their names, sources, and descriptions.
-// A close button asks it (`close`) to quit its session the way /boss close does (index.ts), which answers whether it will. Close all asks it
+// A close button asks it (`close`) to quit its session the way /boss close does (panefull.ts), which answers whether it will. Close all asks it
 // first (`close-check`, closeall.ts) whether the session can be closed without losing work; that question never quits anything.
 // It relays the session's queue too: pi tells extensions only whether messages wait (hasPendingMessages), so the bridge keeps what it saw
 // typed while the agent works (`input` with a streaming behavior) and drops one when its user message starts; a queue pi emptied another

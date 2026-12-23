@@ -4,8 +4,8 @@ import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import entry from "../src/entry.ts";
-import { createStrawBoss } from "../src/index.ts";
+import entry from "../src/index.ts";
+import { createStrawBoss } from "../src/panefull.ts";
 import { PACKAGE, packageRoot } from "../src/server/version.ts";
 import { World } from "./fakes.ts";
 

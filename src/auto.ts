@@ -165,7 +165,7 @@ export function createAuto({ pi, cfg, s, guiDir, me }: Kit, d: AutoDeps = {}) {
 			checking = false;
 		}
 	}
-	/** Registered by the entry point after the train signs (their session_start handler must come first, index.ts). */
+	/** Registered by the entry point after the train signs (their session_start handler must come first, panefull.ts). */
 	function attach() {
 		pi.on("session_start", (event, context) => {
 			ctx = context;

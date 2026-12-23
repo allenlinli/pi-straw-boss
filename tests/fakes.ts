@@ -7,7 +7,7 @@ import jsqr from "jsqr";
 import type { ExtensionAPI, MessageRenderer, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { TOWER_LABEL } from "../src/herdr.ts";
 import type { Ask } from "../src/host.ts";
-import { createStrawBoss, type Deps } from "../src/index.ts";
+import { createStrawBoss, type Deps } from "../src/panefull.ts";
 import type { HerdrWatch } from "../src/server-watch.ts";
 
 // jsQR is CommonJS: Node hands its function over as the default export, while its types describe an ES module namespace.

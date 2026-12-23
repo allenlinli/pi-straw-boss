@@ -17,7 +17,7 @@ import type { MemberOperations } from "./terminal/operations.ts";
 import { isSessionRole } from "./trainrole.ts";
 
 // What the page opens by itself, each pi started in a folder picked from the home folder. A base starts with no tower: it opens with one member
-// (a base is never empty), a base without a tower takes more members, and only a member that promotes itself opens the tower (index.ts), so the
+// (a base is never empty), a base without a tower takes more members, and only a member that promotes itself opens the tower (membership.ts), so the
 // page never opens one. A base with a tower takes new mains, each in a tab of its own. The picker never leaves home and never shows or enters a
 // hidden folder; a path from the browser is resolved (symlinks too) before it is listed or used. A new main is authorised to promote itself the
 // way the tower's opener does it (opener.ts), with no limits: the person asked for it. One open at a time; a failed one closes what it created.
@@ -202,7 +202,7 @@ export function createSpawn({ stateDir, run, terminal = herdrOperations(run), sl
 		await assertSettingsSafe([dir]);
 		const { tabId, paneId } = await createTab(run, ws.workspace_id, dir, ["STRAW_BOSS_ROLE=main"], name);
 		const failed = await orClose(() => terminal.closePane(paneId), async () => {
-			// sb_open_main authorises exactly one pi in this shell to promote itself (index.ts consumes it).
+			// sb_open_main authorises exactly one pi in this shell to promote itself (session.ts consumes it).
 			await report(run, "pane", paneId, { sb_open_main: "1" });
 			return boot(d, paneId, `main · ${name}`, prompt, "main");
 		});

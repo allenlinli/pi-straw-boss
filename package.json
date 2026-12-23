@@ -34,7 +34,7 @@
   ],
   "pi": {
     "extensions": [
-      "./src/entry.ts",
+      "./src/index.ts",
       "./src/balance.ts",
       "./src/blocked.ts",
       "./src/hygiene.ts",

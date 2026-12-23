@@ -21,19 +21,21 @@ export interface LongRunProcess {
 	since?: number;
 	sent?: number;
 	/** A test's process reading. */
-	usage?(): Promise<Usage>;
+	usage?(): Promise<Usage | undefined>;
 }
 const clock = () => (globalThis as { [PROCESS]?: LongRunProcess })[PROCESS] ??= {};
 
+const resident = (): Usage => ({ bytes: process.memoryUsage.rss(), hours: process.uptime() / 3600 });
 /** Resident pages alone miss compressed memory. Read just this pid, off the turn path, at most four times an hour. */
-async function usage(): Promise<Usage> {
-	const bytes = process.platform === "darwin" ? await new Promise<number | undefined>(resolve => {
+async function usage(): Promise<Usage | undefined> {
+	if (process.platform !== "darwin") return resident();
+	const bytes = await new Promise<number | undefined>(resolve => {
 		execFileExe("/usr/bin/footprint", ["--noCategories", "-f", "bytes", "-p", String(process.pid)], { deadline: 3000, maxBuffer: 8192, encoding: "utf8" }, (error, out) => {
 			const n = !error && Number(/^\s*phys_footprint:\s*(\d+) B\s*$/m.exec(out)?.[1]);
 			resolve(n && Number.isSafeInteger(n) ? n : undefined);
 		});
-	}) : undefined;
-	return { bytes: bytes ?? process.memoryUsage.rss(), hours: process.uptime() / 3600 };
+	});
+	return bytes === undefined ? undefined : { bytes, hours: process.uptime() / 3600 };
 }
 
 function limits(dir: string) {
@@ -63,7 +65,7 @@ function betweenTrains({ pi, s, me }: Kit, facts: Facts | undefined) {
 	});
 }
 
-interface Checks { probe: Probe; canAdvise(): boolean; snoozed(): boolean; parked(): boolean }
+interface Checks { probe: Probe; canAdvise(): boolean; snoozed(): boolean; parked(): boolean; ownWake(): void }
 /** Ride the existing minute look. A busy main can cross the limit too: after two hours attach the advice to its next local run instead of steering or waking it. */
 export function registerLongRun(kit: Kit, d: Checks, state: LongRunProcess = clock()): (ctx: ExtensionContext) => Promise<boolean> {
 	const { pi, cfg, s, me, guiDir } = kit;
@@ -71,7 +73,7 @@ export function registerLongRun(kit: Kit, d: Checks, state: LongRunProcess = clo
 	pi.on("agent_start", () => { busy = true; epoch++; });
 	pi.on("agent_settled", () => { busy = false; });
 	pi.on("ui_prompt_start", () => { dialogs++; });
-	pi.on("ui_prompt_end", () => { dialogs = Math.max(0, dialogs - 1); });
+	pi.on("ui_prompt_end", () => { dialogs--; }); // unawaited: an end can precede its start (blocked.ts)
 	pi.on("session_shutdown", () => { stopped = true; });
 	const eligible = () => !stopped && kit.role() === "main" && !s.saved.wrapped && s.duty !== "worker" && s.duty !== "releaser" &&
 		(state.sent === undefined || cfg.now() - state.sent >= 12 * HOUR);
@@ -89,7 +91,7 @@ export function registerLongRun(kit: Kit, d: Checks, state: LongRunProcess = clo
 	pi.on("before_agent_start", async event => {
 		// Straw Link marks a remote run at message_start, AFTER this hook. Check the initiating message itself too.
 		if (state.since === undefined || cfg.now() - state.since < 2 * HOUR || !eligible() ||
-			(event.messageType === "custom" && event.message.customType === MESSAGE_TYPE)) return;
+			(event.messageType === "custom" && [MESSAGE_TYPE, MESSAGE].includes(event.message.customType))) return;
 		const facts = s.duty === "integrator" ? await d.probe.gather() : undefined;
 		if (!ready(facts)) return;
 		sent();
@@ -102,13 +104,15 @@ export function registerLongRun(kit: Kit, d: Checks, state: LongRunProcess = clo
 			if (!limits(guiDir).enabled || !d.canAdvise() || !engaged(kit)) { delete state.since; return false; }
 			const reading = await (state.usage ?? usage)();
 			if (!eligible()) return false;
-			state.sample = { ...reading, at: cfg.now() };
+			// A slow footprint reading is not evidence that memory fell. Keep the last figures and the two-hour wait.
+			state.sample = { ...(reading ?? state.sample ?? resident()), at: cfg.now() };
 		}
-		const idle = () => start === epoch && !busy && !dialogs && ctx.isIdle() && !ctx.hasPendingMessages();
+		const idle = () => start === epoch && !busy && dialogs <= 0 && ctx.isIdle() && !ctx.hasPendingMessages();
 		if (!due() || !idle() || !d.canAdvise() || d.snoozed()) return false;
 		const facts = await d.probe.gather();
 		if (!idle() || !ready(facts) || d.probe.verdict(facts).length || hostRows()?.size || d.parked()) return false;
 		try { if (monitorSource(pi, "handover", me()).active()) return false; } catch { return false; } // uncertain custody: skip this reminder, not the other idle wakes
+		d.ownWake();
 		pi.sendMessage(message(state.sample), { triggerTurn: true });
 		sent();
 		return true;

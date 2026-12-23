@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { leadSessions } from "../src/lead.ts";
+import { idleClock } from "../src/idlewake.ts";
 import { ENTRY } from "../src/state.ts";
 import { MESSAGE_TYPE } from "../src/link/turn.ts";
 import { type Agent, World } from "./fakes.ts";
@@ -19,8 +20,8 @@ function machine(hours = 8, mb = 700) {
 	writeFileSync(join(cwd, ".straw-boss", "apps.json"), JSON.stringify({ integration: { project: "acme" } }));
 	let now = Date.now(), samples = 0, up = true;
 	const watches: { key: string }[] = [];
-	const reading = { hours, mb };
-	const longRun = { usage: async () => { samples++; return { hours: reading.hours, bytes: reading.mb * MB }; } };
+	const reading = { hours, mb, timeout: false };
+	const longRun = { usage: async () => { samples++; return reading.timeout ? undefined : { hours: reading.hours, bytes: reading.mb * MB }; } };
 	async function load(entries: Agent["entries"] = [], env: Record<string, string> = {}, promote = true) {
 		let look: (() => Promise<void>) | undefined;
 		const a = w.agent({ id: "main-1", tab: "wA:t1", pane: "wA:p1", ui: true, entries, env, deps: {
@@ -124,6 +125,24 @@ test("the reminder's own turn is not new work that earns another idle nudge", as
 		m.advance(2 * HOUR); await r.look(); assert.equal(nudges(), 1, duty);
 		await turn(); m.advance(2 * HOUR); await r.look(); assert.equal(nudges(), 2, "real work starts a new idle period");
 	}
+});
+
+test("a reminder keeps the boss's hold until real work starts", () => {
+	let now = 0;
+	const clock = idleClock(() => now, HOUR);
+	clock.hold(); clock.ownTurn(); clock.start(); clock.settle(); now += HOUR;
+	assert.equal(clock.due(false), false);
+	clock.start(); clock.settle(); now += HOUR;
+	assert.equal(clock.due(false), true);
+});
+
+test("one footprint timeout preserves the last reading and does not restart the wait", async () => {
+	const m = machine(28, 1081), r = await m.load();
+	r.a.emit("monitor:started", { monitorId: "1" }); await r.look();
+	m.reading.timeout = true; m.advance(HOUR); await r.look();
+	m.advance(HOUR); m.reading.timeout = false; await r.look();
+	assert.equal(m.samples(), 3);
+	assert.match((await r.next())[0]!.content, /28 h.*1081 MB/);
 });
 
 test("a main's boss_snooze holds both deliveries until its deadline", async () => {

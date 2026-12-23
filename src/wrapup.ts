@@ -58,7 +58,8 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), ready, customType: WRAP_MESSAGE, text, underAuto: true });
 	const worker = idleWake(cfg.now, { idleMs: WORKER_IDLE_MS, eligible: () => d.duty() === "worker", ready: async () => !(await probe.strict()).length, customType: WRAP_MESSAGE, text: WORKER_NUDGE, underAuto: true, forLink: true });
 	watchEngaged(kit); // the nudge waits for the session to enter sb's workflow (engaged.ts; boss 2026-12-05)
-	const look = idleWakes(kit, [nudge, armWake(cfg.now, d.duty, probe, held), worker], d.first);
+	const wakes = [nudge, armWake(cfg.now, d.duty, probe, held), worker];
+	const look = idleWakes(kit, wakes, d.first);
 
 	const refusal = (text: string, command = false): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";
@@ -118,7 +119,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 	return {
-		look, refusal,
+		look, refusal, ownWake: () => wakes.forEach(w => w.clock.ownTurn()),
 		async command(c: ExtensionContext, mode: WrapMode, summary?: string) {
 			const result = await wrap(c, { command: true, mode, summary }, c.signal);
 			kit.tell(result.content[0]!.text);

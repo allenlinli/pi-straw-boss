@@ -191,7 +191,7 @@ export function createStrawBoss({ longRun, rotation, run: given, world: reading,
 		} }); // idle wrap-up and boss_wrap (wrapup.ts)
 		const rot = createRotationClose(kit, { control, running: transferred => wrap.running(transferred), reach, closeSelf, remote: () => Boolean(link.remoteScope()) }); // an old main closes itself once its successor took over (rotclose.ts)
 		const rotate = createMainRotation(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks, parkingBusy: () => parking?.busy() ?? false }, cfg.ask ?? look?.ask); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
-		const remind = registerLongRun(kit, { probe: wrap.probe, canAdvise: rotate.canAdvise, snoozed: capFill.snoozed, parked: () => !!parking?.busy() }, longRun);
+		const remind = registerLongRun(kit, { probe: wrap.probe, canAdvise: rotate.canAdviseHandover, ownWake: wrap.ownWake, snoozed: capFill.snoozed, parked: () => !!parking?.busy() }, longRun);
 		const watch = createBossWatch(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
 		const ward = createWard(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()) }); // sb_ward (wardtool.ts)
 		leadTool(kit, { owned: ward.owned, read: reach.read, remote: () => Boolean(link.remoteScope()) });

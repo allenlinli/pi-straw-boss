@@ -23,5 +23,7 @@ export function eligibility({ s, role }: Kit, d: RotateDeps) {
 			...(open.length ? [`open train step ${open.map(t => `#${t.id}`).join(', ')}: finish or return it first`] : []),
 		];
 	}
-	return { callerRefusal, blockers, canAdvise: () => !callerRefusal() && !s.saved.rotation && !s.saved.successor && !s.saved.handoverFrom && !steps().length };
+	// Only boss_rotate needs the predecessor's acknowledgement. A vanished predecessor cannot answer it.
+	const canAdviseHandover = () => !callerRefusal() && !s.saved.rotation && !s.saved.successor && !steps().length;
+	return { callerRefusal, blockers, canAdviseHandover, canAdvise: () => !s.saved.handoverFrom && canAdviseHandover() };
 }

@@ -6,6 +6,8 @@ import { lineageFiles } from "../ownersources.ts";
 import { lineageOf } from "../pool/lineage.ts";
 import { DEAD_HOLD_MS, type Item } from "../pool/rule.ts";
 import { storeOf } from "../pool/store.ts";
+import { type CarFile, endOf } from "../train/cars.ts";
+import { landedLine } from "./linkends.ts";
 import { changeTicket, ticketClaims, type TicketClaim } from "../pool/tickets.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { readTickets } from "../ticketindex.ts";
@@ -22,8 +24,8 @@ async function completed(stateDir: string, head: string, ticket: string) {
 	} catch { return false; }
 }
 
-/** Only the claim file changes. A return or close can occur between two looks; an older end can also predate a fresh start on a reopened ticket. */
-function reconcile(c: TicketClaim, r: WorkRecord, head: string, live: boolean, now: number, change: (next?: TicketClaim) => boolean): Notice | undefined {
+/** `holds`: the lineage lives, or its work for the ticket rides in a car: a sender may go once its car is received (docs/specs/2026-12-23-car-settle.md). Only the claim file changes. A return or close can occur between two looks; an older end can also predate a fresh start on a reopened ticket. */
+function reconcile(c: TicketClaim, r: WorkRecord, head: string, holds: boolean, now: number, change: (next?: TicketClaim) => boolean): Notice | undefined {
 	const l = r.local;
 	if (l.state !== "claimed") {
 		const end = l.state === "done" || l.state === "dropped" ? l.state : undefined;
@@ -32,7 +34,7 @@ function reconcile(c: TicketClaim, r: WorkRecord, head: string, live: boolean, n
 		if (now - c.at >= START_MS) change();
 		return;
 	}
-	const dead = live ? undefined : c.dead?.head === head ? c.dead : { head, since: now };
+	const dead = holds ? undefined : c.dead?.head === head ? c.dead : { head, since: now };
 	if (dead && now - dead.since > DEAD_HOLD_MS) return change() ? "dead" : undefined;
 	if (c.uid !== r.uid || dead !== c.dead) change({ ...c, uid: r.uid, dead, poolStart: undefined });
 }
@@ -51,11 +53,12 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 		if (live && !claim.dead && claim.uid && items.some(it => it.id === claim.uid && it.state === "claimed")) continue;
 		const change = (next?: TicketClaim) => changeTicket(d.stateDir, key, claim, next);
 		const uid = claim.uid ?? (snapshot ??= store.list()).records.find(r => inProject(r, claim))?.uid;
+		const mine = (d.waitCars?.() ?? []).filter((c: CarFile) => c.car.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase()) && lineageOf(d.stateDir, c.coordinator, memo).at(-1) === head);
 		let notice: Notice | undefined, found = false;
 		if (uid) store.transact(uid, "pool", r => {
 			if (inProject(r, claim)) {
 				found = true;
-				notice = reconcile(claim, r, head, live, now, change);
+				notice = reconcile(claim, r, head, live || mine.some(c => !endOf(c)), now, change);
 			}
 			return undefined;
 		});
@@ -70,7 +73,8 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 		const ticket = claim.ticket;
 		if (notice === "dead") {
 			const ws = memo.records.find(x => idOfFile(x.record.file) === head)?.record.workspace ?? memo.closeouts.find(x => x.record.main.session === head)?.record.main.workspace;
-			await d.tellTower(workspace() ?? ws, `sb: ticket ${ticket} in ${project} is still In Progress at the source with no live session here. Use team_work pickup ${ticket} to resume it.`, `pool_ticket:${key}:${ticket}:${claim.at}`);
+			const ends = mine.flatMap(c => endOf(c) ?? []).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)), landed = ends.at(-1)?.state === "landed" ? ends.at(-1) : undefined;
+			await d.tellTower(workspace() ?? ws, `sb: ticket ${ticket} in ${project} is still In Progress at the source with no live session here${landed ? `; its car ${landedLine(landed)}: close it at the source if nothing is left of it.` : `. Use team_work pickup ${ticket} to resume it.`}`, `pool_ticket:${key}:${ticket}:${claim.at}`);
 		} else if (live && !(await completed(d.stateDir, head, ticket))) {
 			await d.tell(head, notice === "done" ? `pool_closed: ticket ${ticket} closed at the source. Your local claim is released; finish or delete your copy.` : `pool_dropped: ticket ${ticket} was dropped at the source. Stop work and delete your copy.`);
 		}

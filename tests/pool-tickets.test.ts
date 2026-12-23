@@ -10,6 +10,7 @@ import type { OwnerAnswer } from "../src/owner.ts";
 import { handOnClaims } from "../src/pool/lineage.ts";
 import { DEAD_HOLD_MS } from "../src/pool/rule.ts";
 import { poolDir, poolKey, readPools } from "../src/pool/store.ts";
+import { type CarFile, emptyCar } from "../src/train/cars.ts";
 import { ownerReply } from "../src/server/ownerops.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
 import { fakeClock } from "./fake-clock.ts";
@@ -215,4 +216,26 @@ test("only continuous absence of the lineage head counts, across restarts; the t
 	assert.equal(existsSync(w.file), false); assert.deepEqual(w.store.get(uid), held);
 	assert.equal(w.towers.length, 1); assert.equal(w.towers[0]!.workspace, "near");
 	assert.match(w.towers[0]!.text, /MP-1.*In Progress.*team_work pickup/);
+});
+
+test("a ticket whose holder wrapped once its car rode stays claimed until the car's end; the tower is not told to pick it up meanwhile, and hears of a landing that left it open", async t => {
+	const by = { session: "train", name: "train", role: "train" as const, workspace: "ws" };
+	for (const end of ["landed", "returned"] as const) {
+		const w = rig(t), uid = w.record(); w.start(w.first); w.claim(uid);
+		const at = () => new Date(w.clock.now()).toISOString(), cars: CarFile[] = [emptyCar({ project: "mp", app: "web", tickets: ["mp-1"], branch: "b", head: "a".repeat(40), coordinator: w.first.id })];
+		cars[0]!.states.push({ state: "received", at: at(), by: { ...by, role: "main" }, train: "2026-12-24-ha" });
+		w.deps.waitCars = () => cars;
+		w.live.delete(w.first.id);
+		await w.tick(); w.clock.advance(3 * DEAD_HOLD_MS); await w.tick();
+		assert.deepEqual([existsSync(w.file), w.towers], [true, []], "the work rides in the car: nobody picks it up again");
+		cars[0]!.states.push({ state: end, at: at(), by, ...(end === "landed" ? { version: "1.68.0", commit: "9".repeat(40) } : { reason: "gate red" }) });
+		await w.tick(); w.clock.advance(DEAD_HOLD_MS + 1); await w.tick(); await w.tick();
+		assert.deepEqual([existsSync(w.file), w.towers.length], [false, 1]);
+		assert.match(w.towers[0]!.text, end === "landed" ? /MP-1 .* still In Progress .* its car landed 1\.68\.0 @ 999999999: close it at the source if nothing is left of it\.$/ : /team_work pickup MP-1/);
+	}
+	// Somebody else's car for the same ticket is not this holder's work.
+	const w = rig(t); w.claim((w.start(w.first), w.record()));
+	w.deps.waitCars = () => [emptyCar({ project: "mp", app: "web", tickets: ["MP-1"], branch: "b", head: "a".repeat(40), coordinator: w.second.id })];
+	w.live.delete(w.first.id); await w.tick(); w.clock.advance(DEAD_HOLD_MS + 1); await w.tick();
+	assert.equal(w.towers.length, 1);
 });

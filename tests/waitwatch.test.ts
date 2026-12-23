@@ -11,6 +11,7 @@ import { closeoutPath, writeCloseout } from '../src/closeout.ts';
 import { recordPath, rolesDir } from '../src/roles.ts';
 import { writeHeir } from '../src/carry.ts';
 import { emptyCar } from '../src/train/cars.ts';
+import { whereAt } from './where.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
 
 const waiter = '01a253b4', other = '01a245c4', successor = '01aa0000';
@@ -63,9 +64,9 @@ test('car settle: a session that clears its waits on landed cars itself is not t
 	assert.match(w.told.at(-1)!.text, /car:817d7ebf1.*landed/, 'and is told when it stops doing so');
 });
 test('car settle: a todo whose list is gone with it handed over tells what waits on it by its cars; one whose list still lives by that list', async () => {
-	const uid = 't_zyxwvutsrq', back = { back: 'returned: gate red (branch b, head 817d7ebf1)' };
-	for (const [fate, live, said] of [['rides', false, undefined], ['landed', false, /#38 waits on todo:t_zyxwvutsrq: landed/], [back, false, /#38 waits on todo:t_zyxwvutsrq: returned: gate red \(branch b/], [back, true, undefined], ['landed', true, /: landed/]] as const) {
-		const w = rig(), watch = createPoolWatch({ ...w.deps, todoFate: ref => ref === uid ? { fate, at: 0, holder: other } : undefined });
+	const uid = 't_zyxwvutsrq', at = '2026-12-24T00:00:00Z';
+	for (const [fate, live, said] of [['rides', false, undefined], ['landed', false, /#38 waits on todo:t_zyxwvutsrq: landed/], ['back', false, /#38 waits on todo:t_zyxwvutsrq: returned: gate red \(branch fix/], ['back', true, undefined], ['landed', true, /: landed/]] as const) {
+		const w = rig(), watch = createPoolWatch({ ...w.deps, todoFate: ref => ref === uid ? { where: whereAt(fate, at), holder: other } : undefined });
 		const caps = [{ ...w.cap, waits: [{ ...w.cap.waits[0]!, links: [`todo:${uid}`] }] }, ...(live ? [{ ...w.cap, session: other, waits: [] }] : [])];
 		await watch.tick([], caps); await watch.tick([], caps);
 		assert.equal(w.told.length, said ? 1 : 0, JSON.stringify([fate, live]));

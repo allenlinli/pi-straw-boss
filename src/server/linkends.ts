@@ -1,8 +1,9 @@
 import { readdirSync } from "node:fs";
 import { archiveDir, archiveIndex } from "../train/archive.ts";
-import { type CarFile, endOf, type StateEntry } from "../train/cars.ts";
+import type { CarFile, StateEntry } from "../train/cars.ts";
 import { isName, shortCode } from "../train/spec.ts";
-import { carsOnDisk } from "./carfate.ts";
+import { diskFate } from "./carfate.ts";
+import { endingOf } from "./carplace.ts";
 import { iso } from "./phrase.ts";
 import { waitResolver } from "./waitresolve.ts";
 
@@ -13,8 +14,8 @@ export interface LinkEnd { line: string; at: string }
 const names = (dir: string): string[] => { try { return readdirSync(dir).filter(isName); } catch { return []; } };
 /** The car of a `car:` link that landed and left the car book since. One that came back, or two that share the link, end nothing. */
 function landedCar(stateDir: string, link: string): LinkEnd | undefined {
-	const ends = carsOnDisk(stateDir, link).map((file) => ({ head: file.car.head, end: endOf(file) })), [first] = ends;
-	return first && ends.every(({ head, end }) => head === first.head && end?.state === "landed") ? { line: landedLine(first.end!), at: first.end!.at } : undefined;
+	const w = diskFate(stateDir, link);
+	return w?.is === "landed" ? { line: landedLine(endingOf(w)), at: iso(w.at) } : undefined;
 }
 
 /** How the car or train of a link ended, once it has, for the sessions that wait on it (cartodos.ts); a car still in the book is not asked about here. Each link is looked up at most once a minute. */

@@ -55,7 +55,7 @@ test("several cars of one todo: it goes when the last of them is in, with all of
 	assert.deepEqual(events([a], [forward(A, 0), forward(B, 0, T, "fix-api")]), [], "one slip of it is not answered yet");
 	assert.deepEqual(due([a, b], [forward(A, 0), forward(B, 0, T, "fix-api")]).map(([, item, f]) => [item, f.to, f.at]), [[T, `car:${A} car:${B}`, at(20)]]);
 	assert.deepEqual(events([a], [forward(A, 0), forward(B, 0, T, "fix-api"), forward(C, 5, T, "fix-api")]), [], "nor its replacement");
-	assert.deepEqual(events([a, life(C, [["received", 21]], { branch: "fix-api" })], [forward(A, 0), forward(B, 0, T, "fix-api"), forward(C, 5, T, "fix-api")]), ["todo:hand-over"], "a slip sent again for the same branch takes the place of the one before");
+	assert.deepEqual(events([a, life(C, [["received", 21]], { branch: "fix-api", sent: at(5) })], [forward(A, 0), forward(B, 0, T, "fix-api"), forward(C, 5, T, "fix-api")]), ["todo:hand-over"], "a slip sent again for the same branch takes the place of the one before");
 	const two = life(B, [["received", 40]], { branch: "fix-api", sent: at(35) });
 	assert.deepEqual(due([life(A, [["received", 14]], { record: done("received") }), two]).map(([, , f]) => f.to), [`car:${A} car:${B}`], "a second car sent later joins it");
 });
@@ -238,7 +238,7 @@ test("F007 one of the two apps came back: the todo is settled with the car that 
 	const [w, a] = both([["received", 14], ["landed", 60]], back, { web, api: { record: done("received", "returned") } });
 	assert.deepEqual(events([w!, a!]), ["todo:follow-up"], "the todo is open again, and what follows the landing that was is due");
 	const next = life(B, [["received", 80], ["landed", 95]], { app: "rest-api", sent: at(75) });
-	assert.deepEqual(due([{ ...w!, notice: { v: 1, states: {}, todo: done("received", "then") } }, a!, next]).map(([e, , f]) => [e, f.to ?? f.link, f.at]), [["todo:hand-over", `car:${A} car:${B}`, at(80)], ["todo:settle", `car:${A}`, new Date(Date.parse(at(70)) + 1).toISOString()], ["todo:settle", `car:${B}`, at(95)]], "a landing dated before the return would count for nothing");
+	assert.deepEqual(due([{ ...w!, notice: { v: 1, states: {}, todo: done("received", "then") } }, a!, next]).map(([e, , f]) => [e, f.to ?? f.link, f.at]), [["todo:hand-over", `car:${A} car:${B}`, at(80)], ["todo:settle", `car:${A}`, at(95)], ["todo:settle", `car:${B}`, at(95)]], "the work of the first head has landed when the car in its place has");
 	const again = life(A, [["received", 80], ["landed", 95]], { app: "rest-api", sent: at(75), then: ["run the job"], record: done("received", "landed") });
 	assert.deepEqual(due([{ ...w!, notice: { v: 1, states: {}, todo: done("received", "landed", "then") } }, a!, again]).map(([e, , f]) => [e, f.link]), [["todo:follow-up", `car:${A} train:2026-12-24-ha`]], "the list knows the first one by the car alone");
 });

@@ -11,6 +11,7 @@ import type { CarFile } from '../train/cars.ts';
 import { checkoutProject } from '../train/appsconfig.ts';
 import type { poolSent } from './poolsent.ts';
 import type { CarBook } from './carbook.ts';
+import type { Slip } from './carplace.ts';
 import { ticketProgress } from './waitresolve.ts';
 import { resolveWaiters, type Waiter } from './waiters.ts';
 import { canNudge, nudgeBook } from './waitnudge.ts';
@@ -26,8 +27,8 @@ export interface WaitDeps {
 	waitDelivery?(): Promise<WaitDelivery | undefined>;
 	/** Whether a session clears its waits on landed cars and ended trains itself, and wakes when that lets a todo go on (cartodos.ts). */
 	settles?(session: string): boolean;
-	/** Every car the book holds with its sender, also one that ended before the last start. */
-	sentCars?(): readonly CarFile[];
+	/** Every slip that counts, with its sender. */
+	slips?(): readonly Slip[];
 	/** Where the car of a `car:` link is (carbook.ts). */
 	fate?(link: string): ReturnType<CarBook['fate']>;
 	/** Where the work of a todo handed over with its cars is, and whose list has it. */

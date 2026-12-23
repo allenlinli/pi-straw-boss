@@ -22,6 +22,7 @@ import { createWaitWatch, type WaitDeps } from './waitwatch.ts';
 import { revertDue, reverted } from "../link/pool.ts";
 import { dispatchLook, type LookHost } from "./dispatch.ts";
 import { endedElsewhere } from "../pool/bound.ts";
+import { backWord, inFlight, together } from "./carplace.ts";
 import { ticketLook } from "./ticketwatch.ts";
 import { promotionWatch } from "./promotewatch.ts";
 
@@ -89,32 +90,28 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		if (rec) return { facts: { kind: "dead", claim, completed, deadSince: claim.deadSince ?? now }, ...read };
 		return { facts: { kind: "closed", claim, completed } };
 	};
-	/** Where the cars are that a claim's work rides in (docs/specs/2026-12-23-car-settle.md): one that came back speaks for all of them, then one that still rides; `lost`: nothing here says how one ended. */
-	const fateOf = (cars: readonly string[]): "rides" | "landed" | "lost" | { back: string } => {
-		const fates = cars.map((l) => d.fate?.(l));
-		return fates.find((f) => typeof f === "object") ?? (fates.includes("rides") ? "rides" : fates.includes(undefined) ? "lost" : "landed");
-	};
+	/** Where a claim's work is that rides in these cars (carplace.ts). */
+	const placeOf = (cars: readonly string[]) => together(cars.map((l) => d.fate?.(l)));
 	async function lease(key: string, it: Item, now: number): Promise<void> {
-		const n = it.claim!.n, carried = it.claim!.cars ?? [];
+		const n = it.claim!.n, carried = it.claim!.cars ?? [], place = placeOf(carried);
 		// Asked before its holder: from the receipt on the work is the train's, whoever is here.
-		if (carried.length && fateOf(carried) === "rides") return;
+		if (inFlight(place)) return;
 		const { facts, file, copy } = holderOf(it, now), verdict = leaseVerdict(facts, now);
 		if ((facts.kind === "live" || facts.kind === "handed") && it.claim!.deadSince !== undefined) updateItem(d.stateDir, key, it.id, n, (x) => (({ deadSince: _d, ...c }) => ({ ...x, claim: c }))(x.claim!)); // seen live again: a later death gets its own 30 minutes (review F006)
 		if (facts.kind === "dead" && it.claim!.deadSince === undefined) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, deadSince: now } }));
 		const gone = facts.kind === "dead" || facts.kind === "closed" || facts.kind === "closedout", cars = !gone ? [] : copy && copy.status !== "deleted" ? ridingLinks(copy) : carried;
 		if (cars.length) {
 			// Its holder is gone: the item is done with the last landing, and open again when a car came back. One that only died may be on its way back to its todo.
-			const fate = fateOf(cars);
-			if (fate === "rides" || (fate !== "landed" && facts.kind === "dead" && now - facts.deadSince < DEAD_HOLD_MS)) return;
-			if (fate !== "landed") {
-				const why = fate === "lost" ? `nothing here says how ${cars.join(", ")} ended: look whether it landed` : `its car came back after its holder closed: ${fate.back}`, was = copy?.description ?? (it.dispatch ? undefined : it.task.description);
-				if (returnItem(d.stateDir, key, it.id, { n, now, why, copy: { ...(copy ?? { ...it.task, status: "deleted" }), description: [was, `sb: ${why}.`].filter(Boolean).join("\n\n") } })) d.log("pool-returned", { item: it.id, why: fate === "lost" ? "its car is unknown" : "its car came back" });
+			const where = placeOf(cars);
+			if (inFlight(where) || (where?.is !== "landed" && facts.kind === "dead" && now - facts.deadSince < DEAD_HOLD_MS)) return;
+			if (where?.is !== "landed") {
+				const why = !where ? `nothing here says how ${cars.join(", ")} ended: look whether it landed` : `its car came back after its holder closed: ${backWord(where)}`, was = copy?.description ?? (it.dispatch ? undefined : it.task.description);
+				if (returnItem(d.stateDir, key, it.id, { n, now, why, copy: { ...(copy ?? { ...it.task, status: "deleted" }), description: [was, `sb: ${why}.`].filter(Boolean).join("\n\n") } })) d.log("pool-returned", { item: it.id, why: !where ? "its car is unknown" : "its car came back" });
 				return;
 			}
 		}
 		// A live holder's list settles its copy itself, unless the copy is no longer there: tidied away, or left behind by a rotation.
-		const settled = !gone && carried.length && it.claim!.uid ? d.todoFate?.(it.claim!.uid) : undefined;
-		if (settled?.fate === "landed" && now - settled.at >= DEAD_HOLD_MS) {
+		if (!gone && place?.is === "landed" && now - place.at >= DEAD_HOLD_MS) {
 			finishItem(d.stateDir, key, it.id, { n, now, evidence: undefined });
 			return d.log("pool-done", { item: it.id, by: it.claim!.by.slice(0, 8) });
 		}

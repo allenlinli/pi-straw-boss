@@ -119,6 +119,32 @@ A main may wrap at `received`, so its list, its role record and its close-out ca
 - **What somebody must act on is told however old it is**, for as long as the car book has the car (three days after its end): a return, or steps after a landing. The computer may have slept over a weekend. Any other notice ends after a day.
 - A car that a restart cannot match to its train is not returned, since the train may still run. Its slip is on the resend list for a day. Until the car has an end, its pool item stays claimed.
 
+### Where the work is now
+
+One function answers this for the todo, the pool item, the ticket, the waits and the notices (`src/server/carplace.ts`, `whereOf` and `whereIs`): the work **waits** for its answer, **rides**, **landed**, **came back**, or nothing is known. It reads the sender's slips in the order they were sent, never in the order of the answers. Each row is a case of `tests/car-place.test.ts`, by its number.
+
+| | The slips, in the order they were sent | Where the work of the first one is |
+|---|---|---|
+| 1 | nothing is known of the car, or only that it ended | unknown, which is no landing |
+| 2 | A has no answer | waits |
+| 3 | A was received | rides |
+| 4 | A landed | landed |
+| 5 | A came back, and nothing was sent since | came back, with A's reason |
+| 6 | A came back; B is a later slip for its app and branch, with the same todo, another or none | where B is, whichever of the two was answered first |
+| 7 | A came back; the same head was sent again, also with its branch corrected | where the new trip is |
+| 8 | A came back; the same head was sent since for another app | where that car is |
+| 9 | one head was sent for two apps before the first one came back | each app has its own answer; together they are row 15 |
+| 10 | A came back; a car for another branch was sent since with the same todo | where that car is |
+| 11 | A came back; a car for another branch and another todo was sent since | came back: that is other work |
+| 12 | A rides or landed; B was sent later for its branch | where A is: a later slip only takes the place of one that came back |
+| 13 | A and B, one branch, neither has an answer | A counts no more; B waits |
+| 14 | the later slip is another session's | it takes the place only if both name a ticket or the todo in common: a successor's does, a stranger's on a branch of the same name does not |
+| 15 | several cars at once: of a claim, of a todo, or of one head | one that waits or rides speaks for all; then one that came back; then unknown; landed only when all have, at the time of the last |
+
+- A slip counts for a day without an answer. A received car that a restart could not match counts as waiting until it has an end.
+- **Moving a todo asks for more**: its return opens nothing only when the later slip for the branch carries *that* todo. Row 6 with another todo or none opens it again and says so, while the pool item, which holds the work and not the todo, stays with B.
+- A sender is told that there is nothing to rework only for rows 6 and 7. In rows 8 and 10 the later car may be something else that was sent before the return was read.
+
 ## Beside an older sb
 
 An sb server keeps its version until its trains have ended, and a session until it reloads, so both versions run side by side for hours. A rollback puts them side by side the other way round. 0.186.0 refuses a slip and a car record with fields it does not know.

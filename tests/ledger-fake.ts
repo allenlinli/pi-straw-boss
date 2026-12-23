@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Agent } from "./fakes.ts";
+import { HANDOVER, handover } from "./handover-fake.ts";
 
 // pi-todo-ledger 0.12.0 as its public contract describes it (CONTRACT.md: snapshot entries, `todo:changed`, change guards with the `imports` and `moves` opt-ins, "Move selected tasks"), for a session of the fake world
 // (fakes.ts): its `todo` tool creates, updates, moves and imports, asks every registered guard before it commits, writes a `todo/v1` entry and emits `todo:changed`. A move tombstones the batch (`moved`), publishes
@@ -9,7 +10,7 @@ import type { Agent } from "./fakes.ts";
 // destination, appends the tasks in source id order from `nextId` with `blockedBy` remapped, keeps each uid, records `origin` and `receivedMoves`, and answers a second import of the same batch with no write.
 
 type Json = Record<string, unknown>;
-export interface Task { id: number; uid?: string; subject: string; status: "pending" | "in_progress" | "completed" | "deleted"; description?: string; anchor?: string; owner?: string; blockedBy?: number[]; metadata?: Json; origin?: { session: string; id?: number }; moved?: { moveId: string; from: string; to: string; at: string; status: Exclude<Task["status"], "deleted"> } }
+export interface Task { id: number; uid?: string; subject: string; status: "pending" | "in_progress" | "completed" | "deleted"; description?: string; anchor?: string; owner?: string; blockedBy?: number[]; metadata?: Json; handedOver?: { to: string; receipt: string; line: string; at: string }; settled?: { link: string; line: string; at: string }[]; returned?: { link: string; reason: string; at: string }[]; source?: string; origin?: { session: string; id?: number }; moved?: { moveId: string; from: string; to: string; at: string; status: Exclude<Task["status"], "deleted"> } }
 interface Guard { check(change: Json): unknown; imports: boolean; moves: boolean }
 export interface Ledger { state: { tasks: Task[]; nextId: number; receivedMoves: string[] }; guards: Map<string, Guard>; changes: Json[]; moves: string; files(): string[]; /** A write of the ledger itself (its hand-over events), which asks no guard. */ commit(tasks: Task[]): void }
 
@@ -19,7 +20,7 @@ const ok = (text: string, details: Json) => ({ content: [{ type: "text", text }]
 const refuse = (message: string, details: Json) => ({ content: [{ type: "text", text: `Error: ${message}` }], details: { ...details, error: message }, isError: true });
 
 /** Gives `agent` the ledger's `todo` tool; `moves` is the folder of its move files (the ledger's `<agent dir>/todo-ledger/moves`). Call before `agent.start()`. */
-export function attachLedger(agent: Agent, moves: string): Ledger {
+export function attachLedger(agent: Pick<Agent, "id" | "on" | "emit" | "tools"> & { entries: Pick<Agent["entries"], "push"> }, moves: string): Ledger {
 	const guards = new Map<string, Guard>(), changes: Json[] = [];
 	const state = { tasks: [] as Task[], nextId: 1, receivedMoves: [] as string[] };
 	agent.on("todo:guard", (p) => {
@@ -45,6 +46,14 @@ export function attachLedger(agent: Agent, moves: string): Ledger {
 		agent.entries.push({ customType: "todo/v1", data: { v: 1, sessionId: agent.id, tasks: structuredClone(tasks), nextId, ...(received.length ? { receivedMoves: [...received] } : {}) } });
 		agent.emit("todo:changed", { v: 1, sessionId: agent.id, tasks: structuredClone(tasks) });
 	};
+	// A write of these asks no guard, and one that changes nothing writes nothing.
+	for (const event of HANDOVER) agent.on(event, (p) => {
+		const req = p as Json;
+		if (req?.v !== 1 || req.sessionId !== agent.id || req.out !== undefined) return;
+		const { reply, next } = handover(state, event, req, uid());
+		if (next) commit(next.tasks, next.nextId);
+		req.out = Promise.resolve(reply);
+	});
 	const publish = (file: Json) => {
 		mkdirSync(moves, { recursive: true });
 		const path = join(moves, `${file.moveId}.json`), temp = join(moves, `.${randomUUID()}.tmp`);
@@ -74,6 +83,12 @@ export function attachLedger(agent: Agent, moves: string): Ledger {
 			if (refused) return refuse(refused, details(action, params));
 			commit(after);
 			return ok(`Updated #${task.id}`, details(action, params));
+		}
+		if (action === "delete") {
+			const after = before.map((t) => (t.id === params.id ? { ...t, status: "deleted" as const } : t)), refused = await guarded({ op: "delete", params, before, after, sessionId: agent.id, cwd: ctx.cwd ?? "" });
+			if (refused) return refuse(refused, details(action, params));
+			commit(after);
+			return ok(`Deleted #${String(params.id)}`, details(action, params));
 		}
 		if (action === "move") {
 			const ids = params.ids as number[], to = params.to as string, selected = new Set(ids);

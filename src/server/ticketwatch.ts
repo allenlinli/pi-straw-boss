@@ -6,7 +6,8 @@ import { lineageFiles } from "../ownersources.ts";
 import { lineageOf } from "../pool/lineage.ts";
 import { DEAD_HOLD_MS, type Item } from "../pool/rule.ts";
 import { storeOf } from "../pool/store.ts";
-import { type CarFile, endOf } from "../train/cars.ts";
+import { endOf } from "../train/cars.ts";
+import { endingOf, flying, inFlight, whereIs } from "./carplace.ts";
 import { landedLine } from "./linkends.ts";
 import { changeTicket, ticketClaims, type TicketClaim } from "../pool/tickets.ts";
 import { idOfFile } from "../stragglerscan.ts";
@@ -54,13 +55,12 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 		if (live && !claim.dead && claim.uid && items.some(it => it.id === claim.uid && it.state === "claimed")) continue;
 		const change = (next?: TicketClaim) => changeTicket(d.stateDir, key, claim, next);
 		const uid = claim.uid ?? (snapshot ??= store.list()).records.find(r => inProject(r, claim))?.uid;
-		const mine = (d.sentCars?.() ?? []).filter((c: CarFile) => c.car.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase()) && lineageOf(d.stateDir, c.coordinator, memo).at(-1) === head);
-		const last = mine.flatMap(c => endOf(c) ?? []).filter(e => Date.parse(e.at) >= claim.at).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1), closed = !memo.records.some(x => idOfFile(x.record.file) === head) && !memo.closeouts.some(x => x.record.main.session === head);
+		const slips = d.slips?.() ?? [], where = whereIs(slips.filter(s => s.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase()) && (flying(s) || Date.parse(endOf(s.life!.file)?.at ?? "") >= claim.at) && lineageOf(d.stateDir, s.from, memo).at(-1) === head), slips), closed = !memo.records.some(x => idOfFile(x.record.file) === head) && !memo.closeouts.some(x => x.record.main.session === head);
 		let notice: Notice | undefined, found = false;
 		if (uid) store.transact(uid, "pool", r => {
 			if (inProject(r, claim)) {
 				found = true;
-				notice = reconcile(claim, r, head, live || mine.some(c => !endOf(c)), closed && last !== undefined && last.state !== "landed", now, change);
+				notice = reconcile(claim, r, head, live || inFlight(where), closed && where?.is === "back", now, change);
 			}
 			return undefined;
 		});
@@ -75,7 +75,7 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 		const ticket = claim.ticket;
 		if (notice === "dead") {
 			const ws = memo.records.find(x => idOfFile(x.record.file) === head)?.record.workspace ?? memo.closeouts.find(x => x.record.main.session === head)?.record.main.workspace;
-			await d.tellTower(workspace() ?? ws, `sb: ticket ${ticket} in ${project} is still In Progress at the source with no live session here${last?.state === "landed" ? `; its car ${landedLine(last)}: close it at the source if nothing is left of it.` : `. Use team_work pickup ${ticket} to resume it.`}`, `pool_ticket:${key}:${ticket}:${claim.at}`);
+			await d.tellTower(workspace() ?? ws, `sb: ticket ${ticket} in ${project} is still In Progress at the source with no live session here${where?.is === "landed" ? `; its car ${landedLine(endingOf(where))}: close it at the source if nothing is left of it.` : `. Use team_work pickup ${ticket} to resume it.`}`, `pool_ticket:${key}:${ticket}:${claim.at}`);
 		} else if (live && !(await completed(d.stateDir, head, ticket))) {
 			await d.tell(head, notice === "done" ? `pool_closed: ticket ${ticket} closed at the source. Your local claim is released; finish or delete your copy.` : `pool_dropped: ticket ${ticket} was dropped at the source. Stop work and delete your copy.`);
 		}

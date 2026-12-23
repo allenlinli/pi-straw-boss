@@ -164,7 +164,7 @@ export class CarNotices {
 	/** What the sender still does after a landing and no todo holds yet. */
 	private steps({ file, entry }: Item): Steps | undefined { return entry.state !== "landed" ? undefined : this.d.todos ? this.d.todos.steps(entry) : file.then?.length ? followUp([{ file, end: entry }]) : undefined; }
 	/** A state its sender has nothing to do about: the car is the train's, it is home and nothing is to follow, or a later car has its place. */
-	private needsNobody(item: Item): boolean { return item.entry.state === "received" || (item.entry.state === "landed" && !this.steps(item)) || this.d.todos?.replaced(item.entry)?.car !== undefined; }
+	private needsNobody(item: Item): boolean { return item.entry.state === "received" || (item.entry.state === "landed" && !this.steps(item)) || this.d.todos?.replaced(item.entry)?.life !== undefined; }
 	/** Whether the steps after a landing are a pool item now. */
 	private async toPool(item: Item): Promise<boolean> { const steps = this.steps(item); return steps !== undefined && await this.d.post?.(item.file, item.entry, steps) === true; }
 	/** A coordinator that could not be told: its successor hears it, else a state that needs nobody is recorded, steps after a landing go to the pool, and the rest goes to the tower. */

@@ -16,6 +16,8 @@ import { claimItem, finishItem, homeOf, poolDir, poolKey, postItem, readItem, up
 import { staleText } from "../src/pool/rule.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import { diskFate } from "../src/server/carfate.ts";
+import { backWord, slipsOfFiles } from "../src/server/carplace.ts";
+import { whereAt } from "./where.ts";
 import { emptyCar } from "../src/train/cars.ts";
 import { topicsDir } from "../src/topic.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
@@ -241,7 +243,7 @@ for (const end of ["landed", "returned", "none"] as const) test(`a holder that w
 	const car = emptyCar({ project: "acme", app: "web", tickets: ["MP-1"], branch: "fix", head, coordinator: "gone-9" }), by = { session: "integ", name: "integ", role: "main" as const };
 	car.states.push({ state: "received", at: "2026-12-24T00:00:00Z", by, train: "2026-12-24-ha", departs: "next" });
 	const cars = [car];
-	w.deps.fate = CarBook.prototype.fate.bind({ waitCars: () => cars, unconfirmed: new Map(), todoRead: () => ({ lives: [], forwards: [] }) } as never);
+	w.deps.fate = CarBook.prototype.fate.bind({ slips: () => slipsOfFiles(cars) } as never);
 	const watch = createPoolWatch(w.deps), look = async () => { w.step(MIN); await watch.tick(w.facts, w.caps); return readItem(w.dir, w.key, it.id)!; };
 	assert.equal((await look()).state, "claimed", "the car rides");
 	if (end === "landed") car.states.push({ state: "landed", at: "2026-12-24T01:00:00Z", by, version: "1", commit: head });
@@ -259,8 +261,8 @@ test("a live holder whose copy is gone: the item is done half an hour after the 
 		claimItem(w.dir, w.key, it.id, { by: "main-1", now: w.now() });
 		updateItem(w.dir, w.key, it.id, 1, (x) => ({ ...x, claim: { ...x.claim!, uid, imported: w.now(), ...(it === rides ? { cars: [`car:${"a".repeat(40)}`] } : {}) } }));
 	}
-	const at = w.now();
-	Object.assign(w.deps, { live: () => new Set(["main-1"]), fate: () => "landed", todoFate: () => ({ fate: "landed", at, holder: "main-1" }) });
+	const landed = whereAt("landed", new Date(w.now()).toISOString());
+	Object.assign(w.deps, { live: () => new Set(["main-1"]), fate: () => landed });
 	const watch = createPoolWatch(w.deps), look = async (ms: number) => { w.step(ms); await watch.tick(w.facts, w.caps); return [rides, plain].map((it) => readItem(w.dir, w.key, it.id)!.state); };
 	assert.deepEqual(await look(29 * MIN), ["claimed", "claimed"], "its own list has the time to settle it");
 	assert.deepEqual(await look(2 * MIN), ["done", "claimed"]);
@@ -271,7 +273,7 @@ for (const end of ["landed", "back"] as const) test(`a holder that deleted the h
 	claimItem(w.dir, w.key, it.id, { by: "gone-8", now: w.now() });
 	updateItem(w.dir, w.key, it.id, 1, (x) => ({ ...x, claim: { ...x.claim!, imported: w.now(), cars: [`car:${"a".repeat(40)}`] } }));
 	journal(w, "gone-8", { id: 1, subject: "rides", status: "deleted", handedOver: { to: `car:${"a".repeat(40)}`, receipt: "r", line: "l", at: "2026-12-24T00:00:00Z" }, metadata: { pool: { key: w.key, item: it.id, claim: 1 } } });
-	w.deps.fate = () => (end === "landed" ? "landed" : { back: "returned: gate red" });
+	w.deps.fate = () => whereAt(end, "2026-12-24T00:00:00Z");
 	const watch = createPoolWatch(w.deps);
 	for (const ms of [MIN, 31 * MIN]) { w.step(ms); await watch.tick(w.facts, w.caps); }
 	const now = readItem(w.dir, w.key, it.id)!;
@@ -283,7 +285,7 @@ test("a holder that only reloads when its car comes back keeps its item: the tod
 	const w = world(), head = "a".repeat(40), it = postItem(w.dir, { project: w.r.sb, task: { subject: "rides", description: "Port it." }, by: "boss", now: w.now() });
 	claimItem(w.dir, w.key, it.id, { by: "away-1", now: w.now() });
 	journal(w, "away-1", { id: 1, subject: "rides", description: "Port it, tests first.", status: "completed", handedOver: { to: `car:${head}`, receipt: "r", line: "l", at: "2026-12-24T00:00:00Z" }, metadata: { pool: { key: w.key, item: it.id, claim: 1 } } });
-	w.deps.fate = () => ({ back: "returned: gate red (branch fix, head aaaaaaaaaaaa)" });
+	w.deps.fate = () => whereAt("back", "2026-12-24T00:00:00Z");
 	const watch = createPoolWatch(w.deps), look = async (ms: number) => { w.step(ms); await watch.tick(w.facts, w.caps); return readItem(w.dir, w.key, it.id)!; };
 	assert.equal((await look(MIN)).state, "claimed");
 	assert.equal((await look(29 * MIN)).state, "claimed");
@@ -299,11 +301,11 @@ test("where a car is that the book does not hold: its file, else the archive; a 
 	assert.equal(diskFate(dir, link), undefined);
 	const web = file("web"), api = file("api"), got = { state: "received" as const, at: "2026-12-24T00:00:00Z", by, train: "2026-12-24-ha", departs: "next" };
 	web.states.push(got); put(web);
-	assert.equal(diskFate(dir, link), "rides");
+	assert.equal(diskFate(dir, link)?.is, "rides");
 	web.states.push({ state: "landed", at: "2026-12-24T01:00:00Z", by, version: "1", commit: head }); put(web);
-	assert.equal(diskFate(dir, link), "landed");
+	assert.equal(diskFate(dir, link)?.is, "landed");
 	api.states.push(got, { state: "returned", at: "2026-12-24T01:00:00Z", by, reason: "gate red" }); put(api);
-	assert.deepEqual(diskFate(dir, link), { back: "returned: gate red (branch fix, head aaaaaaaaaaaa)" }, "the same head in another app still has to land");
+	assert.equal(backWord(diskFate(dir, link)!), "returned: gate red (branch fix, head aaaaaaaaaaaa)", "the same head in another app still has to land");
 });
 
 test("a closed-out holder's claim waits for taken or 24 h; a claim not imported is reminded at 10 and returned at 30; a script whose pid ended returns", async () => {

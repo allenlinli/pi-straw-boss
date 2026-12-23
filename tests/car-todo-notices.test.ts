@@ -5,6 +5,7 @@ import { afterEach, test } from "node:test";
 import { claimItem, poolKey, postItem, readItems, updateItem } from "../src/pool/store.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import { CarNotices, type Intercom } from "../src/server/carnotices.ts";
+import { backWord } from "../src/server/carplace.ts";
 import { postSteps, ridingItem } from "../src/server/carsteps.ts";
 import { CarTodos, type Move } from "../src/server/cartodos.ts";
 import { readBook } from "../src/server/logbook.ts";
@@ -119,19 +120,19 @@ test("the book says where the work of a todo is that went with its cars, by its 
 	await t.set("received");
 	assert.equal(of(), undefined, "not handed over yet: its list has it");
 	await t.work();
-	assert.deepEqual([of()!.fate, of()!.holder], ["rides", COORD]);
+	assert.deepEqual([of()!.where?.is, of()!.holder], ["rides", COORD]);
 	assert.deepEqual(of(`${COORD.slice(0, 8)}#3`), of());
 	assert.equal(of(`${COORD.slice(0, 8)}#4`), undefined);
 	t.w.tick(SECOND);
 	t.w.cars.book.noteForward({ fwd: "d".repeat(16), from: COORD, to: [INTEG], text: `${slipBlock({ head: SHA_B, branch: "fix-2" })}\ntodo: ${T}` });
 	await t.set("landed");
-	assert.equal(of()!.fate, "rides", "another slip of it has no answer yet");
+	assert.equal(of()!.where?.is, "waits", "another slip of it has no answer yet");
 	t.w.tick(SECOND);
 	t.w.cars.book.noteForward({ fwd: "c".repeat(16), from: COORD, to: [INTEG], text: `${slipBlock({ head: SHA_B, branch: "fix-2" })}\ntodo: none` });
-	assert.equal(of()!.fate, "landed");
+	assert.equal(of()!.where?.is, "landed");
 	const back = await world();
 	await back.set("received"); await back.work(); await back.set("returned");
-	assert.match((back.w.cars.book.todoFate(T)!.fate as { back: string }).back, /returned: gate red/);
+	assert.match(backWord(back.w.cars.book.todoFate(T)!.where!), /returned: gate red/);
 	const lost = await world();
 	await lost.set("received");
 	const [move] = (await lost.ask()).moves;
@@ -244,7 +245,7 @@ test("the book names a sender's cars with their ends over a restart, for who ask
 		const t = await world();
 		await t.set("received"); await t.work(); await t.set(end);
 		const book = await t.start();
-		assert.deepEqual([book.waitCars(), book.sentCars().map((f) => [f.car.tickets, f.coordinator, f.states.at(-1)!.state])], [[], [[["T-15"], COORD, end]]]);
+		assert.deepEqual([book.waitCars(), book.slips().map((s) => [s.tickets, s.from, s.life!.file.states.at(-1)!.state])], [[], [[["T-15"], COORD, end]]]);
 	}
 });
 
@@ -367,7 +368,7 @@ test("F004 a return whose place a later slip has taken tells nobody to rework it
 		await t.set("returned");
 		if (!o.wrapped) assert.deepEqual(await t.work(), []);
 		await t.tick();
-		assert.equal(w.cars.book.fate(`car:${SHA_A}`), "rides", "work a pool item left with the first car is with the second");
+		assert.equal(w.cars.book.fate(`car:${SHA_A}`)?.is, o.answered ? "rides" : "waits", "work a pool item left with the first car is with the second");
 		assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), o.answered ? [] : [o.wrapped ? ["sb-tower-wa", undefined] : [COORD, true]]);
 		const { file, notice } = w.cars.book.read("acme").find((c) => c.file.car.head === SHA_A)!;
 		assert.deepEqual(trainSettled([{ ticket: "T-15", life: { file, notice } }], w.now()), [], "and no train waits for it");

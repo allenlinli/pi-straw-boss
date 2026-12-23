@@ -13,6 +13,7 @@ import { poolDir, poolKey, readPools } from "../src/pool/store.ts";
 import { type CarFile, emptyCar } from "../src/train/cars.ts";
 import { ownerReply } from "../src/server/ownerops.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
+import { slipsOf, slipsOfFiles } from "../src/server/carplace.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { type Agent, World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
@@ -224,7 +225,7 @@ test("a ticket whose holder wrapped once its car rode stays claimed until the ca
 		const w = rig(t), uid = w.record(); w.start(w.first); w.claim(uid);
 		const at = () => new Date(w.clock.now()).toISOString(), cars: CarFile[] = [emptyCar({ project: "mp", app: "web", tickets: ["mp-1"], branch: "b", head: "a".repeat(40), coordinator: w.first.id })];
 		cars[0]!.states.push({ state: "received", at: at(), by: { ...by, role: "main" }, train: "2026-12-24-ha" });
-		w.deps.sentCars = () => cars;
+		w.deps.slips = () => slipsOfFiles(cars);
 		w.live.delete(w.first.id);
 		await w.tick(); w.clock.advance(3 * DEAD_HOLD_MS); await w.tick();
 		assert.deepEqual([existsSync(w.file), w.towers], [true, []], "the work rides in the car: nobody picks it up again");
@@ -236,12 +237,29 @@ test("a ticket whose holder wrapped once its car rode stays claimed until the ca
 		if (end === "landed") assert.match(w.towers[0]!.text, /MP-1 .* still In Progress .* its car landed 1\.68\.0 @ 999999999: close it at the source if nothing is left of it\.$/);
 		else assert.equal(w.start(w.second), undefined);
 	}
+	// R4-F003: a rework sent before the first car came back holds the ticket, from its slip on and whichever is answered first.
+	for (const first of ["return", "receipt"] as const) {
+		const w = rig(t); w.claim((w.start(w.first), w.record()));
+		const at = () => new Date(w.clock.now()).toISOString(), car = (head: string) => emptyCar({ project: "mp", app: "web", tickets: ["MP-1"], branch: "b", head: head.repeat(40), coordinator: w.first.id });
+		const cars = [car("a")], got = () => ({ state: "received" as const, at: at(), by, train: "2026-12-24-ha", departs: "next" });
+		cars[0]!.states.push(got());
+		w.clock.advance(MIN);
+		const asked = { fwd: "e".repeat(16), from: w.first.id, to: ["integ"], at: w.clock.now(), slips: [{ app: "web", tickets: ["MP-1"], branch: "b", head: "b".repeat(40), coordinator: w.first.id }] };
+		w.deps.slips = () => slipsOf(cars.map((file) => ({ project: "mp", key: "", file })), [asked]);
+		w.live.delete(w.first.id);
+		const back = () => void cars[0]!.states.push({ state: "returned", at: at(), by, reason: "superseded" }), received = () => { const b = { ...car("b"), sent: new Date(asked.at).toISOString() }; b.states.push(got()); cars.push(b); };
+		for (const step of first === "return" ? [back, received] : [received, back]) {
+			w.clock.advance(MIN); step(); await w.tick(); w.clock.advance(DEAD_HOLD_MS + 1); await w.tick();
+			assert.deepEqual([existsSync(w.file), w.towers.length, w.start(w.second) === undefined], [true, 0, false], `${first} first`);
+		}
+	}
 	// Somebody else's car for the same ticket is not this holder's work, and neither is a car of its own that came back before it took the ticket.
 	for (const old of [false, true]) {
 		const w = rig(t); w.claim((w.start(w.first), w.record()));
 		const car = emptyCar({ project: "mp", app: "web", tickets: ["MP-1"], branch: "b", head: "a".repeat(40), coordinator: old ? w.first.id : w.second.id });
 		if (old) car.states.push({ state: "returned", at: new Date(w.clock.now() - MIN).toISOString(), by, reason: "gate red" });
-		w.deps.sentCars = () => [car];
+		else car.states.push({ state: "received", at: new Date(w.clock.now()).toISOString(), by, train: "2026-12-24-ha", departs: "next" });
+		w.deps.slips = () => slipsOfFiles([car]);
 		w.live.delete(w.first.id); await w.tick(); w.clock.advance(DEAD_HOLD_MS + 1); await w.tick();
 		assert.match(w.towers[0]!.text, /team_work pickup MP-1/);
 	}

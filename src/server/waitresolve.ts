@@ -14,6 +14,7 @@ import { archiveIndex } from '../train/archive.ts';
 import { endOf, type CarFile, type StateEntry } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
 import type { CarBook } from './carbook.ts';
+import { backWord } from './carplace.ts';
 
 type State = 'open' | 'landed' | 'dropped' | 'returned' | 'ambiguous';
 export interface Fact { state: State; detail?: string; unknown?: true; knownOpen?: true; owners?: string[] }
@@ -89,9 +90,9 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 	const moved = new Map<string, Item>();
 	// A todo handed over with its cars ends at the landing, when the session that had it may be long gone and its list with it. While that list lives, it says what came back (it opens the todo again).
 	const handed = (ref: string): Fact => {
-		const at = todoFate?.(ref), fate = at?.fate;
-		if (fate === 'landed') return LANDED;
-		return typeof fate === 'object' && !caps.some(c => c.session === at!.holder) ? { state: 'returned', detail: `: ${clean(fate.back)}` } : OPEN;
+		const at = todoFate?.(ref), where = at?.where;
+		if (where?.is === 'landed') return LANDED;
+		return where?.is === 'back' && !caps.some(c => c.session === at!.holder) ? { state: 'returned', detail: `: ${clean(backWord(where))}` } : OPEN;
 	};
 	for (const item of items) if (item.movedUid) moved.set(item.movedUid, item);
 	return async (link: string, project?: string): Promise<Fact> => {

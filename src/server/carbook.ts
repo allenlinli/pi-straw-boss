@@ -9,8 +9,7 @@ import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontex
 import { isAbsolute, join } from "node:path";
 import { trainRestartRule } from "./carrestartrule.ts";
 import type { TodoLife } from "./cartodos.ts";
-import { type Fate, fateOf } from "./carfate.ts";
-import { cameBack, carsOfTodo, replacedBy } from "./carplace.ts";
+import { type Slip, slipOf, slipsOf, todoPlace, type Where, whereIs } from "./carplace.ts";
 import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
@@ -75,20 +74,15 @@ export class CarBook {
 	onState(fn: () => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 	/** Only confirmed current lives; archived rides and unconfirmed restart history are not board facts. */
 	waitCars(): CarFile[] { return [...this.cars.values()].flatMap(held => [...held].flatMap(([k, h]) => k.includes(PAST) ? [] : [h.file])); }
-	/** The cars a sender has out or had an answer for, those that ended before the last start too (`waitCars` leaves them out). */
-	sentCars(): CarFile[] { return this.todoRead().lives.map(({ file }) => file); }
-	/** Where the car of a `car:` link is, a car the start took back too: still riding, home with the reason, or landed; undefined for one this book does not know (any more), or whose end a start cut: the files answer then (carfate.ts). */
-	fate(link: string): Fate {
-		const head = link.replace(/^car:/, ""), known = [...this.waitCars().map((file) => ({ file, endedAt: undefined })), ...[...this.unconfirmed.values()].map((u) => ({ file: u.delivery?.file ?? u.file, endedAt: u.endedAt }))].filter(({ file }) => file.car.head.startsWith(head));
-		// A car that came back after a later slip took its place is where that slip is.
-		const { lives, forwards } = this.todoRead(), now = known.map(({ file, endedAt }) => { const life = lives.find((l) => l.file === file), by = life && cameBack(life) && replacedBy(life, lives, forwards); return { file: by?.car?.file ?? file, waits: by && !by.car, unread: endedAt !== undefined && !endOf(file) }; });
-		return now.some((c) => c.waits) ? "rides" : fateOf(now);
+	/** Every slip that counts, for who asks where a sender's work is (carplace.ts). */
+	slips(): Slip[] {
+		const { lives, forwards } = this.todoRead();
+		return [...slipsOf(lives, forwards), ...[...this.unconfirmed.values()].flatMap((u): Slip[] => (u.endedAt && !u.delivery && !endOf(u.file) ? [{ ...slipOf(u), unread: true }] : []))];
 	}
-	/** The same for the work of a todo that went with its cars, when that was, and the session whose list has that todo (carplace.ts): that list may be gone by the landing, and nothing else says then what became of it. */
-	todoFate(ref: string): { fate: Fate; at: number; holder: string } | undefined {
-		const { lives, forwards } = this.todoRead(), of = carsOfTodo(ref, lives, forwards);
-		return of && { fate: of.waits ? "rides" : fateOf(of.cars), at: Math.max(...of.cars.map(({ file }) => Date.parse(file.states.at(-1)!.at))), holder: of.holder };
-	}
+	/** Where the work of a `car:` link is; undefined for a car this book does not know (any more), or whose end a start cut: the files answer then (carfate.ts). */
+	fate(link: string): Where | undefined { const slips = this.slips(), head = link.replace(/^car:/, ""); return whereIs(slips.filter((s) => s.head.startsWith(head)), slips); }
+	/** The same for a todo that went with its cars, and the session whose list has it: that list may be gone by the landing, and nothing else says then what became of it. */
+	todoFate(ref: string): ReturnType<typeof todoPlace> { return todoPlace(ref, this.slips()); }
 	private readonly registration: CarRegistration;
 	private forwards: ForwardRecord[] = [];
 	private readonly landing: CarLanding;
@@ -393,7 +387,7 @@ export class CarBook {
 	 */
 	todoRead(): { lives: TodoLife[]; forwards: readonly ForwardRecord[] } {
 		const own = [...this.cars].flatMap(([project, held]) => [...held].map(([key, h]) => ({ project, key, file: h.file, ...(h.notice ? { notice: h.notice } : {}) })));
-		const back = this.heldCars().map(({ file, told }): ForwardRecord => { const todo = told?.todo?.uid ?? file.todo; return { fwd: "", from: file.coordinator, to: [], at: Date.parse(told?.todo?.since ?? file.sent ?? file.states[0]!.at), slips: [{ app: file.app, ...file.car, ...(todo ? { todo } : {}) }] }; });
+		const back = this.unclaimed().map(({ file, told }): ForwardRecord => { const todo = told?.todo?.uid ?? file.todo; return { fwd: "", from: file.coordinator, to: [], at: Date.parse(told?.todo?.since ?? file.sent ?? file.states[0]!.at), slips: [{ app: file.app, ...file.car, ...(todo ? { todo } : {}) }] }; });
 		return { forwards: [...this.forwards, ...back], lives: [...own, ...[...this.unconfirmed.values()].flatMap((u) => (u.delivery ? [{ project: u.project, key: u.key, ...u.delivery }] : []))] };
 	}
 	/** Changes what is kept of the sender's todo on the life `entry` was set in. */
@@ -579,7 +573,9 @@ export class CarBook {
 
 	/** The cars a start took back that were received and have not ended, of which the book holds no life now: what carrehydrate.ts takes back or returns (todo #256). */
 	private readonly resendOnly = new WeakSet<Unconfirmed>();
-	heldCars(): Unconfirmed[] { return [...this.unconfirmed.values()].filter((u) => !this.resendOnly.has(u) && !u.key.includes(PAST) && !u.endedAt && !endOf(u.file) && u.file.states[0]?.state === "received" && !this.viewOf(u.project, u.file.app, u.file.car.head)); }
+	heldCars(): Unconfirmed[] { return this.unclaimed().filter((u) => !this.resendOnly.has(u)); }
+	/** The same with those left to their sender to send again: each may have landed, and nobody here knows. */
+	private unclaimed(): Unconfirmed[] { return [...this.unconfirmed.values()].filter((u) => !u.key.includes(PAST) && !u.endedAt && !endOf(u.file) && u.file.states[0]?.state === "received" && !this.viewOf(u.project, u.file.app, u.file.car.head)); }
 	private logRestart(u: Unconfirmed, outcome: "skipped" | "held", why: string): void {
 		this.d.log?.("cars-rehydrated", { project: u.project, car: (u.file.car.tickets[0] ?? u.key).slice(0, 40), outcome, why });
 	}

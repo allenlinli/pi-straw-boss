@@ -62,8 +62,11 @@ export function createLink({ pi, cfg, s, guiDir, me, tell }: Kit) {
 	const home = opts.home ?? homedir(), agentDir = cfg.env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent");
 	const policyDeps: PolicyDeps = { home, agentDir, ...opts.policy };
 	/** The teams and trust every reader sees: the policy file's on an unattended device, config.json's otherwise (policy.ts `readEffectiveConfig`). */
-	const config = () => readEffectiveConfig(readPolicy(policyDeps), stateDir, { home, agentDir });
-	const inUse = () => readPolicy(policyDeps).mode === "unattended" || config().teams.size > 0 || store.teamIds().length > 0 || store.enabled;
+	const config = (policy = readPolicy(policyDeps)) => readEffectiveConfig(policy, stateDir, { home, agentDir });
+	const inUse = () => {
+		const policy = readPolicy(policyDeps);
+		return policy.mode === "unattended" || config(policy).teams.size > 0 || store.teamIds().length > 0 || store.enabled;
+	};
 	/** Whether this computer's policy leaves it attended: the GUI's team changes and `link_request` are for an attended computer only. */
 	const attended = () => readPolicy(policyDeps).mode === "attended";
 	const approval = createApproval({ bus: pi.events, timeoutMs: opts.requestMs, terminalDelayMs: opts.terminalMs, onError: (what, error) => store.log({ event: "approval-failed", what, error: error.message }) });

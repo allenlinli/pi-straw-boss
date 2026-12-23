@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 export const PACKAGE = "pi-straw-boss";
 
 /** The folder of this package: the nearest one up from `from` whose package.json names it. */
-export function packageRoot(from: string = import.meta.url): string {
+function findRoot(from: string): string {
 	let dir = dirname(fileURLToPath(from));
 	for (let up = 0; up < 6; up++, dir = dirname(dir)) {
 		try {
@@ -17,6 +17,12 @@ export function packageRoot(from: string = import.meta.url): string {
 	throw new Error(`${PACKAGE}'s package.json was not found above ${fromHere(from)}`);
 }
 const fromHere = (from: string) => { try { return fileURLToPath(from); } catch { return from; } };
+
+// Only the path is stable across an install. Cache it per loaded copy, never across package roots.
+const root = findRoot(import.meta.url);
+export function packageRoot(from?: string): string {
+	return from === undefined ? root : findRoot(from);
+}
 
 /** The version of the package the server runs from. */
 export const VERSION: string = (JSON.parse(readFileSync(join(packageRoot(), "package.json"), "utf8")) as { version: string }).version;

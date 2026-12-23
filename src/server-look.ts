@@ -9,7 +9,7 @@ import { tailLog } from "./server/log.ts";
 import { setNote } from "./server/winprep.ts";
 import { fileOf, slotOf } from "./server/record.ts";
 import { newer } from "./semver.ts";
-import { packageRoot } from "./server/version.ts";
+import { PACKAGE, packageRoot, serverCli } from "./server/version.ts";
 import type { Kit } from "./state.ts";
 import type { Here } from "./heremark.ts";
 import { hereOnlyOpts } from "./intercept.ts";
@@ -42,12 +42,7 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 	let timer: ReturnType<typeof setInterval> | undefined, looking = false, failedAt: number | undefined, failedUpgrade: string | undefined, stopped = false, interactive = false;
 
 	const slot = () => slotOf(cfg.stateDir ?? guiDir, cfg.env);
-	/** Where the server is started from: the built `dist/server/cli.mjs` of this package, or `src/server/cli.ts` in a checkout (Node runs it as it is). */
-	const cli = () => {
-		if (deps.cli) return deps.cli;
-		const root = packageRoot(), built = join(root, "dist", "server", "cli.mjs");
-		return existsSync(built) ? built : join(root, "src", "server", "cli.ts");
-	};
+	const cli = () => deps.cli ?? serverCli();
 	// pi refuses getSessionName while its extensions are still loading (a headless run's trust question asks the server then: trust/runtrust.ts).
 	const sessionName = () => { try { return pi.getSessionName(); } catch { return undefined; } };
 	const asker = () => `session "${(sessionName() || s.ownName || me() || "unnamed").replace(/["\n]/g, " ")}" (${me().slice(0, 8) || "no id"})`;
@@ -57,12 +52,11 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 	 */
 	const version = () => {
 		if (deps.cli && !deps.root) return cfg.version;
-		try {
-			const found = (JSON.parse(readFileSync(join(deps.root ?? packageRoot(), "package.json"), "utf8")) as { version?: unknown }).version;
-			return typeof found === "string" ? found : cfg.version;
-		} catch {
-			return cfg.version;
-		}
+		const root = deps.root ?? packageRoot();
+		// The old root search also checked the name. Never run a replacement CLI from a different package.
+		const found = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { name?: unknown; version?: unknown };
+		if (found.name !== PACKAGE) throw new Error(`${PACKAGE}'s package.json was not found in ${root}`);
+		return typeof found.version === "string" ? found.version : cfg.version;
 	};
 	const ctxFor = (): Ctx => makeCtx({ slot: slot(), version: version(), cli: cli(), by: asker(), env: cfg.env, now: cfg.now, ...deps.ctx });
 	const trains = (ctx: Ctx) => (deps.trains ?? ((dir: string) => runningTrains(dir, { now: cfg.now })))(ctx.slot.stateDir);

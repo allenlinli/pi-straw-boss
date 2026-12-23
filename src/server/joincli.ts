@@ -1,9 +1,10 @@
-import { attach, type Caller, changed, end, extend, join, order, start } from "../lineops.ts";
+import { attach, type Caller, changed, end, extend, join, order, start, withCli } from "../lineops.ts";
 import { type Line, lineNames } from "../lines.ts";
 import { missText, parseSpan } from "../linetext.ts";
 import { seatOwner } from "../seat.ts";
 import { LOCK_NAME } from "./trainlock.ts";
 import { callerOf, parseTurn, readOptions } from "./turnargs.ts";
+import { cliCommand } from "./version.ts";
 
 // `cli.mjs turn join | start | end | extend | attach | order` (docs/specs/2026-12-23-baton.md): one change of a line each, made at once by this process (lineops.ts). Nothing waits here and no server is asked: at the turn the
 // sb server wakes the session, and with no server running the offer still stands in the table for `turn start`.
@@ -12,12 +13,12 @@ export const JOINED = new Set(["join", "start", "end", "extend", "attach", "orde
 export interface JoinIo { stateDir: string; env: NodeJS.ProcessEnv; cwd?: string; out(text: string): void; err(text: string): void; now(): number; open(line: string): Line; usage(why: string): number }
 
 export async function runJoined(sub: string, argv: readonly string[], io: JoinIo): Promise<number> {
-	const say = (text: string) => (io.out(`${text}\n`), 0);
+	const cli = (text: string) => withCli(text, cliCommand()), say = (text: string) => (io.out(`${cli(text)}\n`), 0);
 	try {
 		if (sub === "join") {
 			const asked = parseTurn("join", argv, io.env, io.now(), io.cwd ?? process.cwd());
 			if (typeof asked === "string") return io.usage(asked);
-			const line = io.open(asked.line), by = { ...callerOf(io.stateDir, io.env), session: asked.req.session }, done = await changed(line, (t) => join(t, line.name, asked.req, by, io.now())), hint = missText(line.past(), asked.req.key, asked.req.est);
+			const line = io.open(asked.line), by = callerOf(io.stateDir, io.env), done = await changed(line, (t) => join(t, line.name, asked.req, by, io.now())), hint = missText(line.past(), asked.req.key, asked.req.est);
 			// A free line offers the turn in that same step; the caller is here, so no message wakes it.
 			const offered = await changed(line, (t) => { const at = t.find(done.id); if (at?.k === undefined || at.entry.state !== "offered") return false; t.put({ ...at.entry, told: io.now() }, at.k); return true; });
 			return say([done.text, offered && !done.text.includes("turn start") ? `your turn is here: cli.mjs turn start ${done.id} takes it within 5 minutes` : undefined, offered ? undefined : "sb wakes this session at its turn", hint].filter(Boolean).join("\n"));
@@ -39,7 +40,7 @@ export async function runJoined(sub: string, argv: readonly string[], io: JoinIo
 		if (sub === "attach") return say(await changed(line, (t) => attach(t, line.name, by, id, flags.to!, now)));
 		return say(await changed(line, (t) => order(t, line.name, id!, flags.before!, now, (e) => e.project !== undefined && seatOwner(io.stateDir, "leads", e.project) === by.session)));
 	} catch (error) {
-		return (io.err(`sb: ${(error as Error).message}\n`), 1);
+		return (io.err(`sb: ${cli((error as Error).message)}\n`), 1);
 	}
 }
 

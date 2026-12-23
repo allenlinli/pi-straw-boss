@@ -5,6 +5,7 @@ import type { Holder as SlotHolder } from "../heavyslots.ts";
 import { JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
 import { able, type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, ownsIn, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
 import { afterText, forecast, forecastText, holderText, lineText, leftText, missText, pauseText, rangeText, spanText } from "../linetext.ts";
+import { withCli } from "../lineops.ts";
 import { type Left, openFamily } from "../procs/family.ts";
 import { endGroup } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
@@ -15,6 +16,7 @@ import { awakeStep, type Stamp } from "./awake.ts";
 import { type HeavyIo, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
 import { JOINED, runJoined } from "./joincli.ts";
 import { LOCK_NAME } from "./trainlock.ts";
+import { cliCommand } from "./version.ts";
 import { type Asked, parseTurn, TURN_USAGE } from "./turnargs.ts";
 
 // `cli.mjs turn run` and `turn list` (joincli.ts has the others, turnargs.ts their words; docs/specs/2026-12-23-baton.md): the process waits for its turn on a line (lines.ts), runs the program in a group of its own, stops it at its cap, and passes the turn on
@@ -69,7 +71,7 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 		const turn = await waitTurn(ticket, asked, io, stop);
 		if (turn && "state" in turn) { // no turn comes to this process: the entry was attached to another run, or the tower dropped it
 			const look = line.look(), by = [...look.holders, ...look.waiters].find((x) => x.entry?.id === turn.with)?.entry;
-			io.err(`sb: ${turn.with === undefined ? turn.news ?? `the entry left the line ${asked.line}` : `the program did not run: «${turn.what}» (${turn.id}) now counts on ${by ? `«${by.what}» of ${by.name ?? by.session}` : "the run of"} (${turn.with}), and sb tells this session how that ended`}\n`);
+			io.err(`sb: ${turn.with === undefined ? turn.news && withCli(turn.news, cliCommand()) || `the entry left the line ${asked.line}` : `the program did not run: «${turn.what}» (${turn.id}) now counts on ${by ? `«${by.what}» of ${by.name ?? by.session}` : "the run of"} (${turn.with}), and sb tells this session how that ended`}\n`);
 			return turn.end && turn.end !== "done" ? STOPPED : ATTACHED;
 		}
 		if (!turn) {

@@ -7,6 +7,7 @@ import { lineOf } from "../src/lines.ts";
 import { callerPid, TURN_USAGE } from "../src/server/turnargs.ts";
 import { takeLock } from "../src/server/trainlock.ts";
 import { runTurn } from "../src/server/turncli.ts";
+import { cliCommand } from "../src/server/version.ts";
 import { SESSION_PID, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
 
 // `cli.mjs turn join | start | end | extend | attach | order`, as a session calls them; what they do to a line is in tests/lineops.test.ts.
@@ -25,13 +26,16 @@ function world(t: TestContext) {
 	const line = (name = "box2") => lineOf(state, name, {}), id = (what: string) => [...line().look().holders.map((h) => h.entry!), ...line().look().waiters.map((x) => x.entry)].find((e) => e.what === what)!.id;
 	return { state, as, line, id, checkout };
 }
+/** The command as an agent can run it. */
+const CLI = cliCommand().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const JOIN = ["join", "--line", "box2", "--est", "10-20m", "--what"] as const;
 
 test("join offers a free line at once, start takes it, end passes it to the next, whom start then answers; without a server", async (t) => {
 	const w = world(t), a = w.as("A"), b = w.as("B");
 	const first = await a(...JOIN, "UAT of MP-1");
 	assert.equal(first.code, 0);
-	assert.match(first.said, /«UAT of MP-1» joined on box2 as [0-9a-f]{8}: [^]*your turn is here: cli\.mjs turn start [0-9a-f]{8} takes it within 5 minutes/);
+	assert.match(first.said, new RegExp(`«UAT of MP-1» joined on box2 as [0-9a-f]{8}: [^]*your turn is here: ${CLI} turn start [0-9a-f]{8} takes it within 5 minutes`));
+	assert.ok(w.line().look().holders[0]!.entry!.told, "it was told here, so no message wakes it");
 	const second = await b(...JOIN, "smoke");
 	assert.match(second.said, /«smoke» joined on box2 as [0-9a-f]{8}: 1st in line, forecast: in 10–20 min\nsb wakes this session at its turn/);
 	assert.deepEqual(await b("start"), { code: 1, said: `it is not your turn on box2 yet: «smoke» (${w.id("smoke")}) is 1st in line, forecast: in 10–20 min. sb wakes you when it comes\n` });
@@ -46,12 +50,12 @@ test("join offers a free line at once, start takes it, end passes it to the next
 
 test("a wrong call says what is wrong: 2 for the words, 1 for a refusal, and nothing changes", async (t) => {
 	const w = world(t), a = w.as("A");
-	for (const [argv, why] of [[["join", "--line", "box2", "--what", "x"], /needs --est/], [[...JOIN, "x", "--", "npm", "test"], /turn join takes no program/], [["extend"], /needs --by/], [["attach", "ab12ab12"], /needs --to/], [["order", "ab12ab12"], /--before/], [["end", "--failed", "--yield"], /not both/], [["start", "--by", "5m"], /turn start takes no --by/], [["end", "a", "b"], /unknown option b/]] as const) {
+	for (const [argv, why] of [[["join", "--line", "box2", "--what", "x"], /needs --est/], [[...JOIN, "x", "--", "npm", "test"], /turn join takes no program/], [[...JOIN, "x", "--session", "B"], /unknown option --session/], [[...JOIN, "x", "--name", "B"], /unknown option --name/], [[...JOIN, "x", "--carries", "box2"], /not the ids of entries/], [["extend"], /needs --by/], [["attach", "ab12ab12"], /needs --to/], [["order", "ab12ab12"], /--before/], [["end", "--failed", "--yield"], /not both/], [["start", "--by", "5m"], /turn start takes no --by/], [["end", "a", "b"], /unknown option b/]] as const) {
 		const { code, said } = await a(...argv);
 		assert.equal(code, 2, argv.join(" "));
 		assert.match(said, why, argv.join(" "));
 	}
-	assert.deepEqual(await a("start"), { code: 1, said: "sb: you have no joined entry on any line: cli.mjs turn join makes one\n" });
+	assert.deepEqual(await a("start"), { code: 1, said: `sb: you have no joined entry on any line: ${cliCommand()} turn join makes one\n` });
 	assert.deepEqual(await a("end", "ab12ab12"), { code: 1, said: "sb: no entry ab12ab12 is on any line: it left the line, or its turn is over\n" });
 	assert.deepEqual([w.line().look().holders, w.line().look().waiters], [[], []]);
 	for (const sub of ["run", "list", "join", "start|end", "extend", "attach", "order"]) assert.ok(TURN_USAGE.includes(`cli.mjs turn ${sub}`), sub);

@@ -3,6 +3,7 @@ import type { Locale } from "../locale.ts";
 import { alive as pidAlive } from "../remote.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import type { Log } from "./log.ts";
+import { type JobMeter, metered } from "./costmeter.ts";
 import type { ServiceStatus } from "./runtypes.ts";
 import { type Standin, standinReport } from "./standin.ts";
 import { giveBackGate, handGate, holdGate, idleShell, nameOf, pollGate, refusedGate, SHELLS, settleGate, typeGate } from "./typegate.ts";
@@ -78,6 +79,7 @@ export interface StandingTarget {
 	paneFree?(): void;
 }
 export interface StandingOptions extends ProcessSource {
+	meter?: JobMeter;
 	api: HerdrApi;
 	world: HerdrWorld;
 	sleep: Sleep;
@@ -357,7 +359,7 @@ export function createStanding(o: StandingOptions) {
 	};
 
 	/** One look at every standing pane (or one workspace's), one after another; a look that fails waits for the next. */
-	const tick = (only?: string): Promise<void> => (ticking = ticking.then(async () => {
+	const tick = (only?: string): Promise<void> => (ticking = ticking.then(metered(o.meter, "tower-standing", async () => {
 		if (stopped || !mines.size) return;
 		let panes: Pane[];
 		try {
@@ -373,7 +375,7 @@ export function createStanding(o: StandingOptions) {
 				error("standing", `${m.target.workspace}: ${(cause as Error).message}`);
 			}
 		}
-	}));
+	})));
 
 	return {
 		/** `fresh`: the pane was just made, so it is known to be a shell nobody has used. */

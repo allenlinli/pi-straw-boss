@@ -8,6 +8,17 @@ export const COST_EVERY_MS = 10 * 60_000;
 /** The most job names one window keeps: a request's command is the caller's word, so names past this share one row. */
 const MAX_JOBS = 64;
 const NAME = /^[a-z][a-z0-9:-]{0,47}$/;
+const PERIODIC = [
+	"gui-tick", "gui-pool", "gui-trains", "gui-load", "capacity-tick", "capacity-read", "capacity-pool",
+	"tower-refresh", "tower-publish", "tower-revoke", "tower-workers", "tower-dead", "tower-look", "tower-stow", "tower-standing", "tower-watch",
+] as const;
+const periodicNames = new Set<string>(PERIODIC);
+export type JobMeter = Pick<CostMeter, "run">;
+
+/** Wrap the work itself, not callers waiting on a shared reading or the turn before it in a queue. */
+export function metered<A extends unknown[], R>(meter: JobMeter | undefined, job: typeof PERIODIC[number], work: (...args: A) => R): (...args: A) => R {
+	return meter ? (...args) => meter.run(job, () => work(...args)) : work;
+}
 
 export interface CostDeps {
 	now(): number;
@@ -74,7 +85,8 @@ export function createCostMeter(d: CostDeps): CostMeter {
 	const cpu = d.cpu ?? (() => process.cpuUsage()), rss = d.rss ?? (() => process.memoryUsage.rss()), every = d.everyMs ?? COST_EVERY_MS;
 	let jobs = new Map<string, { n: number; ms: number }>(), since = d.now(), cpuAt = safe(cpu);
 	const add = (job: string, ms: number) => {
-		const name = NAME.test(job) && (jobs.has(job) || jobs.size < MAX_JOBS) ? job : "other";
+		// Keep room for the fixed breakdown even when arbitrary request names fill the window first.
+		const name = NAME.test(job) && (jobs.has(job) || jobs.size < MAX_JOBS - PERIODIC.length || periodicNames.has(job)) ? job : "other";
 		const row = jobs.get(name) ?? { n: 0, ms: 0 };
 		row.n++;
 		row.ms += Math.max(0, ms);
@@ -98,10 +110,12 @@ export function createCostMeter(d: CostDeps): CostMeter {
 			const now = d.now(), window = now - since;
 			if (window < every) return;
 			const used = safe(cpu), mem = safe(rss), lag = safe(() => d.lag?.());
-			const top = [...jobs].sort((a, b) => b[1].ms - a[1].ms).slice(0, 5).map(([name, r]) => `${name} ${r.n}x ${Math.round(r.ms)}ms`).join(", ");
+			const rows = [...jobs].sort((a, b) => b[1].ms - a[1].ms);
+			const show = (entries: typeof rows) => entries.map(([name, r]) => `${name} ${r.n}x ${Math.round(r.ms)}ms`).join(", ");
+			const top = show(rows.slice(0, 5)), periodic = show(rows.filter(([name]) => periodicNames.has(name)));
 			const cpuPct = used && cpuAt ? Math.round(((used.user + used.system - cpuAt.user - cpuAt.system) / 1000 / window) * 1000) / 10 : undefined;
 			d.log("server-cost", {
-				windowMs: window, jobs: jobs.size, calls: [...jobs.values()].reduce((n, r) => n + r.n, 0), ...(cpuPct !== undefined ? { cpuPct } : {}), ...(mem !== undefined ? { rssMb: Math.round(mem / 1048576) } : {}), ...(lag !== undefined ? { lagMaxMs: lag } : {}), top: top || "none",
+				windowMs: window, jobs: jobs.size, calls: [...jobs.values()].reduce((n, r) => n + r.n, 0), ...(cpuPct !== undefined ? { cpuPct } : {}), ...(mem !== undefined ? { rssMb: Math.round(mem / 1048576) } : {}), ...(lag !== undefined ? { lagMaxMs: lag } : {}), top: top || "none", ...(periodic && { periodic }),
 			});
 			jobs = new Map();
 			since = now;

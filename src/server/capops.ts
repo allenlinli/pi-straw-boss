@@ -17,6 +17,7 @@ import { stallTarget } from "./stallops.ts";
 import { createPoolWatch } from "./poolwatch.ts";
 import { createRedNotice, type KnownSession, type RedNoticeDeps } from "./rednotice.ts";
 import { devicePool, poolLinks } from "../pool/store.ts";
+import { type JobMeter, metered } from "./costmeter.ts";
 import { autoLook, type PlaceDeps, syncRemote } from "../pool/place.ts";
 import { inTestRun } from "./testguard.ts";
 import { readTowerRuns } from "./towerruns.ts";
@@ -55,6 +56,7 @@ export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof her
 
 import type { Cars } from './carops.ts';
 export interface StartCap {
+	meter?: JobMeter;
 	cars?: Cars;
 	stateDir: string;
 	now(): number;
@@ -150,18 +152,20 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			return facts;
 		},
 		wrapLists: async (facts, caps, now) => { if (net) await wrapLists(o.stateDir, net, facts, caps, now, o.tellSession); },
-		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: (facts, caps, dev, items) => pool.tick(facts, caps, dev, items), poolItems: () => ((items) => items && { items, link: poolLinks(o.stateDir) })(devicePool(o.stateDir)),
+		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: metered(o.meter, "capacity-pool", pool.tick),
+		poolItems: metered(o.meter, "capacity-read", () => ((items) => items && { items, link: poolLinks(o.stateDir) })(devicePool(o.stateDir))),
 		grant: (session, text, kind) => o.tellSession(session, text, kind === "grant" ? "capacity_grant" : undefined).then((r) => r === "delivered" || r === "queued", () => false), // the launch queue's notices (capqueue.ts)
 		alive: () => (cwds.size ? new Set(cwds.keys()) : undefined), // every session of the reading, a main of another Herdr slot's too
 		...o.over,
 	}, sampler ? sampler.latest()?.sample.level ?? null : undefined);
 	// A red held 30 minutes is told to the head tower with the top memory (rednotice.ts): beside the look, never awaited by it, as its `ps` may take seconds.
 	const red = o.over && !o.red ? undefined : createRedNotice({ dir: capDir(boardDir), now: o.now, log: o.log, head: () => o.towers()?.head.status()?.workspace !== undefined, tellHead, sessions: () => known, ramBytes: totalmem(), ...o.red });
+	const look = metered(o.meter, "capacity-tick", () => watch.tick());
 	let busy = false;
 	const tick = () => {
 		if (busy) return;
 		busy = true;
-		void watch.tick().then((dev) => void (dev && red?.look(dev, watch.slept()))).catch((error: Error) => o.log("capacity-error", { text: error.message.slice(0, 200) })).finally(() => (busy = false));
+		void look().then((dev) => void (dev && red?.look(dev, watch.slept()))).catch((error: Error) => o.log("capacity-error", { text: error.message.slice(0, 200) })).finally(() => (busy = false));
 	};
 	const unsubscribe = o.cars?.book.onState(() => { void pool.kick().catch((error: Error) => o.log('wait-error', { text: error.message.slice(0, 200) })); });
 	const timer = setInterval(tick, o.every ?? 60_000);

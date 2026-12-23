@@ -33,6 +33,7 @@ import type { SlipDeps } from "./towerdirect.ts";
 
 
 export interface TowersOptions {
+	meter?: import("./costmeter.ts").JobMeter;
 	slot: Slot;
 	cfg: Config;
 	terminal?: TerminalOperations;

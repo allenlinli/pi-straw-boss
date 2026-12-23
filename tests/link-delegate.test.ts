@@ -123,6 +123,19 @@ test("an approval arrives whole: the tower's notice and the raiser's line carry 
 	assert.ok(b.posts.find((p) => p.to.includes(RAISER))!.text.includes(`«${words}»`), "the raiser");
 });
 
+test("a long approval: the tower's notice carries its first 2,000 characters and says where the whole of it is, which board_read shows on this computer alone; the raiser gets it whole", async () => {
+	const words = `Approved with conditions: ${"keep the old timer until Friday; ".repeat(200)}`.slice(0, 5000) + "Z", b = box(), m = mac({ caps: [...APPROVAL_CAPS, "approval.whole"] });
+	await memoryTool(toolEnv(b), CARD_ARGS);
+	await pump(b, BOX, "waydosoft", m);
+	await m.router.act("s-work", "L1", "done", words);
+	await pump(m, MAC, "mac", b);
+	const notice = b.notices.at(-1)!.text;
+	assert.ok(notice.includes(`«${words.slice(0, 2000)}…» (the first 2,000 of 5,001 characters; read all of it for a day with board_read {only:"waits", wait:"L1"})`), notice.slice(-400));
+	assert.ok(b.posts.find((p) => p.to.includes(RAISER))!.text.includes(`«${words}»`), "the raiser");
+	assert.equal(b.router.view({ wait: "L1" })[0]?.answer, words);
+	assert.deepEqual([b.router.view({}), b.router.view({ teams: ["t1"], wait: "L1" }).map((w) => w.answer)], [[], []], "closed: only when it is asked for; never in a teammate's turn");
+});
+
 test("a device that would cut an approval gets none over 300 characters: the call says so, the wait stays open, and a shorter one goes", async () => {
 	const b = box(), m = mac();
 	await memoryTool(toolEnv(b), CARD_ARGS);

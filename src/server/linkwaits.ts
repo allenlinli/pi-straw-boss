@@ -35,7 +35,7 @@ import { cardedOf } from "./waitreach.ts";
 // Out (this computer waits): a tower run's `tower_send` with `waitsOn` records the wait it sent for its raiser; the other end's states come back and the raiser is told in a code-written line. The wait closes when its ask is answered, when
 // the other end says done or declined, when the raiser cancels it or is gone for two sweeps, or after 7 days.
 
-export const WAIT_KEEP_MS = 7 * 86_400_000, CLOSED_KEEP_MS = 24 * 3600_000, CARDS_PER_DEVICE = 3, TEXT_SHOWN = 2048, GONE_SWEEPS = 2;
+export const WAIT_KEEP_MS = 7 * 86_400_000, CLOSED_KEEP_MS = 24 * 3600_000, CARDS_PER_DEVICE = 3, TEXT_SHOWN = 2048, APPROVAL_SHOWN = 2000, GONE_SWEEPS = 2;
 /** The bounds a device holds in a workspace's ledger: open waits on this computer (one more stays in the inbox until one closes) and closed entries kept (the oldest go first). The text is kept as `board_read` shows it. */
 export const OPEN_PER_DEVICE = 25, OPEN_TOTAL_PER_DEVICE = 100, CLOSED_PER_DEVICE = 25;
 type WaitLimit = typeof OPEN_PER_DEVICE | typeof OPEN_TOTAL_PER_DEVICE;
@@ -97,6 +97,8 @@ export interface LinkWait extends WaitMarks {
 	heldBy?: string;
 	/** Out, while held for a slot: the bound the peer hit. Older receipts and rows mean 25. */
 	heldLimit?: WaitLimit;
+	/** Out, kind approval: the delegate's words, kept while the closed entry is when the tower's notice carries only their beginning. */
+	answer?: string;
 	/** Out, kind approval (D14): the card this computer sent its boss's delegate, kept to raise it as it was when the delegate does not approve it. */
 	approval?: Approval;
 	/** In: the `L<n>` (its number) of the approval that took this wait's card to the boss's delegate; the sweep leaves the wait alone while that is open. */
@@ -509,7 +511,10 @@ export function createLinkWaits(d: WaitsDeps) {
 		}
 		const said = words, raiser = a.from && !a.from.gone ? a.from : undefined, what = cut(a.card.do, 120);
 		const told = raiser ? await d.post(ws, [raiser.id], `${who}, the boss's delegate, approved what you asked the boss (L${w.n}: ${what}): «${said}». It answered for the boss, not the boss himself: never quote it as the boss's words (not as auth for a strict train target). The tower acts on it.`, "link_wait_state", { wait: `L${w.n}`, peer: peer(w) }).catch(() => false) : false;
-		d.notify?.(ws, `The boss's delegate (${who}) approved the card you sent it (L${w.n}, ${a.card.type}: "${what}"): «${said}». These are the delegate's words, not the boss's: a teammate's answer for the boss, which the boss named that device to give. Act on it as that card's answer and tell whoever waits; never quote it as the boss's words (never as auth for a strict train target).${raiser ? (told ? ` ${raiser.name} got it too.` : ` ${raiser.name} was not reached: tell it yourself.`) : ""}`, `delegate:L${w.n}`);
+		const long = said.length > APPROVAL_SHOWN;
+		if (long) set(ws, w.n, { answer: said });
+		const shown = long ? `«${said.slice(0, APPROVAL_SHOWN)}…» (the first ${APPROVAL_SHOWN.toLocaleString("en")} of ${said.length.toLocaleString("en")} characters; read all of it for a day with board_read {only:"waits", wait:"L${w.n}"})` : `«${said}»`;
+		d.notify?.(ws, `The boss's delegate (${who}) approved the card you sent it (L${w.n}, ${a.card.type}: "${what}"): ${shown}. These are the delegate's words, not the boss's: a teammate's answer for the boss, which the boss named that device to give. Act on it as that card's answer and tell whoever waits; never quote it as the boss's words (never as auth for a strict train target).${raiser ? (told ? ` ${raiser.name} got it too.` : ` ${raiser.name} was not reached: tell it yourself.`) : ""}`, `delegate:L${w.n}`);
 	};
 	/** The delegate device's answer to an approval this computer sent (D14): done counts while that device is still at dispatch here; anything else puts the card on the boss's list with the delegate's words as the reason. */
 	const settle = async (ws: string, w: LinkWait, state: WaitWireState, text: string, by: string): Promise<void> => {
@@ -842,8 +847,8 @@ export function createLinkWaits(d: WaitsDeps) {
 		/** The `waits` section of `board_read`: the open waits of the workspaces given (a local reader's own), or of the teams given (a remote turn's or an ally run's senders). */
 		view(scope: { workspaces?: readonly string[]; teams?: readonly string[]; device?: string; wait?: string }): Record<string, unknown>[] {
 			const wss = scope.workspaces ?? d.workspaces();
-			return wss.flatMap((ws) => readWaits(d.slot, ws).entries.filter((w) => (isOpen(w) || (w.dir === "out" && !!w.text && scope.wait === `L${w.n}`)) && (!scope.teams || scope.teams.includes(w.team)) && (scope.device === undefined || w.device === scope.device)).map((w) => ({
-				id: `L${w.n}`, dir: w.dir, kind: w.kind, device: w.short, label: restrictLabel(w.label), owner: w.owner, what: w.what, ...(w.dir === "in" || w.text ? { text: cut(w.text, TEXT_SHOWN) } : {}), since: iso(w.since), state: w.state, ...(w.state === "held" ? { reason: fullReason(w.heldLimit ?? OPEN_PER_DEVICE) } : w.unresolved || w.pendingLine ? { reason: 'unresolved recipient' } : {}),
+			return wss.flatMap((ws) => readWaits(d.slot, ws).entries.filter((w) => (isOpen(w) || (w.dir === "out" && !!(w.text || (w.answer && !scope.teams)) && scope.wait === `L${w.n}`)) && (!scope.teams || scope.teams.includes(w.team)) && (scope.device === undefined || w.device === scope.device)).map((w) => ({
+				id: `L${w.n}`, dir: w.dir, kind: w.kind, device: w.short, label: restrictLabel(w.label), owner: w.owner, what: w.what, ...(w.dir === "in" || w.text ? { text: cut(w.text, TEXT_SHOWN) } : {}), ...(w.answer && !scope.teams && scope.wait === `L${w.n}` ? { answer: w.answer } : {}), since: iso(w.since), state: w.state, ...(w.state === "held" ? { reason: fullReason(w.heldLimit ?? OPEN_PER_DEVICE) } : w.unresolved || w.pendingLine ? { reason: 'unresolved recipient' } : {}),
 				...(w.toldTo?.length ? { toldTo: w.toldTo.map((m) => m.name) } : {}), ...(w.claimedBy ? { claimedBy: w.claimedBy.name } : {}), ...(w.heldBy ? { heldBy: w.heldBy } : {}), ...(w.raiser ? { raiser: w.raiser.name } : {}), ...(w.card ? { card: w.card } : {}), ...(w.handle ? { handle: w.handle } : {}), ...(w.re !== undefined ? { re: `L${w.re}` } : {}), ...(w.noteOn ? { noteOn: w.noteOn } : {}),
 			})));
 		},

@@ -222,7 +222,7 @@ const IDLE: Verdict = { state: "idle" }, WAITING: Verdict = { state: "waiting" }
 
 /** The rules R1 to R4, R6 and R8 over one session's todos (the spec's table). `dark`: what is not known in this look, for the next one's `World.dark`. */
 export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[]; dark: string[] } {
-	const open = [...h.tracks.values()].filter((t) => t.closed === undefined && (t.status === "in_progress" || t.status === "pending")), byId = new Map(open.map((t) => [t.id, t])), spans = [...w.spans, ...h.still], ran = (from: number) => ranFor(spans, from, w.now);
+	const open = [...h.tracks.values()].filter((t) => t.closed === undefined && (t.status === "in_progress" || t.status === "pending")), byId = new Map([...h.tracks.values()].filter((t) => !t.key.startsWith("moved:")).map((t) => [t.id, t])), spans = [...w.spans, ...h.still], ran = (from: number) => ranFor(spans, from, w.now);
 	const held = new Map(w.claims.map((c) => [fold(c.ticket), c])), me = w.session.slice(0, 8), named = (t: Track, k: Kid) => (k.uid !== undefined ? k.uid === t.key : k.todo === t.id) || (k.id !== undefined && t.runs.includes(k.id)) || t.names.includes(fold(k.name)) || t.tickets.some((x) => carries(fold(k.name), x));
 	const riding = (t: Track) => w.cars?.some((c) => c.item === t.key || c.item === `${me}#${t.id}` || c.tickets.some((x) => t.tickets.includes(fold(x))));
 	const carEnd = (tickets: readonly string[]) => Math.max(0, ...(w.ended ?? []).flatMap((c) => (c.tickets.some((x) => tickets.includes(fold(x))) ? [c.at] : [])));
@@ -260,7 +260,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) || (nameless && t.wait)) return WAITING;
 		if (nameless && hidden(t, "look")) return BLIND; // it names no todo and this one names no wait
 		if (over) return over;
-		return t.wait ? (t.fired !== undefined ? { state: "idle", ended: t.fired } : IDLE) : upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [linkOf(b), ((v) => (v.state === "worked" ? WAITING : v.state === "unknown" ? FAR : v.state === "lead" ? IDLE : v))(verdict(b, seen))]));
+		return any([...(t.fired !== undefined ? [{ state: "idle" as const, ended: t.fired }] : []), upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [linkOf(b), b.closed !== undefined ? { state: "idle", ended: b.closed } : ((v) => (v.state === "worked" ? WAITING : v.state === "unknown" ? FAR : v.state === "lead" ? IDLE : v))(verdict(b, seen))]))]);
 	};
 	const asksFor = (t: Track) => (t.ticket !== undefined || t.pool !== undefined) && (t.status === "in_progress" || t.tickets.some((x) => held.has(x))), shown = (t: Track) => t.status === "in_progress" || asksFor(t);
 	const verdict = (t: Track, from: ReadonlySet<string> = new Set()): Verdict => {

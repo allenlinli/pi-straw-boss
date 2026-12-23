@@ -445,3 +445,10 @@ test("a monitor that fired before a rotation has fired after it", () => {
 	const next = new Branch().add(NOW - HOUR, { type: "custom", customType: CLAIMS, data: JSON.parse(JSON.stringify({ carried: { from: "old", ...recordOf(before.history(NOW - HOUR)) } })) }).list(NOW - HOUR + 1, [row(1, { metadata: { waitsOn: monitor } })]);
 	assert.deepEqual([stateOf(before), stateOf(next)], ["worked", "worked"]);
 });
+
+test("words beside a blocker do not hide it: what blocks the todo is worked on, so the todo waits", () => {
+	const of = (kids: ReturnType<typeof kid>[]) => asks(new Branch().list(NOW - 5 * DAY, [row(1, { blockedBy: [2], metadata: { waitsOn: "after the API" } }), row(2, { subject: "tidy", owner: "w" })]), { kids }).length;
+	assert.deepEqual([of([kid("w")]), of([])], [0, 1]);
+	const done = (at: number) => stateOf(new Branch().list(NOW - 5 * DAY, [row(1, { blockedBy: [2] }), row(2, { subject: "tidy" })]).delta(at, row(2, { subject: "tidy", status: "completed" })));
+	assert.deepEqual([done(NOW - 2 * HOUR), done(NOW - 30 * HOUR)], ["worked", "unworked"], "its end gives a day, as a link's does");
+});

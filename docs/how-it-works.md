@@ -1235,7 +1235,7 @@ The requester gets at most two noWake lines per round: where its work was offere
 
 ### A main's topic
 
-Since 0.124.0 each main carries a topic: a short name, a one-line scope, and the repos or app folders it owns. The tower decides topics, sb holds a main to its topic at the tool layer, and work outside it goes with `call_tower` `why: route` to the main whose topic covers it, or to the tower ([spec](specs/2026-11-30-topic-mains.md)). sb also keeps the replies a main owes and reminds it of them.
+Since 0.124.0 each main carries a topic: a short name, a one-line scope, and the repos or app folders it owns. The tower decides topics, sb tells a main when a tool call goes outside its topic, and the main can go on or hand the work over with `call_tower` `why: route` to the main whose topic covers it, or to the tower ([spec](specs/2026-11-30-topic-mains.md)). sb also keeps the replies a main owes and reminds it of them.
 
 <details>
 <summary>Details</summary>

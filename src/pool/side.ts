@@ -26,7 +26,7 @@ export interface Side {
 	/** A dispatched item's process facts (docs/specs/2026-12-11-tower-dispatch.md §8): its offers and what became of them; the rest of `dispatch` is the record's `ext.sb.dispatch`. */ dispatch?: SideDispatch;
 }
 /** The dispatch facts the sidecar keeps (§8): offers and declines are sidecar facts (work store §1). */
-const SIDE_KEYS = ["offers", "opened", "returned", "handed", "withdrawn", "noted"] as const;
+const SIDE_KEYS = ["offers", "past", "opened", "returned", "handed", "withdrawn", "noted"] as const;
 export type SideDispatch = Pick<Dispatch, (typeof SIDE_KEYS)[number]>;
 const SIDE_ONLY = ["removed", "pending", "awayEnded"] as const;
 export const sideFile = (pool: string, id: string) => join(pool, "side", `${id}.json`);

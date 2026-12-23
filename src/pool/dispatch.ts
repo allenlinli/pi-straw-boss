@@ -12,8 +12,10 @@ const MIN = 60_000;
 export const OFFER_MS = FOR_MS;
 /** At most three rounds (M8): a give-back that would make round 4 holds the item for the boss. */
 export const MAX_ROUND = 3;
+/** Older coordinator sessions publish no kind. */
+export const TAKES: ReadonlySet<string | undefined | null> = new Set([undefined, null, "coordinator", "standing"]);
 export type OfferOutcome = "accepted" | "declined" | "timeout" | "closed" | "failed";
-export interface Offer { to: string; at: number; round: number; by: "sb" | "run"; dlv: string; outcome?: OfferOutcome; why?: string; /** The tower identity that made it (a hand-over's receiver gets one of its own, M11). */ tower?: string; /** A pi tower's `pool post {for}`: the server's look sends it, and its 15 minutes start then. */ queued?: true; /** The intake told its main once that a text reply does not take it (RV-F009). */ hinted?: number }
+export interface Offer { /** Session which held the previous round, if it offered on. */ from?: string; to: string; at: number; round: number; by: "sb" | "run"; dlv: string; outcome?: OfferOutcome; why?: string; /** The tower identity that made it (a hand-over's receiver gets one of its own, M11). */ tower?: string; /** A pi tower's `pool post {for}`: the server's look sends it, and its 15 minutes start then. */ queued?: true; /** The intake told its main once that a text reply does not take it (RV-F009). */ hinted?: number }
 export interface Requester { id: string; name?: string; tower?: true; /** A tower requester's workspace, named in the result line (RV-F018). */ workspace?: string }
 export interface Dispatch {
 	v: 1;
@@ -32,6 +34,8 @@ export interface Dispatch {
 	round: number;
 	held?: { at: number };
 	offers: Offer[];
+	/** Give-backs outlive the rolling history and the last opened main. */
+	past?: string[];
 	opened?: MainLaunch & { main: string; at: number; round: number; failed?: number };
 	/** `giveBack`: a holder gave it back and this round starts fresh (TD-F002); a decline, timeout or failed open leaves it out. */ returned?: { at: number; round: number; why: string; told?: number; giveBack?: true };
 	handed?: MainLaunch & { to: string; from: string; at: number; round: number; told?: number };
@@ -101,7 +105,7 @@ export function stateOf(it: Item): DState | undefined {
 }
 
 /** The sessions an item was offered to (failed deliveries aside), held by, or opened for: never offered it again (M4). */
-export const touched = (it: Item) => [...new Set([...(it.dispatch?.offers ?? []).filter(counted).map((o) => o.to), ...it.history.filter((h) => h.what === "claimed" && h.by).map((h) => h.by!), ...(it.claim ? [it.claim.by] : []), ...(it.dispatch?.opened ? [it.dispatch.opened.main] : [])])];
+export const touched = (it: Item) => [...new Set([...(it.dispatch?.past ?? []), ...(it.dispatch?.offers ?? []).filter(counted).map((o) => o.to), ...it.history.filter((h) => h.what === "claimed" && h.by).map((h) => h.by!), ...(it.claim ? [it.claim.by] : []), ...(it.dispatch?.opened ? [it.dispatch.opened.main] : [])])];
 /** Lineage of a session: itself, then each successor (pool/lineage.ts `lineageOf`), the caller's IO. */
 export type LineageOf = (session: string) => readonly string[];
 const related = (a: string, b: string, lineage: LineageOf) => a === b || lineage(a).includes(b) || lineage(b).includes(a);
@@ -164,10 +168,13 @@ export const withHanded = (it: Dispatched, to: string, now: number, launch?: Mai
  * words stay as they came.
  */
 export function withGiveBack(it: Dispatched, now: number, why: string, holderCopy?: string): Dispatched {
-	const d = it.dispatch, copy = holderCopy && holderCopy !== it.task.description ? holderCopy.slice(0, 4000) : d.holderCopy;
+	const { for: _for, dispatch, ...rest } = it;
+	// A holder may give it back before the minute look has observed its claim.
+	const { noted: _noted, ...prior } = (it.claim && pendingOffer(dispatch) ? withOutcome(it, "accepted", now).dispatch : dispatch);
+	const d = it.claim ? { ...prior, past: [...(prior.past ?? []), it.claim.by] } : prior, copy = holderCopy && holderCopy !== it.task.description ? holderCopy.slice(0, 4000) : d.holderCopy;
 	const next: Dispatch = d.round >= MAX_ROUND ? { ...d, ...(copy ? { holderCopy: copy } : {}), held: { at: now }, returned: { at: now, round: d.round, why } } : { ...d, ...(copy ? { holderCopy: copy } : {}), round: d.round + 1, returned: { at: now, round: d.round + 1, why, giveBack: true } };
 	const cwd = typeof it.task.metadata?.cwd === "string" ? it.task.metadata.cwd : it.project;
-	return { ...it, task: { ...it.task, ...dispatchTask(next, cwd, it.task), subject: it.task.subject, anchor: it.task.anchor }, dispatch: next };
+	return { ...rest, task: { ...it.task, ...dispatchTask(next, cwd, it.task), subject: it.task.subject, anchor: it.task.anchor }, dispatch: next };
 }
 /** Back to the pool with no holder's give-back (TD-F007): an opener that never joined is a failed open; a pending offer is declined; else returned in the same round. */
 export const withRelease = (it: Dispatched, now: number, why: string): Dispatched => (releasesOnClose(it) ? withOpenFailed(it, now) : pendingOffer(it.dispatch) ? withOutcome(it, "declined", now, why) : { ...it, dispatch: { ...it.dispatch, returned: { at: now, round: it.dispatch.round, why } } });
@@ -242,6 +249,7 @@ export function offerNotice(it: Dispatched, topic: { name: string; scope: string
 		`sb dispatch: pool item ${it.id} «${it.task.subject}» for ${who(it.dispatch.requester)}, work in ${place}.`,
 		`${topic ? `Your topic «${topic.name}»: ${topic.scope}. ` : ""}Take it only if that scope fits:`,
 		`  pool ${claim}   (it lands in your todos with the request as it came, the requester, and its check)`,
+		"Once claimed, choose how to do it: yourself, with subagents (including nested ones), or offer it on with pool {action: \"offer\", item, for: <main id>}. For a new main, ask the tower or, as project lead, use boss_open_main {pool: <item>}.",
 		"Not your scope:",
 		`  pool ${ret}`,
 		`A text reply does not take it, and neither does starting the work: only pool claim does. No answer by ${hhmm(until)} (15 min) returns it to the tower, which opens another main.`,

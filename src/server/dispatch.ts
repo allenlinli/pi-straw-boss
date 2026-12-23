@@ -9,7 +9,7 @@ import { netMembers } from "../reach.ts";
 import type { WorkEvent } from "./runevents.ts";
 import { routeMatch, towerSender } from "./topicroute.ts";
 import { lineageHead, lineageOf } from "../pool/lineage.ts";
-import { clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
+import { TAKES, clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
 import { type Item, WAITS_EVERY_MS, withHistory } from "../pool/rule.ts";
 import { findItem, newUid, poolEnabled, poolKey, postItemOnce, readItem, readItems, readPools, updateItem } from "../pool/store.ts";
 import { projectLinks } from '../pool/waitstore.ts';
@@ -127,11 +127,22 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 			return void book(it, "withdrawn", p?.to ?? d.withdrawn.by);
 		}
 		// An offer's outcome: accepted by its lineage's claim, declined (pool return on the open item), closed by the holder facts, or 15 minutes with no answer.
-		if (p?.queued && now - p.at < OFFER_MS && !closedLineage(h, p.to)) { // a pi tower's directed post (§4, the resident tower): the offer goes now, as kind=dispatch under the server's name, unless 15 min passed since the post or its main closed (TD-F004)
+		if (p?.queued && it.state === "open" && now - p.at < OFFER_MS && !closedLineage(h, p.to)) { // a pi tower's directed post (§4, the resident tower): the offer goes now, as kind=dispatch under the server's name, unless 15 min passed since the post or its main closed (TD-F004)
 			if (waiting(it, now)) return;
 			const send = (to: string, text: string) => (h.offer ? h.offer(to, text, it.id) : (h.tell ?? h.note)(to, text));
 			const sent = await send(p.to, offerNotice(it, readTopic(topicsDir(h.stateDir), p.to), now + OFFER_MS, typeof it.task.metadata?.cwd === "string" ? targetName(it.task.metadata.cwd) : it.project)).catch(() => false);
-			if (sent) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...x, for: { session: p.to, until: now + OFFER_MS }, dispatch: { ...x.dispatch, offers: x.dispatch.offers.map((o) => (o.dlv === p.dlv && o.round === p.round ? (({ queued: _q, ...r }) => ({ ...r, at: now }))(o) : o)) } } : undefined));
+			// Another holder may already have passed it on while the send was in flight.
+			const next = updateItem(h.stateDir, key, it.id, undefined, x => {
+				if (!isDispatched(x) || x.state !== "open" || x.dispatch.round !== p.round || pendingOffer(x.dispatch)?.dlv !== p.dlv) return;
+				if (!sent) return p.from ? withOutcome(x, "declined", now, "offer delivery failed") : undefined;
+				const { queued: _queued, ...delivered } = p;
+				return { ...x, for: { session: p.to, until: now + OFFER_MS }, dispatch: { ...x.dispatch, offers: x.dispatch.offers.map(o => o.dlv === p.dlv && o.round === p.round ? { ...delivered, at: now } : o) } };
+			});
+			if (next && isDispatched(next) && p.from) {
+				book(next, sent ? "offered on" : "delivery failed", p.to);
+				if (sent && d.requester.tower) h.expect?.(d.requester.id, p.to);
+				if (!sent) await returned(next, key, "declined");
+			}
 			return;
 		}
 		if (p) {
@@ -145,7 +156,7 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 				else if (now - p.at >= OFFER_MS) outcome = "timeout";
 			}
 			if (!outcome) return;
-			const next = updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && pendingOffer(x.dispatch)?.dlv === p.dlv ? withOutcome(x, outcome!, now, why) : undefined)) as Dispatched | undefined;
+			const next = updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.state === it.state && x.dispatch.round === p.round && pendingOffer(x.dispatch)?.dlv === p.dlv ? withOutcome(x, outcome!, now, why) : undefined)) as Dispatched | undefined;
 			if (!next) return;
 			h.log("dispatch", { item: it.id, outcome, to: p.to });
 			book(next, outcome, p.to);
@@ -176,12 +187,12 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 		const r = it.dispatch.requester;
 		if (r.tower) h.expect?.(r.id, by);
 		else await h.note(r.id, takenLine(it, { id: by, name: name(by) })).catch(() => false);
-		updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...x, dispatch: { ...x.dispatch, noted: { ...x.dispatch.noted, outcome: now } } } : undefined));
+		updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.round === it.dispatch.round && x.claim?.by === by ? { ...x, dispatch: { ...x.dispatch, noted: { ...x.dispatch.noted, outcome: now } } } : undefined));
 	}
 	async function returned(it: Dispatched, key: string, outcome: string): Promise<void> {
 		const d = it.dispatch, at = d.returned?.at ?? now;
 		const ok = await toTower(it, (pi) => returnedNotice(it, pi), `dispatch:${it.id}#${d.round}:${outcome}:${at}${outcome === "again" ? `:${now}` : ""}`);
-		if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.returned ? { ...x, dispatch: { ...x.dispatch, returned: { ...x.dispatch.returned, told: now } } } : undefined));
+		if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.round === d.round && x.dispatch.returned?.at === at ? { ...x, dispatch: { ...x.dispatch, returned: { ...x.dispatch.returned, told: now } } } : undefined));
 		if (outcome === "held" || outcome === "returned") book(it, outcome, it.claim?.by ?? d.offers.at(-1)?.to ?? d.tower);
 	}
 }
@@ -207,8 +218,6 @@ export interface RunSide {
 	note?(session: string, text: string): Promise<unknown>;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 }
-/** Kinds of main that take dispatched work: a coordinator or standing main (§4 step 1, RV-F017). */
-const TAKES = new Set<string | undefined | null>([undefined, null, "coordinator", "standing"]);
 const towerRequester = (h: RunSide): Requester => ({ id: h.identity, name: `tower of ${h.label}`, tower: true, workspace: h.label });
 /** The requester of a work event (§3): its sender when that is a session, else the forwarding tower. */
 export function requesterOf(h: RunSide, ev: WorkEvent): Requester {

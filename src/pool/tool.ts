@@ -1,3 +1,5 @@
+import { checkReceiver, passDispatch } from './pass.ts';
+import type { Reach } from '../reach.ts';
 import { poolList } from './list.ts';
 import { ticketField } from '../boardticket.ts';
 import { checkPushWaits, postWaits, poolWait, postWhat } from './waittool.ts';
@@ -27,9 +29,9 @@ import { branchProblem } from "../workerslip.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post what/move; claim top item/ticket to todos. {item,device}: claim pulls, post approves. post/wait: waitsOn (all), until ISO/2h. wait item/#todo. done item/release. return: release/decline. list open; all adds taken. promote item: create its ticket on notice or boss request.";
+export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release. return/decline. offer held dispatch: item,for. list (all adds taken). promote item to ticket on notice/boss request.";
 export const poolParameters = () => Type.Object({
-	action: Type.String({ enum: ["post", "wait", "claim", "done", "return", "drop", "unplaceable", "list", "promote"] }),
+	action: Type.String({ enum: ["post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote"] }),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
 	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
@@ -48,6 +50,7 @@ function dispatchMine(it: Item, session: string, lineage: (s: string) => readonl
 	return [it.for?.session, it.claim?.by, offer].find((s): s is string => s !== undefined && ours(s));
 }
 export interface PoolDeps {
+	read?: Reach["read"];
 	ask?: Ask | undefined;
 	pull?(item:string,device:string,approve:boolean):Promise<string>;
 	priorityProof?: TurnProof;
@@ -159,7 +162,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		if (d.remote()) throw new Error("a teammate's turn takes no pool action here: this computer's pool is its own"); // review F017
 		if (!who() && p.action !== 'wait') throw new Error('this agent may only post or wait; only a tab main claims');
 		// A dispatched item named explicitly is found across pools when it is the caller's lineage's offer or claim (docs/specs/2026-12-11-tower-dispatch.md §5, RV-F001, RV-F022), or its requester's to withdraw (A2).
-		const named = typeof p.item === "string" && ["claim", "return", "drop"].includes(String(p.action)) ? findItem(guiDir, p.item) : undefined;
+		const named = typeof p.item === "string" && ["claim", "return", "offer", "drop"].includes(String(p.action)) ? findItem(guiDir, p.item) : undefined;
 		const across = named && named.item.dispatch && (dispatchMine(named.item, me(), lineage) || (p.action === "drop" && (named.item.dispatch.requester.id === me() || lineage(named.item.dispatch.requester.id).includes(me())))) ? named : undefined;
 		const { key, project } = across ? { key: across.key, project: across.item.project } : projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined);
 		if (p.action === 'wait') {
@@ -196,9 +199,17 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (refusal) throw new Error(`Not marked: ${refusal}`);
 			return { text: `Marked ${id} unplaceable; the sb server tells the head tower once at its next look.`, details: { item: id } };
 		}
-		if (p.action === "return") {
+		if (p.action === "offer" || p.action === "return") {
 			if (it.state !== "claimed" || !it.claim || !mine(it.claim.by)) throw new Error(`Pool item ${id} is not yours to return`);
 			const copy = (ledgerList(s.branch())?.tasks ?? []).filter((t) => isObject(t.metadata) && isObject(t.metadata.pool) && t.metadata.pool.item === id && t.metadata.pool.claim === it.claim!.n).at(-1);
+			if (p.action === "offer") {
+				if (!d.read || who() !== "main" || s.openedBy?.startsWith("link:") || !it.dispatch || typeof p.for !== "string" || !p.for.trim() || Object.keys(p).some(k => !["action", "item", "for"].includes(k))) throw new Error("offer takes a dispatched item you hold and for: a local main's session id");
+				const by = me(), to = (await forOf(p.for))!, net = await d.read();
+				if (by !== me() || d.remote() || who() !== "main" || s.closing || s.saved.successor) throw new Error("The holding main changed");
+				checkReceiver(guiDir, net, it, to);
+				passDispatch(guiDir, key, it, by, cfg.now(), to, copy);
+				return { text: `Offered ${id} on to ${to}. Delete your old todo copy. A decline, failed send or silence for 15 minutes goes to the tower.`, details: { item: id, to } };
+			}
 			returnItem(guiDir, key, id, { n: it.claim.n, now, why: why ?? "given back", ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
 			return { text: `Returned ${id} to the pool with your latest copy. Delete your own copy of it (todo update status deleted).`, details: { item: id } };
 		}

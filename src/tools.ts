@@ -256,12 +256,17 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 						const next = await deliverHandoff({ pi, s, guiDir, me, cfg }, {
 							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next),
 						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) });
-						mainDuty.passLead(next.main);
+						let unled = "";
+						const seat = s.lead;
+						try { mainDuty.passLead(next.main); } catch (error) { // the handover is committed: the rest of it goes on
+							unled = ` The lead seat of project ${seat} did not pass (${(error as Error).message}): once you gave it up, your successor takes it with boss_duty standing and lead: true, and the boss is asked.`;
+							tell(unled.trim(), "warning");
+						}
 						const forked = (await forks?.inherit(next.main, ctx)) || ""; // the handoff was delivered: the forks change owner at the handover's commit point, never before (fork-review-F008)
 						noteLedger(guiDir, { kind: "handover", id: next.main, session: me(), workspace: s.at.workspaceId }, cfg.now(), (text) => tell(text, "warning")); // the ledger's `handover` (server/ledger.ts): the successor's id
 						const told = await openTower(undefined, false).then((tower) => post(tower.id, handedNotice(name, me(), next), "call_tower", "tower", false, undefined, "milestone", { handedTo: next.main })).then((r) => r.status === "sent", () => false);
 						const closer = told ? "your workspace's tower was told too" : "no tower of this workspace took the notice";
-						return { text: `Opened your successor in tab ${next.tab} (session ${next.main}) and handed it ${path}. ${todos.written ? `Wrote ${todos.count} tasks to ${todos.path}.` : `No todos file written (0 tasks exported): ${todos.reason}.`} When it tells you it took over, give up your role as your rule says: boss_duty coordinator (if you are standing, integrator or releaser), boss_rename to "old ${name} (handed over to ${next.main.slice(0, 8)})", leave transferred monitors and loops alone, and end your turn. Its takeover reaches sb too: sb then closes this session and its pane once nothing of yours runs (no subagent, monitor, loop, watch, dialog, or queued message), under auto mode too, and sends a subagent result that reaches you meanwhile to your successor itself; do not ask the boss to close you (${closer}).${forked && ` ${forked}`}${reminder}`, details: { ...next, towerTold: told, todos } };
+						return { text: `Opened your successor in tab ${next.tab} (session ${next.main}) and handed it ${path}. ${todos.written ? `Wrote ${todos.count} tasks to ${todos.path}.` : `No todos file written (0 tasks exported): ${todos.reason}.`} When it tells you it took over, give up your role as your rule says: boss_duty coordinator (if you are standing, integrator or releaser), boss_rename to "old ${name} (handed over to ${next.main.slice(0, 8)})", leave transferred monitors and loops alone, and end your turn. Its takeover reaches sb too: sb then closes this session and its pane once nothing of yours runs (no subagent, monitor, loop, watch, dialog, or queued message), under auto mode too, and sends a subagent result that reaches you meanwhile to your successor itself; do not ask the boss to close you (${closer}).${unled}${forked && ` ${forked}`}${reminder}`, details: { ...next, towerTold: told, todos } };
 					} finally {
 						s.handing = false;
 					}

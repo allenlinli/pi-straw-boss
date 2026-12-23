@@ -194,6 +194,19 @@ test("T4 review F001: a standing main a Herdr restore resumes is told to re-arm 
 	const arms = back.sent.filter((m) => m.customType === ARM_MESSAGE);
 	assert.deepEqual(arms.map((m) => [m.content, m.triggerTurn]), [[`Straw Boss: a Herdr restart resumed this standing main. ${REARM_TEXT}`, true]], "the revive's and the successor's text, once");
 });
+test("a releaser a Herdr restore resumes is told to re-arm too (docs/specs/2026-12-23-lead.md)", async () => {
+	const cwd = join(world.stateDir, "acme"), deps = { cwd: () => cwd };
+	mkdirSync(join(cwd, ".straw-boss"), { recursive: true });
+	writeFileSync(join(cwd, ".straw-boss", "apps.json"), "{}");
+	world.herdr.addTab("wA:t7", TOWER_LABEL, "wA:p7");
+	await pi({ id: "tower-1", pane: "wA:p7", tab: "wA:t7", env: { STRAW_BOSS_ROLE: "tower" } }, FILES.tower);
+	const main = await pi({ id: "main-1", pane: "wA:p1", tab: "wA:t1", deps }, FILES.main);
+	await main.promote();
+	await main.tool("boss_duty", { duty: "releaser", reason: "it ships" });
+	const [, back] = await restore([{ id: "tower-2", pane: "wA:p7", file: FILES.tower }, { id: "main-2", pane: "wA:p1", file: FILES.main, deps }]) as [Agent, Agent];
+	await until(() => back.sent.some((m) => m.customType === ARM_MESSAGE), "the re-arm text");
+	assert.deepEqual(back.sent.filter((m) => m.customType === ARM_MESSAGE).map((m) => m.content), [`Straw Boss: a Herdr restart resumed this release main. ${REARM_TEXT}`]);
+});
 test("a coordinator main a Herdr restore resumes gets no re-arm text", async () => {
 	await net();
 	const [, back] = await restore([{ id: "tower-2", pane: "wA:p7", file: FILES.tower }, { id: "main-2", pane: "wA:p1", file: FILES.main }]) as [Agent, Agent];

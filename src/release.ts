@@ -4,7 +4,7 @@ import { projectSeat, seatMain, seatOwner } from "./seat.ts";
 import type { Kit } from "./state.ts";
 import { checkoutProject } from "./train/appsconfig.ts";
 
-export const releaseSeat = (kit: Kit) => projectSeat(kit, "releasers", "release duty", (project) => `Project ${project} already has a releaser or its seat is unavailable. Use call_peer to: releaser.`);
+export const releaseSeat = (kit: Kit) => projectSeat(kit, "releasers", checkoutProject, "release duty", (project) => `Project ${project} already has a releaser or its seat is unavailable. Use call_peer to: releaser.`);
 
 /** The releaser's question never follows a display name across projects. Older integrators
  * lack an opener marker; in that case verify their checkout against the releaser's project. */

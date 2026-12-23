@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
 import { boardResult } from "../src/boardlevels.ts";
 import { ARM_IDLE_MS, ARM_MESSAGE } from "../src/idlewake.ts";
-import { leadOf, leadSessions } from "../src/lead.ts";
+import { leadOf, leadProject, leadSessions } from "../src/lead.ts";
 import { ARM_TEXT, REARM_TEXT } from "../src/moments.ts";
 import { buildNet } from "../src/net.ts";
 import { instructions } from "../src/transfer/text.ts";
@@ -18,7 +18,7 @@ let world: World;
 beforeEach(() => { world = new World(); });
 afterEach(() => world.stopAll());
 
-interface TabOptions { project?: string; duty?: string; dir?: string; off?: boolean; apps?: boolean; deps?: Record<string, unknown>; entries?: { customType: string; data: unknown }[]; ui?: boolean; name?: string }
+interface TabOptions { project?: string; duty?: string; dir?: string; off?: boolean; apps?: boolean; deps?: Record<string, unknown>; entries?: { customType: string; data: unknown }[]; ui?: boolean; name?: string; /** Its first writes of a seat fail, until `failLead` is set false. */ failLead?: boolean }
 /** A promoted main in tab `n` with a checkout of `project`; `apps: false` leaves the checkout without apps.json. */
 async function tab(id: string, n: number, o: TabOptions = {}) {
 	const cwd = o.dir ?? join(world.stateDir, id), pane = `wA:p${n}`;
@@ -28,9 +28,17 @@ async function tab(id: string, n: number, o: TabOptions = {}) {
 	const a = world.agent({ id, name: o.name ?? id, pane, tab: `wA:t${n}`, ui: o.ui !== false, deps: { cwd: () => cwd, ...o.deps }, env: o.off ? { STRAW_BOSS_INTEGRATION: "off" } : {}, entries: o.entries ?? (o.duty ? [{ customType: "straw-boss", data: { duty: o.duty } }] : []) });
 	world.herdr.pane(pane).cwd = a.cwd = cwd;
 	a.file = join(world.stateDir, `2026-12-23T00-00-00-000Z_${id}.jsonl`);
+	const failing = Object.assign(a, { failLead: o.failLead === true });
+	if (o.failLead) {
+		const push = a.entries.push.bind(a.entries);
+		a.entries.push = (...rows) => {
+			if (failing.failLead && rows.some((r) => (r.data as { lead?: unknown } | undefined)?.lead)) throw new Error("disk full");
+			return push(...rows);
+		};
+	}
 	await a.start();
 	await a.promote();
-	return a;
+	return failing;
 }
 const textOf = (r: { content: { type: string; text?: string }[] }) => r.content.map((c) => c.text).join("");
 const duty = (a: Agent, params: Record<string, unknown> = {}, call = {}) => a.tool("boss_duty", { duty: "standing", reason: "coordinate acme", ...params }, call);
@@ -99,7 +107,8 @@ test("the confirm: a no, no answer in time, and an interrupted turn leave the ki
 test("auto mode never answers the confirm: it waits for the boss, and his yes counts", async () => {
 	const a = await tab("a", 1);
 	writeFileSync(join(world.stateDir, AUTO_FILE), `${JSON.stringify(seal({ v: 1, rev: 1, on: true, since: "2026-12-23T00:00:00Z", by: { via: "pi", name: "test" } }))}\n`);
-	const call = a.call("boss_duty", { duty: "standing", lead: true, reason: "coordinate acme" }); // pi's run of the call: its tool_call puts the tool in flight, which is when auto mode answers dialogs
+	void a.fire("tool_execution_start", { toolCallId: "lead-1", toolName: "boss_duty", args: {} }); // what puts a tool in flight (src/intercept.ts), the only time auto mode answers a dialog
+	const call = a.call("boss_duty", { duty: "standing", lead: true, reason: "coordinate acme" });
 	await until(() => asked(a).length === 1, "the confirm is drawn");
 	await settle();
 	assert.equal(asked(a)[0]!.settled, false);
@@ -172,7 +181,7 @@ test("a restored lead takes its seat again unasked; one whose seat another holds
 	const late = await tab("a", 1, { entries });
 	assert.equal(mark(1).sb_duty, "standing");
 	assert.equal(lead(), "b");
-	assert.ok(late.notices.some((n) => /already has a lead: session b/.test(n.text)));
+	assert.ok(late.notices.some((n) => /another main took the lead seat of project acme meanwhile \(session b\)/.test(n.text)));
 	await b.stop();
 	await late.stop();
 	await tab("a", 1, { entries: [...late.entries] });
@@ -220,8 +229,116 @@ test("a handover passes the seat: the successor leads without a confirm, call_pe
 	assert.deepEqual(got(next.id), ["before its next turn", "after it"]);
 	assert.deepEqual(got("a"), []);
 	await assert.rejects(duty(a, { lead: true }), /already has a lead/);
+	assert.equal(a.entries.map((e) => e.data as { lead?: unknown }).filter((d) => "lead" in d).at(-1)!.lead, null, "the old main's claim is over in its own entries");
+	await next.tool("boss_duty", { duty: "standing", lead: false, reason: "no need of a lead" });
+	assert.equal(lead(), undefined, "a pass is spent once taken: its heir does not lead again after giving the seat up");
 	await next.stop();
 	assert.equal(lead(), undefined);
+});
+
+test("a pass that cannot be written does not break the handover: the rest of it runs, and the result says the seat did not pass", async () => {
+	const a = await tab("a", 1), handoff = join(world.stateDir, "handoff.md"), dir = join(world.stateDir, "leads", "acme");
+	await take(a);
+	world.autoMains({ cwd: () => a.cwd! });
+	writeFileSync(handoff, "Mind acme.");
+	chmodSync(dir, 0o500);
+	try {
+		const said = textOf(await a.tool("boss_handover", { handoff, reason: "long context" }));
+		assert.match(said, /Opened your successor/);
+		assert.match(said, /lead seat of project acme did not pass.*boss_duty.*lead: true/s);
+		assert.ok(a.notices.some((n) => /lead seat.*did not pass/.test(n.text)));
+	} finally { chmodSync(dir, 0o700); }
+	assert.equal(lead(), "a", "it holds the seat until it gives it up");
+});
+
+test("a successor whose entry cannot be written yet keeps its pass, and sits down at its next turn", async () => {
+	const b = await tab("b", 1);
+	await duty(b);
+	mkdirSync(join(world.stateDir, "leads", "acme"), { recursive: true });
+	writeFileSync(join(world.stateDir, "leads", "acme", "seat.json"), JSON.stringify({ at: 5, heir: "b" }));
+	b.entries.push({ customType: "straw-boss", data: { handoverFrom: { id: "gone" } } });
+	const entries = [...b.entries];
+	await b.stop("reload");
+	const back = await tab("b", 1, { entries, failLead: true });
+	const locked = () => existsSync(join(world.stateDir, "leads", "acme", "main.lock"));
+	assert.equal(locked(), false, "no lock is kept for a seat its entries do not name");
+	assert.equal(lead(), "b", "still the heir");
+	back.failLead = false;
+	await back.fire("agent_settled");
+	assert.equal(locked(), true);
+	assert.equal(lead(), "b");
+	assert.equal(asked(back).length, 0);
+});
+
+test("the boss's newest yes wins: a former lead that starts before the last one takes nothing back, and the last one does", async () => {
+	const a = await tab("a", 1);
+	await take(a);
+	const older = [...a.entries];
+	await a.stop();
+	await new Promise((resolve) => setTimeout(resolve, 5)); // the two grants differ in their millisecond
+	const b = await tab("b", 2);
+	await take(b);
+	const newer = [...b.entries];
+	await b.stop();
+	const again = await tab("a", 1, { entries: older });
+	assert.equal(lead(), undefined);
+	assert.ok(again.notices.some((n) => /another main took the lead seat/.test(n.text)));
+	assert.equal(mark(1).sb_duty, "standing");
+	await tab("b", 2, { entries: newer });
+	assert.equal(lead(), "b");
+});
+
+test("lead: false ends a claim whose restore failed, and a claim for another project takes nothing here", async () => {
+	const entries = [{ customType: "straw-boss", data: { duty: "standing", dutyAt: 7, lead: { project: "acme", at: 7 } } }], b = await tab("b", 2);
+	const dir = join(world.stateDir, "a"), file = join(dir, ".straw-boss", "apps.json");
+	mkdirSync(join(dir, ".straw-boss"), { recursive: true });
+	writeFileSync(file, "{ not json");
+	const a = await tab("a", 1, { dir, entries });
+	writeFileSync(file, JSON.stringify({ integration: { project: "acme" } }));
+	await duty(a, { lead: false });
+	await a.stop("reload");
+	const back = await tab("a", 1, { dir, entries: [...a.entries] });
+	assert.equal(lead(), undefined);
+	await back.stop();
+	writeFileSync(file, JSON.stringify({ integration: { project: "other" } }));
+	const moved = await tab("a", 1, { dir, entries });
+	assert.deepEqual([lead(), lead("other")], [undefined, undefined]);
+	assert.equal(asked(moved).length + asked(b).length, 0);
+});
+
+test("the boss is not asked about a seat that would be refused: a holder the net does not show, and an integrator with trains open", async () => {
+	const a = await tab("a", 1), dir = join(world.stateDir, "leads", "acme");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "main.lock"), JSON.stringify({ train: "ghost", step: 0, pid: process.pid, since: "2026-12-23T00:00:00.000Z" }));
+	assert.match((await settled(Promise.race([duty(a, { lead: true }), until(() => asked(a).length > 0, "no confirm").then(() => { throw new Error("asked"); })]))).error!, /already has a lead: session ghost/);
+	rmSync(join(dir, "main.lock"));
+	const i = await tab("i", 2, { duty: "integrator" });
+	i.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, subject: "train", status: "in_progress", metadata: { sb: { kind: "train", name: "2026-12-23-a" } } }] } });
+	assert.match((await settled(Promise.race([duty(i, { lead: true }), until(() => asked(i).length > 0, "no confirm").then(() => { throw new Error("asked"); })]))).error!, /trains are forming or departing/);
+	assert.equal(asked(a).length + asked(i).length, 0);
+});
+
+test("a submodule's folder is its project's: one seat for both, call_peer finds the lead, with an apps.json and without", async () => {
+	const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always", ...args], { stdio: "ignore" });
+	const origin = join(world.stateDir, "web-origin");
+	mkdirSync(origin);
+	git(origin, "init");
+	git(origin, "commit", "--allow-empty", "-m", "one");
+	let n = 1;
+	for (const project of ["mold", "plain"]) {
+		const root = join(world.stateDir, project), sub = join(root, "apps", "web");
+		mkdirSync(root);
+		git(root, "init");
+		git(root, "submodule", "add", origin, "apps/web");
+		if (project === "mold") (mkdirSync(join(root, ".straw-boss")), writeFileSync(join(root, ".straw-boss", "apps.json"), "{}"));
+		assert.deepEqual([leadProject(root), leadProject(sub)].map((p) => p.ok && p.project), [project, project]);
+		const l = await tab(`${project}-lead`, n++, { dir: root }), s = await tab(`${project}-sub`, n++, { dir: sub });
+		await take(l);
+		await toLead(s, "from the app");
+		assert.deepEqual(got(`${project}-lead`), ["from the app"]);
+		await assert.rejects(duty(s, { lead: true }), new RegExp(`${project} already has a lead`));
+	}
+	assert.deepEqual([...leadSessions(world.stateDir)].sort(), ["mold-lead", "plain-lead"]);
 });
 
 test("call_peer to: integrator and releaser reach the successor of one that handed over", async () => {

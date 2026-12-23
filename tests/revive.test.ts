@@ -273,9 +273,9 @@ test("the revive and the handover texts of a standing main carry the re-arm line
 	const { REARM_TEXT, reviveHandoff } = await import("../src/revive.ts");
 	const { successorPrompt } = await import("../src/reviver.ts");
 	assert.ok(REARM_TEXT.includes("Re-arm your watches, monitors, and loops from your handoff or board: a restart retires them.") && REARM_TEXT.includes("A retired monitor or loop is not finished: check its own end condition before acting on a done-wake."));
-	const row = (kind?: "coordinator" | "integrator" | "standing") => ({ session: DEAD, file: "/f", ...(kind ? { kind } : {}), record: { role: "main" as const, pane: "p", tab: "t", workspace: "wA", file: "/f", at: 0 }, verdict: { state: "dead" as const, reason: "x" } });
+	const row = (kind?: "coordinator" | "integrator" | "releaser" | "standing") => ({ session: DEAD, file: "/f", ...(kind ? { kind } : {}), record: { role: "main" as const, pane: "p", tab: "t", workspace: "wA", file: "/f", at: 0 }, verdict: { state: "dead" as const, reason: "x" } });
 	const base = { tower: { id: "tw", name: "tower" }, tab: "t1", workspace: "Alpha", reason: "back", waits: [], missed: [], now: 0 };
-	assert.ok(reviveHandoff({ ...base, row: row("standing") }).includes(REARM_TEXT), "a revived standing main");
+	for (const kind of ["standing", "releaser"] as const) assert.ok(reviveHandoff({ ...base, row: row(kind) }).includes(REARM_TEXT), `a revived ${kind} main`);
 	for (const kind of [undefined, "coordinator", "integrator"] as const) assert.ok(!reviveHandoff({ ...base, row: row(kind) }).includes("Re-arm"), `a revived ${kind ?? "kindless"} main`);
 	assert.match(reviveHandoff({ ...base, row: row("coordinator"), held: "This device is held by main \"w\"." }), /\nThis device is held by main "w"\.$/, "a held box's revive says so (docs/specs/2026-11-26-device-hold.md)");
 	const ask = { from: { id: "old", name: "ops" }, handoff: "/h.md", reason: "rotate" };

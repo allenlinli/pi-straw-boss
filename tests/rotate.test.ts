@@ -89,7 +89,7 @@ async function main(o: { watches?: unknown[]; teamWork?: boolean; entries?: { cu
 	await o.before?.(); // a member that joins first owns the tab channel, and the main's step-down travels to it as a message
 	const r = repos(), moves = mkdtempSync(join(tmpdir(), "sb-rotate-moves-"));
 	const ask = async (q: Record<string, unknown>) => (q.cmd === "watch-list" ? (await o.gate?.(), { ok: true, watches: o.watches ?? [] }) : { ok: false, error: "not in this test" });
-	const m = world.agent({ id: "main-1", name: "box watch", pane: "wA:p1", tab: "wA:t1", deps: { ask }, ...(o.entries ? { entries: o.entries } : {}) });
+	const m = world.agent({ id: "main-1", name: "box watch", pane: "wA:p1", tab: "wA:t1", deps: { ask, cwd: () => r.sb }, ...(o.entries ? { entries: o.entries } : {}) });
 	m.file = join(mkdtempSync(join(tmpdir(), "psb-rotate-s-")), "2026-11-30T00-00-00-000Z_main-1.jsonl");
 	m.cwd = r.sb;
 	attachLedger(m, moves);

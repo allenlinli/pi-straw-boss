@@ -1,10 +1,10 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Pane, Session } from "./herdr.ts";
 import type { CoordinatorDuty } from "./duty.ts";
 import { holderOf, type LockDeps, takeLock } from "./server/trainlock.ts";
 import type { Kit } from "./state.ts";
-import { checkoutProject } from "./train/appsconfig.ts";
+import type { CheckoutProject } from "./train/appsconfig.ts";
 import { isName } from "./train/spec.ts";
 
 // A duty only one main of a project may hold: the releaser's (release.ts) and the lead's (lead.ts). Cross-process and independent of pane names or
@@ -17,15 +17,22 @@ const CHEAP: LockDeps = { startOf: () => undefined };
 /** The session id in a project's seat, whose process still runs. The lock alone is no recipient: see `seatMain`. */
 export const seatOwner = (dir: string, folder: SeatFolder, project: string, deps?: LockDeps) => holderOf(directory(dir, folder, project), "main", deps)?.train;
 
-const heirFile = (dir: string, folder: SeatFolder, project: string) => join(directory(dir, folder, project), "heir.json");
-/** The successor a holder that handed over passed the seat to, until the next holder sits down. */
-export function seatHeir(dir: string, folder: SeatFolder, project: string): string | undefined {
+/** What outlives the lock: when the seat was last given (`at`), and the successor (`heir`) a holder that handed over passed it to, until the next holder sits down. */
+interface Given { at: number; heir?: string }
+const givenFile = (dir: string, folder: SeatFolder, project: string) => join(directory(dir, folder, project), "seat.json");
+function given(dir: string, folder: SeatFolder, project: string): Given {
 	try {
-		const { to } = JSON.parse(readFileSync(heirFile(dir, folder, project), "utf8")) as { to?: unknown };
-		return typeof to === "string" && to ? to : undefined;
-	} catch { return undefined; }
+		const { at, heir } = JSON.parse(readFileSync(givenFile(dir, folder, project), "utf8")) as Record<keyof Given, unknown>;
+		return { at: typeof at === "number" ? at : 0, ...(typeof heir === "string" && heir ? { heir } : {}) };
+	} catch { return { at: 0 }; }
 }
-const seated = (dir: string, folder: SeatFolder, project: string) => seatOwner(dir, folder, project, CHEAP) ?? seatHeir(dir, folder, project);
+function give(dir: string, folder: SeatFolder, project: string, to: Given) {
+	const file = givenFile(dir, folder, project), temp = `${file}.${process.pid}.tmp`;
+	mkdirSync(directory(dir, folder, project), { recursive: true, mode: 0o700 });
+	writeFileSync(temp, JSON.stringify(to), { mode: 0o600 });
+	renameSync(temp, file);
+}
+const seated = (dir: string, folder: SeatFolder, project: string) => seatOwner(dir, folder, project, CHEAP) ?? given(dir, folder, project).heir;
 
 /** The seat's owner as a live main of the seat's duty: the lock's session, matched against the net at each call. */
 export function seatMain(dir: string, folder: SeatFolder, project: string, duty: CoordinatorDuty, sessions: readonly Session[], ps: readonly Pane[]): { session: Session; pane: Pane } | undefined {
@@ -39,13 +46,13 @@ export function seatSessions(dir: string, folder: SeatFolder): Set<string> {
 	return new Set(projects.flatMap((project) => seated(dir, folder, project) ?? []));
 }
 
-/** `what` names the seat in the refusal to a session that may hold none; `taken` words the refusal of a seat that is held or unavailable. */
-export function projectSeat({ pi, cfg, guiDir, me, s }: Kit, folder: SeatFolder, what: string, taken: (project: string, owner: string | undefined) => string) {
+/** `projectOf` names the project of a folder; `what` names the seat in the refusal to a session that may hold none; `taken` words the refusal of a seat that is held or unavailable. */
+export function projectSeat({ pi, cfg, guiDir, me, s }: Kit, folder: SeatFolder, projectOf: (dir: string) => CheckoutProject, what: string, taken: (project: string, owner: string | undefined) => string) {
 	let held: { project: string; leave(): void } | undefined;
 	const leave = () => { held?.leave(); held = undefined; };
 	pi.on("session_shutdown", leave);
 	const project = () => {
-		const read = checkoutProject(cfg.cwd(), { fileless: folder === "leads" });
+		const read = projectOf(cfg.cwd());
 		if (!read.ok) throw new Error(read.refusal);
 		return read.project;
 	};
@@ -56,8 +63,10 @@ export function projectSeat({ pi, cfg, guiDir, me, s }: Kit, folder: SeatFolder,
 		/** Who sits there now, by the lock alone; undefined too while the project is unknown. */
 		owner: () => { try { return seatOwner(guiDir, folder, project()); } catch { return undefined; } },
 		/** Whether a main that handed over left the seat to this session. */
-		passed: () => { try { return seatHeir(guiDir, folder, project()) === me(); } catch { return false; } },
-		/** Sits down and returns the project. */
+		passed: () => { try { return given(guiDir, folder, project()).heir === me(); } catch { return false; } },
+		/** Whether the seat was given to another main after `at`; false while the project is unknown. */
+		since: (at: number) => { try { return given(guiDir, folder, project()).at > at; } catch { return false; } },
+		/** Sits down and returns the project. A pass to this session stands until `settle`. */
 		take(): string {
 			const at = project();
 			if (!me() || s.stopped || s.openedBy?.startsWith("link:")) throw new Error(`Only a local main can take ${what}`);
@@ -66,16 +75,16 @@ export function projectSeat({ pi, cfg, guiDir, me, s }: Kit, folder: SeatFolder,
 			if (!lock.ok) throw new Error(taken(at, lock.holder?.train));
 			leave();
 			held = { project: at, leave: lock.release };
-			rmSync(heirFile(guiDir, folder, at), { force: true });
 			return at;
 		},
-		/** Leaves the seat to `to`, which then takes it itself; the pass is written first, so the project is never without a holder or an heir. */
+		/** The holder's own record of the seat, given at `at`, is written: older claims end, and a pass is spent. */
+		settle: (at: number) => { if (held) give(guiDir, folder, held.project, { at }); },
+		/** Gives back a pass this session has not taken. */
+		renounce() { if (this.passed()) give(guiDir, folder, project(), { at: cfg.now() }); },
+		/** Leaves the seat to `to`, which then takes it itself; the pass is written first, so the project is never without a holder or an heir. Throws, still holding, when it cannot be written. */
 		pass(to: string) {
 			if (!held) return;
-			const file = heirFile(guiDir, folder, held.project), temp = `${file}.${process.pid}.tmp`;
-			mkdirSync(directory(guiDir, folder, held.project), { recursive: true, mode: 0o700 });
-			writeFileSync(temp, JSON.stringify({ to, from: me(), at: cfg.now() }), { mode: 0o600 });
-			renameSync(temp, file);
+			give(guiDir, folder, held.project, { at: cfg.now(), heir: to });
 			leave();
 		},
 	};

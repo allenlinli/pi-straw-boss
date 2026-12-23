@@ -22,7 +22,7 @@ export interface MainDuty {
 	change(duty: string, reason: string, lead?: boolean): { from: MainKind | undefined; already?: true };
 	/** Whether the boss's yes to this session's seat still stands: it held the seat, or a main that handed over passed it on. */
 	leadGranted(): boolean;
-	/** A handover's commit: the lead's seat goes to the successor. */
+	/** A handover's commit: the lead's seat goes to the successor. Throws, with the seat still held here, when the pass cannot be written. */
 	passLead(to: string): void;
 	/** Take or release a project seat when this session becomes or ceases to be main. */
 	mainChanged(): void;
@@ -45,19 +45,27 @@ export function createMainDuty(kit: Kit): MainDuty {
 	const integrationOn = () => (guarded ? guarded() : !integrationOff(cfg.env, guiDir)) && off() !== true;
 	const seat = releaseSeat(kit), leading = leadSeat(kit), trains = () => (todosOfBranch(s.branch()) ?? []).filter((t) => t.sb?.kind === "train");
 	const available = (duty: string) => (duty !== "integrator" && duty !== "releaser") || integrationOn();
-	const claim = () => (s.saved.lead && s.saved.lead.at === s.saved.dutyAt ? s.saved.lead.project : undefined); // a kind entry an older sb wrote since has no seat, so it ends the claim
+	const claim = () => (s.saved.lead && s.saved.lead.at === s.saved.dutyAt ? s.saved.lead : undefined); // a kind entry an older sb wrote since has no seat, so it ends the claim
 	const giveUp = () => { leading.leave(); s.lead = undefined; };
 	const forget = () => { if (s.saved.lead) pi.appendEntry(ENTRY, { lead: (s.saved.lead = null) }); };
+	/** The seat is this main's by its own entries now. A record that cannot be written costs the order of the boss's yeses, not the seat. */
+	const settle = (at: number) => { try { leading.settle(at); } catch (error) { kit.tell(`Cannot record the lead seat: ${(error as Error).message}`, "warning"); } };
 	/** Takes back the seat this session's entries claim: after a restore, a reload, a rotation or a revive, with no new question to the boss. */
 	const resume = (duty: MainDuty) => {
 		if (duty.now() !== "standing") return giveUp();
 		if (s.lead) return;
 		if (leading.passed()) return void inherit(duty);
-		const project = claim();
-		if (!project) return;
+		const mine = claim();
+		if (!mine) return;
 		try {
-			if (leading.project() !== project) return; // the boss's yes was for another project
+			if (leading.project() !== mine.project) return; // the boss's yes was for another project
+			if (leading.since(mine.at)) {
+				const owner = leading.owner();
+				kit.tell(`Cannot restore the lead seat: another main took the lead seat of project ${mine.project} meanwhile${owner ? ` (session ${owner})` : ""}. You stay a standing main without it.`, "warning");
+				return forget();
+			}
 			s.lead = leading.take();
+			settle(mine.at);
 		} catch (error) {
 			kit.tell(`Cannot restore the lead seat: ${(error as Error).message} You stay a standing main without it.`, "warning");
 			if (leading.owner()) forget(); // another main leads now: this one asks the boss again
@@ -85,12 +93,12 @@ export function createMainDuty(kit: Kit): MainDuty {
 				this.write("coordinator", "release seat unavailable on promotion");
 			}
 		},
-		leadGranted: () => { try { return leading.passed() || claim() === leading.project(); } catch { return false; } },
+		leadGranted: () => { try { const mine = claim(); return leading.passed() || (mine?.project === leading.project() && !leading.since(mine.at)); } catch { return false; } },
 		passLead(to) {
 			if (!s.lead) return;
 			leading.pass(to);
 			s.lead = undefined;
-			forget();
+			try { forget(); } catch { /* the pass is newer than this claim, which ends it all the same */ }
 		},
 		check(duty, reason, lead) {
 			const why = reason.replace(/\s+/g, " ").trim(), role = kit.role();
@@ -102,14 +110,14 @@ export function createMainDuty(kit: Kit): MainDuty {
 			if (!isCoordinatorDuty(duty) || !available(duty)) throw new Error(`Integration is off on this computer: no ${duty}`);
 			if (!why || why.length > 200) throw new Error("reason is required: one line of 1 to 200 characters");
 			if (lead && duty !== "standing") throw new Error("The lead seat goes with duty standing");
+			const open = s.duty === "integrator" && duty !== "integrator" && trains().filter(t => t.status !== "completed").length;
+			if (open) throw new Error(`${open} of your trains are forming or departing: depart or return them first`);
 			return why;
 		},
 		change(duty, reason, lead) {
 			const why = this.check(duty, reason, lead);
 			if (!isCoordinatorDuty(duty)) throw new Error(`No kind ${duty}`); // check() refused it already
-			if (s.duty === duty && (lead === undefined || lead === Boolean(s.lead))) return { from: duty, already: true };
-			const open = s.duty === "integrator" && trains().filter(t => t.status !== "completed").length;
-			if (open) throw new Error(`${open} of your trains are forming or departing: depart or return them first`);
+			if (s.duty === duty && (lead === undefined || (lead ? s.lead : !s.lead && !s.saved.lead && !leading.passed()))) return { from: duty, already: true };
 			return this.write(duty, why, "boss_duty", lead);
 		},
 		write(duty, why, source, lead) {
@@ -119,7 +127,11 @@ export function createMainDuty(kit: Kit): MainDuty {
 			try { pi.appendEntry(ENTRY, { duty, dutyFrom: from ?? null, dutyWhy: why, dutyAt: at, ...(held || s.saved.lead ? { lead: held } : {}) }); }
 			catch (error) { if (from !== "releaser") seat.leave(); if (!s.lead) leading.leave(); throw error; }
 			if (duty !== "releaser") seat.leave();
-			if (!project) leading.leave();
+			if (project) settle(at);
+			else {
+				if (lead === false || duty !== "standing") try { leading.renounce(); } catch { /* the pass stands until another main leads */ }
+				leading.leave();
+			}
 			[s.duty, s.lead, s.saved.dutyAt, s.saved.lead] = [duty, project, at, held];
 			for (const cb of listeners) cb({ from, to: duty, why, source, lead: Boolean(project) });
 			return { from };

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { commonDirOf, gitdirLine } from "../gitdir.ts";
+import { commonDirOf, gitdirLine, repoOf } from "../gitdir.ts";
 import { sizing, type Sizing } from './risk.ts';
 import { checkStages, parseAppAccept } from "./accept.ts";
 import { versionSourceOf } from "./needs.ts";
@@ -381,13 +381,13 @@ export type CheckoutProject = { ok: true; project: string; /** Where the name is
 /**
  * The project of the checkout at `dir`, as its integrator is named (`integ <project>`): the top-level `integration.project` of its apps.json, else the folder name of its repository (R151-F002), the one whose main checkout holds the file
  * (a linked worktree of a submodule is its project's). The code reads it, so a checkout has one project whatever a caller words, and a slip of its apps reaches no other project's integrator. Fails closed: a file that cannot be read, a `project` that is no path-safe name, and a folder name that is none are refusals.
- * `fileless`: a checkout with no apps.json at all counts as one whose file names no project (the lead seat, lead.ts: a project without a merge train has a lead too); a train's callers need the file, so they get the refusal.
+ * `fileless`: a checkout with no apps.json at all counts as one whose file names no project, and a submodule as its superproject's (the lead seat, lead.ts: a project without a merge train has a lead too); a train's callers need the file, so they get the refusal.
  */
 export function checkoutProject(dir: string, { fileless = false }: { fileless?: boolean } = {}): CheckoutProject {
 	const found = readConfig(dir), { file } = found, missing = fileless && "unread" in found && found.unread.code === "ENOENT", read = missing ? { ...found, config: {} } : found;
 	if (!("config" in read)) return { ok: false, refusal: `sb: ${file} cannot be read (${("unread" in read ? read.unread : read.unparsed).message}), so the project of this checkout is unknown` };
 	const config = read.config, integration = isObject(config) ? config.integration : undefined, named: unknown = isObject(integration) ? integration.project : undefined, shown = String(JSON.stringify(named)).slice(0, 80);
 	if (named !== undefined) return isName(named) ? { ok: true, project: named, from: `integration.project in ${file}`, file } : { ok: false, refusal: `sb: ${file}: integration.project must be a path-safe name, not ${shown}` };
-	const folder = basename(repoRoot(mainCheckout(dir).main)), odd = folder.slice(0, 80);
+	const above = missing ? superprojectOf(repoOf(dir) ?? "") : undefined, folder = basename(repoRoot(above ?? mainCheckout(dir).main)), odd = folder.slice(0, 80);
 	return isName(folder) ? { ok: true, project: folder, from: `the folder name of its repository; ${missing ? "it has no apps.json" : `${file} names no integration.project`}`, file } : { ok: false, refusal: `sb: ${file} names no integration.project, and the folder name of its repository (${odd}) is not a path-safe name: set integration.project` };
 }

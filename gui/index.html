@@ -92,6 +92,8 @@
       <div class="bar-acts">
         <!-- Auto mode's chip and switch (auto.ts `mountAutoSwitch`): in this strip above 640 px, behind the ⋯ on a phone. -->
         <div class="auto-sw" id="auto-sw"></div>
+        <!-- The roster of the resource lines (roster.ts); turnplace.ts says when it is here and when it counts turns that need the boss. -->
+        <button class="pair-btn roster-btn" id="roster-open" type="button" aria-haspopup="dialog" hidden><span></span><b class="roster-need" hidden></b></button>
         <a class="pair-btn head-btn" id="head-btn" href="head" data-route="head" hidden data-m-label="head_tower" data-m-title="head_tower"><svg viewBox="0 0 512 512" aria-hidden="true"><use data-icon="crown" href="#i-crown"/></svg><span data-m="head_tower">Head tower</span><i class="dot" hidden></i></a>
         <button class="pair-btn" id="dismiss-all" type="button" data-close="dismiss-all" hidden></button>
       </div>

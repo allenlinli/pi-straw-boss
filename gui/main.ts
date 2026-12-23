@@ -25,7 +25,7 @@ import { mountLinkHome } from "./linkhome.ts";
 import { mountMenus } from "./menu.ts";
 import { mapFrame } from "./mapframe.ts";
 import { mountNotify } from "./notify.ts";
-import { mountQuit, showDismissAll } from "./quit.ts";
+import { choose, mountQuit, showDismissAll } from "./quit.ts";
 import { mountPage } from "./render.ts";
 import { fillHeadButton, headDot, seenAt } from "./headpage.ts";
 import { settingsAllowed } from "./desk.ts";
@@ -33,6 +33,7 @@ import { createRouter, depthOf, netOf, parseRoute, type Route, type Section } fr
 import { CONNECTING, createStream, type Source, type Status } from "./stream.ts";
 import { onStep } from "./terminalthen.ts";
 import { mountTimeline } from "./timeline.ts";
+import { mountRosterButton } from "./turnplace.ts";
 import type { mountFocus } from "./views.ts";
 import { badgeOf, iconHref, plainOf } from "./tabicon.ts";
 import { isTheme, loadTheme, onTheme, recheckPhase, showTheme } from "./themes/registry.ts";
@@ -148,6 +149,8 @@ function icon(n: number, again = false) {
 const frame = mapFrame(el), phone = matchMedia("(max-width: 640px)");
 phone.addEventListener("change", moreActs);
 function moreActs() { frame(core.current.view, phone.matches); }
+/** The dot on a phone's `⋯`: the head tower has news, or a turn in the roster needs him. */
+function moreNews() { el("bar-more").toggleAttribute("data-news", rosterBtn.needs() || (headDot(core.latest?.head, seenAt()) && !(core.current.view === "head" || (core.current.view === "session" && core.current.ws === HEAD_KEY)))); }
 /** Standard's page for a snapshot while it is shown (pagecore.ts says when). */
 function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 	page.stats(net);
@@ -155,8 +158,10 @@ function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 	autoSw.net(net);
 	showDismissAll(el("dismiss-all"), net);
 	fillHeadButton(el("head-btn"), net.head, seenAt(), core.current.view === "head" || (core.current.view === "session" && core.current.ws === HEAD_KEY));
+	rosterBtn.net(net);
 	moreActs();
-	el("bar-more").toggleAttribute("data-news", headDot(net.head, seenAt()) && !(core.current.view === "head" || (core.current.view === "session" && core.current.ws === HEAD_KEY)));
+	moreNews();
+	roster?.net(net);
 	drawer?.net(net);
 	yard?.net(net);
 	if (fresh.length || panels) withPanels((p) => p.alerts(fresh, now, net));
@@ -223,6 +228,15 @@ onStep(core.openStep); // the step an accepted answer left (terminalthen.ts)
 let back: Promise<ReturnType<typeof import("./autoback.ts").mountBack>> | undefined;
 const withBack = (call: (b: ReturnType<typeof import("./autoback.ts").mountBack>) => unknown) => void (back ??= import("./autoback.ts").then(({ mountBack, BACK_KEY }) => mountBack(el("auto-back"), { net: () => core.latest, store: { get: () => localStorage.getItem(BACK_KEY), set: (v) => localStorage.setItem(BACK_KEY, v) }, now: Date.now }))).then(call);
 const autoSw = mountAutoSwitch(el("auto-sw"), { after: () => (el("bar-pop").matches(":popover-open") && el("bar-pop").hidePopover(), withBack((b) => b.check(true))) });
+// The roster of the resource lines (roster.ts) is a chunk of its own, fetched the first time its button opens it.
+const rosterBtn = mountRosterButton(el("roster-open"), { now: Date.now, later: (fn, ms) => setTimeout(fn, ms), cancel: (id) => clearTimeout(id as number), changed: () => moreNews() });
+let roster: import("./roster.ts").RosterSheet | undefined;
+el("roster-open").addEventListener("click", () => void Promise.all([import("./roster.ts"), import("./post.ts")]).then(([{ mountRosterSheet }, { post }]) => {
+	roster ??= mountRosterSheet({ post, choose });
+	if (core.latest) roster.net(core.latest);
+	if (el("bar-pop").matches(":popover-open")) el("bar-pop").hidePopover();
+	roster.open(phone.matches ? el("bar-more") : el("roster-open"));
+}));
 const linkBar = mountLinkBar(allowed.server, core.news);
 const linkHome = mountLinkHome(el("link-home"), el("link-wait"), () => openSection("teams"), allowed.server);
 const notify = mountNotify(core.notified);

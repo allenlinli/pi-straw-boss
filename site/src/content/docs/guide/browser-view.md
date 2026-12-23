@@ -113,6 +113,20 @@ A main's unit card shows where its train cars stand, including which check a car
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-car-card.png" width="34%" alt="A main's cars and their current stages"> <img src="/pi-straw-boss/docs/img/gui-car-yard.png" width="64%" alt="Yard showing the selected train's steps and cars"></p>
 
+## Lines for shared machines
+
+**Lines**, in the strip above the map (behind **⋯** on a phone), shows who uses each shared machine or database now, for how long, who is next, and why somebody jumped the line. It also lists the computer's heavy jobs.
+Each agent's card says its own place, such as `box2: no. 2`.
+
+You can act on a line yourself:
+
+- **Change** moves an entry to the front, one earlier or one later, or takes it off the line.
+- **Pause** keeps the next one from starting, for a time or until you press **Go on**. What runs now goes on.
+- **Stop** ends a turn after you confirm. A command is stopped unfinished. An agent that works there by hand is told to stop, but sb does not end what it started there.
+
+The button shows a number only when a turn is over its limit and its agent does not answer. Open that agent, or stop its turn.
+[Resource lines](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#resource-lines) has the rules.
+
 ## Opening and closing
 
 - **+ New base**, the last card on the map, opens a base in a folder you pick, with one chatter and no tower. The folder picker stays inside your home folder and skips hidden folders.

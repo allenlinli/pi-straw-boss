@@ -19,6 +19,7 @@ import { bandModel, gutter, routePackets } from "./headband.ts";
 import { aimBase, aimSquad, aimTower, aimUnit } from "./quit.ts";
 import { formatRoute, type Route } from "./router.ts";
 import { arrange, can, canIn } from "./boxmodel.ts";
+import { placesIn, sayPlace } from "./turnplace.ts";
 
 // The map and focus views share the unit plate and keyed sync so changes animate in place.
 export { ICON, unitIcon, liveMark, roleName, urgent };
@@ -141,9 +142,12 @@ function ticks(card: HTMLElement, list: Unit["ticks"] = []) {
 /** The note line of each train's unit card and the integrators' unit keys with their project, from the net being drawn (trains.ts); set by `show` before the cards are filled. */
 let trainNote = new Map<string, string>(), integrators = new Map<string, string>(), trainWait = new Set<string>(), carsOf = new Map<string, CarCardView[]>();
 export const useYards = (notes: Map<string, string>, owners: Map<string, string>, waits = new Set<string>(), cars = new Map<string, CarCardView[]>()) => void ([trainNote, integrators, trainWait, carsOf] = [notes, owners, waits, cars]);
+let turnsOf: ReturnType<typeof placesIn> = new Map();
+/** Each session's places in the resource lines (turnplace.ts), from the net being drawn. */
+export const useTurns = (net: Pick<Net, "lines">) => void (turnsOf = placesIn(net));
 // The yards' model (trains.ts: the counts, the chips, the wait words) is a chunk of its own, fetched with the first snapshot that carries yards; until it is here the chips and notes wait, and the map is drawn again as it arrives.
 let yardsModel: typeof import("./trains.ts") | undefined, loadingYards: Promise<void> | undefined;
-export const unitEl = () => html(`<div class="unit"><div class="card"><a class="hit"></a>${PLATE}<div class="meta"><span class="name"></span><span class="line"><em class="role"></em><span class="note"></span><span class="age"></span></span><small class="steer" hidden></small><span class="todo" hidden><b></b><span></span></span><button type="button" class="yard-open" hidden></button><ul class="cars" hidden></ul></div><button type="button" class="quit-btn" data-close="unit" hidden></button><span class="ticks" aria-hidden="true"></span></div><div class="subs"></div></div>`);
+export const unitEl = () => html(`<div class="unit"><div class="card"><a class="hit"></a>${PLATE}<div class="meta"><span class="name"></span><span class="line"><em class="role"></em><span class="note"></span><span class="age"></span></span><small class="steer" hidden></small><small class="turn" hidden></small><span class="todo" hidden><b></b><span></span></span><button type="button" class="yard-open" hidden></button><ul class="cars" hidden></ul></div><button type="button" class="quit-btn" data-close="unit" hidden></button><span class="ticks" aria-hidden="true"></span></div><div class="subs"></div></div>`);
 export function fillUnit(el: HTMLElement, u: Omit<Unit, "id" | "key" | "control" | "role" | "subs"> & { key?: string; control?: boolean; role: Unit["role"] | "outpost"; subs?: Unit[] }) {
 	const ws = el.closest<HTMLElement>(".base")?.dataset.key, hit = el.querySelector(".hit")!, mk = liveMark(u, undefined, u.mark), note = closed(u) ? undefined : u.note;
 	aim(hit, u.key && ws ? { view: "session", ws, key: u.key } : undefined);
@@ -157,6 +161,8 @@ export function fillUnit(el: HTMLElement, u: Omit<Unit, "id" | "key" | "control"
 	say(el, ".note", note, mk, line);
 	const steer = el.querySelector<HTMLElement>(".steer")!; steer.hidden = !u.steeredAt;
 	if (u.steeredAt) text(el, ".steer", m.board_child_steered({ name: u.name, at: u.steeredAt }));
+	const turn = el.querySelector<HTMLElement>(".turn")!, places = u.key ? turnsOf.get(u.key) : undefined; turn.hidden = !places; // its place in the resource lines
+	if (places) text(el, ".turn", sayPlace(places));
 	// A train's note is the step and what it waits for: clipped to its card (two lines, style.css), so the whole line is its tooltip too; a train that waits says so whatever its pane's mark.
 	el.toggleAttribute("data-train-note", !!line);
 	el.toggleAttribute("data-train-wait", !!line && !!u.key && trainWait.has(u.key));
@@ -424,6 +430,7 @@ export function mountPage(): Page {
 			if (net.yards && !yardsModel) loadingYards ??= import("./trains.ts").then((x) => ((yardsModel = x), shown && (api.show(shown), api.stats(shown))), () => void (loadingYards = undefined));
 			shown = net;
 			const map = T?.yardMap(net), counts = new Map((net.yards?.projects ?? []).map((p) => [p.project, T?.countsOf(p)]));
+			useTurns(net);
 			useYards(T?.trainNotes(net, ctx) ?? new Map(), map?.integrators ?? new Map(), T?.trainWaits(net), T?.carCards(net, ctx.now));
 			const yardOf = (id: string) => ((projects) => (T && projects?.length ? { projects, chip: T.chipWords(T.sumCounts(projects.map((p) => counts.get(p)!))) } : undefined))(map?.byBase.get(id));
 			const { bases: ordered, loose, under } = arrange(net, mergeAllies(net.link?.allies ?? [])), allies = loose.map((a) => ({ ...a, id: `ally/${a.id}`, ally: true as const })); // local bases, remote bases, then the ally cards no live remote base holds

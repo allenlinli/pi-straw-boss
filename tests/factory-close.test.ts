@@ -103,6 +103,24 @@ test("an unaccepted move pins a restart's retry to the original receiver", async
 	assert.equal(main.sent.filter(m => m.customType === "straw-boss-factory").length, 1);
 	assert.deepEqual(packets(), []);
 });
+test("a lead that died after the receipt settles that batch without a second delivery", async () => {
+	const { again, main } = await interrupted();
+	const dir = join(w.stateDir, "factory-exits"), file = join(dir, readdirSync(dir)[0]!);
+	writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), accepted: true }));
+	await again.start(); await again.promote(); await settle();
+	assert.match(text(await duty(again)), /Nothing held/);
+	assert.deepEqual(packets(), []); assert.deepEqual(seat(), []);
+	assert.equal(main.sent.filter(m => m.customType === "straw-boss-factory").length, 0);
+	assert.ok(!w.broker.delivered.some(m => m.to === "tower-wA" && /Recover from/.test(m.message)));
+});
+test("a failed retry tells the tower what the lead took on after the restart", async () => {
+	const { again, main } = await interrupted();
+	main.regs.delete("straw-boss/factory");
+	await again.start(); await again.promote(); await settle();
+	await again.tool("todo", { action: "create", subject: "new work" });
+	assert.match(text(await duty(again, { to: main.id })), /Also held since the restart.*new work/);
+	assert.ok(w.broker.delivered.some(m => m.to === "tower-wA" && /Also held since the restart.*new work/.test(m.message)));
+});
 for (const destination of ["other", "tower"]) test(`recovered work cannot pin a later exit to a vanished receiver: ${destination}`, async () => {
 	const { again, main, retried, moved } = await interrupted();
 	await again.start(); await again.promote(); await settle();

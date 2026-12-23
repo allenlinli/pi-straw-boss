@@ -127,7 +127,10 @@ export function factoryExit(kit: Kit, reach: Reach, channel: FactoryChannel, rem
 				outcome = `Handed to ${to}. Still held: ${detail(left)}.`;
 				if (!restoring && prior && left.held.some(line => !p.held.includes(line))) return exit(project, why, target);
 			} catch (error) {
-				const recovery = `Recover from ${file}${p.move ? ` and move ${p.move}` : ""}. ${to ? `Check ${to}'s receipt first; recover only to ${to}. If its topic blocks the import, ask the tower to widen that topic first.` : "Give the work to one coordinator of this project; open one if needed."} ${reason(error)}.`;
+				// A retry's packet holds the first attempt's batch only; name what the lead took on since.
+				const since = prior ? current.held.filter(line => !p.held.includes(line)) : [];
+				const later = since.length ? ` Also held since the restart, not in that handoff: ${since.join("; ")}.` : "";
+				const recovery = `Recover from ${file}${p.move ? ` and move ${p.move}` : ""}. ${to ? `Check ${to}'s receipt first; recover only to ${to}. If its topic blocks the import, ask the tower to widen that topic first.` : "Give the work to one coordinator of this project; open one if needed."} ${reason(error)}.${later}`;
 				const sent = await reach.callTower(`${note}\n${recovery}`, undefined, false, "blocked").then(() => true, () => false);
 				outcome = `Tower ${sent ? "notified" : "unreachable"}. ${recovery} Held at departure: ${detail(p)}.`;
 			}

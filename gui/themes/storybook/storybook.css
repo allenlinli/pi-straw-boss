@@ -155,7 +155,6 @@ html[data-view="storybook"] body { background: var(--sb-grain), radial-gradient(
 /* Paper pages with the hand-drawn line: every large surface. The line is the border-image, so the page's own radius still clips its fill (a little paper shows past the line, as on a cut page). */
 [data-view="storybook"] :is(.hud, .base, .panel, .set-group, .sheet, .hud-pop, .dialog, .tcard, .comms-in, .tile, .head-node, .new-base, .term-hold) { border: 1.5px solid transparent; border-image: var(--sb-frame) 28 / 14px round; box-shadow: 0 2px 0 color-mix(in srgb, var(--shadow) 10%, transparent), 0 10px 22px -12px color-mix(in srgb, var(--shadow) 35%, transparent); }
 [data-view="storybook"] :is(.hud, .base, .panel, .set-group, .sheet, .hud-pop, .tcard, .comms-in, .tile, .head-node) { background: var(--sb-grain), var(--panel); }
-[data-view="storybook"] dialog.sheet.roster-sheet[open] { background-color: var(--raised); } /* no alpha: the page behind it ghosts through the title bar */
 [data-view="storybook"] .hud { border-radius: 14px; -webkit-backdrop-filter: none; backdrop-filter: none; }
 [data-view="storybook"] .base { border-radius: 14px; background: var(--sb-grain), linear-gradient(180deg, var(--surface-1), var(--surface-0)); }
 [data-view="storybook"] .base[data-mark="waiting"] { background: var(--sb-grain), linear-gradient(color-mix(in srgb, var(--amber) 6%, transparent), color-mix(in srgb, var(--amber) 6%, transparent)), var(--surface-0); }

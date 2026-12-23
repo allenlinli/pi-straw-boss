@@ -45,13 +45,15 @@ const sheet = (text: string, yes?: string): Promise<boolean> => new Promise((don
 	d.showModal();
 });
 
-/** The page's confirm with more than one yes: a Cancel and one button per choice, in order (with no choice, a notice with Close). Cancel has the focus, so an Enter does not take a choice. A `danger` choice is the heavier one (a solid fill and a border, not colour alone). Resolves the chosen value, or undefined when cancelled or dismissed (an Escape, a click away). */
-export const choose = <T extends string>(text: string, choices: { label: string; value: T; tone?: "danger" }[]): Promise<T | undefined> => new Promise((done) => {
+/** How long after a sheet opened a pointer's press on a danger choice is not taken: the second press of a double one was meant for what stood there before. A key's is, since the focus starts on Cancel. */
+const PRESS_MS = 500;
+/** The page's confirm with more than one yes: a Cancel and one button per choice, in order (with no choice, a notice with Close). Cancel has the focus, so an Enter does not take a choice. A `danger` choice is the heavier one (a solid fill and a border, not colour alone), a `plain` one an ordinary button. Resolves the chosen value, or undefined when cancelled or dismissed (an Escape, a click away). */
+export const choose = <T extends string>(text: string, choices: { label: string; value: T; tone?: "danger" | "plain" }[]): Promise<T | undefined> => new Promise((done) => {
 	const d = document.createElement("dialog"), p = document.createElement("p"), row = document.createElement("div");
-	const button = (label: string, cls: string, value?: T) => Object.assign(document.createElement("button"), { type: "button", className: cls, textContent: label, onclick: () => (d.close(), done(value)) });
+	const opened = performance.now(), button = (label: string, cls: string, value?: T, danger = false) => Object.assign(document.createElement("button"), { type: "button", className: cls, textContent: label, onclick: (e?: MouseEvent) => { if (!(danger && e?.detail && e.timeStamp - opened < PRESS_MS)) (d.close(), done(value)); } });
 	const first = button(choices.length ? m.cancel() : m.close(), "later");
 	[d.className, p.textContent, row.className] = ["sheet", text, "sheet-row"];
-	row.append(first, ...choices.map((c) => button(c.label, c.tone === "danger" ? "sheet-yes sheet-danger" : "sheet-yes", c.value)));
+	row.append(first, ...choices.map((c) => button(c.label, c.tone === "danger" ? "sheet-yes sheet-danger" : c.tone === "plain" ? "later" : "sheet-yes", c.value, c.tone === "danger")));
 	d.append(p, row);
 	d.addEventListener("close", () => (d.remove(), done(undefined)));
 	document.body.append(d);

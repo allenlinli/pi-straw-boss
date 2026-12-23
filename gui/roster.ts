@@ -11,7 +11,7 @@ import { unitsOf } from "./units.ts";
 // `mountRoster` is the roster itself, an element that sits in any panel; `mountRosterSheet` is the sheet the page opens it in. What an entry says is an agent's text, so everything is drawn with `h`: text and attributes, never markup.
 // Only his acts change a line: each names the entry he saw, a stop and a take-off ask first, and what the server refuses is said in the status line.
 
-type Choose = <T extends string>(text: string, choices: { label: string; value: T; tone?: "danger" }[]) => Promise<T | undefined>;
+type Choose = <T extends string>(text: string, choices: { label: string; value: T; tone?: "danger" | "plain" }[]) => Promise<T | undefined>;
 export interface RosterIo { post(path: string, body: Record<string, unknown>): Promise<Answer>; choose: Choose; now?(): number; every?(fn: () => void, ms: number): unknown; stop?(id: unknown): void }
 export interface Roster { el: HTMLElement; net(net: Net): void; /** Draws and keeps the times moving while it is seen. */ show(seen: boolean): void }
 interface Who { ws: string; key: string; name: string }
@@ -75,8 +75,8 @@ export function mountRoster(io: RosterIo): Roster {
 		const ids = l.waiters.map((w) => w.entry.id), e = l.waiters[i]!.entry, line = l.line;
 		return run(`adjust ${e.id}`, async () => {
 			const pick = await io.choose(m.roster_adjust_ask({ what: e.what, line }), [
-				...(i > 0 ? [{ label: m.roster_first(), value: "first" as const }] : []), ...(i > 1 ? [{ label: m.roster_earlier(), value: "earlier" as const }] : []),
-				...(i < ids.length - 1 ? [{ label: m.roster_later(), value: "later" as const }] : []), { label: m.roster_drop(), value: "drop" as const, tone: "danger" as const },
+				...(i > 0 ? [{ label: m.roster_first(), value: "first" as const, tone: "plain" as const }] : []), ...(i > 1 ? [{ label: m.roster_earlier(), value: "earlier" as const, tone: "plain" as const }] : []),
+				...(i < ids.length - 1 ? [{ label: m.roster_later(), value: "later" as const, tone: "plain" as const }] : []), { label: m.roster_drop(), value: "drop" as const, tone: "danger" as const },
 			]);
 			if (!pick) return undefined;
 			if (pick === "drop") return (await io.choose(m.roster_drop_ask({ what: e.what, line }), [{ label: m.roster_drop(), value: "drop", tone: "danger" }])) ? { op: "drop", body: { line, entry: e.id }, said: m.roster_did_drop({ what: e.what }) } : undefined;

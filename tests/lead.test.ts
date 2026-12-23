@@ -268,6 +268,7 @@ test("a successor whose entry cannot be written yet keeps its pass, and sits dow
 	assert.equal(locked(), true);
 	assert.equal(lead(), "b");
 	assert.equal(asked(back).length, 0);
+	assert.equal("heir" in JSON.parse(readFileSync(join(world.stateDir, "leads", "acme", "seat.json"), "utf8")), false, "the pass is spent: it names nobody once a later lead leaves");
 });
 
 test("the boss's newest yes wins: a former lead that starts before the last one takes nothing back, and the last one does", async () => {

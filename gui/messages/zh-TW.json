@@ -750,6 +750,8 @@
 	"tower_notice_unchecked": "塔台無法檢查常駐窗格裡有沒有你的程式，所以不在那裡輸入任何東西；窗格空出來後請按重試",
 	"tower_notice_nothing_typed": "塔台不在常駐窗格輸入任何東西：{reason}",
 	"tower_notice_late": "有一則事件在兩個 run 都當機後被擱置：{what}",
+	"tower_notice_quarantine": "有 {count} 則事件已隔離，等待查看。",
+	"tower_notice_quarantine_unread": "讀不到隔離事件的數量，請檢查佇列存檔。",
 	"tower_parked_anon": "已擱置：{kind}：{first}",
 	"tower_err_standing": "塔台正在待命：沒有進行中的 run，所以沒有終端機。請在輸入框寫給它，那會喚醒它。",
 	"tower_err_server_queue": "這些訊息在 sb server 的佇列裡，等塔台下一個 run 取走；run 啟動時就會被取走。",

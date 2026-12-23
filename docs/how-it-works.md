@@ -908,9 +908,9 @@ Put it in `MonitorCreate`: the process waits for its turn, runs the program, pas
 <details>
 <summary>Details</summary>
 
-**Options.** `--line` is 1 to 32 of `a-z`, `0-9` and `-`; the first turn makes the line. `--est` is a range (`10-20m`, `90s-5m`) or one figure. `--cap` is where the program is stopped, counted from its start: 1.5 times the high end when you name none. `--key` names a repeated job, for its actual times and its kept place; without it `--what` does. `--after` takes a time of day (`08:00`: the next one, or one that passed within 4 hours), a date and time, or the id of another entry; until it is met, others pass. The entry's session, name, tier and todo come from the environment sb gives a session and its subagents.
+**Options.** `--line` is 1 to 32 of `a-z`, `0-9` and `-`; the first turn makes the line. `--est` is a range (`10-20m`, `90s-5m`) or one figure. `--cap` is where the program is stopped, counted from its start in time the computer was awake: 1.5 times the high end when you name none. `--key` names a repeated job, for its actual times and its kept place; without it `--what` does. `--after` takes a time of day (`08:00`: the next one, or one that passed within 4 hours), a date and time, or the id of another entry; until it is met, others pass. The entry's session, name, tier and todo come from the environment sb gives a session and its subagents.
 
-**What it prints.** Its place, who has the turn and for how long, and a forecast range (the sum of what is ahead, low and high): at once, when its place changes, and once a minute, as progress lines a monitor reads. They go to stderr, so the program's stdout stays its own.
+**What it prints.** Its place, who has the turn and for how long, and a forecast range (the sum of what is ahead, low and high): at once, when its place changes, once a minute, and when its turn starts, as progress lines a monitor reads. They go to stderr, so the program's stdout stays its own.
 
 **Exit codes.** The program's own; 124 at the cap; 2 for a usage error; 127 for a program that is not found; 143 when it was stopped; 1 when the line's files cannot be read or written, and then nothing ran.
 

@@ -17,6 +17,7 @@ export interface Program {
 }
 export interface ProgramIo { cwd: string; env: NodeJS.ProcessEnv; platform?: NodeJS.Platform | undefined; err(text: string): void; /** The program waits for `go` (not on Windows, which has no `sh`). */ gate?: boolean }
 
+const SH = "/bin/sh"; // a literal absolute path: both run only where there are process groups
 const GATE = 'read -r go <&3 || exit 143; exec 3<&-; exec "$@"';
 const GUARD = 'read -r ended && exit 0; kill -s TERM -- "-$1" 2>/dev/null || exit 0; for i in 1 2 3 4 5 6 7 8; do sleep 0.5; kill -s 0 -- "-$1" 2>/dev/null || exit 0; done; kill -s KILL -- "-$1" 2>/dev/null';
 
@@ -34,7 +35,7 @@ export async function startProgram(program: readonly string[], io: ProgramIo): P
 	}
 	const group = (io.platform ?? process.platform) !== "win32";
 	const gated = Boolean(io.gate) && group, args = program.slice(1), options = { cwd: io.cwd, detached: group, env: io.env };
-	const child = gated ? spawn("/bin/sh", ["-c", GATE, "sh", file, ...args], { ...options, stdio: ["inherit", "inherit", "inherit", "pipe"] }) : spawn(file, args, { ...options, stdio: "inherit" });
+	const child = gated ? spawn(SH, ["-c", GATE, "sh", file, ...args], { ...options, stdio: ["inherit", "inherit", "inherit", "pipe"] }) : spawn(file, args, { ...options, stdio: "inherit" });
 	const word = gated ? (child.stdio[3] as Writable) : undefined;
 	word?.on("error", () => { /* its shell is gone: `exited` tells */ });
 	const exited = new Promise<Exit>((done) => {
@@ -51,7 +52,7 @@ export async function startProgram(program: readonly string[], io: ProgramIo): P
 
 /** Starts the guard of the group `pgid`: when this process dies, it ends the group (SIGTERM, then SIGKILL after 4 s). Call the function it returns once the group is gone. */
 export function guardGroup(pgid: number): () => void {
-	const guard = spawn("/bin/sh", ["-c", GUARD, "sh", String(pgid)], { cwd: "/", detached: true, stdio: ["pipe", "ignore", "ignore"] });
+	const guard = spawn(SH, ["-c", GUARD, "sh", String(pgid)], { cwd: "/", detached: true, stdio: ["pipe", "ignore", "ignore"] });
 	guard.on("error", () => { /* no guard: the line still holds the turn until the group is gone */ });
 	guard.stdin.on("error", () => { /* it is gone */ });
 	guard.unref();

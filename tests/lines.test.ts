@@ -31,6 +31,8 @@ function world() {
 		config: (c: object) => { mkdirSync(join(root, "box2"), { recursive: true }); writeFileSync(join(root, "box2", "line.json"), JSON.stringify(c)); },
 		/** Moves the clock to this minute since the start. */
 		minute: (n: number) => wall.advance(Date.UTC(2026, 11, 23, 12) + n * MIN - wall.now()),
+		/** Lets time pass as it does for processes that look: in steps of 30 s, each look after every one. A longer gap between two looks is a sleep of the computer. */
+		pass: (ms: number, ...looks: (() => unknown)[]) => { for (let left = ms; left > 0; left -= 30_000) { wall.advance(Math.min(left, 30_000)); for (const look of looks) look(); } },
 		order: (line: Line) => line.look().waiters.map((x) => x.entry.what),
 	};
 	return w;
@@ -101,8 +103,9 @@ test("after: a time or another entry not met yet lets others pass; an entry else
 	next.end("done");
 	c.ticket.try().turn!.end("done");
 	assert.equal(a.ticket.try().turn, undefined, "an empty line passes no turn before the time");
-	w.wall.advance(60 * MIN);
-	assert.ok(a.ticket.try().turn);
+	let last: Turn | undefined;
+	w.pass(60 * MIN, () => (last ??= a.ticket.try().turn));
+	assert.ok(last);
 });
 
 test("a pause stops the next turn and not the running one, and ends at its time; the width lets that many in, and a narrowed line waits until enough turns ended", () => {
@@ -112,15 +115,16 @@ test("a pause stops the next turn and not the running one, and ends at its time;
 	const paused = b.ticket.try();
 	assert.deepEqual([paused.turn, paused.look.pause?.why, paused.look.width], [undefined, "release", 2]);
 	assert.equal(turn.starts({ pid: 1 }), "ok");
-	w.wall.advance(5 * MIN);
-	turn.beat();
-	const second = b.ticket.try().turn!;
-	assert.equal(second.k, 2);
-	assert.equal(c.ticket.try().turn, undefined);
+	let second: Turn | undefined, third: Turn | undefined;
+	const looks = [() => turn.beat(), () => (second ??= b.ticket.try().turn), () => (third ??= c.ticket.try().turn)];
+	w.pass(4.5 * MIN, ...looks);
+	assert.deepEqual([second, third], [undefined, undefined], "still paused");
+	w.pass(0.5 * MIN, ...looks);
+	assert.deepEqual([second?.k, third], [2, undefined]);
 	w.config({ width: 1 });
 	turn.end("done");
 	assert.equal(c.ticket.try().turn, undefined, "turn 2 still runs and the width is 1");
-	second.end("done");
+	second!.end("done");
 	assert.equal(c.ticket.try().turn?.k, 1);
 	assert.ok(existsSync(join(w.dir, "line.json")));
 });

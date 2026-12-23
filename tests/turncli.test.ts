@@ -57,7 +57,7 @@ test("turn run exits with the program's code, 127 for a program that is not foun
 		assert.match(bad.said.join(""), /usage: cli\.mjs turn run/);
 	}
 	assert.deepEqual([w.has("ran"), w.line().look().holders, w.line().look().waiters], [false, [], []]);
-	assert.deepEqual(w.line().past().map((r) => [r.what, r.end]), [["ok", "done"], ["own", "failed"], ["killed", "failed"]]);
+	assert.deepEqual(w.line().past().map((r) => [r.what, r.end]), [["ok", "done"], ["own", "failed"], ["killed", "failed"], ["no path", "failed"]]);
 	assert.equal(await runTurn(["join"], { stateDir: w.state, env: w.env, out: () => {}, err: () => {} }), 2);
 });
 
@@ -71,6 +71,7 @@ test("the next program starts within 5 s of the end of the one before, on the re
 	assert.deepEqual([await a.code, await b.code], [0, 0]);
 	const gap = w.at("b.began") - w.at("a.ended");
 	assert.ok(gap >= 0 && gap < 5000, `${gap} ms`);
+	assert.equal(b.progress().at(-1), "box2: «second» runs, 10–20 min, cap 30 min", "a monitor shows that its turn came");
 	assert.equal(w.text("b.began"), "box2|\n", "the program knows its line, and does not carry the boss's mark");
 	assert.ok(!a.said.some((l) => l.startsWith("OUT")) && !b.said.some((l) => l.startsWith("OUT")), "stdout stays the program's");
 	assert.match(await w.list(), /^box2: free\n {2}last: «second» done, \d s; said 10–20 min\n {2}last: «first» done/);

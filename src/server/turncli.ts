@@ -37,7 +37,8 @@ exit: the program's own, 124 at the cap, 2 usage, 127 program not found, 143 sto
 const usage = (io: TurnIo, why: string) => (io.err(`${why}\n${USAGE}`), 2);
 const FLAGS = new Set(["line", "what", "est", "cap", "key", "after", "urgent", "session", "name"]);
 const oneLine = (text: string, max: number) => text.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, max);
-const quoted = (program: readonly string[]) => program.map((w) => `'${w.replaceAll("'", `'\\''`)}'`).join(" ");
+/** The program as a shell command, for the heavy detector. Plain words stay bare: the rules of `capacity.heavy` see no quoted ones. */
+const quoted = (program: readonly string[]) => program.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`)).join(" ");
 const realSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 interface Asked { line: string; program: string[]; req: TurnRequest }
@@ -143,11 +144,13 @@ async function waitTurn(ticket: Ticket, { line }: Asked, io: TurnIo, stop: Stop)
 		} catch (error) {
 			text = is = `waiting for ${line}: the line cannot be read or written (${(error as Error).message}); looking again`;
 		}
-		if (!a?.busy && (is !== was || now() - told >= TELL_MS)) (was = is, told = now(), io.err(`${JSON.stringify({ progress: { message: text } })}\n`));
+		if (!a?.busy && (is !== was || now() - told >= TELL_MS)) (was = is, told = now(), io.err(progress(text)));
 		await Promise.race([a?.busy ? realSleep(15 + Math.random() * 35) : sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stop.asked]);
 		if (stop.came()) return undefined;
 	}
 }
+/** A line pi's MonitorCreate reads as the command's progress. */
+const progress = (message: string) => `${JSON.stringify({ progress: { message } })}\n`;
 const ranOf = (now: number) => (e: Entry) => (e.startedAt === undefined ? undefined : Math.max(0, now - e.startedAt));
 
 /** The awake time since it was made, and a promise that resolves once it reaches `cap`. */
@@ -189,6 +192,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 				}
 			}
 			const unguard = p.group ? guardGroup(p.pid) : () => {}, clock = capClock(req.cap, now);
+			io.err(progress(`${line}: «${req.what}» runs, ${rangeText(req.est)}, cap ${spanText(req.cap)}`)); // or a monitor would go on showing its place
 			p.go();
 			const ended = (async () => {
 				const exit = await p.exited;

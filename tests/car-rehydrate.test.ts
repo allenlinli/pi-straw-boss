@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { carMoves } from "../src/server/cartodos.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import { CarNotices } from "../src/server/carnotices.ts";
 import { createReturnWatch } from "../src/carwait.ts";
@@ -407,6 +408,20 @@ test("todo #256: a received car whose slip passes and whose coordinator is live 
 	await again.restored;
 	assert.equal(await back(w, again, [COORD, COORD2, INTEG]).tick(), true);
 	assert.deepEqual(again.pending().map((p) => `${p.file.car.tickets[0]}:${p.entry.state}`).sort(), ["T-15:returned", "T-16:received"], "T-15's return still needs delivery, not another receipt");
+});
+
+test("what a restart keeps of the senders' todos: the moves that are done, and those still due (docs/specs/2026-12-23-car-settle.md)", async () => {
+	const { w, book } = await restarted(), uid = "t_k7wrx2jzfq", due = (b: CarBook) => carMoves(b.todoRead().lives, []).map((x) => [x.lives[0]!.file.car.tickets[0], x.move.event, x.move.item]);
+	await back(w, book, [COORD, COORD2, INTEG]).tick();
+	assert.deepEqual(due(book).map((x) => x.slice(0, 2)), [["T-15", "todo:hand-over"], ["T-16", "todo:hand-over"]]);
+	for (const l of book.todoRead().lives) book.updateTodo(l.project, l.key, l.file.states[0]!, (r) => { r.uid = uid; r.done.received = { at: new Date(w.now()).toISOString(), how: "moved", id: 3 }; });
+	assert.deepEqual(due(book), []);
+	await trainCar(integratorDeps(w), { car: "T-15", state: "returned", reason: "rework", project: "acme" } as CarParams, ctx(forwardEntry(COORD)));
+	book.flush();
+	const again = new CarBook({ ...w.deps, secret: () => "secret-third" } as never);
+	await again.restored;
+	assert.equal(await back(w, again, [COORD, COORD2, INTEG]).tick(), true);
+	assert.deepEqual(due(again), [["T-15", "todo:reopen", uid]], "T-16 is not handed over twice, and T-15's return is still to be written");
 });
 
 test("a missing coordinator needs neither a wrap nor a live successor to keep its receipt", async () => {

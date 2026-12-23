@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { archiveCommand, archivedCodes } from "../src/server/archivecli.ts";
@@ -64,6 +65,24 @@ test("--off touches nothing while a server stays at work on the archive, and a s
 	assert.deepEqual([filesOf(trainboardDir(next.dir)), v.logs.map((l) => l.facts.guard)], [next.before, ["lock"]]);
 	busy.release();
 	assert.equal(await v.look(), 1);
+});
+
+test("--off deletes an archive file only while the train is whole in the live folder: one that another process takes away meanwhile stays in the archive", async (t) => {
+	for (const taken of ["folder", "file", "car"] as const) {
+		const { dir, before } = ended();
+		plantTrain(dir, B, []);
+		assert.equal(await archiver(dir).look(), 2);
+		const live = liveFolder(dir, "acme", A), lost = { folder: live, file: join(live, "board.json"), car: join(carsDir(dir, "acme"), carFileName("web", one)) }[taken], aside = join(dir, "aside"), { rmSync } = fs;
+		// B goes first; as its archive file is deleted, a process that knows no lock takes something of A.
+		t.mock.method(fs, "rmSync", (...args: Parameters<typeof rmSync>) => { if (args[0] === archivePath(dir, "acme", B)) renameSync(lost, aside); return rmSync(...args); });
+		syncBuiltinESMExports();
+		let said: Awaited<ReturnType<typeof off>>;
+		try { said = await off(dir); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+		assert.deepEqual([said.exit, said.back, said.failed.map((f) => f.code), archivedCodes(dir)], [1, 1, [A], [{ project: "acme", codes: [A] }]], taken);
+		assert.equal((await off(dir)).exit, 0);
+		const now = filesOf(trainboardDir(dir));
+		assert.deepEqual(Object.keys(before).filter((name) => now[name] !== before[name]), [], `${taken}: whole again from the archive`);
+	}
 });
 
 test("the lock of a server that died is no hindrance", async () => {

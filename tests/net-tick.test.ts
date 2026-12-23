@@ -54,7 +54,7 @@ function fixture(t: TestContext) {
 		assert.deepEqual(source.lookup(writer.session), full.lookup(writer.session));
 		return actual;
 	};
-	return { live, source, check, line, config, boardFile, carFile, capacity: join(cap, "main-1.json"), dir, stateDir };
+	return { live, source, check, line, config, pane, boardFile, carFile, capacity: join(cap, "main-1.json"), dir, stateDir };
 }
 
 test("each tick matches a full read across writes, same-stamp changes, replacement, deletion and a handover", async t => {
@@ -112,6 +112,25 @@ test("a GUI tick reads each file once; a relay event rereads none and one rewrit
 	line("two"); counts.clear();
 	assert.equal((await source.read()).board?.[0]?.now, "two");
 	assert.deepEqual([...counts], [[capacity, 1]]);
+});
+
+test("a relay update does not reread child activity, but a steer changes the next reading", async t => {
+	const { pane, live, source, stateDir } = fixture(t);
+	pane.agent_session = { value: join(stateDir, "session_main-1.jsonl") };
+	const folder = join(stateDir, "artifacts", "main-1"), activity = join(folder, "subagent-activity", "child.json"), steer = join(folder, "subagent-steers", "child.json");
+	for (const file of [activity, steer]) mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(activity, JSON.stringify({ phase: "done" }));
+	writeFileSync(steer, JSON.stringify({ at: NOW }));
+	const counts = contentReads(t);
+	const child = async () => (await source.read()).bases[0]!.tabs[0]!.units[0]!.subs[0]!;
+	assert.equal((await child()).steeredAt, new Date(NOW).toISOString());
+	assert.equal(counts.get(activity), 1);
+	counts.clear(); live.event++;
+	await child();
+	assert.deepEqual([...counts], []);
+	writeFileSync(steer, JSON.stringify({ at: NOW + 1000 }));
+	assert.equal((await child()).steeredAt, new Date(NOW + 1000).toISOString());
+	assert.deepEqual([...counts], [[steer, 1]]);
 });
 
 test("the display cache preserves train byte limits on warm reads and rejects a swapped link", t => {

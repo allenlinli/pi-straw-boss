@@ -4,7 +4,7 @@ import { heavyOf } from "../heavy.ts";
 import type { Holder as SlotHolder } from "../heavyslots.ts";
 import { JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
 import { able, type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, ownsIn, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
-import { afterText, forecast, forecastText, holderText, lineText, leftText, missText, pauseText, rangeText, spanText } from "../linetext.ts";
+import { afterText, forecast, forecastText, holderText, lineText, leftText, missText, pauseText, rangeText, ranOf, spanText } from "../linetext.ts";
 import { withCli } from "../lineops.ts";
 import { type Left, openFamily } from "../procs/family.ts";
 import { endGroup } from "../procs/group.ts";
@@ -124,7 +124,6 @@ async function waitTurn(ticket: Ticket, { line }: Asked, io: TurnIo, stop: Stop)
 }
 /** A line pi's MonitorCreate reads as the command's progress. */
 const progress = (message: string) => `${JSON.stringify({ progress: { message } })}\n`;
-const ranOf = (now: number) => (e: Entry) => (e.startedAt === undefined ? undefined : Math.max(0, now - e.startedAt));
 
 /** The awake time since it was made, and a promise that resolves once it reaches `cap`, which may move meanwhile. */
 function capClock(cap: () => number, now: () => number) {

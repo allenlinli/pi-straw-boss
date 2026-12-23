@@ -393,7 +393,7 @@ function simulate(seed: number) {
 	let state = seed >>> 0;
 	const rnd = () => (state = (Math.imul(1664525, state) + 1013904223) >>> 0) / 2 ** 32, int = (low: number, high: number) => low + Math.floor(rnd() * (high - low + 1)), chance = (p: number) => rnd() < p;
 	interface Actor { name: string; join: boolean; id: string; s?: ReturnType<ReturnType<typeof world>["session"]>; ticket?: Ticket; turn?: Turn; pid: number; phase: "wait" | "run" | "dead" | "over"; ends: number; back: number; beatAt: number }
-	const w = world(), using = new Set<string>(), actors: Actor[] = [], count = { joined: 0, commands: 0, started: 0, dropped: 0, revived: 0, lost: 0, carried: 0, yields: 0, sleeps: 0, down: 0 }, width = chance(0.2) ? 2 : 1, total = int(3, 6);
+	const w = world(), using = new Set<string>(), actors: Actor[] = [], count = { joined: 0, commands: 0, started: 0, dropped: 0, revived: 0, lost: 0, carried: 0, attached: 0, yields: 0, sleeps: 0, down: 0 }, width = chance(0.2) ? 2 : 1, total = int(3, 6);
 	if (width > 1) w.change((t) => void t.configure({ width }));
 	const now = () => w.wall.now(), seen = (id: string) => { const look = w.line.look(); return look.holders.find((h) => h.entry?.id === id)?.entry ?? look.waiters.find((x) => x.entry.id === id)?.entry; };
 	let up = true, live = true, made = 0, idle = now();
@@ -419,8 +419,10 @@ function simulate(seed: number) {
 			const other = actors[int(0, actors.length - 1)]!;
 			if (e.state === "waiting" && !e.with && chance(0.01) && other !== a && other.phase === "wait") try { a.s.attach(a.id, other.id); if (other.s && chance(0.5)) other.s.agree(other.name, a.id); count.carried++; } catch { /* refused: it carries others, or stands aside itself */ }
 		} else if (a.phase === "wait") {
+			const other = actors[int(0, actors.length - 1)]!;
+			if (chance(0.01) && other !== a && other.phase === "wait") try { w.change((t) => attach(t, LINE, { session: a.name, pid: a.pid, owns: (h) => h === a.name }, a.id, other.id, now())); count.attached++; } catch { /* refused */ }
 			const got = a.ticket!.try();
-			if (got.over) return void (count.dropped++, a.phase = "over");
+			if (got.over) return void (got.over.end && count.dropped++, w.gone.add(a.pid), a.phase = "over");
 			if (!got.turn) return;
 			a.turn = got.turn;
 			w.programs.add(a.pid);
@@ -474,6 +476,6 @@ function simulate(seed: number) {
 test(`${RUNS} random runs of commands and joined entries: never more at once than the width, and nobody stands in line for ever`, () => {
 	const sum: Record<string, number> = {};
 	for (let seed = FIRST; seed < FIRST + RUNS; seed++) for (const [k, n] of Object.entries(simulate(seed))) sum[k] = (sum[k] ?? 0) + n;
-	if (RUNS >= 60) for (const k of ["joined", "commands", "started", "dropped", "revived", "lost", "carried", "yields", "sleeps", "down"]) assert.ok(sum[k]! >= 5, `the runs met too few of ${k}: ${JSON.stringify(sum)}`);
+	if (RUNS >= 60) for (const k of ["joined", "commands", "started", "dropped", "revived", "lost", "carried", "attached", "yields", "sleeps", "down"]) assert.ok(sum[k]! >= 5, `the runs met too few of ${k}: ${JSON.stringify(sum)}`);
 	console.log(JSON.stringify(sum));
 });

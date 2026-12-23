@@ -1,14 +1,12 @@
 import { pairsOf, placeText, withCli } from "./lineops.ts";
 import { able, type Entry, type LineLook, lineNames, lineOf, type Past } from "./lines.ts";
-import { forecast, holderText, lineText, pauseText, rangeText } from "./linetext.ts";
+import { forecast, holderText, lineText, pauseText, rangeText, ranOf } from "./linetext.ts";
 import { resourcesOf } from "./server/logbook.ts";
 
 // One reading of every line of the computer, and what is made of it: `board_read {only: "lines"}`, the tower's brief, and the answer to a heads-up. The sb server makes the reading once per look (server/linewatch.ts) and hands the
 // same one to all; a session, or a server that keeps no watch, makes its own.
 
 export interface LineReading { look: LineLook; /** The runs that ended, read when somebody wants them. */ past(): Past[] }
-/** How long a turn has run, by the wall clock. */
-export const ranOf = (now: number) => (e: Entry) => (e.startedAt === undefined ? undefined : Math.max(0, now - e.startedAt));
 export const readLines = (stateDir: string, env: NodeJS.ProcessEnv, now?: () => number): LineReading[] => lineNames(stateDir).map((name) => { const line = lineOf(stateDir, name, env, now); return { look: line.look(), past: line.past }; });
 const inUse = ({ look: l }: LineReading) => l.holders.length > 0 || l.waiters.length > 0 || l.pause !== undefined;
 const named = (e: Entry) => `«${e.what}» (${e.id}, ${e.name ?? e.session.slice(0, 8)})`;

@@ -1,5 +1,5 @@
 import { able, type Entry, type Line, type LineLook, type Pause, type Table, type TurnRequest, waitsFor } from "./lines.ts";
-import { forecast, forecastText, rangeText, spanText } from "./linetext.ts";
+import { forecast, forecastText, rangeText, ranOf, spanText } from "./linetext.ts";
 import { ordinal } from "./slotfiles.ts";
 
 // What a session does with its joined entries (`cli.mjs turn join`, `start`, `end`, `extend`, `attach`) and what the tower does with a line (`tower_line`, linetool.ts; `turn order` for a project lead), as changes of one line's table inside
@@ -61,7 +61,7 @@ export const capText = (e: Entry, ms: number) => `${quoted(e)} has had the turn 
 export function placeText(look: LineLook, id: string, now: number): string {
 	const list = look.waiters.filter(able), at = list.findIndex((w) => w.entry.id === id), me = look.waiters.find((w) => w.entry.id === id);
 	if (me?.carried) return `it stands aside for ${me.entry.with}, whose run carries it`;
-	const times = forecastText(forecast(look, now, (e) => (e.startedAt === undefined ? undefined : Math.max(0, now - e.startedAt))).get(id));
+	const times = forecastText(forecast(look, now, ranOf(now)).get(id));
 	return `${at < 0 ? "waiting for its --after; others pass meanwhile" : `${ordinal(at + 1)} in line`}, ${times}${look.pause ? `; the line is paused: ${look.pause.why}` : ""}`;
 }
 

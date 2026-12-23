@@ -83,6 +83,8 @@ export function forecast(l: LineLook, now: number, ran: (e: Entry) => number | u
 	}
 	return out;
 }
+/** How long a turn has run, by the wall clock. */
+export const ranOf = (now: number) => (e: Entry) => (e.startedAt === undefined ? undefined : Math.max(0, now - e.startedAt));
 export const forecastText = (f: Est | undefined) => (f ? `forecast: in ${rangeText(f)}` : "no forecast");
 
 const untilText = (until: number | undefined, now: number) => (until !== undefined ? ` until ${clock(until, now)}` : "");

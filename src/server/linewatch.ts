@@ -1,8 +1,8 @@
 import { type HerdrRun, type Session, workspaces } from "../herdr.ts";
-import { type LineReading, ranOf } from "../lineboard.ts";
+import type { LineReading } from "../lineboard.ts";
 import { adopted, capText, changed, offerText, withCli } from "../lineops.ts";
 import { ANSWER_MS, able, type Entry, type Line, type LineLook, lineNames, lineOf } from "../lines.ts";
-import { forecast, spanText } from "../linetext.ts";
+import { forecast, ranOf, spanText } from "../linetext.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { nameOf } from "../reach.ts";
 import { pidAlive } from "../slotfiles.ts";

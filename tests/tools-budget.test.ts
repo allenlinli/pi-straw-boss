@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ACTIONS } from "../src/link/request.ts";
 import { World } from "./fakes.ts";
 
 // B2 (docs/specs/2026-11-23-lite-b2-d-e-f.md §1.5, boss decision b2_scope=trim): the main's tools keep their names, their descriptions are trimmed, and boss_status is folded into board_read. Tool size is what the provider receives
@@ -66,6 +69,28 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	assert.ok(!a.tools.has("link_job"), "no Straw Link here: no link_job");
 	// The owner lookup (2026-12-09; measured, +73): board_read's `ticket`, as above: all 13,671 to 13,744.
 	assert.ok(all <= 13_171 /* measured: short post schema and lean board */,  `all of sb's tools hold ${all} characters`);
+});
+
+test("the short link tools keep their actions, arguments and approval rules", async () => {
+	mkdirSync(join(world.stateDir, "link"), { recursive: true });
+	writeFileSync(join(world.stateDir, "link/enabled"), JSON.stringify({ v: 1, at: 1 }));
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1" });
+	await a.start();
+	await a.promote();
+	await a.run();
+	const request = a.tools.get("link_request")!, job = a.tools.get("link_job")!;
+	const schema = (tool: typeof job) => tool.parameters as { properties: { action: { enum: string[] }; args: { properties: object } }; required: string[] };
+	assert.ok(a.active?.includes("link_request") && a.active.includes("link_job"));
+	assert.deepEqual(schema(request).properties.action.enum, ACTIONS);
+	assert.deepEqual(schema(request).required, ["action", "reason"]);
+	assert.deepEqual(Object.keys(schema(request).properties.args.properties), ["team", "relay", "project", "share", "device", "level", "role", "text", "label", "hours"]);
+	assert.deepEqual(schema(job).properties.action.enum, ["run", "evidence", "list", "status", "cancel", "approve", "decline"]);
+	assert.deepEqual(schema(job).required, ["action"]);
+	assert.deepEqual(Object.keys(schema(job).properties), ["action", "device", "job", "ref", "target", "query", "queryFile", "why", "ticket", "id"]);
+	for (const rule of [/boss.*approv/i, /every argument/, /10 min/, /safety words/, /own hold.*no dialog/, /refused on an unattended device/i]) assert.match(request.description, rule);
+	for (const rule of [/approved there/, /standing main/, /grants nothing/, /call_tower why=blocked/]) assert.match(job.description, rule);
+	assert.ok(size(request) <= 1_950, `link_request: ${size(request)} characters`);
+	assert.ok(size(job) <= 950, `link_job: ${size(job)} characters`);
 });
 
 test("the trimmed descriptions keep the sentences that carry a rule: boss_snooze's what and how, call_tower's three points, boss_wait_ask over ask_user_question", async () => {

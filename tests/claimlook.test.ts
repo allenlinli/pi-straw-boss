@@ -23,7 +23,7 @@ const children = (...rows: { id: string; name: string; startTime: number; sessio
 
 /** A main whose minute look the test drives, with the facts it would get from the server and from its host. */
 function machine(facts: Partial<ClaimDeps> = {}) {
-	const w = new World(), loopsDir = mkdtempSync(join(tmpdir(), "loops-")), asked: Record<string, unknown>[] = [], server: { reply?: object | undefined; during?: () => Promise<void> } = { reply: { ok: true, links: {}, taken: [] } };
+	const w = new World(), loopsDir = mkdtempSync(join(tmpdir(), "loops-")), asked: Record<string, unknown>[] = [], server: { reply?: object | undefined; during?: () => Promise<void> } = { reply: { ok: true, links: {}, taken: [], ended: [] } };
 	worlds.push(w);
 	children();
 	let now = Date.parse("2026-12-24T00:00:00Z");
@@ -155,13 +155,13 @@ test("links are read once from the server; without it they are not known and the
 	const link = "ticket:MP-9", m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1, { metadata: { waitsOn: link } }), row(2, { metadata: { waitsOn: link } })])] });
 	m.server.reply = undefined;
 	assert.deepEqual([await r.look(), r.cap().claims!.map((c) => c.state)], [[], ["unknown", "unknown"]]);
-	m.server.reply = { ok: true, links: { [link]: { state: "open" } }, taken: [] };
+	m.server.reply = { ok: true, links: { [link]: { state: "open" } }, taken: [], ended: [] };
 	assert.deepEqual(await r.look(), [], "asked again two minutes later, not each minute");
 	assert.equal(r.cap().claims![0]!.state, "unknown");
 	m.advance(2 * MIN); m.asked.length = 0; await r.look();
 	assert.deepEqual([m.asked, r.cap().claims!.map((c) => c.state)], [[{ cmd: "claim-facts", sessions: ["main-1"], links: [link] }], ["waiting", "waiting"]]);
 	m.advance(MIN); await r.look(); assert.equal(m.asked.length, 1, "nothing changed: not judged again");
-	m.server.reply = { ok: true, links: { [link]: { state: "ended" } }, taken: [] };
+	m.server.reply = { ok: true, links: { [link]: { state: "ended" } }, taken: [], ended: [] };
 	m.advance(HOUR); assert.deepEqual(await r.look(), []);
 	assert.equal(r.cap().claims![0]!.state, "unknown", "it ended, and this main has had no word of it yet");
 	m.advance(HOUR); assert.equal((await r.look()).length, 1);
@@ -169,7 +169,7 @@ test("links are read once from the server; without it they are not known and the
 
 test("an ended link counts from the word the main got of it", async () => {
 	const m = machine(), link = "ticket:MP-9", r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1, { metadata: { waitsOn: link } })])] });
-	m.server.reply = { ok: true, links: { [link]: { state: "ended" } }, taken: [] };
+	m.server.reply = { ok: true, links: { [link]: { state: "ended" } }, taken: [], ended: [] };
 	mkdirSync(join(m.w.stateDir, "pool"), { recursive: true });
 	writeFileSync(join(m.w.stateDir, "pool", "_sent.json"), JSON.stringify({ [`wake:main-1:${uid(1)}:${link}:landed`]: m.now() - 3 * HOUR }));
 	assert.deepEqual([await r.look(), r.cap().claims![0]!.state], [[], "worked"], "a day to take it up");
@@ -235,9 +235,9 @@ test("two mains whose todos wait on each other, one through a blocker, do not ke
 test("git is not asked about a todo whose link is still being looked up, and is once the server knows nothing of it", async () => {
 	let tips = 0;
 	const m = machine({ tip: async () => (tips++, null) }), link = "todo:bbbbbbbb#7", r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1, { metadata: { waitsOn: link, boundBranch: { repo: "/r", ref: "feat/x" } } })])] });
-	m.server.reply = { ok: true, links: { [link]: { state: "open" } }, taken: [] };
+	m.server.reply = { ok: true, links: { [link]: { state: "open" } }, taken: [], ended: [] };
 	await r.look(); assert.deepEqual([tips, r.cap().claims![0]!.state], [0, "waiting"]);
-	m.server.reply = { ok: true, links: { [link]: { state: "unknown" } }, taken: [] };
+	m.server.reply = { ok: true, links: { [link]: { state: "unknown" } }, taken: [], ended: [] };
 	m.advance(HOUR); await r.look(); assert.deepEqual([tips, r.cap().claims![0]!.state], [1, "unknown"]);
 });
 

@@ -49,8 +49,9 @@ export interface Track {
 }
 /** What a session keeps of a todo for the one that takes over from it: the import that restores a list dates nothing. */
 export interface Kept { since?: number; waitAt?: number; freed?: number; rounds?: number; asked?: number; about?: number; /** Its pool item and the number of the claim. */ pool?: string; closed?: number; fired?: number }
-/** What was asked: when, and the start of the stretch it was about. A stretch that began later is asked about anew, by one comparison for every kind of key. */
+/** What was asked: when, and the start of the stretch it was about. A stretch that began later is asked about anew, by one comparison for every kind of key. One sb learns of late, a commit while git was silent, began before the question and is covered by it. */
 export interface Asked { at: number; about: number }
+const covers = (a: Asked | undefined, since: number) => a !== undefined && Math.max(a.at, a.about) >= since;
 /** The entry of this feature: a span the clock stood still, since when something has not been known (`World.dark`; 0 when it is known again), or what a predecessor kept. */
 export interface Mark { still?: Span; dark?: Record<string, number>; carried?: { from: string; last?: number; still?: Span[]; dark?: Record<string, number>; rows: Record<string, Kept> } }
 export interface History { tracks: ReadonlyMap<string, Track>; asked: ReadonlyMap<string, Asked>; /** When the last question went out. */ last?: number; still: readonly Span[]; dark: ReadonlyMap<string, number>; /** Since when a question to the boss is open in this session. */ dialog?: number; /** The sessions whose record this one took over. */ from: ReadonlySet<string> }
@@ -274,15 +275,15 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 			if (v.state === "waiting") return v;
 			const far = v.state === "unknown" && (v === BLIND || hidden(t, "link"));
 			if (far && !v.on) return v;
-			if ((loose || (!w.kids && t.names.length) || (!w.cars && t.ticket)) && hidden(t, "look")) return BLIND; // a child that names no todo, or a list that did not answer
-			const at = shown(t) ? w.commit(t) : null;
+			if ((loose || !w.kids || ((!w.cars || !w.ended) && t.ticket)) && hidden(t, "look")) return BLIND; // a child that names no todo, or a list that did not answer
+			const at = shown(t) || from.size ? w.commit(t) : null; // also of one that such a todo waits on
 			if (at === undefined && hidden(t, "look")) return BLIND;
 			if (at && at > t.since) { commits.set(t.key, at); if (ran(at) < DAY) return WORKED; }
 			if (v.state === "unknown") return far ? v : { state: "idle", late: v.late }; // nobody knew for a week
-			const ended = Math.max(v.ended ?? 0, carEnd(t.tickets), holds(t) ? 0 : t.freed ?? 0);
+			const ended = Math.max(v.ended ?? 0, carEnd(t.tickets), t.freed ?? 0);
 			if (ended && ran(ended) < DAY) return WORKED;
 			// A pending one of a ticket that is in work in another todo is what comes after it.
-			const mine = t.status === "pending" ? t.tickets.filter((x) => held.has(x)) : [], twins = open.filter((o) => o !== t && o.tickets.some((x) => mine.includes(x))).map((o) => [o, verdict(o, new Set([...from, t.key]))] as const).filter(([, x]) => x.state !== "idle" && x.state !== "lead");
+			const own = t.tickets.filter((x) => held.has(x)), mine = t.status !== "pending" ? [] : own.length ? own : t.tickets, twins = open.filter((o) => o !== t && o.tickets.some((x) => mine.includes(x))).map((o) => [o, verdict(o, new Set([...from, t.key]))] as const).filter(([, x]) => x.state !== "idle" && x.state !== "lead");
 			return mine.length && mine.every((x) => twins.some(([o]) => o.tickets.includes(x))) ? { state: twins.every(([, x]) => x.state === "unknown") ? "unknown" : "waiting", on: twins.slice(0, ON).map(([o]) => linkOf(o)) } : v;
 		})();
 		if (!from.size || circles === before) known.set(t.key, v); // inside a circle the answer depends on where one came in
@@ -293,7 +294,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		const claimed = asksFor(t), v = verdict(t);
 		if (!shown(t) && (v.state === "idle" || v.state === "lead")) continue; // not started: a row only where something stands behind it, for a main whose todo waits on it
 		const since = Math.max(t.since, commits.get(t.key) ?? 0), from = Math.max(since, (holds(t) ? t.waitAt : t.freed) ?? 0), asked = h.asked.get(t.key), name = t.ticket ?? t.pool, state = v.state === "idle" ? "unworked" : v.state, label = `#${t.id}${name ? ` ${name}` : ""}`;
-		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(asked && asked.about >= from && { asked: asked.at }), ...(v.on && (state === "waiting" || state === "unknown") && { on: v.on }) });
+		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(covers(asked, from) && { asked: asked!.at }), ...(v.on && (state === "waiting" || state === "unknown") && { on: v.on }) });
 		if (claimed && v.late && state !== "unknown") items.push({ kind: "link", key: `wait:${t.key}`, since: t.waitAt ?? since, text: `${label} (${v.late}, ${days(w.now - (t.waitAt ?? since))} d)` });
 		else if (claimed && state === "unworked") items.push({ kind: t.pool ? "pool" : "todo", key: t.key, since: from, text: `${label} (${days(ran(since))} d)` });
 	}
@@ -301,7 +302,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	for (const c of w.claims) {
 		const mine = [...h.tracks.values()].filter((t) => t.tickets.includes(fold(c.ticket))), at = Math.max(c.at, carEnd([fold(c.ticket)]), ...mine.map((t) => t.closed ?? 0));
 		const key = `ticket:${fold(c.ticket)}`;
-		if (!w.busy && !mine.some((t) => t.closed === undefined) && (w.cars ? !w.cars.some((x) => x.tickets.some((k) => fold(k) === fold(c.ticket))) : !hidden({ key }, "look")) && ran(at) >= DAY) items.push({ kind: "ticket", key, since: at, text: `${c.ticket} (${days(ran(at))} d)` });
+		if (!w.busy && !mine.some((t) => t.closed === undefined) && !w.cars?.some((x) => x.tickets.some((k) => fold(k) === fold(c.ticket))) && ((w.cars && w.ended) || !hidden({ key }, "look")) && ran(at) >= DAY) items.push({ kind: "ticket", key, since: at, text: `${c.ticket} (${days(ran(at))} d)` });
 	}
 	for (const l of w.taken ?? []) if (ran(l.at) >= DAY) items.push({ kind: l.side, key: `link:${l.key}`, since: l.at, text: `${l.id} (${l.label}, ${days(w.now - l.at)} d)` });
 	return { rows: rows.slice(0, ROWS), items, dark: [...dark] };
@@ -328,7 +329,7 @@ const HEAD: Record<ItemKind, string> = {
  */
 export function question(items: readonly AskItem[], h: Pick<History, "asked" | "last">, now: number): { text: string; details: { asked: Record<string, number> } } | undefined {
 	if (h.last !== undefined && now - h.last < DAY) return undefined;
-	const list = items.filter((i) => (h.asked.get(i.key)?.about ?? -1) < i.since);
+	const list = items.filter((i) => !covers(h.asked.get(i.key), i.since));
 	if (!list.length) return undefined;
 	const parts = (Object.keys(HEAD) as ItemKind[]).flatMap((kind) => ((of) => (of.length ? [`${HEAD[kind]}${of.map((i) => i.text).join(", ")}. ${DO[kind]}`] : []))(list.filter((i) => i.kind === kind)));
 	return { text: [`sb: ${parts[0]}`, ...parts.slice(1), "A change is the answer: work that runs, a commit on the todo's branch, evidence or a new status (todo update), or such a wait. No reply is needed; sb asks again only after one."].join("\n"), details: { asked: Object.fromEntries(list.map((i) => [i.key, i.since])) } };

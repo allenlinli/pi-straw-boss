@@ -154,8 +154,8 @@ test("R9: a link wait taken over a day ago is in its holder's list and in its ra
 
 test("sb cannot tell: a list that did not answer, a child that names no todo, git without an answer, or an unknown link is not known, and nobody is asked", () => {
 	const cases: [string, Branch, Partial<World>][] = [
-		["the children did not answer", old({}, { owner: "w" }), { kids: undefined }],
-		["the cars did not answer", old(), { cars: undefined }],
+		["the children did not answer", old(), { kids: undefined }],
+		["the cars did not answer", old(), { cars: undefined }], ["nor which cars ended", old(), { ended: undefined }],
 		["the questions did not answer", old({ waitsOn: "the boss" }), { asks: undefined }],
 		["a new child that names no todo", old(), { kids: [{ ...kid("helper"), since: NOW - HOUR }] }],
 		["the loops and monitors did not answer", old({ waitsOn: "loop:0f8fad5b-d9cb-469f-a165-70867728950e" }), { armed: undefined }],
@@ -321,6 +321,7 @@ const long = (md: object = {}) => new Branch().list(NOW - 60 * DAY, [row(1, { me
 test("one question per stretch: a commit, a word in a link wait, another todo of the ticket or another link gives one more, not one a day", () => {
 	assert.deepEqual(hourly(long(), 14, () => ({})), [24], "nothing changes");
 	assert.deepEqual(hourly(long(), 14, (at) => ({ commit: () => (at > T0 + 3 * DAY ? T0 + 3 * DAY : null) })), [24, 96], "one commit on day 3");
+	assert.deepEqual(hourly(long(), 14, (at) => ({ commit: () => (at > T0 + 5 * DAY ? T0 + 20 * HOUR : null) })), [24], "a commit from before the question, seen on day 5");
 	const taken = (at: number) => ({ taken: [{ id: "L3", key: "w3", side: "holder" as const, label: "box", at: at >= T0 + 3 * DAY ? T0 + 3 * DAY : T0 }] });
 	assert.deepEqual(hourly(new Branch(), 14, taken), [24, 96], "a link wait noted on day 3");
 	const b = new Branch().list(T0, [row(1, { status: "completed" })]), claims = [{ ticket: "MP-1", at: T0 }];
@@ -408,6 +409,8 @@ test("a pending follow-up is no idle claim while another todo of its ticket is i
 	assert.deepEqual(of(two()), ["unworked", [uid(1), uid(2)]], "both stand still");
 	assert.deepEqual(of(two({ metadata: { waitsOn: `todo:${uid(2)}` } })), ["unworked", [uid(1), uid(2)]], "the first waits on the follow-up: a circle");
 	assert.deepEqual(of(two({ owner: "w" }), { kids: [kid("w")], claims: [...claims, { ticket: "MP-2", at: NOW - 5 * DAY }] }).at(0), "waiting", "MP-2 is not named by it");
+	const third = new Branch().list(NOW - 5 * DAY, [row(1, { owner: "w" }), row(2, { subject: "MP-1 follow-up", status: "pending" }), row(3, { subject: "MP-3", metadata: { waitsOn: `todo:${uid(2)}` } })]);
+	assert.deepEqual(asks(third, { kids: [kid("w")] }), [], "MP-3 waits on the follow-up of a ticket that is in work, held or not");
 });
 
 test("a rotation keeps the age and the question of a pool todo; another claim of the same item starts anew", () => {
@@ -425,6 +428,16 @@ test("a rotation gives a ticket with no open todo no new stretch, and one closed
 	assert.equal(next(old1(NOW - 20 * DAY, true), NOW - 2 * DAY), false, "and long before");
 	assert.equal(next(old1(NOW - 5 * DAY, false), NOW - HOUR), true, "not asked yet");
 	assert.equal(next(old1(NOW - 20 * HOUR, false), NOW - HOUR), false, "closed 20 hours ago");
+});
+
+test("a follow-up others wait on is worked on by its commit too", () => {
+	const b = new Branch().list(NOW - 5 * DAY, [row(1, { metadata: { waitsOn: `todo:${uid(2)}` } }), row(2, { subject: "tidy", status: "pending", metadata: { boundBranch: { repo: "/r", ref: "b" } } })]);
+	assert.equal(stateOf(b, { commit: (t) => (t.id === 2 ? NOW - HOUR : null) }), "waiting");
+});
+
+test("a wait taken off today gives its day, though another that stands on nothing was set since", () => {
+	const b = old({ waitsOn: `car:${"a".repeat(40)}` }).delta(NOW - 5 * HOUR, row(1, { metadata: {} })).delta(NOW - 2 * HOUR, row(1, { metadata: { waitsOn: `todo:${uid(9)}` } }));
+	assert.equal(stateOf(b, links("idle")), "worked");
 });
 
 test("a monitor that fired before a rotation has fired after it", () => {

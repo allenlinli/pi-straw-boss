@@ -34,7 +34,7 @@ function board() {
 	const bases = { bases: [{ id: "wA", label: "Alpha", mark: "idle", tower: null, tabs: [{ id: "t", label: "t", units: ids.map((id) => ({ id, key: id, control: true, name: id, role: "main", mark: "idle", subs: [] })) }], outposts: [], outside: [] }] } as never;
 	return { d, net, bases, rows: () => boardSeam({ dir: d, now: () => NOW }).rows(bases)! };
 }
-const LINE = "3 claimed, not worked, up to 6 d · in progress, no change for 3 d · claimed work: not known";
+const LINE = "3 claimed, not worked, up to 6 d · in progress, no change for 3 d · 1 more claimed, not known";
 
 test("board_read and /boss board say how many claimed todos stand still and for how long; an older session's are not known, and worked ones say nothing; none in a remote turn", async () => {
 	const { d, net } = board(), read = async (scope?: { teams: string[]; project: string }) => ((await readBoard({ dir: d, now: NOW, net, link: { boards: async () => [], remoteScope: () => scope }, scope: "local" })) as { local: { claims?: string }[] }).local.map((r) => r.claims);
@@ -51,7 +51,8 @@ test("the head page's row reads 領了，沒在做，N 天, the fold counts them
 	assert.deepEqual([of("m1"), of("m2"), of("m3")], [{ todos: 3, since: NOW - 6 * DAY - HOUR, other: 1, otherSince: NOW - 3 * DAY, unknown: 1 }, { older: true }, undefined]);
 	const one = { todos: 1, since: NOW - 6 * DAY };
 	assert.deepEqual([claimText(one, NOW), claimText(one, NOW, zh)], ["claimed, not worked, 6 d", "領了，沒在做，6 天"]);
-	assert.deepEqual([claimText(of("m1")!, NOW), claimText(of("m1")!, NOW, zh)], [LINE, "3 件領了，沒在做，最久 6 天 · 進行中，3 天沒有變化 · 領的工作有沒有在做，還不知道"]);
+	assert.deepEqual([claimText(of("m1")!, NOW), claimText(of("m1")!, NOW, zh)], [LINE, "3 件領了，沒在做，最久 6 天 · 進行中，3 天沒有變化 · 另有 1 件領了，還不知道有沒有在做"]);
+	assert.deepEqual([claimText({ unknown: 2 }, NOW), claimText({ unknown: 2 }, NOW, zh)], ["claimed work: not known", "領的工作有沒有在做，還不知道"], "nothing stands beside it, so no \"more\"");
 	assert.deepEqual([claimText({ other: 2, otherSince: NOW - DAY }, NOW), claimText({ other: 2, otherSince: NOW - DAY }, NOW, zh)], ["2 in progress, no change for up to 1 d", "2 件進行中，最久 1 天沒有變化"]);
 	assert.deepEqual([boardCounts(rows).text, boardCounts(rows, zh).text], ["3 lines (3 claimed, not worked)", "3 條（領了沒在做 3）"]);
 	const ended: BoardViewRow = { session: "gone", workspace: "", tab: "", main: "gone", state: "ended", now: "left", items: [], claims: one };

@@ -796,7 +796,7 @@ If sb cannot read one of these, the todo is "not known" and nobody is asked.
 The main gets one message with everything on its list: the todos not worked, links open for over a week, tickets it holds whose todos here are all closed, and link waits taken for a day with no answer or note. It comes only between turns, and never while the session hands over. A `/reload`, a restart, a fork or a rotation neither repeats nor loses it.
 Changing the todo is the answer; no reply is needed. The stale reminder leaves the todos in that message out for the day. Children are never asked.
 
-The main's row in `board_read`, `/boss board` and the page says `claimed, not worked, 6 d`, or `claimed work: not known` for a session of an older sb. Teammates' devices do not get it.
+The main's row in `board_read`, `/boss board` and the page says `claimed, not worked, 6 d`, adds `1 more claimed, not known` for a todo sb cannot tell about, and says `claimed work: not known` for a session of an older sb. Teammates' devices do not get it.
 The project's lead gets these mains as a fourth group in its list, `claimed, not worked`, when a todo joins it. A todo whose second named wait ran out with no change in between is marked there and no longer asked about; without a lead, the workspace's tower hears of it once.
 sb gives no work back and changes no ticket.
 

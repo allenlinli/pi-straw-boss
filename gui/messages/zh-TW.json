@@ -1372,6 +1372,7 @@
 	"board_still_one": "進行中，{days} 天沒有變化",
 	"board_still_many": "{count} 件進行中，最久 {days} 天沒有變化",
 	"board_claim_unknown": "領的工作有沒有在做，還不知道",
+	"board_claim_more": "另有 {count} 件領了，還不知道有沒有在做",
 	"board_snoozed": "提醒延到 {time}：{why}",
 	"board_snoozed_watch": "提醒延到 {key} 有變化：{why}",
 	"board_held": "由 {device} 的 {main} 接管中",

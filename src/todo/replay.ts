@@ -86,6 +86,15 @@ function read(entries: readonly unknown[], from = 0, prefix?: LedgerState) {
 	return tail.finish(prefix);
 }
 export const ledgerOfBranch = (entries: readonly unknown[]) => read(entries)?.snapshot;
+/** Every accepted list of a branch in turn, oldest first, for a reader that dates its changes (claims.ts). An entry that is no list, or that the rules above refuse, gives nothing. */
+export function ledgerSteps() {
+	let state: LedgerState | undefined;
+	return (entry: unknown): Snapshot | undefined => {
+		if (!isObject(entry) || entry.type !== "custom") return;
+		const whole = v1Of(entry), next = whole ? { snapshot: whole, depth: 0, id: name(entry.id) ? entry.id : undefined } : entry.customType === TODO_DELTA && state && state.depth < MAX_DELTAS ? apply(state, entry) : undefined;
+		return next && (state = next).snapshot;
+	};
+}
 /** As in branchscan.ts, pi reuses entry objects: the previous leaf in place proves the whole prefix. */
 export function ledgerScan() {
 	let length = 0, leaf: unknown, state: LedgerState | undefined;

@@ -19,7 +19,8 @@ function machine(hours = 8, mb = 700) {
 	writeFileSync(join(cwd, ".straw-boss", "apps.json"), JSON.stringify({ integration: { project: "acme" } }));
 	let now = Date.now(), samples = 0, up = true;
 	const watches: { key: string }[] = [];
-	const longRun = { usage: async () => { samples++; return { hours, bytes: mb * MB }; } };
+	const reading = { hours, mb };
+	const longRun = { usage: async () => { samples++; return { hours: reading.hours, bytes: reading.mb * MB }; } };
 	async function load(entries: Agent["entries"] = [], env: Record<string, string> = {}, promote = true) {
 		let look: (() => Promise<void>) | undefined;
 		const a = w.agent({ id: "main-1", tab: "wA:t1", pane: "wA:p1", ui: true, entries, env, deps: {
@@ -39,7 +40,7 @@ function machine(hours = 8, mb = 700) {
 			},
 		};
 	}
-	return { w, load, watches, advance: (ms: number) => now += ms, samples: () => samples, server: (on: boolean) => up = on,
+	return { w, load, watches, reading, advance: (ms: number) => now += ms, samples: () => samples, server: (on: boolean) => up = on,
 		config: (v: unknown) => writeFileSync(join(w.stateDir, "config.json"), typeof v === "string" ? v : JSON.stringify({ longRun: v })),
 	};
 }
@@ -91,6 +92,38 @@ test("reload preserves the twelve hour cooldown, but a new process inherits no c
 	m.advance(12 * HOUR - 1); await again.look(); assert.equal(again.sent().length, 0);
 	const successor = await machine().load(r.a.entries); await successor.look(); assert.equal(successor.sent().length, 1);
 	m.advance(1); await again.look(); assert.equal(again.sent().length, 1);
+});
+
+test("a successor whose predecessor never acknowledged takeover can itself hand over, but still gets no boss_rotate advice", async () => {
+	for (const live of [false, true]) {
+		const m = machine(28, 1081), r = await m.load([{ customType: ENTRY, data: { handoverFrom: "gone-main" } }]);
+		const replies: boolean[] = [];
+		r.a.emit("straw-boss:rotation-advisory", { v: 1, sessionId: r.a.id, reply: (ok: boolean) => replies.push(ok) });
+		assert.deepEqual(replies, [false]);
+		if (live) r.a.emit("monitor:started", { monitorId: "1" });
+		await r.look(); m.advance(2 * HOUR); await r.look();
+		assert.equal(r.sent().length, live ? 0 : 1);
+		assert.equal((await r.next()).length, live ? 1 : 0);
+		assert.deepEqual(await r.next(), []);
+	}
+});
+
+test("a dialog's unawaited end can arrive before its start without silencing later reminders", async () => {
+	const r = await machine().load();
+	await r.a.fire("ui_prompt_end", { kind: "select" }); await r.a.fire("ui_prompt_start", { kind: "select" });
+	await r.look(); assert.equal(r.sent().length, 1);
+});
+
+test("the reminder's own turn is not new work that earns another idle nudge", async () => {
+	for (const duty of ["coordinator", "standing"]) {
+		const m = machine(7, 710), r = await m.load([{ customType: ENTRY, data: { duty } }]);
+		const turn = async () => { await r.a.fire("agent_start"); await r.a.fire("agent_settled"); };
+		const nudges = () => r.a.sent.filter(msg => msg.customType === (duty === "standing" ? "straw-boss-arm" : "straw-boss-wrap")).length;
+		m.advance(2 * HOUR); await r.look(); assert.equal(nudges(), 1); await turn();
+		m.reading.hours = 9; m.advance(HOUR); await r.look(); assert.equal(r.sent().length, 1); await turn();
+		m.advance(2 * HOUR); await r.look(); assert.equal(nudges(), 1, duty);
+		await turn(); m.advance(2 * HOUR); await r.look(); assert.equal(nudges(), 2, "real work starts a new idle period");
+	}
 });
 
 test("a main's boss_snooze holds both deliveries until its deadline", async () => {

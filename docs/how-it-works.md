@@ -897,6 +897,39 @@ The board activity and the main's watch notification show the queue position and
 
 </details>
 
+#### Resource lines
+
+A shared machine or database has a line: who is next starts when the one before ends, and nobody is promised a clock time (`src/lines.ts`, `src/server/turncli.ts`; the design is `docs/specs/2026-12-23-baton.md`). Whoever joins gives an estimate as a range and a cap. A line is an offer: sb refuses no command for lack of a turn. Lines have nothing to do with the order or the state of todos: an entry names its todo when it has one, and never writes to it.
+
+    cli.mjs turn run --line box2 --what "MP-1 gate" --est 10-20m --cap 30m --key gate -- PROGRAM ...
+
+Put it in `MonitorCreate`: the process waits for its turn, runs the program, passes the turn on, and exits, so no START or END is sent and no agent turn is spent waiting.
+
+<details>
+<summary>Details</summary>
+
+**Options.** `--line` is 1 to 32 of `a-z`, `0-9` and `-`; the first turn makes the line. `--est` is a range (`10-20m`, `90s-5m`) or one figure. `--cap` is where the program is stopped, counted from its start: 1.5 times the high end when you name none. `--key` names a repeated job, for its actual times and its kept place; without it `--what` does. `--after` takes a time of day (`08:00`: the next one, or one that passed within 4 hours), a date and time, or the id of another entry; until it is met, others pass. The entry's session, name, tier and todo come from the environment sb gives a session and its subagents.
+
+**What it prints.** Its place, who has the turn and for how long, and a forecast range (the sum of what is ahead, low and high): at once, when its place changes, and once a minute, as progress lines a monitor reads. They go to stderr, so the program's stdout stays its own.
+
+**Exit codes.** The program's own; 124 at the cap; 2 for a usage error; 127 for a program that is not found; 143 when it was stopped; 1 when the line's files cannot be read or written, and then nothing ran.
+
+**The turn passes on** when the program's process group is gone: at its end, at the cap or a stop (SIGTERM, then SIGKILL after 4 seconds), or when `turn run` itself died. The next one looks every 2 seconds, so it starts within 5. A process the program leaves behind in its group keeps the turn, up to the cap. If `turn run` is killed outright, as a `bash` call is at Escape, a small guard process ends the program's group, and the turn stands until that group is gone. A program that moves itself to a group of its own (`setsid`, a daemon) and work it started on another machine are out of sb's sight: let the command wait for them. On Windows, which has no process groups, only the program itself counts.
+
+**The order** is that of the heavy-job slots with an aging step of 30 minutes (`LINE_STEP_MIN`; the slots use 10), since turns run 10 to 45 minutes: a `high` entry stands 30 minutes before a `normal` one that came at the same time. `urgent` stands first. `--urgent "<why>"` asks for the front without an urgent todo, and `turn list` shows the reason. A turn the boss started goes to the front too, but unlike a heavy command of his it never runs beside the holder. Entries at the front keep their order of arrival, a jump stops nobody, and those passed over keep their age.
+
+**Stopped or reloaded.** `/reload` ends monitors. A running program ends with its `turn run` and the line is free. A waiting entry keeps its place for 15 minutes, passed over meanwhile, and the same session's next `turn run` on that line with the same key takes it back.
+
+**Heavy programs.** `turn run` is never taken for a heavy command itself, so it holds no [heavy slot](#device-capacity) while it waits. Its program takes one inside the turn when it needs one, and the cap counts from the program's start. When every slot is taken and one is held by a command that waits for this same line, the program runs on that one, since the two would otherwise wait for each other. A `turn run` inside a turn on the same line runs at once.
+
+**Better estimates.** A line keeps the last 20 actual times of each key, of the 50 keys that ran last. When more than half of the last five missed the range you give, `turn run` says so (`you said 10–20 min; the last five took 22–31 min`). It changes no estimate.
+
+**`turn list [--line <name>] [--json]`** shows each line: who has the turn and the time it took against its range and cap, the waiters in order with their forecasts and why one is passed over, and the last three runs.
+
+**Files.** `<state dir>/locks/lines/<line>/` holds `<k>.lock` for a turn, `wait/<id>.json` for a waiter, `history.json`, and `line.json` with `width` (how many run at once, 1 without it) and `pause` (`{why, until?}`: the next turn waits, the running one does not); no command sets the last two yet. The files, heartbeats and the rule after a sleep are those of the heavy slots (`src/slotfiles.ts`), and no server is needed. Fields this version does not know are kept, and a lock it cannot read counts as held.
+
+</details>
+
 #### The work pool
 
 A project's work pool holds todos nobody has claimed and todos that come back on a schedule, so an idle main of the same project takes work without a tower routing it (`src/pool/`, `server/poolwatch.ts`; the design is `docs/specs/2026-12-02-todo-pool.md`). A project is a repository with all its worktrees (a submodule and its worktrees count as the superproject). Its items are records of the work store it shares with ttt (`@weihung1017/work-store`, in ttt's config folder: `$TTT_CONFIG_HOME`, else `~/.config/ttt`, then `projects/<sha256>/work/`, keyed by the sha256 of the main checkout's path; the design is `docs/specs/2026-12-11-work-store.md`), and each device keeps its own facts of them (claims, pushes, offers, priority proof, standing-run counts) beside the claim files, in `<state dir>/pool/<key>/`. The sb server moves a pool kept the old way (`items/`) into the store at its first look and leaves a file named `items` in its place, so a session still running an older sb fails at its next pool write until its `/reload`.

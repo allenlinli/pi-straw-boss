@@ -113,6 +113,20 @@ test("a stream that starts over (Dashboard and back, a reconnection) leaves a re
 	}
 });
 
+test("a stream that starts over keeps the entries of a log at its end too, and with them what was typed in a form there (zen-review-2-F004)", () => {
+	const r = rig(), entry = (n: number) => r.log.all((el) => el.classes.has("tx") && el.textContent.includes(`message ${n}`))[0];
+	try {
+		const form = entry(3);
+		assert.ok(form);
+		r.reset(2, 3, 4);
+		assert.equal(entry(3), form, "the entry is the one that was there");
+		assert.ok(entry(4));
+		assert.deepEqual([r.top, r.pill.hidden], [r.end, true], "and the log follows its end");
+	} finally {
+		r.done();
+	}
+});
+
 test("an entry that arrives between a wheel event and the scroll it causes does not pull the log back", () => {
 	const r = rig();
 	try {

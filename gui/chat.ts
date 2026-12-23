@@ -386,8 +386,8 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 			if (liveMode === "quiet" && e.live) pendingQuiet = true;
 			// A headless run's message under way (src/watch.ts `live`): shown after the log's last entry until the session file has the message, which arrives as an entry and takes its place.
 			if (e.live !== undefined || e.reset || e.items?.some((it) => it.kind === "assistant")) writing(e.live !== undefined ? e.live : "");
-			// The stream starts over (a mode switch, a reconnection) on a log someone reads from higher up: a page that only goes on from it is added, and the reader stays where he is.
-			const more = !e.reset ? e.items : loaded && !loading && !follow.pinned ? model.beyond(e.items ?? []) : undefined;
+			// The stream starts over (a mode switch, a reconnection) on a log that is mounted: a page that only goes on from it is added, so a reader stays where he is and a form keeps what was typed in it.
+			const more = !e.reset ? e.items : loaded && !loading ? model.beyond(e.items ?? []) : undefined;
 			if (e.reset && !more) {
 				paint(model.reset({ items: e.items ?? [], before: e.before }));
 				loaded = true;

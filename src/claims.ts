@@ -297,6 +297,10 @@ export function question(items: readonly AskItem[], h: Pick<History, "asked" | "
 /** A place in a resource line (docs/specs/2026-12-23-baton.md) counts as work. No line is in this version, so nobody has one. */
 export const inLine = (_session: string): boolean => false;
 
+/** The claimed todos of a main nobody works on, for its lead: `#12 MP-1 (6 d)`, the first five; `lead` is one whose second named wait ran out (R6). */
+export const stillOf = (rows: readonly ClaimRow[] | undefined): ClaimRow[] => (rows ?? []).filter((r) => r.claimed && (r.state === "unworked" || r.state === "lead"));
+export const stillText = (rows: readonly ClaimRow[], now: number, waited = ", a second wait ran out"): string => [...rows.slice(0, 5).map((r) => `#${r.id}${r.name ? ` ${r.name}` : ""} (${days(now - r.since)} d${r.state === "lead" ? waited : ""})`), ...(rows.length > 5 ? [`+${rows.length - 5} more`] : [])].join(", ");
+
 const STATES = new Set<string>(["worked", "waiting", "unworked", "lead", "unknown"]);
 /** The reader's check of a capacity file's `claims`; undefined when a session of an older sb wrote none: not known, never "worked". */
 export function readClaims(raw: unknown): ClaimRow[] | undefined {

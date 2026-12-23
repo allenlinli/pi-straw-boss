@@ -1,13 +1,16 @@
 import { join } from "node:path";
 import type { MainCap, MainFacts } from "../capacity.ts";
+import { type ClaimRow, keyOf, stillOf, stillText } from "../claims.ts";
 import { coordinator, currentLead, type LocalNet, projectMains, wrapHeld } from "../factory.ts";
 import { leadSessions } from "../lead.ts";
 import { readJson } from "../netdata.ts";
 import { writeJson } from "./record.ts";
 
-const HALF_HOUR = 30 * 60_000;
-type Group = "done" | "waiting" | "left open";
-interface Member { id: string; name: string; group: Group; pending: boolean }
+const HALF_HOUR = 30 * 60_000, KEEP_MS = 90 * 24 * 3600_000;
+const STILL = "claimed, not worked", IDLE = ["done", "waiting", "left open"] as const;
+type Group = (typeof IDLE)[number] | typeof STILL;
+/** `todos`, of the fourth group (docs/specs/2026-12-24-claims.md): the claimed todos the lead was told of. */
+interface Member { id: string; name: string; group: Group; pending: boolean; todos?: string[] }
 interface List { lead: string; sent?: number; members: Member[] }
 
 /** Deferral is a fact of every open row, including those past the capacity file's display cut. */
@@ -18,6 +21,9 @@ function idleGroup(m: MainFacts | undefined, cap: MainCap | undefined, now: numb
 	if (cap.todos?.every(t => (t.until ?? 0) > now) && (cap.open === cap.todos.length || (cap.rest ?? 0) > now)) return "waiting";
 }
 
+/** A claimed todo as a list's mark: a second wait that ran out (R6) is news of its own. Its uid, so that a rotation is none. */
+const markOf = (session: string, r: ClaimRow) => `${r.uid ?? `${session}${keyOf(r)}`}${r.state === "lead" ? "!" : ""}`;
+
 /** One capacity scan, no sessions polled. Exits retire their marks immediately. A failed send or a throttled entry stays pending only while it still belongs on the list. */
 export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], readings: MainCap[], now: number, tell: (id: string, text: string) => Promise<unknown>) {
 	const leads = leadSessions(dir);
@@ -27,22 +33,52 @@ export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], 
 		if (!leads.has(lead) || currentLead(dir, project, net) !== lead) continue;
 		const file = join(dir, "leads", project, "wrap-list.json"), raw = readJson(file);
 		const prior = raw.lead === lead && Array.isArray(raw.members) ? raw.members as Member[] : [];
+		const told = new Set(prior.flatMap(r => Array.isArray(r?.todos) ? r.todos : [])), still = new Map<Member, ClaimRow[]>();
 		const next: List = { lead, ...(typeof raw.sent === "number" && { sent: raw.sent }), members: [] };
 		for (const m of mains) {
-			if (m.project !== project || m.id === lead || wrapHeld(dir, m.id)) continue;
+			if (m.project !== project || m.id === lead) continue;
+			const rows = m.left ? [] : stillOf(caps.get(m.id)?.claims);
+			if (rows.length) {
+				const keys = rows.map(r => markOf(m.id, r)), known = keys.filter(k => told.has(k)), member: Member = { id: m.id, name: m.name, group: STILL, pending: known.length < keys.length, todos: known };
+				next.members.push(member); still.set(member, rows);
+			}
+			if (wrapHeld(dir, m.id)) continue;
 			const group = m.left ? "left open" : coordinator(m) && idleGroup(facts.find(f => f.session === m.id), caps.get(m.id), now);
 			if (!group) continue;
 			const last = prior.find(r => r?.id === m.id && r.group === group);
 			next.members.push({ id: m.id, name: m.name, group, pending: last?.pending !== false });
 		}
 		if (next.members.some(m => m.pending) && (next.sent === undefined || now - next.sent >= HALF_HOUR)) {
-			const rows = ["done", "waiting", "left open"].map(group => `${group}: ` + (next.members.filter(m => m.group === group).map(m => `${m.pending ? "+" : ""}${JSON.stringify(m.name)} (${m.id})`).join(", ") || "none"));
-			const result = await tell(lead, [`Project ${project} wrap-up (+ new):`, ...rows, "Use your judgment: ask a main to wrap (boss_close_wrapped with request: true), leave it open, or give it work. Bring what remains to the boss in one list, not one question per main."].join("\n")).catch(() => undefined);
+			const who = (m: Member) => `${m.pending ? "+" : ""}${JSON.stringify(m.name)} (${m.id})`, idle = next.members.some(m => m.group !== STILL);
+			const rows = idle ? IDLE.map(group => `${group}: ` + (next.members.filter(m => m.group === group).map(who).join(", ") || "none")) : [];
+			const text = [`Project ${project} ${idle ? "wrap-up " : ""}(+ new):`, ...rows, ...(still.size ? [`${STILL}: ${[...still].map(([m, r]) => `${who(m)}: ${stillText(r, now)}`).join("; ")}`] : []),
+				...(idle ? ["Use your judgment: ask a main to wrap (boss_close_wrapped with request: true), leave it open, or give it work. Bring what remains to the boss in one list, not one question per main."] : []),
+				...(still.size ? ["sb asks each of these mains itself, once. Step in where nothing changes, or a second wait ran out: give the work to another main, or bring it to the boss."] : [])];
+			const result = await tell(lead, text.join("\n")).catch(() => undefined);
 			if (result === "delivered" || result === "queued") {
 				next.sent = now;
 				for (const m of next.members) m.pending = false;
+				for (const [m, r] of still) m.todos = r.map(x => markOf(m.id, x));
 			}
 		}
 		if (JSON.stringify(raw) !== JSON.stringify(next)) writeJson(file, next);
 	}
+}
+
+/** R6 where no lead hears of it (a project without one, and the lead's own todos): the tower of the main's workspace, once per todo until something changes on it. */
+export async function waitedOut(dir: string, net: LocalNet, facts: MainFacts[], readings: MainCap[], now: number, tellTower: (workspace: string, text: string, key: string) => Promise<boolean>) {
+	const file = join(dir, "capacity", "_waited.json"), raw = readJson(file).told, told: Record<string, number> = typeof raw === "object" && raw !== null ? { ...raw as Record<string, number> } : {}, was = JSON.stringify(told);
+	const projects = new Map(projectMains(dir, net).map(m => [m.id, m.project])), caps = new Map(readings.map(c => [c.session, c]));
+	for (const m of facts) {
+		const claims = caps.get(m.session)?.claims, project = projects.get(m.session), lead = project && currentLead(dir, project, net);
+		if (!claims || m.role !== "main") continue; // a file that says nothing forgets nothing
+		const rows = stillOf(claims).filter(r => r.state === "lead");
+		for (const r of claims) if (r.state !== "lead") delete told[markOf(m.session, { ...r, state: "lead" })];
+		const news = rows.filter(r => told[markOf(m.session, r)] === undefined);
+		if (!news.length || (lead && lead !== m.session)) continue;
+		const text = `sb: claimed work of main ${JSON.stringify(m.name)} (session ${m.session}) waited twice on a name and both waits ran out, with no change between: ${stillText(news, now, "")}. sb asks it no more. Decide who goes on with it: that main, another, or the boss.`;
+		if (await tellTower(m.workspace, text, `claims:${m.session}:${news.map(keyOf).join(",")}:${now}`).catch(() => false)) for (const r of news) told[markOf(m.session, r)] = now;
+	}
+	for (const [k, at] of Object.entries(told)) if (!(now - at < KEEP_MS)) delete told[k];
+	if (JSON.stringify(told) !== was) writeJson(file, { v: 1, told });
 }

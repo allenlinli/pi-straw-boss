@@ -1,6 +1,7 @@
 import type { LinkState } from '@weihung1017/work-store/rules';
 import type { MainCap } from '../capacity.ts';
 import type { Item } from '../pool/rule.ts';
+import type { PoolRound } from '../pool/round.ts';
 import { observeWaits } from '../pool/waitstore.ts';
 import { timeBlocked } from '../pool/timeblock.ts';
 import { itemWaits } from '../pool/waits.ts';
@@ -22,8 +23,8 @@ function observation(link: string, fact: Fact): LinkState | undefined {
 }
 
 /** Resolve once per source and token. An item uses its own store's ticket binding and its own last observations. */
-export async function resolveWaiters(dir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], now: number, sameLineage: (a: string, b: string) => Promise<boolean>) {
-	const resolve = waitResolver(dir, caps, items, cars), lookups = new Map<string, Promise<Fact>>();
+export async function resolveWaiters(dir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], now: number, sameLineage: (a: string, b: string) => Promise<boolean>, round?: PoolRound) {
+	const resolve = waitResolver(dir, caps, items, cars, round), lookups = new Map<string, Promise<Fact>>();
 	const waiters: Waiter[] = caps.flatMap(c => (c.waits ?? []).map(w => ({ ...w, session: c.session, indexedAt: c.updated, facts: new Map() })));
 	const copies = Map.groupBy(waiters, w => w.uid);
 	for (const item of items) {

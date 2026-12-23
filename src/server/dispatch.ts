@@ -11,6 +11,7 @@ import { routeMatch, towerSender } from "./topicroute.ts";
 import { lineageHead, lineageOf } from "../pool/lineage.ts";
 import { TAKES, clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
 import { type Item, WAITS_EVERY_MS, withHistory } from "../pool/rule.ts";
+import { poolRound } from "../pool/round.ts";
 import { findItem, newUid, poolEnabled, poolKey, postItemOnce, readItem, readItems, readPools, updateItem } from "../pool/store.ts";
 import { dispatchWaiting } from "../pool/waitstore.ts";
 import { readRecords } from "../roles.ts";
@@ -99,13 +100,13 @@ function closedLineage(h: LookHost, session: string): boolean {
 }
 
 /** One look at every dispatched item (§7): offer outcomes, accepts, opened mains' claims, and the notices to the placing tower, each told once per round and outcome (a returned item again every 2 hours). */
-export async function dispatchLook(h: LookHost): Promise<void> {
+export async function dispatchLook(h: LookHost, round = poolRound(h.stateDir)): Promise<void> {
 	const now = h.now(), lineage = lineageFn(h.stateDir), name = (s: string) => h.nameOf?.(s) ?? s.slice(0, 8);
 	const book = (it: Dispatched, outcome: string, to: string) => { try { h.book?.({ kind: "dispatch", tower: it.dispatch.tower, from: { id: it.dispatch.requester.id, name: it.dispatch.requester.name ?? it.dispatch.requester.id }, to: { id: to, name: name(to) }, route: it.dispatch.route ?? "", text: `${outcome} ${it.id} «${it.task.subject}»` }); } catch { /* the logbook is best effort */ } };
 	const towerOf = (it: Dispatched) => h.towerWorkspace?.(it.dispatch.tower);
 	/** To the placing tower: its service, or with none (the resident pi tower, TD-F004) its own session. */
 	const toTower = async (it: Dispatched, text: (pi: boolean) => string, key: string) => (await h.tellTower(towerOf(it), text(false), key).catch(() => false)) || (towerOf(it) === undefined && (await (h.tell ?? h.note)(it.dispatch.tower, text(true)).catch(() => false))); // a pi tower gets the calls it has (TD-F014)
-	for (const { key } of readPools(h.stateDir)) for (const raw of readItems(h.stateDir, key)) {
+	for await (const { key, items } of round.projects()) for (const raw of items) {
 		if (!isDispatched(raw)) continue;
 		try { await lookOne(raw, key); } catch (e) { h.log("dispatch-error", { item: raw.id, text: cutText((e as Error).message, 200) }); }
 	}

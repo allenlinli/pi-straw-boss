@@ -16,7 +16,7 @@ import { startLoadSampler } from "./loadsampler.ts";
 import { stallTarget } from "./stallops.ts";
 import { createPoolWatch } from "./poolwatch.ts";
 import { createRedNotice, type KnownSession, type RedNoticeDeps } from "./rednotice.ts";
-import { devicePool, poolLinks } from "../pool/store.ts";
+import { poolRound, type PoolRound } from "../pool/round.ts";
 import { type JobMeter, metered } from "./costmeter.ts";
 import { autoLook, type PlaceDeps, syncRemote } from "../pool/place.ts";
 import { inTestRun } from "./testguard.ts";
@@ -82,7 +82,7 @@ export interface StartCap {
 	/** The work pool's placement across devices (poolwire.ts `placeOf`), while a link holder runs: the minute's `auto` look pushes with it. */
 	place?(): PlaceDeps | undefined;
 	/** The box's side (poolbox.ts): what ended here goes home, a worker item waiting for a tower is tried again. */
-	box?: { tick(): Promise<void> };
+	box?: { tick(round?: PoolRound): Promise<void> };
 	/** This server's intercom id, the sender of its notices: a main's taking of a stale notice is told apart by it (worked.ts, r2-F003). */
 	from?: string;
 	/** The seams of a test; in a test run there is no watch without them. */
@@ -130,7 +130,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 		tellHead, note: (to, text) => o.tellSession(to, text, undefined, { noWake: true }).then((r) => r === "delivered" || r === "queued", () => false),
 		towerWorkspace: (id) => ((t) => t?.status().find((r) => r.id === id)?.workspace ?? (t?.head.status()?.id === id ? t.head.status()?.workspace : undefined))(o.towers()),
 		nameOf: (id) => known.find((k) => k.id === id)?.name, ...(o.expectFor ? { expect: o.expectFor } : {}), ...(o.bookFor ? { book: o.bookFor } : {}),
-		ledgerMoves: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "todo-ledger", "moves"), auto: async () => { const p = o.place?.(); if (p) (await autoLook(p), syncRemote(p)); await o.box?.tick(); return 0; },
+		ledgerMoves: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "todo-ledger", "moves"), auto: async round => { const p = o.place?.(); if (p) { await autoLook(p, round); await syncRemote(p, round); } await o.box?.tick(round); return 0; },
 		cancelPush: async (a, item) => { const p = o.place?.(); return p ? (await p.send(a.team, a.device, { op: "cancel", pushId: a.pushId, item }), true) : false; } });
 	// The local load monitor (loadsampler.ts) samples once a minute on its own timer; the watch reads its latest sample (a test's seams bring their own load).
 	const sampler = o.over ? undefined : startLoadSampler({ dir: join(capDir(boardDir), "load"), now: o.now, log: o.log });
@@ -153,7 +153,10 @@ export function startCap(o: StartCap): (() => void) | undefined {
 		},
 		wrapLists: async (facts, caps, now) => { if (net) await wrapLists(o.stateDir, net, facts, caps, now, o.tellSession); },
 		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: metered(o.meter, "capacity-pool", pool.tick),
-		poolItems: metered(o.meter, "capacity-read", () => ((items) => items && { items, link: poolLinks(o.stateDir) })(devicePool(o.stateDir))),
+		poolItems: metered(o.meter, "capacity-read", async () => {
+			const round = poolRound(o.stateDir), reading = await round.device();
+			return reading && { ...reading, round };
+		}),
 		grant: (session, text, kind) => o.tellSession(session, text, kind === "grant" ? "capacity_grant" : undefined).then((r) => r === "delivered" || r === "queued", () => false), // the launch queue's notices (capqueue.ts)
 		alive: () => (cwds.size ? new Set(cwds.keys()) : undefined), // every session of the reading, a main of another Herdr slot's too
 		...o.over,

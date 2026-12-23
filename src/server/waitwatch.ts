@@ -5,6 +5,7 @@ import { CLOSEOUT_MS } from '../closeoutrule.ts';
 import { lineageFiles } from '../ownersources.ts';
 import { lineageOf } from '../pool/lineage.ts';
 import type { Item } from '../pool/rule.ts';
+import type { PoolRound } from '../pool/round.ts';
 import { idOfFile } from '../stragglerscan.ts';
 import type { CarFile } from '../train/cars.ts';
 import { checkoutProject } from '../train/appsconfig.ts';
@@ -44,9 +45,11 @@ function ticketStart(w: Waiter, link: string) {
 export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) {
 	const projects = new Map<string, string | undefined>();
 	let caps: readonly MainCap[] = [], items: readonly Item[] = [], again = false, minute = false, running: Promise<void> | undefined;
+	let reading: PoolRound | undefined;
 	const look = async () => {
-		const snapshot = caps, pool = items, periodic = minute;
+		const snapshot = caps, pool = items, periodic = minute, round = reading;
 		minute = false;
+		reading = undefined; // a subsequent car kick takes its own fresh reading
 		const now = d.now(), cutoff = now - WEEK, expired = periodic && snapshot.length ? Object.entries(sent.marks).flatMap(([k, at]) => k.startsWith('wake:') && at <= cutoff ? [k] : []) : [];
 		if (periodic) await settleReleases(d.stateDir, now);
 		else await Promise.resolve(); // leave the car setter before resolving the snapshot
@@ -56,7 +59,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		const waiters = await resolveWaiters(d.stateDir, snapshot, pool, cars, now, async (a, b) => {
 			const memo = await routes();
 			return lineageOf(d.stateDir, a, memo).at(-1) === lineageOf(d.stateDir, b, memo).at(-1);
-		});
+		}, round);
 		const progress = ticketProgress(cars);
 		// Train books use the checkout's configured project name, not its path. Never read apps.json on a car kick.
 		if (periodic) {
@@ -173,5 +176,5 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		again = true;
 		return running ??= (async () => { try { do { again = false; await look(); } while (again); } finally { running = undefined; } })();
 	};
-	return { kick, update(c: readonly MainCap[], i: readonly Item[]) { caps = c; items = i; minute = true; return kick(); } };
+	return { kick, update(c: readonly MainCap[], i: readonly Item[], round?: PoolRound) { caps = c; items = i; reading = round; minute = true; return kick(); } };
 }

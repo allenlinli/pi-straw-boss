@@ -35,27 +35,29 @@ const flights = new Map<string, Flight>();
 interface Mounted { key: string; form: HTMLElement; box: HTMLTextAreaElement; show(text: string): void; say(text: string, tone?: string): void; land(f: Flight): unknown; landTake(f: Promise<Answer | undefined>): unknown }
 let mounted: Mounted[] = [];
 const here = (key: string) => (mounted = mounted.filter((c) => c.form.isConnected)).filter((c) => c.key === key);
+/** The tab's storage, which a browser may refuse: then it holds nothing, and `store` is false. */
+const stored = (slot: string) => {
+	try {
+		return sessionStorage.getItem(slot);
+	} catch {
+		return null;
+	}
+};
+const store = (slot: string, text?: string) => {
+	try {
+		return text ? sessionStorage.setItem(slot, text) : sessionStorage.removeItem(slot), true;
+	} catch {
+		return false;
+	}
+};
 /** Drafts the storage refused, for the next composer of the session. */
 const unstored = new Map<string, string>();
 /** A session's draft as it is now: what its composers on the page hold, or with none there the stored one. */
-export function draftOf(key: string): string {
-	const text = here(key)[0]?.box.value ?? unstored.get(key);
-	if (text !== undefined) return text;
-	try {
-		return sessionStorage.getItem(`sb-draft:${key}`) ?? "";
-	} catch {
-		return "";
-	}
-}
+export const draftOf = (key: string): string => here(key)[0]?.box.value ?? unstored.get(key) ?? stored(`sb-draft:${key}`) ?? "";
 /** The one writer of a draft. Whatever ends later than it began (a send, a take-back, an upload, words that move to another tower's box) edits the draft as it is now through here, and never writes back a text it held: the composer it began in may have left, and he may have typed on or sent. */
 export function editDraft(key: string, edit: (now: string) => string) {
 	const next = edit(draftOf(key));
-	unstored.delete(key);
-	try {
-		next ? sessionStorage.setItem(`sb-draft:${key}`, next) : sessionStorage.removeItem(`sb-draft:${key}`);
-	} catch {
-		unstored.set(key, next);
-	}
+	store(`sb-draft:${key}`, next) ? unstored.delete(key) : unstored.set(key, next);
 	for (const c of here(key)) c.show(next);
 }
 /** Takes the words out of a session's draft, to move them to another box. Those on their way stay until their answer. */
@@ -65,11 +67,7 @@ export function liftDraft(key: string): string {
 	return words;
 }
 /** The note the session's next composer says; none forgets it. */
-const leaveNote = (key: string, n?: Note) => {
-	try {
-		n ? sessionStorage.setItem(`sb-draft:${key}:note`, JSON.stringify(n)) : sessionStorage.removeItem(`sb-draft:${key}:note`);
-	} catch {}
-};
+const leaveNote = (key: string, n?: Note) => store(`sb-draft:${key}:note`, n && JSON.stringify(n));
 /** The sessions of the uploads on their way, one entry each. */
 const uploads: string[] = [];
 /** A file is on its way whose path a reload of the page would lose. */
@@ -115,10 +113,8 @@ const takeSlot = (key: string) => `sb-draft:${key}:take`;
 export function recallTake(key: string, now = Date.now()): string | undefined {
 	let t = ids.get(key);
 	if (!t) {
-		try {
-			const [at, id] = (sessionStorage.getItem(takeSlot(key)) ?? "").split(":");
-			if (id && Number(at) > 0) ids.set(key, (t = { id, at: Number(at) }));
-		} catch {} // storage refused: the id lives in this page only
+		const [at, id] = (stored(takeSlot(key)) ?? "").split(":"); // storage refused: the id lives in this page only
+		if (id && Number(at) > 0) ids.set(key, (t = { id, at: Number(at) }));
 	}
 	if (t && now - t.at >= TAKE_KEEP_MS) (endTake(key), (t = undefined));
 	return t?.id;
@@ -126,16 +122,12 @@ export function recallTake(key: string, now = Date.now()): string | undefined {
 export function startTake(key: string, now = Date.now()): string {
 	const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""); // randomUUID needs a secure context, and a phone may reach this page over plain http
 	ids.set(key, { id, at: now });
-	try {
-		sessionStorage.setItem(takeSlot(key), `${now}:${id}`);
-	} catch {}
+	store(takeSlot(key), `${now}:${id}`);
 	return id;
 }
 export function endTake(key: string) {
 	ids.delete(key);
-	try {
-		sessionStorage.removeItem(takeSlot(key));
-	} catch {}
+	store(takeSlot(key));
 }
 const SETTLED = ["no_editor", "stale", "not_taken", "changed", "too_large", "not_cleared", "no_key"]; // the bridge's own answers to a take-back (src/pull.ts WHYS)
 /** A take-back's refusal in the page's language, by the server's error code (src/control.ts PULL_WHY and the guards a key meets); undefined for any other, which keeps the server's own reason. */
@@ -373,11 +365,11 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 	mounted.push({ key, form, box, show, say, land, landTake });
 	if (flights.has(key)) void land(flights.get(key)!);
 	else if (takes.has(key)) void landTake(takes.get(key)!, true);
-	else try {
-		const kept = recall(sessionStorage.getItem(`sb-draft:${key}:note`));
+	else {
+		const kept = recall(stored(`sb-draft:${key}:note`));
 		leaveNote(key);
 		if (kept) say(kept[1], kept[0]);
 		else if (recallTake(key)) unsure(); // a take-back whose answer never came: its button asks for the messages again
-	} catch {} // storage refused: it holds no note
+	}
 	return { box, update: (next: Unit) => ((unit = next), draw()), ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, /** Draws again (the target changed). */ redraw: draw };
 }

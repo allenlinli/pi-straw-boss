@@ -9,7 +9,8 @@ import { type Line, lineOf } from "../src/lines.ts";
 import { ownTodo, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
 import { sendSignal } from "../src/procs/kill.ts";
 import { run } from "../src/server/cli.ts";
-import { parseRun, runTurn, type TurnIo } from "../src/server/turncli.ts";
+import { parseRun } from "../src/server/turnargs.ts";
+import { runTurn, type TurnIo } from "../src/server/turncli.ts";
 import { sleep, until } from "./server-world.ts";
 
 // `cli.mjs turn run` with real programs (small `sh` scripts) on the real clock; the table's rules are in tests/lines.test.ts.

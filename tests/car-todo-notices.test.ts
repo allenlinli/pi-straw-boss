@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { claimItem, poolKey, postItem, readItems, updateItem } from "../src/pool/store.ts";
@@ -162,7 +162,6 @@ for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a la
 	assert.deepEqual(full.sent.map((s) => s.to), ["sb-tower-wa"], "no pool: the tower routes the steps");
 	assert.match(full.sent[0]!.text, /check ws01/);
 
-	for (const pooled of [false, true]) {
 	const deaf = await gone({ then: ["check ws01"], pool: false });
 	deaf.deaf.add("sb-tower-wa");
 	await deaf.set("landed"); await settle(deaf);
@@ -170,6 +169,7 @@ for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a la
 	assert.deepEqual(deaf.sent.map((s) => s.to), ["sb-tower-wa"], "a tower that could not take them hears of them later");
 	assert.match(deaf.sent[0]!.text, /check ws01/);
 
+	for (const pooled of [false, true]) {
 		const back = await gone({}), { stateDir } = back.w, it = postItem(stateDir, { project: back.checkout, task: { subject: "the fix" }, by: "boss", now: back.w.now() });
 		claimItem(stateDir, poolKey(back.checkout).key, it.id, { by: COORD, now: back.w.now() });
 		if (pooled) updateItem(stateDir, poolKey(back.checkout).key, it.id, 1, (x) => ({ ...x, claim: { ...x.claim!, cars: [`car:${SHA_A}`] } }));
@@ -178,6 +178,27 @@ for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a la
 		assert.match(back.sent[0]!.text, /gate red/);
 		assert.match(back.sent[0]!.text, pooled ? new RegExp(`${it.id} opens again with the reason: place that one, no second copy`) : /Route rework to the main/, "one place hands the work out again");
 	}
+});
+
+test("F007 one head in two apps that land days apart: the book keeps the first landing, and its steps come with the last", async () => {
+	const t = await world({ then: ["check ws01"] }), { w } = t;
+	writeFileSync(join(w.checkout, ".straw-boss", "apps.json"), JSON.stringify({ apps: ["web", "rest-api"].map((name) => ({ name, dir: ".", integration: { base: "develop" } })) }));
+	const receive = (app: string) => w.integ.set({ car: { project: "acme", app, head: SHA_A }, state: "received", fields: { train: "2026-11-06-m", departs: "next train" } });
+	await receive("web");
+	w.tick(SECOND);
+	w.cars.book.noteForward({ fwd: "d".repeat(16), from: COORD, to: [INTEG], text: `${slipBlock({ head: SHA_A, car: "rest-api" })}\ntodo: ${T}\nthen: run the job` });
+	await receive("rest-api");
+	assert.deepEqual(await t.work(), ["todo:hand-over"]);
+	await t.tick();
+	const lives = () => w.cars.book.todoRead().lives, web = lives().find((l) => l.file.app === "web")!;
+	web.file.states.push({ state: "landed", at: new Date(w.now()).toISOString(), by: web.file.states[0]!.by, version: "1.68.0", commit: repo(w).pushed });
+	assert.deepEqual(await t.work(), []);
+	await t.tick(4 * 24 * 3600 * SECOND);
+	w.cars.book.noteForward({ fwd: "c".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ head: SHA_B }) });
+	w.cars.book.flush();
+	const api = lives().find((l) => l.file.app === "rest-api")!;
+	api.file.states.push({ state: "landed", at: new Date(w.now()).toISOString(), by: api.file.states[0]!.by, version: "2.0.0", commit: repo(w).pushed });
+	assert.deepEqual((await t.ask()).moves.map((m) => [m.event, (m.fields.lines as string[] | undefined)?.filter((l) => !l.includes(" landed "))]), [["todo:settle", undefined], ["todo:follow-up", ["check ws01", "run the job"]]]);
 });
 
 test("F006 a car whose todo sb could not find, or whose todo is on no list: its sender is told so at the receipt, and woken by the landing", async () => {
@@ -253,6 +274,8 @@ test("F004 a return whose place a later slip has taken tells nobody to rework it
 		await t.tick();
 		assert.equal(w.cars.book.fate(`car:${SHA_A}`), "rides", "work a pool item left with the first car is with the second");
 		assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), o.answered ? [] : [o.wrapped ? ["sb-tower-wa", undefined] : [COORD, true]]);
+		const { file, notice } = w.cars.book.read("acme").find((c) => c.file.car.head === SHA_A)!;
+		assert.deepEqual(trainSettled([{ ticket: "T-15", life: { file, notice } }], w.now()), [], "and no train waits for it");
 		if (!o.answered) assert.match(t.sent[0]!.text, o.wrapped ? /gate red\. Its coordinator \S+ wrapped\. Its later slip for this branch \(head b{40}\) has no answer yet: see that the integrator answers it\. There is nothing to rework\.$/ : /gate red\. Your later slip for this branch \(head b{12}\) takes its place: there is nothing to rework\.$/);
 	}
 });
@@ -274,8 +297,6 @@ test("a server restart loses no move and repeats none", async () => {
 	await t.set("received"); await t.work(); await t.tick();
 	await t.set("landed");
 	const settled = (await t.ask()).moves.find((m) => m.event === "todo:settle")!;
-		const { file, notice } = w.cars.book.read("acme").find((c) => c.file.car.head === SHA_A)!;
-		assert.deepEqual(trainSettled([{ ticket: "T-15", life: { file, notice } }], w.now()), [], "and no train waits for it");
 	await t.w.call({ cmd: "cars-moved", session: COORD, move: settled.id, said: { ok: true, id: 3, uid: T } });
 	await t.start();
 	assert.deepEqual((await t.ask()).moves.map((m) => m.event), ["todo:follow-up"], "what was done is kept with the car, what was not is offered again");

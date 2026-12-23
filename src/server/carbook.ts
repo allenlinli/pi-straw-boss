@@ -200,7 +200,8 @@ export class CarBook {
 		const rode = new Set<string>();
 		for (const [project, lives] of this.cars) {
 			for (const [key, h] of lives) {
-				if (!liveLife(h, now)) { lives.delete(key); continue; }
+				// A landing stays while its head still rides for another app: what follows it comes with the last one (cartodos.ts).
+				if (!liveLife(h, now) && !(endOf(h.file)?.state === "landed" && [...lives.values()].some((o) => o.file.car.head === h.file.car.head && !endOf(o.file)))) { lives.delete(key); continue; }
 				const r = h.file.states.find((s) => s.state === "received");
 				if (r) rode.add(`${project}/${String(r.train)}`);
 			}

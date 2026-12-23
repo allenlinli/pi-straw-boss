@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { type CarFile, type CarState, type CarTodo, endOf, type NoticeRecord, noticeStatus, type StateEntry } from "../train/cars.ts";
 import { isCode, shortCode } from "../train/spec.ts";
 import type { CarBook, ForwardRecord } from "./carbook.ts";
-import { cameBack, replacedBy, sentAt, slipWaits, uidOf } from "./carplace.ts";
+import { cameBack, headLanded, headRides, replacedBy, sentAt, slipWaits, uidOf } from "./carplace.ts";
 import { iso } from "./phrase.ts";
 import { landedLine, type LinkEnd } from "./linkends.ts";
 
@@ -68,18 +68,28 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 		const lastBack = Math.max(-Infinity, ...backs.map(({ back }) => time(back.at))), mine = wrong.filter((w) => w.uid === uid), over: Over[] = [...replaced.filter((l) => recordOf(l).done.received && !recordOf(l).done[cameBack(l)!.state]).map((life) => ({ life, at: cameBack(life)!.at })), ...mine.map((w) => w.over)], waits = forwards.some((f) => f.slips.some((s) => s.todo === uid && slipWaits(f, s, lives, forwards)));
 		if ((over.length || riding.some((l) => !recordOf(l).done.received)) && riding.some((l) => sentAt(l) > lastBack) && !waits) handOver(riding, uid, over);
 		else for (const { over: x, holder } of mine) out.push({ step: "returned", lives: [], over: [x], holder, move: { id: createHash("sha256").update(JSON.stringify(["wrong", uid, x.life.project, x.life.key, x.at])).digest("hex").slice(0, 24), event: "todo:reopen", item: uid, late: true, fields: { link: carLinkOf(x.life.file), reason: `${nameOf(x.life.file)} carries another todo`, at: x.at } } });
-		for (const life of riding) {
-			const end = endOf(life.file);
-			if (end && !recordOf(life).done.landed) add("landed", "todo:settle", [life], { link: carLinkOf(life.file), line: landedLine(end), at: iso(Math.max(time(end.at), time(recordOf(life).since ?? end.at))) }, { item: uid });
+		// Once for a head, whatever number of apps it lands in, and not while a slip of the todo has no answer: its car is no link of the todo yet, so nothing would hold what the todo blocks.
+		for (const head of new Set(riding.filter((l) => endOf(l.file) && !recordOf(l).done.landed).map((l) => l.file.car.head))) {
+			const last = waits ? undefined : headLanded(head, lives, forwards, uid), of = riding.filter((l) => l.file.car.head === head);
+			if (last) add("landed", "todo:settle", of, { link: carLinkOf(of[0]!.file), line: landedLine(last.end), at: iso(Math.max(last.at, ...of.map((l) => time(recordOf(l).since ?? last.end.at)))) }, { item: uid });
 		}
 	}
-	for (const life of lives) {
-		const end = endOf(life.file), rest = left(life);
-		if (end?.state !== "landed" || recordOf(life).done.then || !(life.file.then?.length || rest)) continue;
-		add("then", "todo:follow-up", [life], { link: carLinkOf(life.file), ...followUp(life.file, end, rest) }, { holder: life.file.coordinator });
+	// A list knows the todo of a landing by its link, so the steps of every app a sender's head lands in come as one, and those of a head that lands once more under a link of their own.
+	const landings = new Map<string, TodoLife[]>(), made = new Set(lives.filter((l) => recordOf(l).done.then).map((l) => l.file.car.head));
+	for (const life of lives) if (endOf(life.file)?.state === "landed" && !recordOf(life).done.then) { const key = `${life.file.car.head} ${life.file.coordinator}`; landings.set(key, [...(landings.get(key) ?? []), life]); }
+	for (const of of landings.values()) {
+		const [{ file }] = of as [TodoLife], { head } = file.car, cars = of.sort((a, b) => time(endOf(a.file)!.at) - time(endOf(b.file)!.at)).map(landingOf);
+		if (!cars.some(owes) || headRides(head, lives, forwards, file.coordinator)) continue;
+		const last = cars.at(-1)!, train = last.end.carrier ?? received(of.at(-1)!)?.train;
+		add("then", "todo:follow-up", of, { link: `${carLinkOf(file)}${made.has(head) && isCode(train) ? ` train:${train}` : ""}`, ...followUp(cars) }, { holder: file.coordinator });
+		made.add(head);
 	}
 	return out;
 }
+/** A car that landed, with what its sender still does. */
+interface Landing { file: CarFile; end: StateEntry; rest?: Rest }
+const landingOf = (life: TodoLife): Landing => { const rest = left(life); return { file: life.file, end: endOf(life.file)!, ...(rest ? { rest } : {}) }; };
+const owes = ({ file, rest }: Landing) => Boolean(file.then?.length || rest);
 /** The todo of a car whose slip was written before a slip had `then:` and `todo:`: nobody was asked what comes after the landing, and only the todo's own text says it. */
 interface Rest { id: number; text?: string }
 const left = (life: TodoLife): Rest | undefined => {
@@ -88,10 +98,11 @@ const left = (life: TodoLife): Rest | undefined => {
 };
 const restName = ({ id, text }: Rest) => (text ? `what is left of «${text.split("\n")[0]!.slice(0, 120)}»` : `what todo #${id} still names`);
 export interface Steps { subject: string; lines: string[] }
-/** What the sender still does after a landing, as a new todo; `rest`: the todo whose text alone says it, given whole, since who reads this may not have that todo's list. */
-export function followUp(file: CarFile, end: StateEntry, rest?: Rest): Steps {
-	const steps = file.then ?? [], after = !rest ? steps : ["The slip of this car did not say what comes after the landing.", rest.text ? `Its todo said this. Do what is left of it, or complete this one if that is nothing:\n${rest.text}` : `Do ${restName(rest)}, or complete this one if that is nothing.`].join(" ").split("\n");
-	return { subject: `After ${file.car.tickets[0] ?? file.car.branch} landed: ${rest ? restName(rest) : steps[0]}`.slice(0, 200), lines: [`${file.app} ${landedLine(end)}, train ${trainOf(file, end)}`, ...after] };
+/** What the sender still does after its cars landed, as a new todo; `rest`: the todo whose text alone says it, given whole, since who reads this may not have that todo's list. */
+export function followUp(cars: readonly Landing[]): Steps {
+	const all = cars.filter(owes), { file, rest } = all[0]!;
+	const lines = all.flatMap((c) => [`${c.file.app} ${landedLine(c.end)}, train ${trainOf(c.file, c.end)}`, ...(!c.rest ? c.file.then! : ["The slip of this car did not say what comes after the landing.", c.rest.text ? `Its todo said this. Do what is left of it, or complete this one if that is nothing:\n${c.rest.text}` : `Do ${restName(c.rest)}, or complete this one if that is nothing.`].join(" ").split("\n"))]);
+	return { subject: `After ${file.car.tickets[0] ?? file.car.branch} landed: ${rest ? restName(rest) : file.then![0]}`.slice(0, 200), lines };
 }
 
 /** What a session says of one move it made. `text`: the todo's own words, when the session had to find it. `none`: no todo of its list went with the car. `moved`: the todo is with that session now. `final`: the ledger's word that nothing is left to do. */
@@ -169,12 +180,12 @@ export class CarTodos {
 		for (const { holder, move } of this.due()) if (holder === session || (await this.heir(holder)) === session) moves.push(holder === session ? { ...move, own: true } : move);
 		for (const { move, train } of this.departures()) if (train.integrator === session || (await this.heir(train.integrator)) === session) moves.push(train.integrator === session ? { ...move, own: true } : move);
 		const wanted = (Array.isArray(links) ? links : []).filter((l): l is string => typeof l === "string" && /^(?:car:[a-f\d]{7,40}|train:\d{4}-\d\d-\d\d-[a-z]{1,2})$/.test(l)).slice(0, 200);
-		const lives = wanted.length ? this.d.book.todoRead().lives : [], landings = lives.flatMap(({ file }) => { const end = endOf(file); return end?.state === "landed" ? [{ head: file.car.head, end }] : []; });
+		const { lives, forwards } = this.d.book.todoRead();
 		const landed: { link: string; line: string; at: string }[] = [];
 		for (const link of wanted) {
-			const hit = landings.filter((l) => link.startsWith("car:") && l.head.startsWith(link.slice(4)));
-			if (hit.length && hit.every((l) => l.head === hit[0]!.head)) landed.push({ link, line: landedLine(hit[0]!.end), at: hit[0]!.end.at });
-			else if (!hit.length && !lives.some((l) => link.startsWith("car:") && l.file.car.head.startsWith(link.slice(4)))) { const end = await this.d.over?.(link); if (end) landed.push({ link, ...end }); }
+			const [head, ...more] = link.startsWith("car:") ? new Set(lives.map((l) => l.file.car.head).filter((h) => h.startsWith(link.slice(4)))) : [], last = head && !more.length ? headLanded(head, lives, forwards) : undefined;
+			if (last) landed.push({ link, line: landedLine(last.end), at: iso(last.at) });
+			else if (!head) { const end = await this.d.over?.(link); if (end) landed.push({ link, ...end }); }
 		}
 		return { moves, landed };
 	}
@@ -230,14 +241,21 @@ export class CarTodos {
 	/** Nobody holds a list any more (its session wrapped): what is due of this life is over. */
 	close(entry: StateEntry, how: string): void {
 		for (const due of this.due()) if (due.lives.some((l) => l.file.states.includes(entry))) this.change(due.lives, (r) => { r.done[due.step] = { at: iso(this.d.now()), how }; });
+		const life = this.landed(entry);
+		if (life && !recordOf(life).done.then && owes(landingOf(life))) this.change([life], (r) => { r.done.then = { at: iso(this.d.now()), how }; });
 	}
+	private landed(entry: StateEntry): TodoLife | undefined { return entry.state === "landed" ? this.d.book.todoRead().lives.find((l) => l.file.states.includes(entry)) : undefined; }
 	/** The later slip that took the place of a car that came back: its head, and its car once it was answered. */
 	replaced(entry: StateEntry): ReturnType<typeof replacedBy> {
 		const { lives, forwards } = this.d.book.todoRead(), life = lives.find((l) => cameBack(l) === entry);
 		return life && replacedBy(life, lives, forwards);
 	}
-	/** The steps after this landing that still have to become a todo. */
-	steps(entry: StateEntry): Steps | undefined { return this.due().find((x) => x.step === "then" && x.lives.some((l) => l.file.states.includes(entry)))?.move.fields as Steps | undefined; }
+	private dueSteps(entry: StateEntry): Due | undefined { return this.due().find((x) => x.step === "then" && x.lives.some((l) => l.file.states.includes(entry))); }
+	/** The steps after this landing that still have to become a todo: with those of the head's other apps when it is the last, else its own, for a sender that is not there to wait for the rest. */
+	steps(entry: StateEntry): Steps | undefined {
+		const due = this.dueSteps(entry), life = this.landed(entry), own = life && !recordOf(life).done.then ? landingOf(life) : undefined;
+		return due ? (due.move.fields as unknown as Steps) : own && owes(own) ? followUp([own]) : undefined;
+	}
 	/** What is still due of a train's departure, in words (trainsettled.ts). */
 	openTrain(project: string, code: string): string[] { return this.departures().some(({ train }) => train.project === project && train.code === code && this.present(train.integrator)) ? ["its departure todo has not moved"] : []; }
 	/** What is still due of a car's life and can be done now, in words (trainsettled.ts). The move of a session that is away, or cannot make it, waits in the book and holds nobody up. */
@@ -246,19 +264,27 @@ export class CarTodos {
 		return this.due().filter((x) => this.present(x.holder) && x.lives.some((l) => same(l.file))).map((x) => (x.step === "then" ? "its steps after the landing are no todo yet" : `its todo has not moved (${x.step})`));
 	}
 	/** How a state is told to a session that moves its own todos (the table of docs/specs/2026-12-23-car-settle.md). */
-	voice(file: CarFile, entry: StateEntry): Voice {
-		const life = this.d.book.todoRead().lives.find((l) => l.file.states.includes(entry)), rest = life && left(life), step: Step = entry.state === "landed" && (file.then?.length || rest !== undefined) ? "then" : entry.state;
-		const record: CarTodo = life ? recordOf(life) : { done: {} }, went = cargo(life), hold = this.d.now() - Math.max(time(entry.at), this.since) < HOLD_MS;
-		if (entry.state === "landed" && step !== "then" && (went === "todo" || went === "none")) return { quiet: true };
+	voice(entry: StateEntry): Voice {
+		const { lives } = this.d.book.todoRead(), life = lives.find((l) => l.file.states.includes(entry)), record: CarTodo = life ? recordOf(life) : { done: {} }, went = cargo(life), steps = this.dueSteps(entry);
+		const step: Step = entry.state === "landed" && (steps || record.done.then || (life && owes(landingOf(life)))) ? "then" : entry.state, quiet = went === "todo" || went === "none";
+		if (entry.state === "landed" && step !== "then" && quiet) return { quiet: true };
 		// The train's departure waits for this word, and nobody has to act on it: it is said at once, ahead of the todo.
 		if (entry.state === "received") return { note: true, next: RECEIVED[went ?? (life && uidOf(life) ? "todo" : "asked")] };
+		// The steps of a head come once, after its last landing: until then this notice is what remembers them for a sender that leaves meanwhile.
+		if (step === "then" && !steps && !record.done.then) return { wait: true };
+		const hold = this.d.now() - Math.max(time(entry.at), this.since) < HOLD_MS;
 		if (hold && this.due().some((x) => (x.step === step || (entry.state === "landed" && x.step === "received")) && x.lives.some((l) => l.file.states.includes(entry)))) return { wait: true };
 		const by = this.replaced(entry), id = record.done[step]?.id, todo = id === undefined ? undefined : `todo #${id}`;
 		switch (entry.state) {
 			case "returned": case "dropped": return by ? { note: true, next: replacedWord(by.head) } : { note: false, next: `Rework the car, then send a new car slip.${todo ? ` ${cap(todo)} is open again.` : ""}` };
-			case "landed":
-				if (step === "then") return { note: false, next: `${todo ? `What you still do is ${todo}.` : `You still do: ${rest ? restName(rest) : file.then!.join("; ")}`}${went === "lost" ? `${todo ? "" : "."} ${NO_TODO}` : ""}` };
-				return { note: false, next: NO_TODO };
+			case "landed": {
+				if (step !== "then") return { note: false, next: NO_TODO };
+				const last = lives.filter((l) => l.file.car.head === life!.file.car.head && l.file.coordinator === life!.file.coordinator && endOf(l.file)?.state === "landed").sort((a, b) => time(endOf(a.file)!.at) - time(endOf(b.file)!.at)).at(-1);
+				if (last !== life && quiet) return { quiet: true };
+				const still = steps?.lives.map(landingOf).filter(owes).map((c) => (c.rest ? restName(c.rest) : c.file.then!.join("; "))).join("; ");
+				const next = [todo ? `What you still do is ${todo}.` : still && `You still do: ${still}`, went === "lost" && NO_TODO].filter(Boolean).join(still && !todo ? ". " : " ");
+				return next ? { note: false, next } : { quiet: true };
+			}
 		}
 	}
 }

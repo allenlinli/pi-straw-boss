@@ -150,9 +150,9 @@ export class CarNotices {
 	}
 
 	/** How a session that moves its own todos hears of a state (cartodos.ts); undefined for one that does not, which is told as it always was. */
-	private voice(session: string, { file, entry }: Item): Voice | undefined {
+	private voice(session: string, { entry }: Item): Voice | undefined {
 		const todos = this.d.todos;
-		return todos && (todos.settles(session) ? todos.voice(file, entry) : todos.early() ? { wait: true } : undefined);
+		return todos && (todos.settles(session) ? todos.voice(entry) : todos.early() ? { wait: true } : undefined);
 	}
 	/** Nobody is sent this state, and no gate waits for it any more. A landing whose sender is gone is a line in the logbook; `waived`: a sender that comes back still hears it. */
 	private record(item: Item, gone = false, waived = false): void {
@@ -161,7 +161,7 @@ export class CarNotices {
 		this.d.book.updateNotice(project, name, entry, (r) => { r[waived ? "waivedAt" : "recordedAt"] = iso(now); });
 	}
 	/** What the sender still does after a landing and no todo holds yet. */
-	private steps({ file, entry }: Item): Steps | undefined { return entry.state !== "landed" ? undefined : this.d.todos ? this.d.todos.steps(entry) : file.then?.length ? followUp(file, entry) : undefined; }
+	private steps({ file, entry }: Item): Steps | undefined { return entry.state !== "landed" ? undefined : this.d.todos ? this.d.todos.steps(entry) : file.then?.length ? followUp([{ file, end: entry }]) : undefined; }
 	/** A state its sender has nothing to do about: the car is the train's, it is home and nothing is to follow, or a later car has its place. */
 	private needsNobody(item: Item): boolean { return item.entry.state === "received" || (item.entry.state === "landed" && !this.steps(item)) || this.d.todos?.replaced(item.entry)?.car !== undefined; }
 	/** Whether the steps after a landing are a pool item now. */
@@ -197,9 +197,9 @@ export class CarNotices {
 		}
 	}
 
-	/** The notice line of a state, with the train it concerns (the received state of the same car names it), and the coordinator's next step: the same words when the tower relays it (RV-F002). */
-	private line(item: Item, voice?: Voice): string {
-		const { file, entry } = item, line = stateLine(file, entry), steps = entry.state !== "landed" ? undefined : file.then?.length ? file.then.join("; ") : this.steps(item)?.lines.slice(1).join(" ");
+	/** `whole`: with the steps of the head's other apps, which nobody else is told of. The notice line of a state, with the train it concerns (the received state of the same car names it), and the coordinator's next step: the same words when the tower relays it (RV-F002). */
+	private line(item: Item, voice?: Voice, whole = false): string {
+		const { file, entry } = item, line = stateLine(file, entry), steps = entry.state !== "landed" ? undefined : file.then?.length && !whole ? file.then.join("; ") : this.steps(item)?.lines.slice(1).join("; ");
 		const by = this.d.todos?.replaced(entry), next = voice && "next" in voice ? voice.next : by && replacedWord(by.head);
 		return next ? `${line.replace(/[\s.]+$/, "")}. ${next}` : `${withNext(entry.state, line)}${steps ? ` You still do: ${steps}` : ""}`;
 	}
@@ -231,7 +231,7 @@ export class CarNotices {
 		const later = this.d.todos?.replaced(entry), pooled = absent && state !== "landed" ? this.d.item?.(file) : undefined, route = later ? `Its later slip for this branch (head ${later.head}) has no answer yet: see that the integrator answers it. There is nothing to rework.` : pooled ? `Its pool item ${pooled} opens again with the reason: place that one, no second copy.` : ROUTE_REWORK;
 		const rework = absent === "gone" && (state === "returned" || state === "dropped") ? ` Head: ${file.car.head}. ${route}` : "";
 		const text = absent === "wrapped"
-			? state === "landed" ? `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head}: ${this.line(item)}. Its coordinator ${file.coordinator} wrapped and the pool did not take these steps: route them.`
+			? state === "landed" ? `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head}: ${this.line(item, undefined, true)}. Its coordinator ${file.coordinator} wrapped and the pool did not take these steps: route them.`
 				: `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was ${state}: ${entry.reason}. Its coordinator ${file.coordinator} wrapped. ${route}`
 			: `car ${file.car.tickets[0] ?? "?"} is ${state} (${project}/${file.app}) and its coordinator ${file.coordinator} could not be told: ${why}.${rework} The notice: ${this.line(item)}`;
 		const message = stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text);

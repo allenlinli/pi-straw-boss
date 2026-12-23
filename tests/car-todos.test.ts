@@ -174,7 +174,7 @@ test("a landing answers every session whose todos wait on that car, by the link 
 
 test("a notice somebody must act on waits for the todo, then says what became of it; a landing nothing follows is not told at all", async () => {
 	const lives = [life(A, [["received", 14]], { then: ["check ws01"] })], s = server(lives), file = () => lives[0]!.file;
-	const voice = () => s.todos.voice(file(), file().states.at(-1)!);
+	const voice = () => s.todos.voice(file().states.at(-1)!);
 	file().states[0]!.at = new Date(s.now()).toISOString();
 	const [move] = (await s.todos.ask(ME, [])).moves;
 	const word = { note: true, next: "sb hands its todo over to the train once each of its cars is received; a return opens it again. If nothing else is left, call boss_wrap." };
@@ -187,6 +187,7 @@ test("a notice somebody must act on waits for the todo, then says what became of
 	await s.todos.moved(ME, then.id, { ok: true, id: 9 });
 	assert.deepEqual(voice(), { note: false, next: "What you still do is todo #9." });
 	file().then = [];
+	delete lives[0]!.notice!.todo!.done.then;
 	assert.deepEqual(voice(), { quiet: true });
 	file().states[1] = { state: "returned", at: new Date(s.now()).toISOString(), by, reason: "red" };
 	assert.deepEqual(voice(), { wait: true });
@@ -203,6 +204,61 @@ test("a car sent before the slip had these lines: what its todo still named come
 	assert.deepEqual(events([life(A, states, { todo: undefined, then: [], record: was })]), ["todo:settle"], "then: none is an answer");
 	assert.deepEqual(events([life(A, states, { record: was })]), ["todo:settle"], "and so is a slip that sb filled in");
 	assert.deepEqual(events([life(A, states, { todo: undefined, record: { uid: "none", done: {} } })]), [], "no todo went with it");
+});
+
+/** One head that rides for two apps, each slip with its own steps. */
+const both = (web: State[], api: State[], o: { web?: Parameters<typeof life>[2]; api?: Parameters<typeof life>[2] } = {}) => {
+	const pair = [life(A, web, { then: ["check ws01"], ...o.web }), life(A, api, { app: "rest-api", then: ["run the job", "close MP-1"], ...o.api })];
+	pair[1]!.key = pair[1]!.key.replace("web", "rest-api");
+	return pair;
+};
+test("F007 one head in two apps: the todo is settled, waits end and the steps come back once, after its last landing, with the steps of both", async () => {
+	const rec = (...steps: (keyof CarTodo["done"])[]) => ({ record: done("received", ...steps) });
+	const one = both([["received", 14], ["landed", 60]], [["received", 14]], { web: rec(), api: rec() });
+	assert.deepEqual(events(one), [], "the other one still rides");
+	assert.deepEqual((await server(one).todos.ask("someone", [`car:${A}`])).landed, [], "nor does a wait on the car end");
+	assert.deepEqual(events([one[0]!], [forward(A, 20)].map((f) => ({ ...f, slips: [{ ...f.slips[0]!, app: "rest-api" }] }))), [], "nor when the second slip has no answer yet");
+	const all = both([["received", 14], ["landed", 60]], [["received", 14], ["landed", 90]], { web: rec(), api: rec() });
+	assert.deepEqual(due(all).map(([e, i, f]) => [e, i, f.link, f.at ?? f.lines]), [["todo:settle", T, `car:${A}`, at(90)],
+		["todo:follow-up", undefined, `car:${A}`, ["web landed 1.68.0 @ 9f9f9f9f9, train 1224ha", "check ws01", "rest-api landed 1.68.0 @ 9f9f9f9f9, train 1224ha", "run the job", "close MP-1"]]]);
+	assert.deepEqual((await server(all).todos.ask("someone", [`car:${A}`])).landed.map((l) => l.at), [at(90)]);
+	// Another app's car is another sender's: each hears of its own steps, and the waits still end together.
+	const theirs = both([["received", 14], ["landed", 60]], [["received", 14]], { web: rec(), api: { ...rec(), coordinator: NEXT, todo: T2 } });
+	assert.deepEqual(events(theirs), ["todo:follow-up"]);
+});
+
+test("a landing lets nothing go on while another slip of the same todo has no answer", () => {
+	const home = life(A, [["received", 14], ["landed", 60]], { record: done("received") }), slips = [forward(A, 0), forward(B, 50, T, "fix-api")];
+	assert.deepEqual(events([home], slips), []);
+	assert.deepEqual(due([home, life(B, [["received", 70]], { branch: "fix-api", sent: at(50) })], slips).map(([e, , f]) => [e, f.to ?? f.link]), [["todo:hand-over", `car:${A} car:${B}`], ["todo:settle", `car:${A}`]]);
+});
+
+test("F007 one of the two apps came back: the todo is settled with the car that takes its place, and the steps of a later landing of the same head are a todo of their own", () => {
+	const web = { record: done("received") }, back: State[] = [["received", 14], ["returned", 70]];
+	const [w, a] = both([["received", 14], ["landed", 60]], back, { web, api: { record: done("received", "returned") } });
+	assert.deepEqual(events([w!, a!]), ["todo:follow-up"], "the todo is open again, and what follows the landing that was is due");
+	const next = life(B, [["received", 80], ["landed", 95]], { app: "rest-api", sent: at(75) });
+	assert.deepEqual(due([{ ...w!, notice: { v: 1, states: {}, todo: done("received", "then") } }, a!, next]).map(([e, , f]) => [e, f.to ?? f.link, f.at]), [["todo:hand-over", `car:${A} car:${B}`, at(80)], ["todo:settle", `car:${A}`, new Date(Date.parse(at(70)) + 1).toISOString()], ["todo:settle", `car:${B}`, at(95)]], "a landing dated before the return would count for nothing");
+	const again = life(A, [["received", 80], ["landed", 95]], { app: "rest-api", sent: at(75), then: ["run the job"], record: done("received", "landed") });
+	assert.deepEqual(due([{ ...w!, notice: { v: 1, states: {}, todo: done("received", "landed", "then") } }, a!, again]).map(([e, , f]) => [e, f.link]), [["todo:follow-up", `car:${A} train:2026-12-24-ha`]], "the list knows the first one by the car alone");
+});
+
+test("F007 the notices of one head in two apps: the first landing waits for the last, which wakes the sender once; a sender that is gone loses no steps", async () => {
+	const lives = both([["received", 14], ["landed", 60]], [["received", 14]], { web: { record: done("received") }, api: { record: done("received"), then: [] } }), s = server(lives);
+	const voice = (i: number) => s.todos.voice(lives[i]!.file.states.at(-1)!);
+	await s.todos.ask(ME, []);
+	s.tick(HOLD_MS);
+	assert.deepEqual(voice(0), { wait: true });
+	assert.deepEqual(s.todos.steps(lives[0]!.file.states.at(-1)!)!.lines.slice(1), ["check ws01"], "nobody is there to wait: they are posted at once");
+	lives[1]!.file.states.push({ state: "landed", at: at(90), by, version: "1.68.0", commit: "9f9f9f9f9f9f" });
+	const then = (await s.todos.ask(ME, [])).moves.find((m) => m.event === "todo:follow-up")!;
+	await s.todos.moved(ME, then.id, { ok: true, id: 9 });
+	assert.deepEqual([voice(0), voice(1)], [{ quiet: true }, { note: false, next: "What you still do is todo #9." }]);
+	const gone = both([["received", 14], ["landed", 60]], [["received", 14]], { web: { record: done("received") }, api: { record: done("received") } }), g = server(gone);
+	g.todos.close(gone[0]!.file.states.at(-1)!, "posted");
+	assert.equal(g.todos.steps(gone[0]!.file.states.at(-1)!), undefined, "posted once");
+	gone[1]!.file.states.push({ state: "landed", at: at(90), by, version: "1.68.0", commit: "9f9f9f9f9f9f" });
+	assert.deepEqual(g.todos.steps(gone[1]!.file.states.at(-1)!)!.lines.slice(1), ["run the job", "close MP-1"]);
 });
 
 const LEFT: Departure = { project: "acme", code: "2026-12-24-ha", session: "01a29c65-train", integrator: ME, at: at(5) };

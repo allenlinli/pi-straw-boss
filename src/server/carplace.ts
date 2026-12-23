@@ -1,4 +1,4 @@
-import { type CarFile, endOf, type SlipFacts } from "../train/cars.ts";
+import { type CarFile, endOf, type SlipFacts, type StateEntry } from "../train/cars.ts";
 import type { ForwardRecord } from "./carbook.ts";
 import type { TodoLife } from "./cartodos.ts";
 
@@ -28,4 +28,20 @@ export function replacedBy(life: TodoLife, lives: readonly TodoLife[], forwards:
 	if (slip) return { head: slip.head };
 	const car = lives.filter((l) => l !== life && uidOf(l) === uid && samePlace(placeOf(l.file), mine) && sentAt(l) > since).sort((a, b) => sentAt(a) - sentAt(b)).at(-1);
 	return car && { head: car.file.car.head, car };
+}
+
+const headOf = (l: TodoLife) => l.file.car.head;
+/** Whether a car of this head may still land: one rides, for whichever app, or a slip of it has no answer yet. `sender`: only that session's. */
+export const headRides = (head: string, lives: readonly TodoLife[], forwards: readonly ForwardRecord[], sender?: string): boolean =>
+	lives.some((l) => headOf(l) === head && !endOf(l.file) && (!sender || l.file.coordinator === sender)) || forwards.some((f) => (!sender || f.from === sender) && f.slips.some((s) => s.head === head && slipWaits(f, s, lives, forwards)));
+/**
+ * The last landing of a head, once nothing of it is left to land. `car:<sha>` is one link for every app the head rides for, so what waits on it goes on only then. A car that came back holds it until the car in its place has landed; `uid`: of
+ * one todo's cars, whose list has a link of its own for that car. The time is after every return, since a list lets a return outweigh a landing dated before it.
+ */
+export function headLanded(head: string, lives: readonly TodoLife[], forwards: readonly ForwardRecord[], uid?: string): { end: StateEntry; at: number } | undefined {
+	if (headRides(head, lives, forwards)) return undefined;
+	const all = lives.filter((l) => headOf(l) === head && (uid === undefined || uidOf(l) === uid)), now = all.filter((l) => !all.some((o) => o.project === l.project && o.file.app === l.file.app && sentAt(o) > sentAt(l)));
+	const held = now.some((l) => { const by = cameBack(l) && replacedBy(l, lives, forwards); return cameBack(l) && !(uid === undefined ? by?.car && endOf(by.car.file)?.state === "landed" : by); });
+	const end = now.flatMap((l) => endOf(l.file) ?? []).filter((e) => e.state === "landed").sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+	return held || !end ? undefined : { end, at: Math.max(Date.parse(end.at), ...all.flatMap((l) => { const back = cameBack(l); return back ? [Date.parse(back.at) + 1] : []; })) };
 }

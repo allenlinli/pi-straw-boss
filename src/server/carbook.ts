@@ -538,8 +538,7 @@ export class CarBook {
 			if ("refusal" in plan) throw refusal(plan.refusal);
 			const session = this.trainOf(project, code)?.session ?? this.d.openOf?.(project, code)?.main;
 			checkDeployment(this.d.stateDir, project, code, file.app, session, plan.targets, fields.version);
-			delete fields.verified;
-			if (plan.targets.length) fields.verified = [...plan.targets];
+			fields.verified = [...plan.targets];
 		}
 		let next: CarFile;
 		if (state === 'received' && checked?.app === file.app && checked.clash) file = {...file, clash:checked.clash};

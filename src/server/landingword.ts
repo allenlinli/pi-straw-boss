@@ -17,7 +17,7 @@ const AWAY_MS = 60_000;
 const MAX_CARS = 40;
 
 interface Landing { project: string; app: string; code: string; landed: { life: TodoLife; end: StateEntry }[]; out: { file: CarFile; end: StateEntry }[]; open: CarFile[] }
-/** The landings no releaser has heard of, one for each app of a train; a train that still carries a car waits for it, ten minutes at most. */
+/** The landings no releaser has heard of, one for each app of a train (one without `verified` is from before sb sent these, when the integrator did); a train that still carries a car waits for it, ten minutes at most. */
 export function landings(lives: readonly TodoLife[], now: number): Landing[] {
 	const trains = new Map<string, Landing>();
 	for (const life of lives) {
@@ -27,7 +27,7 @@ export function landings(lives: readonly TodoLife[], now: number): Landing[] {
 		trains.set(key, t);
 		if (!end) t.open.push(file); else if (end.state === "landed") t.landed.push({ life, end }); else t.out.push({ file, end });
 	}
-	return [...trains.values()].filter((t) => t.landed.some(({ life }) => !life.notice?.todo?.done.releaser) && (!t.open.length || now - Math.max(...t.landed.map(({ end }) => Date.parse(end.at))) >= OPEN_MS));
+	return [...trains.values()].filter((t) => t.landed.some(({ life, end }) => Array.isArray(end.verified) && !life.notice?.todo?.done.releaser) && (!t.open.length || now - Math.max(...t.landed.map(({ end }) => Date.parse(end.at))) >= OPEN_MS));
 }
 const list = (cars: readonly string[]) => `${cars.slice(0, MAX_CARS).join("; ")}${cars.length > MAX_CARS ? `; and ${cars.length - MAX_CARS} more` : ""}`;
 const nameOf = (file: CarFile) => `${file.car.tickets.join(", ")} (${file.car.head.slice(0, 12)})`;

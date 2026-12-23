@@ -50,8 +50,13 @@ test("a car without an end holds the word ten minutes at most, and is named; a l
 	assert.equal(landings([{ ...life(1, ["landed", 9]), notice: told }, life(2, ["landed", 1])], NOW).length, 1);
 });
 
+test("a landing from before sb sent these stays the integrator's: no flood at the first start", () => {
+	assert.deepEqual(landings([life(1, ["landed", 5, { verified: undefined }])], NOW), []);
+	assert.equal(landings([life(1, ["landed", 5, { verified: undefined }]), life(2, ["landed", 1])], NOW)[0]!.landed.length, 2, "a train that lands more after it is told whole");
+});
+
 test("a car that a later train carried is that train's; a landing without a release says so", () => {
-	const [t] = landings([life(1, ["landed", 5, { carrier: OTHER, version: undefined, reason: "docs only", verified: undefined }])], NOW);
+	const [t] = landings([life(1, ["landed", 5, { carrier: OTHER, version: undefined, reason: "docs only", verified: [] }])], NOW);
 	assert.equal(t!.code, OTHER);
 });
 

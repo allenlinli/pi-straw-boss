@@ -35,7 +35,7 @@ const FIELDS: Record<CarState, { name: string; optional?: boolean; ok: (v: unkno
 		{ name: "version", optional: true, ok: (v) => text(v, 128), help: "must be a non-empty string" },
 		{ name: "reason", optional: true, ok: (v) => text(v, MAX_REASON), help: `must be 1 to ${MAX_REASON} characters` },
 		{ name: "commit", ok: (v) => typeof v === "string" && SHA_RE.test(v), help: "must be 40 hex" },
-		// The server's own word (carbook.ts): the targets whose read-back showed this version when the car landed.
+		// The server's own word (carbook.ts): the targets whose read-back showed this version when the car landed, none for a car with no target.
 		{ name: "verified", optional: true, ok: (v) => Array.isArray(v) && v.length <= 64 && v.every(isName), help: "must be a list of target names" },
 	],
 };

@@ -308,11 +308,14 @@ export function readClaims(raw: unknown): ClaimRow[] | undefined {
 }
 /** A row's key, as the question and the stale reminder's marks name it. */
 export const keyOf = (r: Pick<ClaimRow, "id" | "uid">) => r.uid ?? `#${r.id}`;
-/** What a main's board row says: the claimed todos nobody works on and since when the oldest, the other todos in progress that stand still, and `unknown` when sb cannot tell. */
-export interface ClaimSum { todos?: number; since?: number; other?: number; otherSince?: number; unknown?: number }
+/** What a main's board row says: the claimed todos nobody works on and since when the oldest, the other todos in progress that stand still, and `unknown` when sb cannot tell (`older`: a session of an older sb, which judges none). */
+export interface ClaimSum { todos?: number; since?: number; other?: number; otherSince?: number; unknown?: number; older?: true }
 export function sumClaims(rows: readonly ClaimRow[]): ClaimSum | undefined {
 	const still = rows.filter((r) => r.state === "unworked" || r.state === "lead"), mine = still.filter((r) => r.claimed), other = still.filter((r) => !r.claimed), unknown = rows.filter((r) => r.claimed && r.state === "unknown").length, oldest = (l: ClaimRow[]) => Math.min(...l.map((r) => r.since));
 	return mine.length || other.length || unknown ? { ...(mine.length && { todos: mine.length, since: oldest(mine) }), ...(other.length && { other: other.length, otherSince: oldest(other) }), ...(unknown && { unknown }) } : undefined;
 }
+const count = (n: number) => (n === 1 ? "" : `${n} `), age = (n: number, since: number, now: number) => `${n === 1 ? "" : "up to "}${days(now - since)} d`;
+/** The same as text, for `/boss board` and `board_read`; the page has its own words (gui/board.ts). */
+export const claimsText = (c: ClaimSum, now: number): string => [c.todos && `${count(c.todos)}claimed, not worked, ${age(c.todos, c.since!, now)}`, c.other && `${count(c.other)}in progress, no change for ${age(c.other, c.otherSince!, now)}`, (c.unknown || c.older) && "claimed work: not known"].filter(Boolean).join(" · ");
 /** The todos the stale reminder leaves to the question: one about to be asked about, or asked about within the day. */
 export const askedInstead = (rows: readonly ClaimRow[] | undefined, now: number): ReadonlySet<number> => new Set((rows ?? []).filter((r) => r.claimed && (r.asked !== undefined ? now - r.asked < DAY : r.state === "unworked")).map((r) => r.id));

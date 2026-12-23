@@ -1,4 +1,5 @@
 import type { BoardViewRow, CapView } from "../src/boardview.ts";
+import type { ClaimSum } from "../src/claims.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts"; import { noun } from "./nouns.ts";
@@ -30,10 +31,10 @@ type Opts = { locale?: "en" | "zh-TW" };
 const nameOf = (r: BoardViewRow) => r.main || r.session.slice(0, 8);
 const live = (r: BoardViewRow) => r.state !== "ended";
 
-/** The fold's counts: `12 lines (2 idle, 1 ended, 3 not written)`. A line is a row that has text; a live main with none is "not written". */
+/** The fold's counts: `12 lines (2 idle, 1 ended, 3 not written, 2 claimed, not worked)`. A line is a row that has text; a live main with none is "not written". */
 export function boardCounts(rows: BoardViewRow[], o?: Opts) {
-	const idle = rows.filter((r) => r.stale).length, ended = rows.filter((r) => !live(r)).length, bare = rows.filter((r) => live(r) && r.now === undefined).length, lines = rows.length - bare;
-	const parts = [idle && m.board_part_idle({ count: idle }, o), ended && m.board_part_ended({ count: ended }, o), bare && m.board_part_bare({ count: bare }, o)].filter(Boolean);
+	const idle = rows.filter((r) => r.stale).length, ended = rows.filter((r) => !live(r)).length, bare = rows.filter((r) => live(r) && r.now === undefined).length, lines = rows.length - bare, claimed = rows.reduce((n, r) => n + (live(r) ? r.claims?.todos ?? 0 : 0), 0);
+	const parts = [idle && m.board_part_idle({ count: idle }, o), ended && m.board_part_ended({ count: ended }, o), bare && m.board_part_bare({ count: bare }, o), claimed && m.board_part_claimed({ count: claimed }, o)].filter(Boolean);
 	return { lines, idle, ended, bare, text: `${lines === 1 ? m.board_line_one({}, o) : m.board_lines({ count: lines }, o)}${parts.length ? m.board_notes({ list: parts.join(m.board_sep({}, o)) }, o) : ""}` };
 }
 /** The rows grouped by workspace in the order the net lists them (tab order inside); the ended rows, which belong to no workspace, are the last group. */
@@ -63,6 +64,14 @@ export function rowCapText(r: BoardViewRow, o?: Opts): string {
 }
 /** A row's snoozes of its stale reminder, the reason last (docs/specs/2026-11-28-stale-snooze.md): `snoozed until 14:30: CI runs · #3 snoozed until train-a changes: lands next`. */
 export const snoozeText = (r: BoardViewRow, o?: Opts): string => (r.snoozes ?? []).map((s) => `${s.todo !== undefined ? `#${s.todo} ` : ""}${s.watch !== undefined ? m.board_snoozed_watch({ key: s.watch, why: s.why }, o) : m.board_snoozed({ time: hm(s.until), why: s.why }, o)}`).join(m.board_cap_sep({}, o));
+const DAY = 86_400_000, days = (since: number, now: number) => String(Math.max(1, Math.floor((now - since) / DAY)));
+/** A row's claimed todos nobody works on (docs/specs/2026-12-24-claims.md): `claimed, not worked, 6 d`; the days are counted here, so the snapshot does not move with them. */
+export const claimText = (c: ClaimSum, now: number, o?: Opts): string => [
+	...(c.todos ? [c.todos === 1 ? m.board_claim_one({ days: days(c.since!, now) }, o) : m.board_claim_many({ count: c.todos, days: days(c.since!, now) }, o)] : []),
+	...(c.other ? [c.other === 1 ? m.board_still_one({ days: days(c.otherSince!, now) }, o) : m.board_still_many({ count: c.other, days: days(c.otherSince!, now) }, o)] : []),
+	...(c.unknown || c.older ? [m.board_claim_unknown({}, o)] : [])].join(m.board_cap_sep({}, o));
+const claimFacts = new WeakMap<HTMLElement, ClaimSum>();
+function claimChip(c: ClaimSum, now: number) { const el = h("span", { class: "board-claim", ...(c.todos ? { "data-late": "" } : {}) }, claimText(c, now)); claimFacts.set(el, c); return el; }
 // Keep the wait and its clock separate from the main's own board line; refresh the words in place like the line's age below.
 const activityFacts = new WeakMap<HTMLElement, NonNullable<BoardViewRow["background"]>>();
 function activityLine(b: NonNullable<BoardViewRow["background"]>) { const el = h("p", { class: "board-activity" }); activityFacts.set(el, b); return el; }
@@ -114,6 +123,7 @@ function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: num
 			...(r.pick ? [modelChip(r.pick)] : []),
 			...(r.role === "train" ? [h("span", { class: "board-tag" }, noun("role_train"))] : []),
 			h("span", { class: "board-state" }, ...(r.stale && live(r) ? [icon("stale")] : []), stateWord(r)),
+			...(live(r) && r.claims ? [claimChip(r.claims, now)] : []),
 			...(r.paused ? [h("span", { class: "board-pause" }, icon("paused"), pauseText(r))] : []),
 			...(rowCapText(r) ? [h("span", { class: "board-cap", ...(r.paused ? { "data-paused": "" } : {}) }, rowCapText(r))] : []),
 			...(snoozeText(r) ? [h("span", { class: "board-snooze" }, snoozeText(r))] : []),
@@ -167,5 +177,6 @@ export function fillBoard(box: HTMLElement, net: Net | undefined, force = false,
 		const b = activityFacts.get(el)!, words = b.kind === "monitor" ? m.board_monitor_wait : b.target === "loop" ? m.board_loop_wake : b.target === "monitor" ? m.board_monitor_wake : m.board_pending_wake;
 		const text = b.kind === "heavy" ? m.board_heavy_queue({ label: b.label, place: b.place, waiting: b.waiting }) : words({ label: b.label, minutes: Math.max(0, Math.floor((now - b.at) / 60_000)) }); if (el.textContent !== text) el.textContent = text;
 	}
+	for (const el of box.querySelectorAll<HTMLElement>(".board-claim")) { const text = claimText(claimFacts.get(el)!, now); if (el.textContent !== text) el.textContent = text; }
 	for (const age of box.querySelectorAll<HTMLElement>("[data-updated]")) age.textContent = ageText(now - Number(age.dataset.updated));
 }

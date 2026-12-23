@@ -8,6 +8,7 @@ import { cachedWaits, queueFacts } from "./heavy/waits.ts";
 import { type Background, backgroundText } from "./background.ts";
 import { lineEntries } from "./boardline.ts";
 import type { Plan } from "./boardplan.ts";
+import { type ClaimSum, claimsText } from "./claims.ts";
 import { capDir, capLine, type DeviceCap, readDevice, rowCap, snoozeLine, underFor } from "./capacity.ts";
 import { isCoordinatorDuty } from "./duty.ts";
 import { displayJson, stamp } from "./displayfiles.ts";
@@ -52,6 +53,8 @@ export interface BoardViewRow {
 	points?: number; ready?: number; paused?: string; pausedUntil?: number; /** Its launches in the red gate's queue (docs/specs/2026-12-05-load-gate.md §2.5): this computer only. */ queued?: string[];
 	/** The snoozes of its stale reminder that hold (docs/specs/2026-11-28-stale-snooze.md), from the device row; this computer's page and `/boss board` only. */
 	snoozes?: Snooze[];
+	/** Its claimed todos nobody works on, and since when the oldest (claims.ts, docs/specs/2026-12-24-claims.md): the page counts the days itself. */
+	claims?: ClaimSum;
 	/** The main's deployed units by name and points (docs/specs/2026-11-24-capacity-supply/spec.md), from the device row's local `units`: this computer's page only (the board reaches no link, remote turn, or operate slice). */
 	units?: { name: string; points: number }[];
 }
@@ -89,7 +92,7 @@ export function boardRows(entries: Entry[], mains: LiveMain[], now: number, open
 		const { background: bg, steers } = liveFacts.get(r.session) ?? {}, updated = r.now === undefined ? undefined : written.get(r.session), plan = r.now === undefined ? undefined : plans.get(r.session), { stale, ...cap } = rowCap(dev, r.session, now), mr = dev?.mains.find((x) => x.session === r.session), until = mr?.paused?.until, units = unitsOf(mr?.units);
 		return {
 			session: r.session, ...(r.activity && { activity: r.activity }), ...(bg && { background: bg }), ...(steers?.length && { steers }), workspace: r.workspace, tab: r.tab, main: r.main || r.who || "", ...(r.role ? { role: r.role } : {}), state: r.state, ...(r.now !== undefined ? { now: r.now } : {}), items: r.items, ...(plan ? { plan } : {}),
-			...(r.src ? { src: r.src } : {}), ...(r.count ? { count: r.count } : {}), ...(updated !== undefined ? { updated } : {}), ...(!bg && !r.activity && (stale ?? r.stale) ? { stale: true as const } : {}), ...(r.state === "ended" && open.has(r.session) ? { open: true as const } : {}), ...cap, ...(until !== undefined ? { pausedUntil: until } : {}), ...(units ? { units } : {}),
+			...(r.src ? { src: r.src } : {}), ...(r.count ? { count: r.count } : {}), ...(r.claims ? { claims: r.claims } : {}), ...(updated !== undefined ? { updated } : {}), ...(!bg && !r.activity && (stale ?? r.stale) ? { stale: true as const } : {}), ...(r.state === "ended" && open.has(r.session) ? { open: true as const } : {}), ...cap, ...(until !== undefined ? { pausedUntil: until } : {}), ...(units ? { units } : {}),
 		};
 	});
 }
@@ -165,7 +168,7 @@ export function boardText(rows: BoardViewRow[], now: number, dev?: DeviceCap, ho
 	const head = `Work board: ${plural(rows.length - bare, "line")}${notes.length ? ` (${notes.join(", ")})` : ""}`;
 	const lines = rows.map((r) => {
 		const count = doneCount(r);
-		return [[r.workspace, r.tab].filter(Boolean).join(" › "), r.main || r.session.slice(0, 8), ...(r.role ? ["train"] : []), r.open ? "not a main" : r.state, r.activity ?? (r.background && backgroundText(r.background, now)), r.now ?? "no line", ...(r.steers ?? []).map(s => `${s.name} steered ${s.at}`), ...(count ? [`${count.done}/${count.total}`] : []), ...(r.updated !== undefined ? [agoText(now - r.updated)] : []), ...(r.points !== undefined ? [`${r.points} pts`] : []), ...(r.ready ? [`${r.ready} ready`] : []), ...(r.paused ? [r.paused] : []), ...(r.queued?.length ? [`queued ${r.queued.join(", ")}`] : []), ...(r.snoozes ?? []).map((s) => snoozeLine(s, now)), ...(r.stale ? ["stale"] : [])].filter(Boolean).join(" · ");
+		return [[r.workspace, r.tab].filter(Boolean).join(" › "), r.main || r.session.slice(0, 8), ...(r.role ? ["train"] : []), r.open ? "not a main" : r.state, r.activity ?? (r.background && backgroundText(r.background, now)), r.now ?? "no line", ...(r.steers ?? []).map(s => `${s.name} steered ${s.at}`), ...(count ? [`${count.done}/${count.total}`] : []), ...(r.updated !== undefined ? [agoText(now - r.updated)] : []), ...(r.points !== undefined ? [`${r.points} pts`] : []), ...(r.ready ? [`${r.ready} ready`] : []), ...(r.paused ? [r.paused] : []), ...(r.queued?.length ? [`queued ${r.queued.join(", ")}`] : []), ...(r.snoozes ?? []).map((s) => snoozeLine(s, now)), ...(r.claims ? [claimsText(r.claims, now)] : []), ...(r.stale ? ["stale"] : [])].filter(Boolean).join(" · ");
 	});
 	return [head, ...(dev ? [capLine(dev, now)] : []), ...holds, ...lines].join("\n"); // `holds`: a device hold's lines (hold.ts `holdLines`)
 }

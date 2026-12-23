@@ -233,10 +233,11 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 		if (out.provisional && topic) provisional(tool, topic, what, out.provisional, key);
 		if (query && out.quoteWarning) query.quoteWarning = out.quoteWarning;
 		if (topic) for (const target of out.outside ?? []) {
-			const place = placeOf(target), identity = JSON.stringify([me(), place]);
+			const place = placeOf(target), at = repoAt(place);
+			const identity = JSON.stringify([me(), at?.repo ?? place, at?.rel]);
 			if (told.has(identity)) continue;
 			told.add(identity);
-			const text = outsideText(topic, what, target);
+			const text = [outsideText(topic, what, target), out.quoteWarning].filter(Boolean).join('\n');
 			if (key && running.has(key)) {
 				const items = ownerTargets.get(key) ?? new Map<string, string>();
 				ownerTargets.set(key, items.set(text, place));

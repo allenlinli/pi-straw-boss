@@ -69,6 +69,14 @@ test("a worker outside the topic runs with the topic, the place, and ready call_
 	launch(a, { cwd: r.ttt }); assert.match(String(a.sent.at(-1)?.content), /this bare subagent works in ttt/);
 });
 
+test('two worktrees of the same target share a notice but another app gets its own', async () => {
+	const { a, r } = await sbMain();
+	writeTopic(topicsDir(world.stateDir), { v: 1, session: a.id, name: 'ttt', scope: 'ttt', repos: [r.ttt], by: 'tower', at: Date.now() });
+	const count = () => a.sent.filter(m => m.customType === 'straw-boss-topic').length;
+	launch(a, { cwd: r.sb }); launch(a, { cwd: r.wt }); assert.equal(count(), 1);
+	launch(a, { cwd: join(r.wt, 'src') }); assert.equal(count(), 2);
+});
+
 test("read-only work passes: a scout, a reviewer or a research role anywhere, and a worker inside the topic (its worktree is the repository) or in a folder of no repository", async () => {
 	const { a, r } = await sbMain();
 	for (const agent of ["reader", "scout", "reviewer", "adversarial-reviewer", "media-tester", "visual-tester", "web-research"]) assert.equal(launch(a, { agent, cwd: r.ttt }), undefined, agent);

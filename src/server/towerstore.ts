@@ -110,8 +110,9 @@ const readJson = <T>(file: string): T | undefined => {
 	}
 };
 /** Written whole by rename, flushed to disk first: a reader never sees half a file, and a crash after the call loses nothing. */
-export const writeDurable = (file: string, value: unknown): void => writeDurableText(file, JSON.stringify(value));
-export function writeDurableText(file: string, text: string): void {
+export const writeDurable = (file: string, value: unknown): void => void writeDurableText(file, JSON.stringify(value));
+/** With `still`, asked right before the rename: when it says no, the file has moved on since it was read, it is left as it is, and the answer is false. */
+export function writeDurableText(file: string, text: string, still?: () => boolean): boolean {
 	const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	const fd = openSync(temp, "wx", 0o600);
 	try {
@@ -121,7 +122,9 @@ export function writeDurableText(file: string, text: string): void {
 		closeSync(fd);
 	}
 	try {
+		if (still && !still()) return (rmSync(temp, { force: true }), false);
 		renameInto(temp, file);
+		return true;
 	} catch (error) {
 		rmSync(temp, { force: true });
 		throw error;
@@ -360,10 +363,10 @@ export function joinTrainOpen(slot: Slot, project: string, code: string, head: s
 export function archivedOpens(slot: Slot) {
 	const read = new Map<string, { stamp: string; rows: LedgerRow[] }>();
 	const files = () => [slot.stateDir, ...subfolders(join(slot.stateDir, "servers"))].flatMap((dir) => subfolders(join(dir, "tower")).map((tower) => join(tower, OPENED)));
+	const stampOf = (file: string) => ((stat) => stat && `${stat.ino}:${stat.size}:${stat.mtimeMs}`)(statSync(file, { throwIfNoEntry: false }));
 	const rowsOf = (file: string): LedgerRow[] => {
-		const stat = statSync(file, { throwIfNoEntry: false });
-		if (!stat) return [];
-		const stamp = `${stat.ino}:${stat.size}:${stat.mtimeMs}`, known = read.get(file);
+		const stamp = stampOf(file), known = read.get(file);
+		if (!stamp) return [];
 		if (known?.stamp === stamp) return known.rows;
 		const found = readJson<{ entries?: LedgerRow[] }>(file), rows = Array.isArray(found?.entries) ? found.entries : [];
 		read.set(file, { stamp, rows });
@@ -386,7 +389,14 @@ export function archivedOpens(slot: Slot) {
 				const file = join(slot.stateDir, open.ledger);
 				back.set(file, [...(back.get(file) ?? []), row]);
 			}
-			for (const [file, rows] of back) (ensureDir(dirname(file)), writeDurable(file, { entries: [...rowsOf(file), ...rows] }));
+			// `train archive --off` puts them back beside a server that writes the same ledgers: what it wrote during the flush is read, and the file written again.
+			for (const [file, rows] of back) {
+				ensureDir(dirname(file));
+				for (let written = false; !written;) {
+					const was = stampOf(file), held = rowsOf(file), entries = [...held, ...rows.filter((row) => !held.some((e) => e?.key === row.key))];
+					written = writeDurableText(file, JSON.stringify({ entries }), () => stampOf(file) === was);
+				}
+			}
 		},
 	};
 }

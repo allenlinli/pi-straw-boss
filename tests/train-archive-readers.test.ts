@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { Net } from "../src/net.ts";
@@ -152,6 +153,24 @@ test("the row of a train's open is read no more once the train has left, is foun
 	w.keep("acme", A)();
 	assert.deepEqual(rows(), [next, entry]);
 	assert.deepEqual(trainOpenOf(slot, "acme", A, NOW), opened);
+});
+
+test("a row that a server writes while a train's open is put back stays, and an open the server put back itself is not doubled", (t) => {
+	for (const from of ["a ledger with rows", "no ledger"] as const) {
+		const dir = newState(), slot = slotAt(dir), ledger = join(dir, "tower", "w1", "opened.json"), row = (key: string, train: string) => ({ key, sender: "s-integ", outcome: "opened", at: NOW, opened: { tab: "t", pane: "p", main: "m", sender: "s-integ", train: { project: "acme", code: train } } }) as unknown as LedgerRow;
+		if (from === "a ledger with rows") putLedger(slot, "w1", row("first", C), NOW);
+		const { fsyncSync } = fs, meanwhile = [row("meanwhile", "2026-11-20-d"), row("b", B)];
+		let serving = false;
+		// The server writes at the flush, right before the new file takes the ledger's name.
+		t.mock.method(fs, "fsyncSync", (fd: number) => {
+			fsyncSync(fd);
+			const next = serving ? undefined : meanwhile.shift();
+			if (next) (serving = true, putLedger(slot, "w1", next, NOW), serving = false);
+		});
+		syncBuiltinESMExports();
+		try { archivedOpens(slot).put({ ledger: "tower/w1/opened.json", row: row("a", A) as never }, { ledger: "tower/w1/opened.json", row: row("b", B) as never }); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+		assert.deepEqual([(JSON.parse(readFileSync(ledger, "utf8")) as { entries: LedgerRow[] }).entries.map((e) => e.key).sort(), readdirSync(dirname(ledger))], [["a", "b", ...(from === "no ledger" ? [] : ["first"]), "meanwhile"], ["opened.json"]], from);
+	}
 });
 
 test("the tier a car rode with is the one its yard row gives while it rides, else the car's own", () => {

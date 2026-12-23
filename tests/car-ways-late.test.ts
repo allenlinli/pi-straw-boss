@@ -156,3 +156,18 @@ test("a todo corrected by a session that has itself rotated since is still corre
 	await settleDown(t, [chain.at(-1)!]);
 	assert.deepEqual(status(chain.at(-1)!), ["#1 in_progress", "#2 completed"]);
 });
+
+for (const names of ["no todo", "another todo"] as const) test(`a car received before a start, whose slip is sent again with ${names}: the todo it went with comes back with it`, async () => {
+	const { t, m } = await world("T-15 the fix", "T-15 the other half");
+	m.send(A, { todo: "#1", then: "check ws01" });
+	await t.set("received", A); await settleDown(t, [m]);
+	await t.restart();
+	t.slip(slipBlock({ head: A, coordinator: m.id }) + (names === "no todo" ? "" : `\ntodo: ${m.task(2).uid}`), m.id);
+	await t.set("received", A);
+	await settleDown(t, [m]);
+	assert.deepEqual(status(m), names === "no todo" ? ["#1 completed", "#2 pending"] : ["#1 in_progress", "#2 completed"]);
+	await t.set("returned", A);
+	await settleDown(t, [m]);
+	assert.equal(m.task(names === "no todo" ? 1 : 2).status, "in_progress");
+	assert.deepEqual(t.lives()[0]!.file.then, ["check ws01"]);
+});

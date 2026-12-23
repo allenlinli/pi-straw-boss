@@ -21,7 +21,7 @@ import { requiredTargets, withReceipt, type DeploymentReceipt } from "../train/t
 import { readCar, writePrivate } from "../trainboard.ts";
 import { lstatSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { FORWARD_KEEP_MS, type Life, keptLife, liveForward, MAX_FORWARDS, MAX_RESTART_READ, MAX_SLIP_CHARS, RESTART_KEEP_MS, receiptSessions, restartEntries, restartWord, restoredOf, savedOf, type Kept, type Unconfirmed } from "./carkeep.ts";
+import { FORWARD_KEEP_MS, type Life, keptLife, liveForward, MAX_FORWARDS, MAX_RESTART_READ, MAX_SLIP_CHARS, RESTART_KEEP_MS, receiptSessions, restartEntries, restartWord, restoredOf, sameCargo, savedOf, type Kept, type Unconfirmed } from "./carkeep.ts";
 import type { Loaded, SavedForward } from "./carstore.ts";
 
 // The server's book of cars (docs/specs/2026-11-07-train-workers.md §5.5, §24; todo #125 task 5a). Every car state is set here, and every check that rests on a state or a notice asks here. The train's shell runs as the same user as pi and this server: it can
@@ -621,7 +621,7 @@ export class CarBook {
 		} else forProject.set(name, stored);
 		this.cars.set(project, forProject);
 		// The car is this book's again: the history a start took back of it is replaced (F001).
-		for (const [key, u] of this.unconfirmed) if (!u.delivery && u.project === project && u.file.app === next.app && u.file.car.head === next.car.head) this.unconfirmed.delete(key);
+		for (const [key, u] of this.unconfirmed) if (!u.delivery && u.project === project && u.file.app === next.app && u.file.car.head === next.car.head) { sameCargo(stored, u, this.d.now()); this.unconfirmed.delete(key); }
 		this.writeCar(project, name, stored);
 		this.dirty();
 		this.d.log?.("cars-set", { project, state: next.states.at(-1)!.state, car: label.slice(0, 40) });

@@ -38,6 +38,15 @@ export interface Life { project: string; key: string; file: CarFile; notice?: No
  * notice record with its deliveries, kept only for a car that had not ended, so a car taken back is not told its received notice again; `slip` the slip block it was received from.
  */
 export interface Unconfirmed { project: string; key: string; file: CarFile; notice?: NoticeRecord; endedAt?: string; told?: NoticeRecord; slip?: string; delivery?: { file: CarFile; notice: NoticeRecord } }
+/** A car from before a start that comes in again by a new slip, not taken back: what its sender's list made of it, and the lines the new slip leaves out, are still so. Another `todo:` gives the old one back, as for a car that rides. */
+export function sameCargo(next: { file: CarFile; notice?: NoticeRecord }, u: Unconfirmed, now: number): void {
+	const { file } = next, was = u.told?.todo, uid = was?.uid ?? u.file.todo;
+	if (u.endedAt || endOf(u.file) || next.notice?.todo) return;
+	if (!file.then && u.file.then) file.then = u.file.then;
+	if (!uid) return;
+	const at = iso(now), holder = was?.holder ?? u.file.coordinator, same = !file.todo || file.todo === uid;
+	next.notice = { ...(next.notice ?? { v: 1, states: {} }), todo: same ? { ...(was ?? { done: {} }), uid } : { uid: file.todo!, holder: file.coordinator, since: at, was: [...(was?.was ?? []).filter((w) => w.uid !== file.todo), ...(uid === "none" ? [] : [{ uid, at, holder }])], done: {} } };
+}
 export interface Dropped { what: string; why: string }
 /** What a start takes back: the cars as history, the slips held (one slip to one integrator each), how many slips held were left out over the cap, and what did not parse. */
 export interface Restored { lives: Unconfirmed[]; held: SavedForward[]; omitted: number; dropped: Dropped[] }

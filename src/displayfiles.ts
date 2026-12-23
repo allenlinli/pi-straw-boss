@@ -26,17 +26,13 @@ export function displayFiles<T>(keep: (value: T) => boolean = () => true) {
 
 /** The board's device, holds and topics share the raw JSON, not decisions about age or visibility. */
 export function displayJson() {
-	const files = displayFiles<unknown>();
+	const files = displayFiles<unknown>(value => value !== undefined);
 	return () => {
 		const get = files();
-		return (file: string): unknown => {
-			try {
-				return get(file, () => {
-					const raw = readFileSync(file, "utf8");
-					try { return JSON.parse(raw); } catch { return undefined; }
-				});
-			} catch { return undefined; }
-		};
+		return (file: string) => get(file, () => {
+			try { return JSON.parse(readFileSync(file, "utf8")) as unknown; }
+			catch { return undefined; } // share the failure for this tick only
+		});
 	};
 }
 

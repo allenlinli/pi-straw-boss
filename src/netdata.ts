@@ -173,15 +173,15 @@ export function subagents(parent: Pane | undefined, all: Pane[], now: number, li
  * first launch, recorded done beside a pane that runs on: `subagents` alone showed it `done` next to the resumer's running row. Of the runs of one session file the latest resume wins, even if an earlier run touched its activity later, as within one
  * parent (R0790-F002), and the loser goes before the parent's `limit`. Two panes on one session file hold the same launches, which do not compete. Join every pane's candidates once, when first asked about a parent with children.
  */
-export function subagentsOfAll(all: Pane[], now: number, limit = MAX_CHILDREN, displaySurfaces = false): (parent: Pane | undefined) => Row[] {
+export function subagentsOfAll(all: Pane[], now: number, limit = MAX_CHILDREN, displaySurfaces = false, json?: (file: string) => unknown): (parent: Pane | undefined) => Row[] {
 	let kept: Map<string, Row[]> | undefined;
 	return (parent) => {
 		if (!parent?.agent_session?.value) return [];
 		if (!kept) {
 			// Token refreshes normally ask about a single main or tower. With no children of its own, it need not scan the other sessions' histories.
-			const own = candidates(parent, all, now, displaySurfaces);
+			const own = candidates(parent, all, now, displaySurfaces, json);
 			if (!own.length) return [];
-			const parents = all.filter((p) => p.agent_session?.value), per = parents.map((p) => p === parent ? own : candidates(p, all, now, displaySurfaces));
+			const parents = all.filter((p) => p.agent_session?.value), per = parents.map((p) => p === parent ? own : candidates(p, all, now, displaySurfaces, json));
 			const rows = displayedChildren(per, limit);
 			kept = new Map(parents.map((p, i) => [p.pane_id, rows[i]!]));
 		}
@@ -190,10 +190,10 @@ export function subagentsOfAll(all: Pane[], now: number, limit = MAX_CHILDREN, d
 }
 
 /** Every launch of a session that a pane runs or that was active in the last 10 minutes. */
-function candidates(parent: Pane | undefined, all: Pane[], now: number, displaySurfaces = false): Candidate[] {
-	return boardRows(parent, (file, only) => localCandidates(file, all, now, displaySurfaces, only));
+function candidates(parent: Pane | undefined, all: Pane[], now: number, displaySurfaces = false, json?: (file: string) => unknown): Candidate[] {
+	return boardRows(parent, (file, only) => localCandidates(file, all, now, displaySurfaces, only, json), json);
 }
-function localCandidates(file: string, all: Pane[], now: number, displaySurfaces: boolean, only?: Set<string>): Candidate[] {
+function localCandidates(file: string, all: Pane[], now: number, displaySurfaces: boolean, only?: Set<string>, json: (file: string) => unknown = readJson): Candidate[] {
 	const dir = artifacts(file), scriptDir = join(dir, "subagent-scripts"), launched = listed(scriptDir).filter((f) => f.endsWith(".sh")), steerDir = join(dir, "subagent-steers"), steered = new Set(listed(steerDir));
 	const folder = scriptsOf(scriptDir, launched), read = (f: string) => scriptRead(folder, join(scriptDir, f));
 	// A first launch's script is named `<name>-<id>.sh`; a resume's is `<name>-resume-<ts>.sh` and names a new id inside only (pi-herdr-agents launch-resume.ts), so it is found by what it carries.
@@ -254,7 +254,7 @@ function localCandidates(file: string, all: Pane[], now: number, displaySurfaces
 			return pane || now - at < RECENT_MS ? [{ id, path, at, pane, found, resumeAt: resume?.started ?? -1 }] : [];
 		})
 		.map(({ id, path, at, found, pane, resumeAt }) => {
-			const activity = readJson(path), launch = found?.launch;
+			const activity = (json(path) ?? {}) as Record<string, unknown>, launch = found?.launch;
 			const { mark, ended, finished } = childActivity({
 				pi: pane?.agent === "pi" ? markOf(pane.agent_status) : undefined,
 				recorded: activity.phase === "done" ? "completion" : activity.phase === "waiting" ? "question" : undefined,
@@ -263,7 +263,7 @@ function localCandidates(file: string, all: Pane[], now: number, displaySurfaces
 			// Only a pi pane's session file is the child's transcript; a reused pane running another agent is not read.
 			const file = (pane?.agent === "pi" ? pane.agent_session?.value : undefined) ?? launch?.session;
 			const name = pane?.label || (found?.name ?? id.slice(0, 8));
-			const stamp = steered.has(`${id}.json`) && readJson(join(steerDir, `${id}.json`))?.at, lastSteer = typeof stamp === "number" && Number.isFinite(new Date(stamp).getTime()) ? new Date(stamp).toISOString() : undefined;
+			const stamp = steered.has(`${id}.json`) && (json(join(steerDir, `${id}.json`)) as { at?: unknown } | undefined)?.at, lastSteer = typeof stamp === "number" && Number.isFinite(new Date(stamp).getTime()) ? new Date(stamp).toISOString() : undefined;
 			const doing = activity.toolActive ? String(activity.toolName) : String(activity.phase ?? "");
 			const agent = agentOfSession(file) ?? launch?.agent ?? firstLaunchAgent(file), duty = dutyOfAgent(agent);
 			return { at, resumeAt, launch: `${dir}/${id}`, row: { group: "net" as const, depth: 2, mark, text: name, ...(launch?.name && launch.name !== name ? { alias: launch.name } : {}), kind: "subagent", ...(agent ? { agent } : {}), ...(duty ? { duty } : {}), workspace: pane?.workspace_id, id, file, pane: pane?.agent === "pi" ? pane.pane_id : undefined, ...(typeof lastSteer === "string" && { steeredAt: lastSteer }), ...(ended && { ended }), ...(finished && { finished }), note: { working: doing, waiting: "waiting on a question", done: "finished" }[mark as "working"] } };

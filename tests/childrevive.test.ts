@@ -128,6 +128,18 @@ test("a notice that throws after the pi is back does not undo the revive (live c
 	assert.equal(w.sent[0]!.type, REVIVED);
 });
 
+test("a revived child's stale text is not passed off as a final report", async () => {
+	const w = world(), session = w.child("r1", "worker-a");
+	w.result(session, "worker-a");
+	const p = w.make();
+	await p.poll(); w.tick(); await p.poll(); await p.poll();
+	appendFileSync(session, `${JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "text", text: "Still waiting." }] } })}\n`);
+	writeFileSync(`${session}.exit`, JSON.stringify({ type: "done", staleReport: true }));
+	await p.poll();
+	assert.match(w.sent[1]!.text, /Older text, written before the child's last work, not a final report:\n<<< .*\n\| Still waiting\.\n>>>/);
+	assert.doesNotMatch(w.sent[1]!.text, /which is its report/);
+});
+
 test("the revived run's .exit becomes one result for the launcher, encoded; its pane closes once pi left it; a reload repeats nothing", async () => {
 	const w = world(), session = w.child("r1", "worker-a");
 	w.result(session, "worker-a");

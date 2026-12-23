@@ -67,6 +67,15 @@ test("one message for the inherited runs: finished and ping delivered encoded, c
 	assert.deepEqual(p.entries.map((e) => (e.data as { inherited: string }).inherited).sort(), ["r-cut", "r-done", "r-pers", "r-ping", "r-wt"]);
 });
 
+test("a stale inherited message is older text, not the child's report", async () => {
+	const p = parent();
+	p.child("r-old", "planner", { last: "Still waiting.", exit: { type: "done", staleReport: true } });
+	await p.make().poll();
+	const text = p.delivered[0]!.text;
+	assert.match(text, /Older text, written before the child's last work, not a final report:\n<<< .*\n\| Still waiting\.\n>>>/);
+	assert.doesNotMatch(text, /which is its report/);
+});
+
 test("a running child is watched and delivered when its .exit appears; nothing repeats after a /reload", async () => {
 	const p = parent();
 	const running = p.child("r-run", "worker-h", { last: "All green." });

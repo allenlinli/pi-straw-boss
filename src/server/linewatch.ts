@@ -63,7 +63,7 @@ export function createLineWatch(d: LineWatchDeps) {
 			const at = d.now(), look = t.look();
 			for (const { id } of [...look.holders.flatMap((h) => h.entry ?? []), ...look.waiters.map((w) => w.entry)]) {
 				const { entry, k } = t.find(id)!, moved = { ...entry, ...(entry.lateAt === undefined ? {} : { lateAt: entry.lateAt + slept }) };
-				for (const f of ["startedAt", "offeredAt", "told", "asked"] as const) if (entry[f] !== undefined) moved[f] = Math.min(at, entry[f] + slept);
+				for (const f of ["startedAt", "told", "asked"] as const) if (entry[f] !== undefined) moved[f] = Math.min(at, entry[f] + slept);
 				t.put(moved, k);
 			}
 		}));
@@ -113,7 +113,7 @@ export function createLineWatch(d: LineWatchDeps) {
 		if (fresh.length) await changed(line, (t) => {
 			for (const w of fresh) { const at = t.find(w.entry.id); if (at) t.put({ ...at.entry, lateAt: p ? undefined : now + 2 * Math.max(LATE_FLOOR_MS, times.get(w.entry.id)!.high) }, at.k); }
 		});
-		const late = p ? [] : l.waiters.filter((w) => able(w) && !w.entry.misses && w.entry.late === undefined && now > (w.entry.lateAt ?? Infinity)).map((w) => w.entry);
+		const late = l.waiters.filter((w) => able(w) && !w.entry.misses && w.entry.late === undefined && now > (w.entry.lateAt ?? Infinity)).map((w) => w.entry);
 		if (late.length && (await tower(`line-late:${line.name}:${late.map((e) => e.id).join(",")}`, () => workspaceOf(late[0]!), `Resource line ${line.name}: ${late.map((e) => `${named(e)} has waited ${spanText(now - e.queuedAt)}`).join(", ")}, over twice the forecast. Now: ${l.holders.map((h) => (h.entry ? named(h.entry) : "a turn this sb cannot read")).join(", ") || "nobody"}. The order, the width and the caps are yours (tower_line, board_read {only:"lines"}); nothing is wrong when the line is just long.`)))
 			await changed(line, (t) => { for (const e of late) { const at = t.find(e.id); if (at) t.put({ ...at.entry, late: now }, at.k); } });
 		return { look: line.look(), past: line.past };

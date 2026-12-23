@@ -252,7 +252,7 @@ export function openLine(d: LineDeps) {
 	const carrying = (look: LineLook, id: string) => look.holders.some((h) => h.entry?.id === id) || look.waiters.some((w) => w.entry.id === id && !(w.kept && free(look) > 0));
 	/** Whether `tend` has something to do: a dead turn or an old place to clear, a session just found gone, a carried entry whose run is over, a joined entry to offer to, an offer to withdraw. */
 	const due = (s: ReturnType<typeof scan>, look: LineLook) => s.away.length > 0 || s.dead.length > 0 || s.expired.length > 0 || look.waiters.some((w) => w.entry.with !== undefined && !carrying(look, w.entry.with)) || look.waiters.filter(able).slice(0, free(look)).some((w) => w.entry.kind === "join")
-		|| look.holders.some((h) => h.entry?.state === "offered" && (look.pause || (h.lapsed && (h.entry.left !== undefined || !alive(h.entry.pid) || look.waiters.some(able)))));
+		|| look.holders.some((h) => h.entry?.state === "offered" && (look.pause || (h.lapsed && (!alive(h.entry.pid) || look.waiters.some(able)))));
 
 	const past = (): Past[] => ((h) => (object(h) && Array.isArray(h.ran) ? h.ran.filter(isPast) : []))(parse(read(pastFile)));
 	/** Keeps a run's time; a run already there (its turn was freed as dead while it stood still) gets its own word. Only inside the step. */

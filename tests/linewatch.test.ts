@@ -203,6 +203,14 @@ test("the hours a computer slept count for no joined turn: not against its cap, 
 	await w.run(2 * MIN, [other.look]);
 	assert.deepEqual([w.seen(), w.entry(next)!.misses], [["offered smoke", "other"], undefined]);
 	assert.equal(b.start(), true);
+	const unreachable = new Set(["C"]), u = server({ unreachable }), c = u.here("C").join("uat"), then = taker(u.command("then").ticket);
+	await u.run(3 * MIN, [then.look]);
+	unreachable.clear();
+	await u.run(MIN, [then.look]);
+	assert.equal(u.take().length, 1);
+	u.wall.advance(8 * HOUR);
+	await u.run(3 * MIN, [then.look]);
+	assert.equal(u.entry(c)!.state, "offered", "5 minutes from when it was told, awake");
 });
 
 test("a cap question that could not be delivered is asked again; after 5 minutes of that the tower hears that the session cannot be reached, not that it did not answer", async () => {
@@ -267,6 +275,16 @@ test("a holder whose pi went on to another session, or whose pid is another proc
 		assert.ok(after.got.turn, how);
 		assert.equal(w.entry(id), undefined);
 	}
+});
+
+test("an offer to a session that went on goes to the next at once, and its place stands 15 minutes", async () => {
+	const w = server(), a = w.here("A"), id = a.join("uat"), next = taker(w.command("next").ticket);
+	await w.run(5000, [next.look]);
+	assert.equal(w.take().length, 1);
+	w.live.set("A", { id: "A9", pid: a.pid });
+	await w.run(15_000, [next.look]);
+	assert.ok(next.got.turn);
+	assert.deepEqual([w.seen(), w.entry(id)!.misses], [["held next", "kept uat"], undefined]);
 });
 
 test("a pause does not count as waiting: the tower is not woken for an entry when its own long pause ends, nor for one that missed its turn", async () => {

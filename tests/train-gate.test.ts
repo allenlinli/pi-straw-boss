@@ -551,7 +551,7 @@ test("heavy slots (load-gate §4.5): the gate takes its named lock before a slot
 	const atEnd: { lock: unknown; slots: string[] }[] = [], lines: Record<string, any>[] = [];
 	const out = (line: string) => { lines.push(JSON.parse(line)); if (lines.at(-1)!.monitorOutcome) atEnd.push({ lock: holderOf(w.lockDir, "gate"), slots: h.slotFiles() }); };
 	const ran = join(w.work, "ran");
-	const g = start(w, step(w, 4, { run: `: heavy; echo "$SB_HEAVY_HELD" > '${ran}'; ${waitFor(w.flag)}` }, { lock: "gate" }), { heavy: () => h.table(), out });
+	const g = start(w, step(w, 4, { run: `: heavy; echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > '${ran}'; ${waitFor(w.flag)}` }, { lock: "gate" }), { heavy: () => h.table(), out });
 	await until(() => lines.some((l) => /heavy slot/.test(l.progress.message)), "the slot wait");
 	assert.equal(lines.at(-1)!.progress.message, "waiting: heavy slot (1st of 1; green: 1 of 1 slots in use by web-test)");
 	assert.equal(lines.at(-1)!.sb.state, "waiting");
@@ -560,13 +560,13 @@ test("heavy slots (load-gate §4.5): the gate takes its named lock before a slot
 	other.release();
 	await w.clock.advance(2_500); // a poll is 2 s and up to 0.5 s of jitter
 	await until(() => existsSync(ran) && readFileSync(ran, "utf8") !== "", "the command, once the slot is free");
-	assert.equal(readFileSync(ran, "utf8"), "1\n", "the command runs with SB_HEAVY_HELD: a heavy command inside it takes no second slot (review F007)");
 	const body = JSON.parse(readFileSync(join(h.heavyDir, "1.lock"), "utf8"));
 	assert.deepEqual([body.name, body.tier, body.class, body.pid], [`train web #4`, "high", "build", process.pid]);
 	assert.equal(holderOf(w.lockDir, "gate")?.step, 4, "both are held while the command runs");
 	touch(w.flag);
 	assert.equal(await g.done, 0);
 	assert.deepEqual(atEnd, [{ lock: undefined, slots: [] }], "both are free when the outcome line is out");
+	assert.equal(readFileSync(ran, "utf8"), `1 ${body.id}\n`, "the command runs with SB_HEAVY_HELD: a heavy command inside it takes no second slot (review F007); a turn run inside it names the slot by its id (baton-review F004)");
 	const next = start(w, step(w, 5, { run: ": heavy" }, { lock: "gate" }), { heavy: () => h.table() });
 	assert.equal(await next.done, 0, "a free slot is taken at once");
 	assert.equal(next.lines.some((l) => /heavy slot/.test(l.progress.message)), false);

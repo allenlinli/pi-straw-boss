@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { recordPath } from "../src/roles.ts";
@@ -75,6 +75,17 @@ test("train waits: what the first start would move, by main; it writes nothing",
 	assert.deepEqual([readFileSync(file, "utf8"), readdirSync(dir).sort().join()], before);
 	const json = JSON.parse((await waits(dir, { json: true })).text) as { mains: { session: string; moves: { event: string; todo: number }[] }[] };
 	assert.deepEqual(json.mains.map((m) => [m.session, m.moves.map((x) => [x.event, x.todo])]), [[MAIN, [["todo:hand-over", 2], ["todo:settle", 1]]]]);
+});
+
+test("settle5-F005 train waits reads every car, however many newer ones there are", async () => {
+	const dir = newState(), old = sha(1);
+	car(dir, old, "MP-1", [["received", 900]]);
+	utimesSync(join(carsDir(dir, "acme"), carFileName("web", old)), 1, 1);
+	for (let i = 2; i < 302; i++) car(dir, sha(i), `MP-${i}`, [["received", 90], ["landed", 60]]);
+	main(dir, MAIN, [{ id: 1, uid: T, subject: "MP-1 send the car", status: "in_progress", metadata: { waitsOn: `car:${old}` } }]);
+	const { text } = await waits(dir);
+	assert.match(text, /#1 «MP-1 send the car» is handed over/);
+	assert.doesNotMatch(text, /Not every car/);
 });
 
 test("train waits: nothing to move, and a list that does not read", async () => {

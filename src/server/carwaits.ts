@@ -5,7 +5,7 @@ import { readRecords } from "../roles.ts";
 import { sameLink } from "../todo/handed.ts";
 import { trainboardDir } from "../train/board.ts";
 import { isName } from "../train/spec.ts";
-import { listCars } from "../trainboard.ts";
+import { listCars, MAX_CAR_NAMES } from "../trainboard.ts";
 import { CarTodos, type TodoLife } from "./cartodos.ts";
 import { linkEnds } from "./linkends.ts";
 import { plain } from "./operatesanitize.ts";
@@ -47,7 +47,7 @@ export async function waitsPlan(stateDir: string, now: () => number): Promise<Wa
 	let projects: string[] = [];
 	try { projects = readdirSync(trainboardDir(stateDir)).filter(isName).sort(); } catch { /* no train yet */ }
 	const out: WaitsPlan = { mains: [], unread: [] }, handed = handovers(stateDir);
-	const lives = projects.flatMap((project): TodoLife[] => { const { cars, unreadable, truncated } = listCars(stateDir, project); if (unreadable.length || truncated) out.unread.push(project); return cars.map(({ name, file, notice }) => ({ project, key: name, file, ...(notice ? { notice } : {}) })); });
+	const lives = projects.flatMap((project): TodoLife[] => { const { cars, unreadable, truncated } = listCars(stateDir, project, { max: MAX_CAR_NAMES }); if (unreadable.length || truncated) out.unread.push(project); return cars.map(({ name, file, notice }) => ({ project, key: name, file, ...(notice ? { notice } : {}) })); });
 	const todos = new CarTodos({ now, book: { todoRead: () => ({ lives, forwards: [] }), updateTodo: () => {} }, successor: (id) => successorOf(id, handed, ""), over: linkEnds(stateDir, () => lives.map((l) => l.file), now) });
 	for (const { record } of readRecords(stateDir)) {
 		if (record.role !== "main" || record.ended || record.handedOver || !existsSync(record.file)) continue;

@@ -67,7 +67,7 @@ export function elsewhere(caps: readonly MainCap[], me: string, start: Pick<Trac
 /** A main's look; it answers whether it sent the question. */
 export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) => Promise<boolean> {
 	const { pi, cfg, s, me, role, guiDir } = kit, dir = capDir(join(guiDir, "board")), loops = d.loopsDir ?? join(homedir(), ".pi", "loops"), tip = d.tip ?? branchTip;
-	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[] } | undefined, judges = false;
+	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[]; ended?: World["ended"] } | undefined, judges = false;
 	const unseen = new Map<string, number>(), tips = new Map<string, { at: number; tip: number | null }>(), firstEnd = new Map<string, number>(), stale = new Map<string, { mtime: number; at: number }>();
 	const reset = () => { unseen.clear(); [history, stamp, due, items, dialogs, dialogAt, still, sent, taken] = [claimHistory(), undefined, 0, [], 0, undefined, undefined, undefined, undefined]; };
 	const mark = (to: number) => { if (still !== undefined && to - still >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [still, to] }); still = undefined; };
@@ -117,7 +117,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		let complete = Boolean(asks && cars && children && on);
 		const server = async (links: string[]) => {
 			const r = await d.ask?.({ cmd: "claim-facts", sessions, links }, { start: "never" }).catch(() => undefined);
-			if (r?.ok) { taken = { at: now, list: Array.isArray(r.taken) ? r.taken as Taken[] : [] }; for (const [l, f] of Object.entries((r.links ?? {}) as Record<string, LinkFact>)) facts.set(l, f); }
+			if (r?.ok) { taken = { at: now, list: Array.isArray(r.taken) ? r.taken as Taken[] : [], ...(Array.isArray(r.ended) && { ended: r.ended as World["ended"] }) }; for (const [l, f] of Object.entries((r.links ?? {}) as Record<string, LinkFact>)) facts.set(l, f); }
 			else complete = false;
 			for (const l of links) if (!facts.has(l)) facts.set(l, { state: "unknown" });
 		};
@@ -132,7 +132,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		for (let pass = 0; ; pass++) {
 			const links = new Set<string>(), branches = new Map<string, { repo: string; ref: string }>();
 			const world: World = {
-				now, session: me(), spans, busy: running, claims, dark, ...(children && { kids: children }), ...(on && { armed: on }), ...(taken && { taken: taken.list }),
+				now, session: me(), spans, busy: running, claims, dark, ...(children && { kids: children }), ...(on && { armed: on }), ...(taken && { taken: taken.list, ended: taken.ended }),
 				...(asks && { asks: asks.filter((a) => a.mine).map((a) => (a.item?.session === me() ? { id: a.item.id, ...(a.item.uid && { uid: a.item.uid }) } : {})) }),
 				...(cars && { cars: cars.filter((c) => ON_ITS_WAY.has(c.phase)).map((c) => ({ tickets: c.tickets, ...(c.item && { item: c.item }) })) }),
 				link: (t, link) => { const f = (link.startsWith("todo:") ? elsewhere(caps, me(), t, link) : undefined) ?? facts.get(link); if (!f) links.add(link); return f ? dated(t, link, f) : { state: "unknown" }; },

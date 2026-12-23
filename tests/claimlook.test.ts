@@ -141,6 +141,10 @@ test("a running child, a launch that waits, a car on its way and an open questio
 	assert.deepEqual(await of({ cars: () => [car("riding")] }), ["waiting", 0]);
 	assert.deepEqual(await of({ cars: () => [car("returned")] }), ["unworked", 1]);
 	assert.deepEqual(await of({ cars: () => undefined }), ["unknown", 0]);
+	const m = machine(), r = await m.load({ entries: [m.list(t - 5 * DAY, [row(1)])] });
+	m.server.reply = { ok: true, links: {}, taken: [], ended: [{ tickets: ["MP-1"], at: t - HOUR }] };
+	assert.deepEqual([await r.look(), r.cap().claims![0]!.state], [[], "worked"], "one that landed an hour ago");
+	m.advance(23 * HOUR); assert.equal((await r.look()).length, 1);
 	assert.deepEqual(await of({ asks: () => [ask({ session: "main-1", id: 1 })] }, wait), ["waiting", 0]);
 	assert.deepEqual(await of({ asks: () => [ask({ session: "main-1", id: 7 })] }, wait), ["unworked", 1], "a question for another todo");
 	assert.deepEqual(await of({ asks: () => [ask({ session: "a-child", id: 7 })] }, wait), ["waiting", 0], "a child's question may be this wait's");

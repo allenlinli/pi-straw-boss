@@ -207,7 +207,7 @@ test("causes 2 and 3: a main with 60 ticket todos, an hourly loop and \"Nothing 
 		const h = b.history(at + 2), q = question(judge(h, world({ now: at + 2, armed: new Set([loop]) })).items, h, at + 2);
 		if (q) { sent.push({ at, keys: Object.keys(q.details.asked) }); b.add(at + 3, { type: "custom_message", customType: CLAIMS, content: q.text, details: q.details }); }
 	}
-	assert.deepEqual(sent.map((s) => [Math.round((s.at - began) / HOUR), s.keys.length]), [[24, 60]]);
+	assert.deepEqual(sent.map((s) => [Math.round((s.at - began) / HOUR), s.keys.length]), [[25, 60]], "a day after the loop first fired");
 });
 
 test("the question: one a day with the whole list, only when something on it is new; its words announce no return and ask for no reply", () => {
@@ -396,4 +396,14 @@ test("what is not known, and since when, comes along in a rotation and ends with
 	const key = `link ${uid(1)}`, h = new Branch().add(NOW - 5 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { [key]: NOW - 6 * DAY, "look x": NOW } } }).add(NOW - 4 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { "look x": 0 } } }).history();
 	assert.deepEqual([...h.dark], [[key, NOW - 6 * DAY]]);
 	assert.deepEqual([...new Branch().add(NOW, { type: "custom", customType: CLAIMS, data: { carried: { from: "old", ...recordOf(h) } } }).history().dark], [[key, NOW - 6 * DAY]]);
+});
+
+test("the end of a car gives its todos and its ticket a day, as the end of a link does", () => {
+	const at = NOW - HOUR, landed = { ended: [{ tickets: ["MP-1"], at }] }, claims = [{ ticket: "MP-1", at: NOW - 5 * DAY }];
+	assert.equal(stateOf(old(), landed), "worked");
+	assert.equal(stateOf(old(), { ended: [{ tickets: ["MP-1"], at: NOW - 25 * HOUR }] }), "unworked");
+	assert.equal(stateOf(old(), { ended: [{ tickets: ["MP-2"], at }] }), "unworked", "another ticket's");
+	assert.deepEqual(asks(old({}, { status: "completed" }), { claims, ...landed }), [], "the ticket is hardly landed");
+	const loop = "loop:0f8fad5b-d9cb-469f-a165-70867728950e";
+	assert.equal(stateOf(old({ waitsOn: loop }).loop(at, [uid(1)]), { armed: new Set([loop]) }), "worked", "nor is the loop's first firing an hour ago an idle day");
 });

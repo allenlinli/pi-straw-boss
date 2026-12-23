@@ -37,11 +37,15 @@ export function takenWaits(slot: Slot, sessions: ReadonlySet<string>): Taken[] {
 	}))(readWaits(slot, workspace).entries));
 }
 
+/** The cars of `sessions` that ended, as long as the book keeps them: a car's row leaves its main half an hour after its end. */
+export const endedCars = (cars: readonly CarFile[], sessions: ReadonlySet<string>) => cars.flatMap((c) => ((at) => (sessions.has(c.coordinator) && Number.isFinite(at) ? [{ tickets: c.car.tickets, at }] : []))(Date.parse(endOf(c)?.at ?? "")));
+
 /** `claim-facts {sessions, links}`: undefined for another command. */
 export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | undefined {
 	if (request.cmd !== "claim-facts") return undefined;
 	const { sessions, links } = request as { sessions?: unknown; links?: unknown };
 	if (!Array.isArray(sessions) || !sessions.length || sessions.length > 16 || !sessions.every((x) => typeof x === "string" && SESSION.test(x)) || !Array.isArray(links) || links.length > LINKS || !links.every((x) => typeof x === "string" && x.length <= 300 && ![undefined, "invalid"].includes(parseLinks(x) as never)))
 		return Promise.resolve({ ok: false, error: `sb: claim-facts takes sessions, and at most ${LINKS} links` });
-	return linkFacts(o.slot.stateDir, o.cars() ?? [], links as string[]).then((facts) => ({ ok: true, links: facts, taken: takenWaits(o.slot, new Set(sessions as string[])) }), (error: Error) => ({ ok: false, error: error.message }));
+	const cars = o.cars() ?? [], mine = new Set(sessions as string[]);
+	return linkFacts(o.slot.stateDir, cars, links as string[]).then((facts) => ({ ok: true, links: facts, taken: takenWaits(o.slot, mine), ended: endedCars(cars, mine) }), (error: Error) => ({ ok: false, error: error.message }));
 }

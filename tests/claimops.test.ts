@@ -27,7 +27,7 @@ const facts = async (cars: CarFile[] | undefined, links: string[], sessions = ["
 test("a car on its way is open, one that came back or landed ended at its own time; what the server knows nothing of is unknown, never open", async () => {
 	const cars = [car("a", {}), car("b", {}, { state: "returned", at: iso(T + 5), reason: "tests are red" })], [a, b, c] = ["a", "b", "c"].map((x) => `car:${head(x).slice(0, 12)}`) as [string, string, string];
 	const r = await facts(cars, [a, b, c, "train:2026-12-22-a", "ticket:T-1", "todo:t_aaaaaaaaaa", "todo:12345678#3"]);
-	assert.deepEqual(r, { ok: true, taken: [], links: {
+	assert.deepEqual(r, { ok: true, taken: [], ended: [], links: {
 		[a]: { state: "open" }, [b]: { state: "ended", at: T + 5 }, [c]: { state: "unknown" }, "train:2026-12-22-a": { state: "unknown" }, "ticket:T-1": { state: "open" }, "todo:t_aaaaaaaaaa": { state: "unknown" }, "todo:12345678#3": { state: "unknown" },
 	} });
 	assert.deepEqual((await facts(undefined, [a])).links, { [a]: { state: "unknown" } }, "a server that still starts has no cars yet");
@@ -50,6 +50,11 @@ test("R9: a taken wait goes to the one who took it here, or to the one who raise
 	assert.deepEqual((await facts([], [], ["s-1", "old-1"])).taken.length, 5, "a successor asks for its predecessor's too");
 });
 
+test("the cars of the asking main that ended in the last three days come along, each at its own time", async () => {
+	const ended = [car("a", {}, { state: "landed", at: iso(T) }), car("b", {}, { state: "returned", at: iso(T + 5), reason: "red" }), car("c", {}), { ...car("d", {}, { state: "landed", at: iso(T) }), coordinator: "another" }];
+	assert.deepEqual((await facts(ended, [], ["coord", "s-1"]) as { ended?: unknown }).ended, [{ tickets: ["T-1"], at: T }, { tickets: ["T-1"], at: T + 5 }]);
+});
+
 test("another command is not its own; a request that is no such question is refused", async () => {
 	assert.equal(claimsReply({ slot, cars: () => [] }, { cmd: "owner" } as never), undefined);
 	for (const [sessions, links] of [[[], []], [["../x"], []], [["s-1"], ["not a link"]], [["s-1"], ["car:"]], [["s-1"], [1]], [["s-1"], "car:abcdef1"], [["s-1"], Array(201).fill("ticket:T-1")], [Array(17).fill("s-1"), []]])
@@ -61,6 +66,6 @@ test("the sb server answers it over its control socket", async () => {
 	try {
 		await w.start();
 		const r = w.record()!;
-		assert.deepEqual((await callControl(r.socket, r.secret, { cmd: "claim-facts", sessions: ["s-1"], links: ["ticket:T-1"] }, 5000)).reply, { ok: true, links: { "ticket:T-1": { state: "open" } }, taken: [] });
+		assert.deepEqual((await callControl(r.socket, r.secret, { cmd: "claim-facts", sessions: ["s-1"], links: ["ticket:T-1"] }, 5000)).reply, { ok: true, links: { "ticket:T-1": { state: "open" } }, taken: [], ended: [] });
 	} finally { await w.close(); }
 });

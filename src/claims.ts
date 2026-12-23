@@ -193,6 +193,7 @@ export interface World {
 	kids?: readonly Kid[];
 	/** The open questions to the boss of this session, with the todo they block when they name one. */ asks?: readonly { id?: number; uid?: string }[];
 	/** Its cars on their way, by the todo they stand under and their tickets. */ cars?: readonly { item?: string; tickets: readonly string[] }[];
+	/** Those that landed or came back lately, and when: that end gives a day, as a link's does. */ ended?: readonly { tickets: readonly string[]; at: number }[];
 	/** The running monitors and armed loops, as a wait names them (`monitor:<uuid>`, `loop:<uuid>`). */ armed?: ReadonlySet<string>;
 	link(t: Track, link: string): LinkFact;
 	/** The newest commit of the todo's branch (epoch ms), null without one, undefined when git did not say. Asked only for a todo about to be shown. */ commit(t: Track): number | null | undefined;
@@ -219,6 +220,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	const open = [...h.tracks.values()].filter((t) => t.closed === undefined && (t.status === "in_progress" || t.status === "pending")), byId = new Map(open.map((t) => [t.id, t])), spans = [...w.spans, ...h.still], ran = (from: number) => ranFor(spans, from, w.now);
 	const held = new Map(w.claims.map((c) => [fold(c.ticket), c])), me = w.session.slice(0, 8), named = (t: Track, k: Kid) => (k.uid !== undefined ? k.uid === t.key : k.todo === t.id) || (k.id !== undefined && t.runs.includes(k.id)) || t.names.includes(fold(k.name)) || t.tickets.some((x) => carries(fold(k.name), x));
 	const riding = (t: Track) => w.cars?.some((c) => c.item === t.key || c.item === `${me}#${t.id}` || c.tickets.some((x) => t.tickets.includes(fold(x))));
+	const carEnd = (tickets: readonly string[]) => Math.max(0, ...(w.ended ?? []).flatMap((c) => (c.tickets.some((x) => tickets.includes(fold(x))) ? [c.at] : [])));
 	const loose = w.kids?.some((k) => !open.some((t) => named(t, k)) && w.now - k.since < DAY), known = new Map<string, Verdict>(), commits = new Map<string, number>();
 	const dark = new Set<string>(), hidden = (t: Track, why: keyof typeof DARK): boolean => { const key = `${why} ${t.key}`; dark.add(key); return ran(w.dark?.get(key) ?? w.now) < DARK[why]; };
 	let circles = 0;
@@ -252,7 +254,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) || (nameless && t.wait)) return WAITING;
 		if (nameless && hidden(t, "look")) return BLIND; // it names no todo and this one names no wait
 		if (over) return over;
-		return t.wait ? IDLE : upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [b.key.startsWith("t_") ? `todo:${b.key}` : `todo:${me}#${b.id}`, ((v) => (v.state === "worked" ? WAITING : v.state === "unknown" ? FAR : v.state === "lead" ? IDLE : v))(verdict(b, seen))]));
+		return t.wait ? (t.fired !== undefined ? { state: "idle", ended: t.fired } : IDLE) : upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [b.key.startsWith("t_") ? `todo:${b.key}` : `todo:${me}#${b.id}`, ((v) => (v.state === "worked" ? WAITING : v.state === "unknown" ? FAR : v.state === "lead" ? IDLE : v))(verdict(b, seen))]));
 	};
 	const asksFor = (t: Track) => (t.ticket !== undefined || t.pool !== undefined) && (t.status === "in_progress" || t.tickets.some((x) => held.has(x))), shown = (t: Track) => t.status === "in_progress" || asksFor(t);
 	const verdict = (t: Track, from: ReadonlySet<string> = new Set()): Verdict => {
@@ -272,7 +274,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 			if (at === undefined && hidden(t, "look")) return BLIND;
 			if (at && at > t.since) { commits.set(t.key, at); if (ran(at) < DAY) return WORKED; }
 			if (v.state === "unknown") return far ? v : { state: "idle", late: v.late }; // nobody knew for a week
-			const ended = Math.max(v.ended ?? 0, holds(t) ? 0 : t.freed ?? 0);
+			const ended = Math.max(v.ended ?? 0, carEnd(t.tickets), holds(t) ? 0 : t.freed ?? 0);
 			return ended && ran(ended) < DAY ? WORKED : v;
 		})();
 		if (!from.size || circles === before) known.set(t.key, v); // inside a circle the answer depends on where one came in
@@ -289,7 +291,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	}
 	// R8: a local claim whose todos are all closed. A car on its way is what the ticket waits for.
 	for (const c of w.claims) {
-		const mine = [...h.tracks.values()].filter((t) => t.tickets.includes(fold(c.ticket))), at = Math.max(c.at, ...mine.map((t) => t.closed ?? 0));
+		const mine = [...h.tracks.values()].filter((t) => t.tickets.includes(fold(c.ticket))), at = Math.max(c.at, carEnd([fold(c.ticket)]), ...mine.map((t) => t.closed ?? 0));
 		if (w.cars && !w.busy && !mine.some((t) => t.closed === undefined) && !w.cars.some((x) => x.tickets.some((k) => fold(k) === fold(c.ticket))) && ran(at) >= DAY) items.push({ kind: "ticket", key: `ticket:${fold(c.ticket)}`, since: at, text: `${c.ticket} (${days(ran(at))} d)` });
 	}
 	for (const l of w.taken ?? []) if (ran(l.at) >= DAY) items.push({ kind: l.side, key: `link:${l.key}`, since: l.at, text: `${l.id} (${l.label}, ${days(w.now - l.at)} d)` });

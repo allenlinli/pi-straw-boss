@@ -776,6 +776,30 @@ The capacity watch deletes the file of a session that is not live and was not up
 
 </details>
 
+#### Claimed work that stands still
+
+A main that has claimed a ticket and then leaves it is shown and asked, once a day at most ([spec](specs/2026-12-24-claims.md), `src/claims.ts`, `src/claimlook.ts`).
+Claimed work is a todo in progress that names a ticket or came from the pool, and a pending one whose ticket the main holds a local claim on.
+
+What counts is a change on the todo: its status or owner, evidence or a recorded check, a child that started or ended, a commit on its bound branch, or a car sent for its ticket. A turn, a loop that fired, a message, a new subject or note, and a new wait change nothing.
+After a day without a change the todo counts as not worked, unless one of these stands behind it:
+
+- a running or queued child, or a heavy command that runs
+- a car on its way, or a question to the boss that is still open
+- a link in `waitsOn` that is still open; a `todo:` link counts as what that todo stands on, across mains too
+- a name in `waitsOn` with an `until` at most 7 days ahead, or an `until` alone
+- the monitor it waits on while that runs, or the loop it waits on until its first firing
+
+The day does not run while the computer sleeps or the main waits for its quota, a device hold, a heavy slot or an open dialog.
+If sb cannot read one of these, the todo is "not known" and nobody is asked.
+
+The main gets one message with everything on its list: the todos not worked, links open for over a week, tickets it holds whose todos here are all closed, and link waits taken for a day with no answer or note. It comes only between turns, and never while the session hands over. A `/reload`, a restart, a fork or a rotation neither repeats nor loses it.
+Changing the todo is the answer; no reply is needed. The stale reminder leaves the todos in that message out for the day. Children are never asked.
+
+The main's row in `board_read`, `/boss board` and the page says `claimed, not worked, 6 d`, or `claimed work: not known` for a session of an older sb. Teammates' devices do not get it.
+The project's lead gets these mains as a fourth group in its list, `claimed, not worked`, when a todo joins it. A todo whose second named wait ran out with no change in between is marked there and no longer asked about; without a lead, the workspace's tower hears of it once.
+sb gives no work back and changes no ticket.
+
 #### `board_read({ scope?, device? })`
 
 A checklist item bound to a ticket has a `ticket` field, taken from the todo’s `metadata.ticket`; the board never looks up the ticket’s title, description, or status.
@@ -896,30 +920,6 @@ The board activity and the main's watch notification show the queue position and
 **On the wire.** The `board` message carries the device row as a second field only when every teammate on the roster lists `board.capacity` in its fresh `caps` (an older build refuses a board of two fields, so it gets the one-field board): numbers in hundredths and times, and the paused mains by the entry ids the board already carries, of the entries that team gets. Such a board goes at least every 10 minutes, so a teammate can tell a silent device from a quiet one; the hash that decides a send leaves out the reading's time and the load. An ally's row in `board_read` carries it as `capacity`.
 
 </details>
-
-#### Claimed work that stands still
-
-A main that has claimed a ticket and then leaves it is shown and asked, once a day at most ([spec](specs/2026-12-24-claims.md), `src/claims.ts`, `src/claimlook.ts`).
-Claimed work is a todo in progress that names a ticket or came from the pool, and a pending one whose ticket the main holds a local claim on.
-
-What counts is a change on the todo: its status or owner, evidence or a recorded check, a child that started or ended, a commit on its bound branch, or a car sent for its ticket. A turn, a loop that fired, a message, a new subject or note, and a new wait change nothing.
-After a day without a change the todo counts as not worked, unless one of these stands behind it:
-
-- a running or queued child, or a heavy command that runs
-- a car on its way, or a question to the boss that is still open
-- a link in `waitsOn` that is still open; a `todo:` link counts as what that todo stands on, across mains too
-- a name in `waitsOn` with an `until` at most 7 days ahead, or an `until` alone
-- the monitor it waits on while that runs, or the loop it waits on until its first firing
-
-The day does not run while the computer sleeps or the main waits for its quota, a device hold, a heavy slot or an open dialog.
-If sb cannot read one of these, the todo is "not known" and nobody is asked.
-
-The main gets one message with everything on its list: the todos not worked, links open for over a week, tickets it holds whose todos here are all closed, and link waits taken for a day with no answer or note. It comes only between turns, and never while the session hands over. A `/reload`, a restart, a fork or a rotation neither repeats nor loses it.
-Changing the todo is the answer; no reply is needed. The stale reminder leaves the todos in that message out for the day. Children are never asked.
-
-The main's row in `board_read`, `/boss board` and the page says `claimed, not worked, 6 d`, or `claimed work: not known` for a session of an older sb. Teammates' devices do not get it.
-The project's lead gets these mains as a fourth group in its list, `claimed, not worked`, when a todo joins it. A todo whose second named wait ran out with no change in between is marked there and no longer asked about; without a lead, the workspace's tower hears of it once.
-sb gives no work back and changes no ticket.
 
 #### The work pool
 

@@ -17,14 +17,14 @@ const life = (n: number, end: End, over: Partial<CarFile> = {}, train = CODE): T
 	return { project: "acme", key: `web-${n}`, file };
 };
 function world(lives: TodoLife[]) {
-	let clock = NOW, seat: string | undefined = "rel-1", asked = 0, take = true;
+	let clock = NOW, seat: string | null | undefined = "rel-1", asked = 0, take = true;
 	const sent: { to: string; text: string; id: string; noWake?: boolean }[] = [];
 	const tell = landingWord({
-		now: () => clock, releaser: async () => (asked++, seat),
+		now: () => clock, releaser: async () => (asked++, seat), tower: (workspace) => `tower-${workspace}`,
 		book: { todoRead: () => ({ lives, forwards: [] }), updateTodo: (_p, key, _e, change) => { const l = lives.find((x) => x.key === key)!; l.notice ??= { v: 1, states: {} }; change((l.notice.todo ??= { done: {} })); } },
 		intercom: () => ({ listSessions: async () => [], send: async (to: string, m: { text: string; messageId: string; noWake?: boolean }) => (sent.push({ to, text: bodyOf(m.text), id: m.messageId, ...(m.noWake ? { noWake: true } : {}) }), { delivered: take, delivery: take ? "socket_delivered" : "failed" }) }) as never,
 	});
-	return { tell, sent, seat: (id?: string) => void (seat = id), take: (v: boolean) => void (take = v), tick: (ms: number) => void (clock += ms), asked: () => asked };
+	return { tell, sent, seat: (id?: string | null) => void (seat = id), take: (v: boolean) => void (take = v), tick: (ms: number) => void (clock += ms), asked: () => asked };
 }
 
 test("a landing goes to the releaser once, when the train's last car has its end: app, version, targets, cars, heads, commits, and what did not land", async () => {
@@ -69,4 +69,26 @@ test("no releaser, or one that is not reached: looked for once a minute, and the
 	await w.tell(); w.tick(MIN); w.take(true); await w.tell(); w.tick(MIN); await w.tell();
 	assert.deepEqual(w.sent.map((s) => s.to), ["rel-2", "rel-2"]);
 	assert.equal(w.sent[0]!.id, w.sent[1]!.id, "the same id, so a copy that did arrive is dropped");
+});
+
+test("F013 a landing that no releaser takes for an hour is told to the integrator's tower once, and still goes to the next releaser", async () => {
+	const lives = [life(1, ["landed", 5]), life(2, ["landed", 3], {}, OTHER)], w = world(lives);
+	w.seat(null);
+	const run = async (min: number) => { for (let i = 0; i < min; i++) (await w.tell(), w.tick(MIN)); };
+	await run(70);
+	assert.equal(w.sent.length, 0, "Herdr or the broker did not answer: nobody knows whether there is one");
+	w.seat(undefined); w.take(false);
+	await w.tell(); w.tick(MIN);
+	w.take(true);
+	await run(30);
+	assert.deepEqual(w.sent.map((s) => s.to), ["tower-wA", "tower-wA"], "asked again until the tower has it, and then no more");
+	assert.equal(w.sent[1]!.text, "acme has no live releaser, and these landings wait for one for an hour or more: acme/web 1.68.0, train 1224ha; acme/web 1.68.0, train 1224hb. If a main should release them, ask the boss for a releaser; sb hands them to it. Otherwise nothing is left to do.");
+	lives.push(life(3, ["landed", -101], {}, "2026-12-24-hc"));
+	await run(59);
+	assert.equal(w.sent.length, 2, "a new landing has its own hour");
+	await run(2);
+	assert.match(w.sent.at(-1)!.text, /for an hour or more: acme\/web 1\.68\.0, train 1224hc\. If/);
+	w.seat("rel-2");
+	await run(1);
+	assert.deepEqual(w.sent.slice(3).map((s) => s.to), ["rel-2", "rel-2", "rel-2"]);
 });

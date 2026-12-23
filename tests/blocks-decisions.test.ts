@@ -14,7 +14,7 @@ class ShadowHost extends El {
 	}
 }
 interface Block extends ShadowHost {
-	refresh(): void;
+	connectedCallback(): void;
 	answered?: Answer["fields"];
 }
 const tags = new Map<string, new () => Block>();
@@ -23,6 +23,7 @@ class TextArea extends El {}
 Object.assign(globalThis, {
 	HTMLElement: ShadowHost, HTMLInputElement: Input, HTMLTextAreaElement: TextArea,
 	CSSStyleSheet: class { replaceSync() {} },
+	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 	customElements: { get: (tag: string) => tags.get(tag), define: (tag: string, ctor: new () => Block) => tags.set(tag, ctor) },
 });
 Object.assign(page, { createTextNode: String, createDocumentFragment: () => new El("#fragment") });
@@ -41,7 +42,7 @@ function draw(kind: "form" | "options", source: string) {
 		async send(answer, text) { sent.push({ answer, text }); return { ok: true }; },
 	});
 	const block = page.body.querySelector(`pbs-${kind}`) as Block;
-	block.refresh(); // connected to page.body now
+	block.connectedCallback(); // an element draws once it is on the page; the fake page calls nothing itself
 	return { block, root: block.shadowRoot, sent };
 }
 
@@ -57,10 +58,8 @@ test("a multi-question form keeps edits local until Send all, then sb confirms t
 	const submit = root.querySelector('[part="submit"]')!;
 	assert.equal(submit.textContent, "送出全部答案");
 	later.bubble("change");
-	assert.equal(root.querySelector('[part="progress"]')?.textContent, "必填題已填 1 / 2");
-	submit.click();
+	assert.equal(root.querySelector('[part="progress"]')?.textContent, "已填 1 / 2 題，留白也能送出");
 	const why = root.querySelector('[part="textarea"]')!;
-	assert.equal(page.focused, why, "the unanswered required question gets focus");
 	why.value = "ready";
 	why.bubble("input");
 	today.bubble("change");
@@ -92,4 +91,32 @@ test("a standalone option explicitly says it sends immediately and delivers one 
 	await new Promise<void>((resolve) => setImmediate(resolve));
 	assert.equal(sent.length, 1);
 	assert.deepEqual(block.answered, fields);
+});
+
+test("a form can go with blanks, and tells the agent that a question left open, required or not, has no answer", async () => {
+	const { block, root, sent } = draw("form", `questions:
+  - {name: publish, type: single, required: true, other: false, choices: [Publish, Wait]}
+  - {name: why, type: text}`);
+	root.querySelector('[part="submit"]')!.click();
+	const text = "User submitted a form in the HTML review pane:\n- publish: (no answer)\n- why: (no answer)";
+	const fields = [["publish", "(no answer)"], ["why", "(no answer)"]];
+	assert.deepEqual(sent, [{ answer: { kind: "form", fields, ref: { block: 0 } }, text }]);
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	assert.deepEqual(block.answered, fields);
+});
+
+test("comments sent without a pick lock the options and tell the agent that none was picked", async () => {
+	const { block, root, sent } = draw("options", "- {title: Later}\n- {title: Today}");
+	const note = root.querySelector('[part="note"]')!;
+	note.value = "Neither: ask again on Monday";
+	note.bubble("input");
+	root.querySelector('[part="send-note"]')!.click();
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	const fields = [["pi-note", "Neither: ask again on Monday"]];
+	assert.deepEqual(sent.map((s) => s.answer), [{ kind: "pick", fields, ref: { block: 0 } }]);
+	assert.match(sent[0]!.text, /^User picked none of the options\./);
+	assert.match(sent[0]!.text, /Neither: ask again on Monday/);
+	assert.deepEqual(block.answered, fields);
+	root.querySelectorAll('[part="pick"]')[1]!.click();
+	assert.equal(sent.length, 1);
 });

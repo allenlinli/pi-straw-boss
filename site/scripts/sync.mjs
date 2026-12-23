@@ -80,8 +80,10 @@ function target(url, from, lang, ctx) {
 	if (/^(https?:|mailto:)/.test(url)) return url;
 	const [path, hash] = url.split("#");
 	const hiw = (h) => {
-		const a = h ? ctx.anchors[lang].get(h) ?? ctx.anchors.en.get(h) : undefined;
-		if (h && !a) throw new Error(`${relative(REPO, from)}: no heading for #${h}`);
+		const own = h ? ctx.anchors[lang].get(h) : undefined, en = h ? ctx.anchors.en.get(h) : undefined;
+		// A heading English gained since the last translation has no anchor in the zh-TW pages yet: link to the top of its page, or of the manual when the page itself is new.
+		const a = own ?? (en && [...ctx.anchors[lang].values()].some((x) => x.page === en.page) ? { page: en.page } : undefined);
+		if (h && !own && !en) throw new Error(`${relative(REPO, from)}: no heading for #${h}`);
 		return a ? `${prefix(lang)}reference/how-it-works/${a.page}/${a.hash ? `#${a.hash}` : ""}` : `${prefix(lang)}reference/how-it-works/`;
 	};
 	if (!path) return from.endsWith("how-it-works.md") || from.endsWith("how-it-works.zh-TW.md") ? hiw(hash) : url;

@@ -1,6 +1,6 @@
 # Agent notes
 
-`README.md` describes the extension, `docs/how-it-works.md` its behavior, and `docs/specs/` the design records. Include `npm run check:fast` in every worker anchor alongside the tests for the change. It type-checks both projects and checks import cycles, the 1,100-line limit per file, tool budgets, and documentation twins without rebuilding the GUI. In a fresh worktree, run `npm ci` and `npm run gui:i18n` first; rerun the latter after changing GUI messages. At integration, run `npm run check` and `npm test` for the full gate, including the built GUI.
+`README.md` describes the extension, `docs/how-it-works.md` its behavior, and `docs/specs/` the design records. Include `npm run check:fast` in every worker anchor alongside the tests for the change. It type-checks both projects and checks import cycles, the 1,100-line limit per TypeScript or JavaScript file in `src` and `gui`, tool budgets, and documentation twins without rebuilding the GUI. In a fresh worktree, run `npm ci` and `npm run gui:i18n` first; rerun the latter after changing GUI messages. At integration, run `npm run check` and `npm test` for the full gate, including the built GUI.
 
 ## Docs
 

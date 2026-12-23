@@ -303,6 +303,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	return { rows: rows.slice(0, ROWS), items, dark: [...dark] };
 }
 
+const START = "Start it, set its waitsOn to a link or to a name with an `until` (at most 7 days ahead)";
 const HEAD: Record<ItemKind, string> = {
 	todo: "Claimed, and nothing changed for a day: ",
 	pool: "From the pool, and nothing changed for a day: ",
@@ -311,10 +312,10 @@ const HEAD: Record<ItemKind, string> = {
 	holder: "Link waits you took, with no answer or note for a day: ",
 	raiser: "Your link waits, taken there with no answer for a day: ",
 }, DO: Record<ItemKind, string> = {
-	todo: `Start it, give its wait a link or a name with an \`until\` (at most 7 days), or give it back (todo move to "pool").`,
-	pool: `Start it, give its wait a link or a name with an \`until\` (at most 7 days), or give it back (pool return).`,
+	todo: `${START}, or give it back: todo {action: "move", ids, to: "pool"}.`,
+	pool: `${START}, or give it back: pool {action: "return", item}.`,
 	link: "Check that it still comes; if not, change the wait.",
-	ticket: "Close it, or hand it off with release: true.",
+	ticket: `Acceptance met: close it, team_work {action: "close"}. Not met: add a todo for the rest, or hand it off, team_work {action: "handoff", release: true}.`,
 	holder: "Answer or note it: call_tower linkWait.",
 	raiser: `Ask there, or withdraw it: call_tower why: milestone, waitsOn: {device, cancel: true, wait: "L<n>"}.`,
 };
@@ -326,7 +327,7 @@ export function question(items: readonly AskItem[], h: Pick<History, "asked" | "
 	const list = items.filter((i) => now - (h.tracks.get(i.key)?.told ?? -Infinity) >= DAY && (h.asked.get(i.key)?.about ?? -1) < i.since);
 	if (!list.length) return undefined;
 	const parts = (Object.keys(HEAD) as ItemKind[]).flatMap((kind) => ((of) => (of.length ? [`${HEAD[kind]}${of.map((i) => i.text).join(", ")}. ${DO[kind]}`] : []))(list.filter((i) => i.kind === kind)));
-	return { text: [`sb: ${parts[0]}`, ...parts.slice(1), "The change is the answer; no reply is needed. sb asks once."].join("\n"), details: { asked: Object.fromEntries(list.map((i) => [i.key, i.since])) } };
+	return { text: [`sb: ${parts[0]}`, ...parts.slice(1), "A change is the answer: work that runs, a commit on the todo's branch, evidence or a new status (todo update), or such a wait. No reply is needed; sb asks again only after one."].join("\n"), details: { asked: Object.fromEntries(list.map((i) => [i.key, i.since])) } };
 }
 
 /** A place in a resource line (docs/specs/2026-12-23-baton.md) counts as work. No line is in this version, so nobody has one. */

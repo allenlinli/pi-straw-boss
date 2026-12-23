@@ -213,12 +213,12 @@ test("causes 2 and 3: a main with 60 ticket todos, an hourly loop and \"Nothing 
 test("the question: one a day with the whole list, only when something on it is new; its words announce no return and ask for no reply", () => {
 	const b = new Branch().list(NOW - 6 * DAY, [row(12), row(15, { metadata: { pool: { key: "k", item: "p_aaaaaaaaaa", claim: 1 } } })]), h = b.history(), items = judge(h, world({ claims: [{ ticket: "MP-3", at: NOW - 2 * DAY }], taken: [{ id: "L3", key: "w3", side: "holder", label: "box", at: NOW - 2 * DAY }, { id: "L4", key: "w4", side: "raiser", label: "box", at: NOW - 3 * DAY }] })).items, q = question(items, h, NOW)!;
 	assert.equal(q.text, [
-		"sb: Claimed, and nothing changed for a day: #12 MP-12 (6 d). Start it, give its wait a link or a name with an `until` (at most 7 days), or give it back (todo move to \"pool\").",
-		"From the pool, and nothing changed for a day: #15 MP-15 (6 d). Start it, give its wait a link or a name with an `until` (at most 7 days), or give it back (pool return).",
-		"Tickets you hold with no open todo here: MP-3 (2 d). Close it, or hand it off with release: true.",
+		"sb: Claimed, and nothing changed for a day: #12 MP-12 (6 d). Start it, set its waitsOn to a link or to a name with an `until` (at most 7 days ahead), or give it back: todo {action: \"move\", ids, to: \"pool\"}.",
+		"From the pool, and nothing changed for a day: #15 MP-15 (6 d). Start it, set its waitsOn to a link or to a name with an `until` (at most 7 days ahead), or give it back: pool {action: \"return\", item}.",
+		"Tickets you hold with no open todo here: MP-3 (2 d). Acceptance met: close it, team_work {action: \"close\"}. Not met: add a todo for the rest, or hand it off, team_work {action: \"handoff\", release: true}.",
 		"Link waits you took, with no answer or note for a day: L3 (box, 2 d). Answer or note it: call_tower linkWait.",
 		"Your link waits, taken there with no answer for a day: L4 (box, 3 d). Ask there, or withdraw it: call_tower why: milestone, waitsOn: {device, cancel: true, wait: \"L<n>\"}.",
-		"The change is the answer; no reply is needed. sb asks once.",
+		"A change is the answer: work that runs, a commit on the todo's branch, evidence or a new status (todo update), or such a wait. No reply is needed; sb asks again only after one.",
 	].join("\n"));
 	const was = (hours: number, of: typeof items) => new Branch().list(NOW - 6 * DAY, [row(12), row(15)]).add(NOW - hours * HOUR, { type: "custom_message", customType: CLAIMS, details: { asked: Object.fromEntries(of.map((i) => [i.key, i.since])) } }).history();
 	assert.equal(question(items, was(3, []), NOW), undefined, "one a day");

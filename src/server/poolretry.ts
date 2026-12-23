@@ -5,7 +5,7 @@ import { writeDurable } from './towerstore.ts';
 
 /** Advisory only: an expired or unreadable delay always goes through normal queue admission. */
 export function poolRetry(base: string, key: string, text: string, now: number) {
-	if (!key.startsWith('pool_')) return;
+	if (!/^(?:pool_|dispatch:|promote:|unbound:)/.test(key)) return;
 	const path = join(base, 'pool-retry.json');
 	const id = createHash('sha256').update(JSON.stringify([key, text])).digest('hex');
 	const until: Record<string, number> = {};

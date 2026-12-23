@@ -135,6 +135,20 @@ test("a held pool notice backs off for two hours across restarts and the tower s
 	assert.deepEqual(r.rows(), []);
 });
 
+test('all pool producers back off by identity, not by key alone, and quarantine age survives restart', async t => {
+	const r = rig(t), keys = ['dispatch:1', 'promote:2', 'unbound:3', 'pool_waits:p_123'];
+	for (const key of keys) assert.ok(r.send(key));
+	const snapshot = queueHold(r.slot, ws, { kind: 'preview' }, Date.parse(at))!.snapshot!;
+	queueHold(r.slot, ws, { kind: 'quarantine', snapshot }, Date.parse(at));
+	await r.restart(); const before = r.status()!.notices;
+	for (const key of keys) assert.equal(r.send(key), false);
+	r.advance(60_000); await r.restart();
+	for (const key of keys) assert.equal(r.send(key), false);
+	assert.equal(r.log().match(/outcome=held/g)?.length, keys.length);
+	assert.deepEqual(r.status()!.notices, before);
+	assert.ok(r.send(keys[3]!, 'different evidence'));
+});
+
 test("a quarantined or parked sample retry cannot recreate work, even under an alias", async t => {
 	const r = rig(t);
 	r.send(key(1)); r.send(key(2));

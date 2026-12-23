@@ -10,9 +10,9 @@ import { readQueue, safe, towerDir } from "./towerstore.ts";
 /** The service and activation loop are shared; a bad record must stop only its own local queue. */
 export function showQuarantine(c: RunCore, svc: Svc) {
 	try {
-		const n = quarantineCount(towerDir(c.slot, svc.ref.workspace));
-		svc.quarantine = n ? { id: "quarantine", kind: "late", level: "warning", at: c.now(), text: `${n} quarantined ${n === 1 ? 'event awaits' : 'events await'} review.` } : undefined;
-	} catch { svc.quarantine = { id: 'quarantine', kind: 'late', level: 'warning', at: c.now(), text: 'Cannot read quarantine count; check the queue archive.' }; }
+		const { count: n, at } = quarantineCount(towerDir(c.slot, svc.ref.workspace));
+		svc.quarantine = n ? { id: "quarantine", kind: "late", level: "warning", at, text: `${n} quarantined ${n === 1 ? 'event awaits' : 'events await'} review.` } : undefined;
+	} catch { svc.quarantine = { id: 'quarantine', kind: 'late', level: 'warning', at: 0, text: 'Cannot read quarantine count; check the queue archive.' }; }
 }
 
 export function blockQueue(c: RunCore, svc: Svc, reason: "evidence" | "exit" = "evidence") {

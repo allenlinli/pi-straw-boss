@@ -51,6 +51,9 @@ export class El {
 	getAttribute(name: string) {
 		return this.attrs.get(name) ?? null;
 	}
+	getAttributeNames() {
+		return [...this.attrs.keys()];
+	}
 	hasAttribute(name: string) {
 		return this.attrs.has(name);
 	}

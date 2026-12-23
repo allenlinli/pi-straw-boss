@@ -1,4 +1,5 @@
-import { able, forecast, type Place, ranOf, unanswered } from "../src/lineforecast.ts";
+import { able, forecast, ranOf, unanswered } from "../src/lineforecast.ts";
+import type { Est } from "../src/lines.ts";
 import type { EntryView, HolderView, LineView, PastView, WaiterView } from "../src/lineview.ts";
 import { m } from "./sentences.ts";
 
@@ -60,12 +61,14 @@ function jumped(l: LineView, e: EntryView): Fact[] {
 export interface WaiterSay { /** Its place among those who may take a turn; none for one the others pass. */ place?: number; facts: Fact[]; notes: Fact[] }
 /** The waiters of a line in its order: the place, the forecast, and why each stands where it does or is passed over. */
 export function sayWaiters(l: LineView, now: number): WaiterSay[] {
-	const when = forecast(l, now, ranOf(now));
+	// A turn over its cap that nobody answers for passes on only once somebody ends it: no time can be told for what waits for it.
+	const stuck = l.holders.filter((h) => unanswered(h, now)), width = l.width - stuck.length, when = width > 0 ? forecast({ ...l, width, holders: l.holders.filter((h) => !stuck.includes(h)) }, now, ranOf(now)) : new Map<string, Est>();
+	const behind = ({ after: a }: EntryView) => width <= 0 || Boolean(a && "entry" in a && stuck.some((h) => h.entry?.id === a.entry));
 	let place = 0;
 	return l.waiters.map((w: WaiterView) => {
 		const e = w.entry, at = when.get(e.id), agreed = e.with !== undefined && named(l, e.with)?.carries?.includes(e.id), carrier = e.with === undefined ? undefined : named(l, e.with);
 		const facts: Fact[] = [
-			...(w.carried ? [] : [{ text: !at ? m.roster_no_forecast() : span(at.high) === m.roster_under_min() ? m.roster_soon() : span(at.low) === m.roster_under_min() ? m.roster_within({ time: span(at.high) }) : m.roster_forecast({ range: range(at) }) }]),
+			...(w.carried ? [] : [{ text: l.pause && l.pause.until === undefined ? m.roster_no_forecast() : !at || behind(e) ? m.roster_behind_over() : span(at.high) === m.roster_under_min() ? m.roster_soon() : span(at.low) === m.roster_under_min() ? m.roster_within({ time: span(at.high) }) : m.roster_forecast({ range: range(at) }) }]),
 			{ text: m.roster_expected({ range: range(e.est) }) }, { text: m.roster_cap({ time: span(e.cap) }) },
 		];
 		const notes: Fact[] = [
@@ -88,4 +91,5 @@ export const sayRelated = (l: LineView): string[] => l.related.flatMap(({ a, b, 
 	return !x || !y || x.with === y.id || y.with === x.id ? [] : [names ? m.roster_pair_names({ a: x.what, b: y.what, names: names.join(m.roster_list_sep()) }) : m.roster_pair_job({ a: x.what, b: y.what })];
 });
 const END = { done: m.roster_end_done, failed: m.roster_end_failed, cap: m.roster_end_cap, stopped: m.roster_end_stopped, dead: m.roster_end_dead, dropped: m.roster_end_dropped };
-export const sayPast = (p: PastView) => ({ end: END[p.end](), took: m.roster_took({ time: span(p.ms), range: range(p.est) }) });
+/** An end that a newer sb wrote is only said to have come. */
+export const sayPast = (p: PastView) => ({ end: ((END as Partial<Record<string, () => string>>)[p.end] ?? m.roster_end_other)(), took: m.roster_took({ time: span(p.ms), range: range(p.est) }) });

@@ -19,11 +19,11 @@ interface Who { ws: string; key: string; name: string }
 const TICK_MS = 15_000;
 const facts = (list: readonly Fact[]) => h("p", { class: "ln-facts" }, ...list.map((f) => h("span", f.tone ? { "data-tone": f.tone } : null, f.text)));
 const notes = (list: readonly Fact[]) => (list.length ? h("ul", { class: "ln-notes" }, ...list.map((n) => h("li", n.tone ? { "data-tone": n.tone } : null, n.text))) : null);
-/** Whose it is: the way to its session when the net has it, else its name alone. */
-function whose(who: Who | undefined, name: string | undefined, title?: string): Kid {
+/** Whose it is: the way to its session when the net has it, else its name alone. `mark`: as a button's (`act`). */
+function whose(mark: string, who: Who | undefined, name: string | undefined, title?: string): Kid {
 	const text = who?.name ?? name, route = who && formatRoute({ view: "session", ws: who.ws, key: who.key });
 	if (!text && !title) return null;
-	return h("p", { class: "ln-who" }, route ? h("a", { href: route, "data-route": route, "aria-label": m.roster_open_session({ name: text! }) }, text) : text && h("span", null, text), title && h("span", { class: "ln-todo" }, title));
+	return h("p", { class: "ln-who" }, route ? h("a", { href: route, "data-route": route, "data-mark": mark, "aria-label": m.roster_open_session({ name: text! }) }, text) : text && h("span", null, text), title && h("span", { class: "ln-todo" }, title));
 }
 /** A button of the roster. `mark` names it across a redraw, which keeps the focus on it. */
 const act = (label: string, name: string, mark: string, run: () => void, cls = "") => {
@@ -31,6 +31,18 @@ const act = (label: string, name: string, mark: string, run: () => void, cls = "
 	b.onclick = run;
 	return b;
 };
+
+/** Makes what is drawn say what `next` says and touches nothing else, so a redraw takes neither the focus nor a press from a control that stays. One that stands for something else now (its mark, its line) is another element. */
+function settle(old: HTMLElement, next: HTMLElement) {
+	if (old.tagName !== next.tagName || old.className !== next.className || old.dataset.mark !== next.dataset.mark || old.dataset.line !== next.dataset.line) return old.replaceWith(next);
+	for (const name of old.getAttributeNames()) if (!next.hasAttribute(name)) old.removeAttribute(name);
+	for (const name of next.getAttributeNames()) if (old.getAttribute(name) !== next.getAttribute(name)) old.setAttribute(name, next.getAttribute(name)!);
+	old.onclick = next.onclick; // it names the entries beside this one, which may have changed
+	const was = [...old.children] as HTMLElement[], will = [...next.children] as HTMLElement[];
+	if (!was.length && !will.length && old.textContent !== next.textContent) old.textContent = next.textContent; // an element here holds text or elements, never both
+	will.forEach((kid, i) => (was[i] ? settle(was[i], kid) : old.append(kid)));
+	for (const kid of was.slice(will.length)) kid.remove();
+}
 
 /** How long, and why: his pause of a line. */
 function askPause(line: string): Promise<{ why: string; minutes?: number } | undefined> {
@@ -55,7 +67,7 @@ export function mountRoster(io: RosterIo): Roster {
 	const closed = new Map<string, boolean>(); // the folds he opened or shut himself
 
 	/** One act of his: asked first, posted, and said. Nothing is drawn under an open question, so the entry he answers for stays the one he saw. */
-	async function run(mark: string, ask: () => Promise<{ op: string; body: Record<string, unknown>; said: string } | undefined>) {
+	async function run(mark: string, line: string, ask: () => Promise<{ op: string; body: Record<string, unknown>; said: string } | undefined>) {
 		if (busy) return;
 		busy = true;
 		try {
@@ -66,14 +78,14 @@ export function mountRoster(io: RosterIo): Roster {
 			status.textContent = a.ok ? want.said : a.body.error === "changed" ? m.roster_changed() : a.body.error === "started" ? m.roster_started() : a.body.reason ?? m.no_answer();
 		} finally {
 			busy = false;
-			draw(mark);
+			draw(mark, line);
 		}
 	}
-	const stop = (l: LineView, e: EntryView) => run(`stop ${e.id}`, async () => (await io.choose(e.kind === "join" ? m.roster_stop_ask_join({ what: e.what, line: l.line }) : m.roster_stop_ask_command({ what: e.what, line: l.line }), [{ label: m.roster_stop(), value: "stop", tone: "danger" }]))
+	const stop = (l: LineView, e: EntryView) => run(`stop ${e.id}`, l.line, async () => (await io.choose(e.kind === "join" ? m.roster_stop_ask_join({ what: e.what, line: l.line }) : m.roster_stop_ask_command({ what: e.what, line: l.line }), [{ label: m.roster_stop(), value: "stop", tone: "danger" }]))
 		? { op: "stop", body: { line: l.line, entry: e.id }, said: m.roster_did_stop({ what: e.what }) } : undefined);
 	const adjust = (l: LineView, i: number) => {
 		const ids = l.waiters.map((w) => w.entry.id), e = l.waiters[i]!.entry, line = l.line;
-		return run(`adjust ${e.id}`, async () => {
+		return run(`adjust ${e.id}`, line, async () => {
 			const pick = await io.choose(m.roster_adjust_ask({ what: e.what, line }), [
 				...(i > 0 ? [{ label: m.roster_first(), value: "first" as const, tone: "plain" as const }] : []), ...(i > 1 ? [{ label: m.roster_earlier(), value: "earlier" as const, tone: "plain" as const }] : []),
 				...(i < ids.length - 1 ? [{ label: m.roster_later(), value: "later" as const, tone: "plain" as const }] : []), { label: m.roster_drop(), value: "drop" as const, tone: "danger" as const },
@@ -83,15 +95,15 @@ export function mountRoster(io: RosterIo): Roster {
 			return { op: "move", body: pick === "first" ? { line, entry: e.id, first: true } : pick === "earlier" ? { line, entry: e.id, before: ids[i - 1]! } : { line, entry: ids[i + 1]!, before: e.id }, said: m.roster_did_move() }; // one later: the next goes before it
 		});
 	};
-	const pause = ({ line }: LineView) => run(`pause ${line}`, async () => ((a) => a && { op: "pause", body: { line, ...a }, said: m.roster_did_pause({ line }) })(await askPause(line)));
-	const resume = ({ line }: LineView) => run(`pause ${line}`, async () => ({ op: "resume", body: { line }, said: m.roster_did_resume({ line }) }));
+	const pause = ({ line }: LineView) => run(`pause ${line}`, line, async () => ((a) => a && { op: "pause", body: { line, ...a }, said: m.roster_did_pause({ line }) })(await askPause(line)));
+	const resume = ({ line }: LineView) => run(`pause ${line}`, line, async () => ({ op: "resume", body: { line }, said: m.roster_did_resume({ line }) }));
 
 	const holder = (l: LineView, x: HolderView, s: HolderSay, who: Who | undefined) => h("li", { class: "ln-turn", "data-state": s.state, ...(s.needs ? { "data-needs": "" } : {}) },
-		h("div", { class: "ln-main" }, x.entry && h("h4", null, x.entry.what), whose(who, x.entry?.name, x.entry?.title), facts(s.facts), notes(s.notes)),
+		h("div", { class: "ln-main" }, x.entry && h("h4", null, x.entry.what), whose(`open ${x.entry?.id}`, who, x.entry?.name, x.entry?.title), facts(s.facts), notes(s.notes)),
 		x.entry && x.entry.stop === undefined && act(m.roster_stop(), m.roster_stop_label({ what: x.entry.what, line: l.line }), `stop ${x.entry.id}`, () => void stop(l, x.entry!), "ln-stop"));
 	const waiter = (l: LineView, { entry: e }: WaiterView, s: WaiterSay, i: number, who: Who | undefined) => h("li", { class: "ln-wait", ...(s.place === undefined ? { "data-passed": "" } : {}) },
 		h("span", { class: "ln-place", ...(s.place === undefined ? { "aria-hidden": "true" } : {}) }, s.place === undefined ? "–" : String(s.place)),
-		h("div", { class: "ln-main" }, h("h4", null, e.what), whose(who, e.name, e.title), facts(s.facts), notes(s.notes)),
+		h("div", { class: "ln-main" }, h("h4", null, e.what), whose(`open ${e.id}`, who, e.name, e.title), facts(s.facts), notes(s.notes)),
 		act(m.roster_adjust(), m.roster_adjust_label({ what: e.what, line: l.line }), `adjust ${e.id}`, () => void adjust(l, i)));
 	/** A fold that keeps the way he left it across redraws. */
 	const fold = (mark: string, open: boolean, cls: string, summary: string, ...kids: Kid[]) => {
@@ -114,31 +126,29 @@ export function mountRoster(io: RosterIo): Roster {
 		);
 	}
 	function heavy(v: NonNullable<LinesView["heavy"]>, find: (session: string) => Who | undefined, at: number) {
-		const job = (j: HeavyJob, text: string) => h("li", null, h("b", null, j.label), whose(find(j.session), j.name), h("span", null, text));
+		const job = (j: HeavyJob, text: string) => h("li", null, h("b", null, j.label), whose(`open heavy ${j.id}`, find(j.session), j.name), h("span", null, text));
 		return h("section", { class: "ln ln-heavy", "aria-label": m.roster_heavy() },
 			h("header", { class: "ln-head" }, h("h3", null, m.roster_heavy()), h("p", { class: "ln-count" }, h("span", null, m.roster_slots({ used: v.holders.length, total: v.inForce })), v.waiters.length ? h("span", null, m.roster_waiting({ count: v.waiters.length })) : null)),
 			h("p", { class: "ln-hint" }, m.roster_heavy_note()),
 			v.holders.length ? h("ul", null, ...v.holders.map((j) => job(j, m.roster_ran({ time: span(at - j.since) })))) : null,
 			v.waiters.length ? h("ol", { "aria-label": m.roster_wait_label({ line: m.roster_heavy() }) }, ...v.waiters.map((j) => job(j, m.roster_waited({ time: span(at - j.since) })))) : null);
 	}
-	/** Draws what changed: the lines, a name, or the minute. `focus` is the control he just used, when it is still there; else its line keeps the focus, so the keyboard does not start over. */
-	function draw(focus?: string) {
+	/** Draws what changed: the lines, a name, or the minute. `focus` is the control he just used; when it is gone, as when the one that has the focus goes, its line gets it, so the keyboard does not start over. */
+	function draw(focus?: string, line?: string) {
 		if (!seen || busy) return;
 		const at = now(), v = last?.lines, who = new Map<string, Who>((last ? unitsOf(last) : []).flatMap(({ base, unit }) => (unit.key ? [[unit.key, { ws: base.id, key: unit.key, name: unit.name }] as const] : [])));
 		const used = new Set([...(v?.lines ?? []).flatMap((l) => [...l.holders, ...l.waiters].flatMap((x) => x.entry?.session ?? [])), ...(v?.heavy ? [...v.heavy.holders, ...v.heavy.waiters].map((j) => j.session) : [])]);
 		const next = JSON.stringify([v, [...used].map((s) => who.get(s)), Math.floor(at / TICK_MS)]);
 		if (next !== sig) {
 			sig = next;
-			const held = document.activeElement as HTMLElement | null, kept = held && body.contains(held) ? held.dataset.mark ?? (held.closest<HTMLElement>("[data-line]")?.dataset.line && `pause ${held.closest<HTMLElement>("[data-line]")!.dataset.line}`) : undefined;
-			focus ??= kept;
+			const held = document.activeElement as HTMLElement | null, inside = held && body.contains(held), its = held?.closest<HTMLElement>("[data-line]")?.dataset.line;
 			const find = (session: string) => who.get(session), empty = !v || (!v.lines.length && !v.heavy?.holders.length && !v.heavy?.waiters.length);
-			body.replaceChildren(...(empty ? [h("p", { class: "ln-empty" }, m.roster_empty())] : [...v.lines.map((l) => section(l, find, at)), ...(v.heavy && (v.heavy.holders.length || v.heavy.waiters.length) ? [heavy(v.heavy, find, at)] : [])]));
+			settle(body, h("div", { class: "ln-body" }, ...(empty ? [h("p", { class: "ln-empty" }, m.roster_empty())] : [...v.lines.map((l) => section(l, find, at)), ...(v.heavy && (v.heavy.holders.length || v.heavy.waiters.length) ? [heavy(v.heavy, find, at)] : [])])));
+			if (inside && !focus && !body.contains(held)) [focus, line] = [held.dataset.mark, its];
 		}
-		if (focus) refocus(focus);
-	}
-	function refocus(mark: string) {
+		if (!focus) return;
 		const all = [...body.querySelectorAll<HTMLElement>("[data-mark]")];
-		(all.find((x) => x.dataset.mark === mark) ?? all[0])?.focus({ preventScroll: true });
+		(all.find((x) => x.dataset.mark === focus) ?? all.find((x) => x.dataset.mark === `pause ${line}`) ?? all[0])?.focus({ preventScroll: true });
 	}
 	return {
 		el,

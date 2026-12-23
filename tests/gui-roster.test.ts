@@ -75,7 +75,6 @@ test("a turn over its limit says so, and what to do once nobody answered; a comm
 	assert.match(d.has("ln-turn", d.section("test-db"))[0]!.textContent, /超過上限 11 分鐘問過它了，一直沒有回答/);
 	assert.deepEqual([d.section("test-db").hasAttribute("data-needs"), d.section("box2").hasAttribute("data-needs")], [true, false]);
 	assert.match(lineOf(d, "box2"), /比預計久.*最多再 12 分鐘就輪到/);
-	assert.match(lineOf(d, "test-db"), /隨時會輪到/);
 });
 
 test("every control has its own name, which says what it acts on; English has the same facts", () => {
@@ -143,15 +142,15 @@ test("while a question is open the roster stays as he saw it; then it is drawn, 
 	const d = desk(demoLines("busy", NOW));
 	let answer!: (v: undefined) => void;
 	d.io.choose = () => new Promise<never>((done) => (answer = done as never));
-	const stop = d.button("停止 box2");
+	const stop = d.button("停止 box2"), asked = lineOf(d, "test-db");
 	stop.focus();
 	stop.click();
 	d.roster.net(net(demoLines("over", NOW)));
-	assert.equal(d.button("停止 box2"), stop);
+	assert.equal(lineOf(d, "test-db"), asked);
 	answer(undefined);
 	await later();
-	assert.notEqual(d.button("停止 box2"), stop);
-	assert.equal((page.activeElement).dataset.mark, d.button("停止 box2").dataset.mark);
+	assert.match(lineOf(d, "test-db"), /超過上限/);
+	assert.equal(page.activeElement, d.button("停止 box2"));
 });
 
 test("the times move by themselves while it is seen, with no request; an unchanged snapshot redraws nothing, and a hidden roster rests", () => {
@@ -166,6 +165,64 @@ test("the times move by themselves while it is seen, with no request; an unchang
 	d.roster.show(false);
 	assert.equal(d.ticking, false);
 	assert.deepEqual(d.posts, []);
+});
+
+test("a redraw leaves alone what stays: the focus on every kind of control and a press in progress keep their element, and nothing is focused anew", () => {
+	const d = desk(demoLines("busy", NOW)), marks = d.el.find((x) => x.dataset.mark !== undefined);
+	assert.deepEqual(d.el.find((x) => ["a", "button", "summary"].includes(x.tag)).filter((x) => x.dataset.mark === undefined), [], "every control can be found again");
+	assert.equal(new Set(marks.map((x) => x.dataset.mark!)).size, marks.length);
+	let focused = 0;
+	for (const at of [marks.find((x) => x.tag === "a")!, d.has("ln-heavy")[0]!.find((x) => x.tag === "a")[0]!, d.button("停止 box2"), d.button("調整「匯入十一月訂單」")]) {
+		at.focus();
+		d.el.handlers.focusin = [() => void focused++];
+		for (let i = 0; i < 5; i++) (d.now += 15_000, d.tick());
+		assert.deepEqual([page.activeElement === at, at.isConnected, focused], [true, true, 0], at.dataset.mark!);
+		d.el.handlers.focusin = [];
+	}
+	assert.match(d.has("ln-turn")[0]!.textContent, /已經用了 17 分鐘/);
+});
+
+test("a control that stays acts on the line as it is now, and one that goes leaves the focus on its own line", async () => {
+	const lines = demoLines("busy", NOW), d = desk(lines), next = structuredClone(lines), box2 = next.lines[0]!, [smoke, check, load] = box2.waiters, button = d.button("調整「匯入十一月訂單」");
+	box2.waiters.splice(0, 3, check!, smoke!, load!);
+	d.roster.net(net(next));
+	assert.equal(d.button("調整「匯入十一月訂單」"), button);
+	d.answers.push("earlier");
+	button.click();
+	await later();
+	assert.deepEqual(d.posts.at(-1)![1], { line: "box2", entry: load!.entry.id, before: smoke!.entry.id });
+	next.lines.reverse();
+	d.roster.net(net(structuredClone(next)));
+	const last = d.button("調整「匯入十一月訂單」");
+	last.focus();
+	d.answers.push("drop", "drop");
+	last.click();
+	await later();
+	box2.waiters.splice(2, 1);
+	d.roster.net(net(structuredClone(next)));
+	assert.equal(page.activeElement, d.button("暫停 box2"), "not the first line of the page");
+});
+
+test("behind a turn over its limit that nobody answers for, no time is promised; another turn at once still brings one", () => {
+	const d = desk(demoLines("over", NOW)), waits = d.has("ln-wait", d.section("test-db")).map((x) => x.textContent);
+	for (const text of waits) assert.match(text, /超過上限的那件結束後才會輪到/);
+	assert.doesNotMatch(lineOf(d, "test-db"), /隨時|分鐘後輪到/);
+	const lines = demoLines("over", NOW), db = lines.lines[0]!, own = structuredClone(db.waiters[1]!);
+	db.width = 2;
+	db.holders.push({ ...structuredClone(lines.lines[1]!.holders[0]!), k: 2 });
+	Object.assign(own.entry, { id: "d33000bb", what: "接在後面", after: { entry: db.holders[0]!.entry!.id } });
+	db.waiters.push({ ...own, unmet: true });
+	const two = desk(lines), said = two.has("ln-wait", two.section("test-db")).map((x) => x.textContent);
+	assert.match(said[0]!, /最多再 12 分鐘就輪到/);
+	assert.match(said[2]!, /超過上限的那件結束後才會輪到/);
+	locale = "en";
+	assert.match(lineOf(desk(demoLines("over", NOW)), "test-db"), /its turn comes once the turn over its limit ends/);
+});
+
+test("an end this page does not know is only said to have ended", () => {
+	const lines = demoLines("one", NOW);
+	Object.assign(lines.lines[0]!.past[0]!, { end: "paused-by-a-newer-sb" });
+	assert.match(desk(lines).has("ln-past")[0]!.textContent, /發票匯出比對已結束用了 13 分鐘/);
 });
 
 test("the sheet gives the focus back to what opened it, and the way to a session closes it", () => {

@@ -1,6 +1,6 @@
 export const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout SECONDS] [--exact] [--force --reason TEXT]   (--dir and --label are the desk steps and need STRAW_BOSS_DESK=1; --force restarts while a train runs)
        cli.mjs serve
-       cli.mjs stop | status | attention
+       cli.mjs stop | status [--url] | attention   (status --url adds the GUI's address with its token)
        cli.mjs tower-inventory   (list default pi session files named by retained tower runs, read-only)
        cli.mjs restart [--reason TEXT] [--by TEXT] [--downgrade] [--force]   (refused while a train runs; --force, with --reason, restarts anyway)
        cli.mjs logs [--lines N] [--follow]

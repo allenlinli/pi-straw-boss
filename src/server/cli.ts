@@ -54,7 +54,7 @@ const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
 	queue: { value: ["workspace", "ids", "quarantine", "restore"], switch: ["dry-run"] },
 	attention: { value: [], switch: [] }, "tower-inventory": { value: [], switch: [] }, worktrees: { value: [], switch: ["json", "apply"] },
 	park: { value: [], switch: ["all", "json"] }, unpark: { value: [], switch: ["all", "json"] },
-	up: { value: ["timeout", "dir", "label", "reason"], switch: ["exact", "force"] }, serve: { value: [], switch: [] }, stop: { value: [], switch: [] }, status: { value: [], switch: [] },
+	up: { value: ["timeout", "dir", "label", "reason"], switch: ["exact", "force"] }, serve: { value: [], switch: [] }, stop: { value: [], switch: [] }, status: { value: [], switch: ["url"] },
 	restart: { value: ["reason", "by"], switch: ["downgrade", "force"] }, logs: { value: ["lines"], switch: ["follow"] }, prompt: { value: ["workspace", "state-dir"], switch: [] }, procs: { value: ["owner", "checkout"], switch: [] }, pane: { value: ["checkout"], switch: ["force"] }, ward: { value: ["item", "until"], switch: ["stop"] }, doctor: { value: ["session"], switch: ["json"] }, train: { value: [], switch: [] }, run: { value: ["by", "detach", "detach-reason", "acl-token"], switch: ["detached"] }, prune: { value: [], switch: ["dry-run"] }, owner: { value: [], switch: ["json"] },
 };
 // `train` has a word of its own, and each word its flags.
@@ -206,7 +206,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			case "queue": return await runQueue(ctx, flags, json, err);
 			case "tower-inventory": return (json(await legacyInventory(slot, env)), 0);
 			case "worktrees": case "prune": return await prune();
-			case "status": return (json(await describe(ctx)), 0);
+			case "status": return (json(await describe(ctx, { url: flags.url === true })), 0);
 			case "logs": return await logs();
 			case "stop": return await stopCommand();
 			case "restart": return await restartCommand();

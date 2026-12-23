@@ -787,10 +787,10 @@ export function stateOf(ctx: Pick<Ctx, "now">, seen: Pick<Probe, "record" | "liv
 }
 
 /**
- * What `cli.mjs status` prints and `boss_server status` answers: the state, the record's facts a shell may read (never the secret or the socket), the live server's own account
+ * What `cli.mjs status` prints and `boss_server status` answers: the state, the record's facts a shell may read (never the secret, the socket, or the GUI's token, which opens the boss's page: `url` asks for its address by name), the live server's own account
  * of its work, and, for a server that is gone, the start-error of the last attempt. Works with the server down, from the files.
  */
-export async function describe(ctx: Ctx): Promise<Record<string, unknown>> {
+export async function describe(ctx: Ctx, { url = false } = {}): Promise<Record<string, unknown>> {
 	const seen = await probe(ctx), record = seen.record, state = stateOf(ctx, seen);
 	// The last start's error is a file of the folder: read only once the folder is judged, and not at all when it was not there to be judged for (b1f-F004, R2-F002).
 	let startError: StartError | undefined;
@@ -811,7 +811,7 @@ export async function describe(ctx: Ctx): Promise<Record<string, unknown>> {
 		...(record ? {
 			pid: record.pid, ...(record.started ? { started: record.started } : {}), version: record.version, mode: record.mode, desk: record.desk,
 			...(record.stopped ? { stopped: true } : {}), ...(record.restarting ? { restarting: record.restarting } : {}), ...(record.lastError ? { lastError: record.lastError } : {}),
-			...(record.lastRestart ? { lastRestart: record.lastRestart } : {}), ...(record.gui ? { gui: record.gui, url: guiUrl(record) } : {}),
+			...(record.lastRestart ? { lastRestart: record.lastRestart } : {}), ...(record.gui ? { gui: { port: record.gui.port, ...(record.gui.stopped === undefined ? {} : { stopped: record.gui.stopped }) }, ...(url ? { url: guiUrl(record) } : {}) } : {}),
 			...(record.detach ? { detach: record.detach, ...(record.detachFailure ? { detachFailure: record.detachFailure } : {}) } : {}), ...(detachWarning(record) ? { warning: detachWarning(record) } : {}),
 			...(seen.denied ? { reachable: false, warning: unreachableText(record) } : {}),
 			...(seen.runs && !seen.live && !seen.denied && !seen.legacy ? { reachable: false, warning: heldText(ctx, seen) } : {}),

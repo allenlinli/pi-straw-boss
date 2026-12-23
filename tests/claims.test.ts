@@ -370,7 +370,7 @@ test("not known ends: a link nobody can resolve after a week, everything else af
 	assert.deepEqual([lost.asked, lost.states[8 * 24 - 2], lost.states[8 * 24 - 1]], [[8 * 24], "unknown", "unworked"], "a day by its clock, and a week in the dark");
 	const cases: [string, Branch, Partial<World>][] = [
 		["the children", long({}), { kids: undefined }], ["the cars", long(), { cars: undefined }], ["the questions", long({ waitsOn: "the boss" }), { asks: undefined }], ["git", long(), { commit: () => undefined }],
-		["the loops", long({ waitsOn: "loop:0f8fad5b-d9cb-469f-a165-70867728950e" }), { armed: undefined }], ["a question that names no todo, beside a todo that names no wait", long(), { asks: [{}] }],
+		["the loops", long({ waitsOn: "loop:0f8fad5b-d9cb-469f-a165-70867728950e" }), { armed: undefined }], ["a question that names no todo", long(), { asks: [{}] }], ["and one beside a todo that waits on words (F105)", long({ waitsOn: "the boss" }), { asks: [{}] }],
 	];
 	cases[0]![1] = new Branch().list(T0, [row(1, { owner: "w" })]);
 	for (const [what, b, w] of cases) assert.deepEqual([dark(b, 10, () => w).asked, stateOf(b, { ...w, now: T0 + 25 * HOUR })], [[48], "unknown"], what);

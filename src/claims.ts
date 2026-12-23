@@ -264,9 +264,8 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (own.length && !w.armed && hidden(t, "look")) return BLIND;
 		if (own.some((x) => w.armed?.has(x) && (x.startsWith("monitor:") || t.fired === undefined)) && w.now - set < WEEK) return WAITING;
 		if (!w.asks && hidden(t, "look")) return BLIND; // it may be a question the boss still has open
-		const nameless = w.asks?.some((a) => a.id === undefined && a.uid === undefined);
-		if (w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) || (nameless && t.wait)) return WAITING;
-		if (nameless && hidden(t, "look")) return BLIND; // it names no todo and this one names no wait
+		if (w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id))) return WAITING;
+		if (w.asks?.some((a) => a.id === undefined && a.uid === undefined) && hidden(t, "look")) return BLIND; // it names no todo: it may be this one's
 		if (over && all.state === "idle") return { state: "lead", ended: all.ended };
 		return any([all, ...(t.fired !== undefined ? [{ state: "idle" as const, ended: t.fired }] : [])]);
 	};

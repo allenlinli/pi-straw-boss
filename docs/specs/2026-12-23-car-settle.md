@@ -117,7 +117,7 @@ A main may wrap at `received`, so its list, its role record and its close-out ca
 - **A car that nothing here knows is no proof of a landing.** The item opens again and says to look whether it landed.
 - A session may delete a handed-over todo or clear its list. That gives nothing back while the car rides.
 - **What somebody must act on is told however old it is**, for as long as the car book has the car (three days after its end): a return, or steps after a landing. The computer may have slept over a weekend. Any other notice ends after a day.
-- A car that a restart cannot match to its train is not returned, since the train may still run. Its slip is on the resend list for a day. Until the car has an end, its pool item stays claimed.
+- A car that a restart cannot match to its train is not returned, since the train may still run. Its slip is on the resend list for a day; after that the tower is told once, which is kept with the car. Until the car has an end, its pool item stays claimed.
 
 ### Where the work is now
 

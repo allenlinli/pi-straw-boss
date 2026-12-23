@@ -6,6 +6,7 @@ import { stamp } from "../header.ts";
 import { withNext } from "../moments.ts";
 import { type Attempt, type CarFile, type CarState, RETRY_MS, stateLine, type StateEntry, type StateNotice } from "../train/cars.ts";
 import type { CarBook } from "./carbook.ts";
+import type { Unconfirmed } from "./carkeep.ts";
 import { type CarTodos, followUp, replacedWord, type Steps, type Voice } from "./cartodos.ts";
 
 // The sb server's sender of car notices (docs/specs/2026-11-07-train-workers.md §5.5, D14): for every car state without a told notice it sends one intercom message to the coordinator's session id under a `car_notice` header, writes what the broker
@@ -86,6 +87,7 @@ export class CarNotices {
 				this.again = false;
 				await this.d.todos?.correct();
 				for (const item of this.d.book.pending()) await this.step(item);
+				for (const u of this.d.book.lapsed()) await this.lapsed(u);
 				await this.d.after?.();
 			} while (this.again);
 		} finally { this.busy = false; }
@@ -151,6 +153,15 @@ export class CarNotices {
 			if (done.delivered) r.deliveredAt = iso(this.d.now());
 		});
 		if (!done.delivered && n >= SEND_TRIES) await this.unheard(item, `${n} sends were not delivered (last: ${done.attempt.answer ?? done.attempt.outcome})`);
+	}
+
+	/** A received car that a start could not take back, and that nobody sent again while its resend list was there: it may have landed or not, and only its end lets go of the work that rides in it. */
+	private async lapsed(u: Unconfirmed): Promise<void> {
+		const { file } = u, { by, train } = file.states[0]!, intercom = this.d.intercom(), pooled = this.d.item?.(file);
+		if (!by.workspace || !intercom) return;
+		const to = this.d.tower(by.workspace), text = `${u.project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was received by ${by.session} for train ${String(train)}, and since the sb server started a day ago nobody took it back or gave it an end. sb cannot tell whether it landed. Have its slip sent again, so that the integrator receives it and sets its end.${pooled ? ` Until then its pool item ${pooled} stays claimed.` : ""}`;
+		const sent = await intercom.send(to, { text: stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text), messageId: `${idStem({ project: u.project, file, entry: file.states[0]! })}-unclaimed` }).catch(() => undefined);
+		if (sent?.delivered === true) this.d.book.noteLapsed(u, to);
 	}
 
 	/** How a session that moves its own todos hears of a state (cartodos.ts); undefined for one that does not, which is told as it always was. */

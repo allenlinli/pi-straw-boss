@@ -118,3 +118,26 @@ test("one head that lands in another app days later brings its new steps", async
 	}
 	assert.deepEqual(m.tasks().filter((x) => x.source).map((x) => /check (\w+)/.exec(x.description!)![1]), ["web", "api"]);
 });
+
+test("a received car that nobody takes back for a day after a start: the tower hears of it once, also over another start, and the item stays", async () => {
+	const { t, m } = await world(), item = t.post("T-15 the fix"), n = await m.claim(item);
+	m.send(A, { todo: `#${n}` });
+	await t.set("received", A); await settleDown(t, [m]);
+	m.wrap();
+	t.w.opens.set("acme/2026-11-07-a", { main: "sess-train-1", sender: "sess-integ-1" }); // its train may still run, and no board says so
+	await t.restart();
+	for (let i = 0; i < 23; i++) { await t.tick(HOUR); await t.look(); }
+	assert.deepEqual(toTower(t), []);
+	for (let i = 0; i < 6; i++) { await t.tick(HOUR); await t.look(); }
+	const [word, ...more] = toTower(t);
+	assert.deepEqual(more, []);
+	assert.match(word!.text, new RegExp(`^acme/web T-15 at a{40} was received .* sb cannot tell whether it landed.*pool item ${item}`));
+	await t.restart();
+	for (let i = 0; i < 10; i++) { await t.tick(6 * HOUR); await t.look(); }
+	assert.deepEqual([toTower(t).length, t.item(item).state], [1, "claimed"]);
+	// The word asks for a slip sent again: the car gets its end that way, and the item with it.
+	t.slip(slipBlock({ head: A, coordinator: m.id }), m.id);
+	await t.set("received", A); await t.set("landed", A);
+	await settleDown(t, []);
+	assert.equal(t.item(item).state, "done");
+});

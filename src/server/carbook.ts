@@ -577,6 +577,10 @@ export class CarBook {
 	heldCars(): Unconfirmed[] { return this.unclaimed().filter((u) => !this.resendOnly.has(u)); }
 	/** The same with those left to their sender to send again: each may have landed, and nobody here knows. */
 	private unclaimed(): Unconfirmed[] { return [...this.unconfirmed.values()].filter((u) => !u.key.includes(PAST) && !u.endedAt && !endOf(u.file) && u.file.states[0]?.state === "received" && !this.viewOf(u.project, u.file.app, u.file.car.head)); }
+	/** The cars that nobody took back for as long as their resend list is there, and no tower was told of. */
+	lapsed(): Unconfirmed[] { return this.d.now() - this.since < RESTART_KEEP_MS ? [] : this.unclaimed().filter((u) => !u.told?.todo?.done.unclaimed); }
+	/** A tower has it; kept with the car, for the starts to come. */
+	noteLapsed(u: Unconfirmed, how: string): void { ((u.told ??= { v: 1, states: {} }).todo ??= { done: {} }).done.unclaimed = { at: iso(this.d.now()), how }; this.dirty(); }
 	private logRestart(u: Unconfirmed, outcome: "skipped" | "held", why: string): void {
 		this.d.log?.("cars-rehydrated", { project: u.project, car: (u.file.car.tickets[0] ?? u.key).slice(0, 40), outcome, why });
 	}

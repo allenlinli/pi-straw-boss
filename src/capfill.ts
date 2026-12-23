@@ -24,6 +24,8 @@ export interface CapFill {
 	refresh(): void;
 	/** What stands behind its claimed todos, as the session's own look judged it (claimlook.ts). */
 	claims(rows: ClaimRow[] | undefined): void;
+	/** Since when a quota pause holds the session. */
+	paused(): number | undefined;
 	/** The whole main's snooze, including the watch end the capacity watch recorded. */
 	snoozed(): boolean;
 	/** `boss_snooze`, checked against the open todos and, for a watch, this session's own watches (the sb server's `watch-list`), kept, and written; throws with what to fix. */
@@ -105,7 +107,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		if ((event as { reason?: string }).reason !== "reload" && wrote) removeCap(dir, wrote);
 	});
 	return {
-		claims: (rows) => { claims = rows; refresh(); },
+		claims: (rows) => { claims = rows; refresh(); }, paused: () => pause?.at,
 		onMain: () => { if (hadTurn) refresh(); }, refresh, // a resumed session can rejoin after session_start and then sit idle
 		snoozed() {
 			const id = me();

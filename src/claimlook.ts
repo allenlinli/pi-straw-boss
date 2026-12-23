@@ -28,6 +28,8 @@ export interface ClaimDeps {
 	/** The rows this session already gets from the server for its cars and for the questions open to the boss; undefined while the server has not answered lately. */
 	cars(): readonly CarRowV1[] | undefined;
 	asks(): readonly AskRowV1[] | undefined;
+	/** Since when a quota pause holds this session. */
+	paused(): number | undefined;
 	/** Writes the rows into the main's capacity file; undefined when this session judges none. */
 	write(rows: ClaimRow[] | undefined): void;
 	/** This wake's turn is no new work to the idle clocks (wrapup.ts). */
@@ -151,9 +153,9 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 	return async (ctx) => {
 		if (role() !== "main" || s.isTrain || s.isTower || s.stopped || !me()) { if (judges) { judges = false; d.write(undefined); } return false; }
 		inherit();
-		const now = cfg.now(), h = history(s.branch(), now), own = readCaps(dir, now, true).find((c) => c.session === me()), table = openTable({ dir: heavyDirOf(lockDirOf(guiDir)), now: () => now, slots: () => slotCountOf(guiDir, now) }).look();
+		const now = cfg.now(), h = history(s.branch(), now), table = openTable({ dir: heavyDirOf(lockDirOf(guiDir)), now: () => now, slots: () => slotCountOf(guiDir, now) }).look();
 		// The clock stands still from the first of these to the end of the last.
-		const since = [own?.pause?.at, readHold(dir, now)?.since, ...table.waiters.filter((w) => w.session === me()).map((w) => w.queuedAt), dialogAt, ctx.isIdle() ? undefined : h.dialog].filter((x) => x !== undefined);
+		const since = [d.paused(), readHold(dir, now)?.since, ...table.waiters.filter((w) => w.session === me()).map((w) => w.queuedAt), dialogAt, ctx.isIdle() ? undefined : h.dialog].filter((x) => x !== undefined);
 		if (since.length) still = Math.min(still ?? now, ...since); else mark(now);
 		const spans: Span[] = [...readSlept(dir), ...(still !== undefined ? [[still, now] as const] : [])], running = table.holders.some((x) => x.session === me()) || inLine(me()), children = kids(now, spans);
 		const seen = JSON.stringify([h.tracks.size, [...h.tracks.values()].reduce((n, t) => n + t.since, 0), running, children?.map((k) => k.id ?? k.name) ?? null, h.last ?? 0]);

@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type AppIntegration, appIntegrationOf, appsSnapshot } from "./appsconfig.ts";
+import { readArchived } from "./archive.ts";
 import { readJsonFile, type TrainFiles, trainboardDir, writePrivate } from "./board.ts";
 import { FOLDER_CODE_RE, isCode, isName, isObject } from "./spec.ts";
 import type { Unwritten } from "./waits.ts";
@@ -36,24 +37,38 @@ export function saveDeparture(stateDir: string, t: { project: string; code: stri
 /** Removes the settings of a train whose open failed. */
 export const dropDeparture = (file: string | undefined): void => void (file && rmSync(file, { force: true }));
 
-/** The snapshot of train `code` of `project`: undefined when it has none; a refusal when it is there and cannot be read or is no snapshot, never the funnel instead. */
-export function readDeparture(stateDir: string, project: string, code: string, files?: TrainFiles): Departure | { refusal: string } | undefined {
+/** The snapshot of train `code` of `project`: undefined when it has none; a refusal when it is there and cannot be read or is no snapshot, never the funnel instead. That of a finished train is in its archive (train/archive.ts). */
+export function readDeparture(stateDir: string, project: string, code: string): Departure | { refusal: string } | undefined {
+	const live = liveDeparture(stateDir, project, code);
+	if (live || !isName(project) || !isCode(code)) return live;
+	const kept = readArchived(stateDir, project, code), unknown = `so the settings train ${code} departed with are unknown`;
+	if (!kept) return undefined;
+	if ("refusal" in kept) return { refusal: `sb: the archive of train ${code} cannot be read (${kept.refusal}), ${unknown}` };
+	if (kept.train.departure === undefined) return undefined;
+	let value: unknown;
+	try { value = JSON.parse(kept.train.departure); } catch { value = undefined; }
+	return departureFrom(value, `the archived departure of train ${code}`, unknown);
+}
+/** The snapshot of a train in the live folder: what a listing of live trains asks, train by train. */
+function liveDeparture(stateDir: string, project: string, code: string, files?: TrainFiles): Departure | { refusal: string } | undefined {
 	let file: string;
 	try { file = departureFile(stateDir, project, code); } catch { return undefined; }
 	const read = readJsonFile(file, MAX_BYTES, undefined, files), unknown = `so the settings train ${code} departed with are unknown`;
 	if (!read.ok) return read.reason === "cannot read: ENOENT" ? undefined : { refusal: `sb: ${file} cannot be read (${read.reason}), ${unknown}` };
-	const d = read.value;
+	return departureFrom(read.value, file, unknown);
+}
+function departureFrom(d: unknown, file: string, unknown: string): Departure | { refusal: string } {
 	if (!isObject(d) || d.v !== 1 || typeof d.file !== "string" || !isObject(d.apps) || (d.defaults !== undefined && !isObject(d.defaults))) return { refusal: `sb: ${file} is no departure snapshot, ${unknown}` };
 	return d as unknown as Departure;
 }
 
 /**
  * The app train `code` of `project` departed with, and the targets that app deploys to in those settings: what a train that has not written its board yet might hold (board.ts `factsOf`). Undefined when the train kept no
- * snapshot, it does not read, it names no app (an open without a manifest's app keeps every app's), or the app's settings or targets are no object: then nothing narrows what the train holds.
+ * snapshot, it does not read, it names no app (an open without a manifest's app keeps every app's), or the app's settings or targets are no object: then nothing narrows what the train holds. Asked of live trains only, by their listings.
  */
 export function departedApp(stateDir: string, files?: TrainFiles): (project: string, code: string) => Unwritten | undefined {
 	return (project, code) => {
-		const read = readDeparture(stateDir, project, code, files);
+		const read = liveDeparture(stateDir, project, code, files);
 		if (read === undefined || "refusal" in read || read.project !== project || read.code !== code || !isName(read.app)) return undefined;
 		const integration = read.apps[read.app] ?? {}, targets = integration.targets ?? {};
 		if (!isObject(integration) || !isObject(targets)) return undefined;

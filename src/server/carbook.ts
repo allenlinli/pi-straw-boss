@@ -1,4 +1,4 @@
-import { holderOf, type ReceiptLife, receiptWeight, type ReceiptWeight } from "./carretake.ts";
+import { holderOf, type ReceiptLife, receiptWeight, type ReceiptWeight, rideTier } from "./carretake.ts";
 import { projectAppsDir, enclosingAppsDir } from "../train/appsconfig.ts";
 import { iso } from "./phrase.ts";
 import { CarRegistration } from "./carregistration.ts";
@@ -8,7 +8,7 @@ import { join as joinTrain, type Joined, joining, tellJoined } from "./carjoin.t
 import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontext.ts";
 import { isAbsolute, join } from "node:path";
 import { trainRestartRule } from "./carrestartrule.ts";
-import { carsDir, trainboardDir } from "../train/board.ts";
+import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
 import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
@@ -330,6 +330,15 @@ export class CarBook {
 		const newest = (list: typeof lives) => list.reduce<(typeof lives)[number] | undefined>((top, life) => (top && changedAt(top[1]) >= changedAt(life[1]) ? top : life), undefined);
 		return newest(lives.filter(([, h]) => h.file.states.some((s) => s.state === "received" && s.train === code))) ?? newest(lives);
 	}
+	/** The life a car lived for a train, for the archiver of finished trains; the life it lives now when it has none for that train. No copy: read only. */
+	lifeOn(project: string, code: string, app: string, head: string): CarView | undefined {
+		const held = this.lifeFor(project, head, code)?.[1];
+		return held && held.file.app === app ? { file: held.file, ...(held.notice ? { notice: held.notice } : {}) } : undefined;
+	}
+	/** The car files this book names, as `<project>/<file name>`: the daily sweep removes none of them. */
+	carNames(): string[] {
+		return [...[...this.cars].flatMap(([project, held]) => [...held.keys()].map((key) => `${project}/${key.split(PAST)[0]}`)), ...[...this.unconfirmed.values()].map((u) => `${u.project}/${carFileName(u.file.app, u.file.car.head)}`)];
+	}
 	/** Every state whose notice is not yet told, oldest first, for the sender. */
 	pending() { return pendingNotices(this.cars, this.unconfirmed.values()); }
 	/**
@@ -390,7 +399,16 @@ export class CarBook {
 		return !file || (ended !== undefined && sentAt > Date.parse(ended.at));
 	}
 
+	/** One set, with each train it is about kept live until it is done: one that finished and left for the archive comes back first, so a late word meets every check it always met (docs/specs/2026-12-23-train-archive.md). */
 	private async setNow(req: SetRequest, checked?: Checked): Promise<SetResult & { join?: Joined }> {
+		const kept: (() => void)[] = [];
+		try {
+			return await this.setOn(req, checked, (project, ...codes) => {
+				for (const code of new Set(codes)) if (isCode(code)) try { const done = this.d.keepTrain?.(project, code); if (done) kept.push(done); } catch (error) { throw refusal(`sb: train ${code} has finished and cannot be brought back from the archive (${(error as Error).message.slice(0, 200)}), so its car is not set`); }
+			});
+		} finally { for (const done of kept) done(); }
+	}
+	private async setOn(req: SetRequest, checked: Checked | undefined, keepLive: (project: string, ...codes: unknown[]) => void): Promise<SetResult & { join?: Joined }> {
 		const { setter, train, look } = await this.registration.who(req.secret);
 		const state = req.state, fields = isObject(req.fields) ? { ...req.fields } : {};
 		const bad = validateStateFields(state, fields);
@@ -402,6 +420,7 @@ export class CarBook {
 		if (!isName(project)) throw refusal("sb: car needs a project (a path-safe name)");
 		if (setter.role === "train" && car.project !== undefined && car.project !== project) throw refusal(`sb: this train works for project ${project}, not ${String(car.project)}`);
 		if (setter.role === "train" && state === "received") throw refusal("sb: only the integrator sets received");
+		keepLive(project, ...(setter.role === "train" ? [train!.code] : [fields.train, fields.carrier]));
 
 		let rebook: StateEntry | undefined, weight: ReceiptWeight = {}, file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined, joins: Joined | undefined;
 		if (setter.role === "main") {
@@ -437,6 +456,7 @@ export class CarBook {
 			}
 			if (!receipt && (state === "dropped" || state === "landed")) throw refusal(`sb: car ${label} was never received, so it is on no train`);
 			if (!slip.coordinator) throw refusal("sb: the slip names no coordinator");
+			keepLive(project, receipt?.train);
 			if (receipt) await this.landing.endsReceived(project, held!, receipt, setter, state, fields, head, label);
 			else if (slip.coordinator !== sent.from) {
 				const word = coordinatorWord(label, slip.coordinator, sent.from);
@@ -500,6 +520,8 @@ export class CarBook {
 		if (rebook) next = file; // keep the receipt's notice and identity, including a delivery in flight
 		else try { next = addState(file, { state, fields, by: setter, at: iso(this.d.now()) }); } catch (error) { throw refusal((error as Error).message); }
 		Object.assign(next, weight);
+		// The tier it rode with stays with the car: a later slip of it is weighed by that, and the yard no longer has to be asked about a train that left.
+		if (state === "returned" || state === "dropped") Object.assign(next, rideTier(() => readYard(yardPath(this.d.stateDir, project)), next));
 		if (joins) joinTrain(this.d, joins.record, head, joins.deployment);
 		if (state === "returned" || state === "dropped" || rebook) {
 			const code = fields.carrier ?? next.states.find(s => s.state === "received")?.train;

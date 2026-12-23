@@ -4,15 +4,16 @@ import { dirname, join, resolve } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
 import { checkAcceptRef, checkCar, checkEvidence, missingSlipFields, parseAppAccept, parseSlip } from "../train/accept.ts";
 import { ancestorIn, readInput } from "../train/acceptfile.ts";
+import { archivedCar, archiveIndex, namedTrain, readArchived, readTrain } from "../train/archive.ts";
 import { departedApp, departureFile } from "../train/departure.ts";
 import { evidencePath } from "../train/evidencepath.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "../train/needscheck.ts";
 import { appsPlaces, carRepos, enclosingAppsDir, openRefusal, projectAppsDir, readAppIntegration } from "../train/appsconfig.ts";
 import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readStackFile, readTrainboards, readUnwrittenClears, STALE_MS, UNWRITTEN_CLEARS, type Writer, writeBoard, writeUnwrittenClears } from "../train/board.ts";
-import { isName, isObject, SHA_RE, shortCode, validateStep } from "../train/spec.ts";
+import { compareCodes, isCode, isName, isObject, SHA_RE, shortCode, validateStep } from "../train/spec.ts";
 import type { StackFile } from "../train/stackfile.ts";
 import { endOf as carEnd, noticeStatus, stateLine, type Attempt } from "../train/cars.ts";
-import { carsFolderOk, listCars, MAX_CAR_FILES } from "../trainboard.ts";
+import { type CarListing, carsFolderOk, listCars, MAX_CAR_FILES } from "../trainboard.ts";
 import { holding, loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait, waitMessage } from "../train/waits.ts";
 import { writeStack } from "../train/stack.ts";
 import { gateDeps, type GateDeps, type GateFile, readGate, runGate, writerAlive } from "./traingate.ts";
@@ -24,6 +25,7 @@ import type { Opened } from "../opener.ts";
 import { TRAIN, type TrainId, trainFromToken } from "../trainrole.ts";
 import { slotOf } from "./record.ts";
 import { trainOpenOf } from "./towerstore.ts";
+import { archiveCommand } from "./archivecli.ts";
 import { ownFile } from "../netdata.ts";
 
 // The `train` commands of cli.mjs (docs/specs/2026-11-07-train-workers.md §9.2): `gate` (traingate.ts), `check`, `status`, `clear`, `end`. Kept out of cli.ts (procscli.ts is the model). Exit codes: `gate` as the wrapper
@@ -74,8 +76,9 @@ export async function runTrain(flags: Record<string, string | true>, io: TrainIo
 		case "notices": return notices(flags, io);
 		case "clear": return await clear(flags, io);
 		case "end": return await end(flags, io);
+		case "archive": return flags.on === true && flags.off === true ? usage(io, "--on or --off, not both") : await archiveCommand(flags, io);
 	}
-	return usage(io, "train needs gate, check, status, clear, end or notices");
+	return usage(io, "train needs gate, check, status, clear, end, notices or archive");
 }
 
 // ---- check
@@ -222,13 +225,29 @@ export interface TrainRow {
 	/** Its `stack.json` while current (stacked trains §6). */
 	stack?: StackFile;
 }
+/** A train by its code (`train`) and the finished ones of the archive besides the live (`finished`): neither is read unless it is asked for. */
+export interface StatusAsk { project?: string; train?: string; finished?: boolean }
 export interface Status { load?: { now: number; cores: number }; locks: { name: string; train: string; step: number; pid: number; since: string }[]; trains: TrainRow[]; truncated: boolean; unlisted: string[] }
 
-/** Every train on this computer from the trainboards: its state, its steps with the wait each is in and the wrapper's last word, the load now, and the locks held. */
-export function trainStatus(io: Pick<TrainIo, "stateDir" | "now" | "alive" | "load">, project?: string): Status {
+const newestFirst = (a: { code: string }, b: { code: string }) => compareCodes(b.code, a.code);
+/** The projects a lookup by code or of finished trains asks: the one named, else every project of the trainboards. */
+const projectsAsked = (stateDir: string, project?: string): string[] => { if (project !== undefined) return isName(project) ? [project] : []; try { return readdirSync(trainboardDir(stateDir)).filter(isName).sort(); } catch { return []; } };
+/** The trains a status asks for beside, or instead of, the live ones. */
+function askedTrains(stateDir: string, ask: StatusAsk): ReturnType<typeof readTrainboards> {
+	const live = readTrainboards(stateDir, ask.project !== undefined ? { project: ask.project } : {}), projects = projectsAsked(stateDir, ask.project);
+	if (ask.train !== undefined) return { ...live, truncated: false, trains: isCode(ask.train) ? projects.flatMap((project) => readTrain(stateDir, project, ask.train!) ?? []) : [] };
+	if (!ask.finished) return live;
+	const known = new Set(live.trains.map((t) => `${t.project}/${t.code}`)), room = Math.max(0, MAX_TRAINS - live.trains.length);
+	const left = projects.flatMap((project) => [...archiveIndex(stateDir, project).lines.values()].filter((l) => !known.has(`${project}/${l.code}`)).map((l) => ({ project, code: l.code }))).sort(newestFirst);
+	return { ...live, truncated: live.truncated || left.length > room, trains: [...live.trains, ...left.slice(0, room).flatMap((t) => readTrain(stateDir, t.project, t.code) ?? [])] };
+}
+
+/** Every live train on this computer from the trainboards, and what `ask` names besides: its state, its steps with the wait each is in and the wrapper's last word, the load now, and the locks held. */
+export function trainStatus(io: Pick<TrainIo, "stateDir" | "now" | "alive" | "load">, ask: StatusAsk = {}): Status {
 	const now = (io.now ?? Date.now)(), alive = io.alive ?? ((w: Writer) => writerAlive(w));
-	const { trains: reads, truncated, unlisted } = readTrainboards(io.stateDir, project !== undefined ? { project } : {});
-	const opened = departedApp(io.stateDir), facts = reads.map((r) => factsOf(r, { now, alive, opened }));
+	const { trains: reads, truncated, unlisted } = askedTrains(io.stateDir, ask);
+	// What a train waits on is asked of the live trains, whichever are shown.
+	const opened = departedApp(io.stateDir), facts = reads.map((r) => factsOf(r, { now, alive, opened })), all = ask.train === undefined ? facts : readTrainboards(io.stateDir).trains.map((r) => factsOf(r, { now, alive, opened }));
 	const load = (io.load ?? (() => ({ now: loadavg()[0]!, cores: availableParallelism() })))();
 	const locks = heldLocks(lockDirOf(io.stateDir)).map(({ name, holder }) => ({ name, train: holder.train, step: holder.step, pid: holder.pid, since: holder.since }));
 	const held = Object.fromEntries(locks.map((l) => [l.name, { train: l.train, step: l.step }]));
@@ -240,7 +259,7 @@ export function trainStatus(io: Pick<TrainIo, "stateDir" | "now" | "alive" | "lo
 			const gate = s.status === "in_progress" ? readGate(join(dirname(read.file), `gate-${s.id}.json`)) : undefined;
 			return {
 				id: s.id, kind: s.kind, name: s.name, status: s.status, round: s.round, ...(s.outcome ? { outcome: s.outcome } : {}),
-				waits: s.status === "in_progress" ? stepWaits(train, fact, { trains: facts, ...(load ? { load } : {}), locks: held }) : [], ...(gate ? { gate } : {}),
+				waits: s.status === "in_progress" ? stepWaits(train, fact, { trains: all, ...(load ? { load } : {}), locks: held }) : [], ...(gate ? { gate } : {}),
 			};
 		});
 		const held2 = holding(train);
@@ -286,12 +305,13 @@ export const WATCH_EVERY = 60, WATCH_MIN = 10, WATCH_MAX = 2_147_483;
 
 function status(flags: Record<string, string | true>, io: TrainIo): number | Promise<number> {
 	if (flags.project !== undefined && typeof flags.project !== "string") return usage(io, "--project needs a name");
+	if (flags.train !== undefined && !isCode(flags.train)) return usage(io, "--train needs a train code (YYYY-MM-DD-<letters>)");
 	const wanted = typeof flags.state === "string" ? flags.state.split(",").map((x) => x.trim()).filter(Boolean) : [];
 	if (flags.state !== undefined && (!wanted.length || wanted.some((x) => !(STATES as readonly string[]).includes(x)))) return usage(io, `--state is a comma list of ${STATES.join(", ")}`);
 	const every = Number(flags.every);
 	if (flags.every !== undefined && (flags.watch !== true || !Number.isFinite(every) || every < WATCH_MIN || every > WATCH_MAX)) return usage(io, `--every goes with --watch: the seconds between looks, ${WATCH_MIN} or more and ${WATCH_MAX} at most`);
 	// The filter picks rows only: the load, the locks and whether the list was cut are the computer's, whatever is shown.
-	const look = () => ((all) => (wanted.length ? { ...all, trains: all.trains.filter((t) => wanted.includes(t.state)) } : all))(trainStatus(io, flags.project as string | undefined));
+	const look = () => ((all) => (wanted.length ? { ...all, trains: all.trains.filter((t) => wanted.includes(t.state)) } : all))(trainStatus(io, { ...(flags.project !== undefined ? { project: flags.project as string } : {}), ...(flags.train !== undefined ? { train: flags.train as string } : {}), finished: wanted.includes("ended") }));
 	if (flags.watch === true) return watch(io, look, Number(flags.every ?? WATCH_EVERY) * 1000);
 	const result = look();
 	io.out(flags.json === true ? `${JSON.stringify(result)}\n` : render(result));
@@ -375,10 +395,10 @@ async function clear(flags: Record<string, string | true>, io: TrainIo): Promise
 		return usage(io, (error as Error).message);
 	}
 	const refuse = (text: string) => (io.err(`sb: ${text}\n`), 1);
-	const read = readBoard(file);
+	const { board: read, ending } = namedTrain(io.stateDir, String(project), String(train));
 	if (!read.ok && read.reason === "cannot read: ENOENT" && lstatSync(dirname(file), { throwIfNoEntry: false })?.isDirectory()) return await clearUnwritten(io, { project: String(project), code: String(train), file, why, ...(lane !== undefined ? { lane: String(lane) } : { target: String(target) }) }, refuse);
 	if (!read.ok) return refuse(`the board of train ${String(train)} cannot be read (${read.reason}), so what it holds cannot be known and a clear does not release it`);
-	const { board } = read, now = (io.now ?? Date.now)(), alive = (io.alive ?? ((w: Writer) => writerAlive(w)))(board.writer), ended = readEnd(file).end;
+	const { board } = read, now = (io.now ?? Date.now)(), alive = (io.alive ?? ((w: Writer) => writerAlive(w)))(board.writer), ended = ending.end;
 	const state = boardState(board, { now, alive, ...(ended ? { end: ended } : {}) });
 	if (state === "ended") return refuse(`train ${board.code} has ended; it holds nothing`);
 	if (state === "live") return refuse(alive ? `train ${board.code}'s session is live (pid ${board.writer.pid}); only a train whose session is gone can be cleared` : `train ${board.code}'s session is gone, but its board was updated less than 10 minutes ago; it is stale after that, and a clear is honored only for a stale train`);
@@ -476,9 +496,9 @@ async function end(flags: Record<string, string | true>, io: TrainIo): Promise<n
 		return usage(io, (error as Error).message);
 	}
 	const refuse = (text: string) => (io.err(`sb: ${text}\n`), 1);
-	const read = readBoard(file);
+	const { board: read, ending: written } = namedTrain(io.stateDir, String(project), String(train));
 	if (!read.ok) return refuse(`the board of train ${String(train)} cannot be read (${read.reason}), so how it stands cannot be known and an end is not written`);
-	const { board } = read, now = (io.now ?? Date.now)(), alive = (io.alive ?? ((w: Writer) => writerAlive(w)))(board.writer), before = endOf(board, readEnd(file).end);
+	const { board } = read, now = (io.now ?? Date.now)(), alive = (io.alive ?? ((w: Writer) => writerAlive(w)))(board.writer), before = endOf(board, written.end);
 	const state = boardState(board, { now, alive, ...(before ? { end: before } : {}) });
 	if (state === "ended") return refuse(`train ${board.code} has ended already${before ? ` (${before.outcome}, by ${before.by})` : " (its land step completed)"}`);
 	if (state === "live") return refuse(alive ? `train ${board.code}'s session is live (pid ${board.writer.pid}); only a train whose session is gone can be ended` : `train ${board.code}'s session is gone, but its board was updated less than 10 minutes ago; it is stale after that, and only a stale train can be ended`);
@@ -508,11 +528,12 @@ const MAX_NOTICE_CARS = MAX_TRAINS * 16;
 
 /**
  * Every car's states and notice records under `<state>/trainboard/<project>/cars/`, as the page reads them (`listCars`: the newest 256 files of a project, each validated and capped; a project or cars folder that is a link is not followed), at
- * most 1024 files in all. A file that fails is told in `unreadable`, and the car of a notice record that fails shows its states `unreadable`: nothing is guessed. This is the journal on disk (CR-F003), which a train could have written.
+ * most 1024 files in all. With `train`, the cars of that finished train from its archive instead. A file that fails is told in `unreadable`, and the car of a notice record that fails shows its states `unreadable`: nothing is guessed. This is the journal on disk (CR-F003), which a train could have written.
  */
-export function trainNotices(io: Pick<TrainIo, "stateDir">, opts: { project?: string; pending?: boolean } = {}): Notices {
+export function trainNotices(io: Pick<TrainIo, "stateDir">, opts: { project?: string; pending?: boolean; train?: string } = {}): Notices {
 	const root = trainboardDir(io.stateDir), out: Notices = { source: "journal on disk", cars: [], truncated: false, unreadable: [] };
 	let names: string[];
+	const train = opts.train;
 	try { names = opts.project !== undefined ? [opts.project] : readdirSync(root).filter(isName).sort(); } catch { return out; }
 	let read = 0;
 	for (const project of names) {
@@ -520,7 +541,7 @@ export function trainNotices(io: Pick<TrainIo, "stateDir">, opts: { project?: st
 			if (!lstatSync(join(root, project)).isDirectory() || !carsFolderOk(io.stateDir, project)) continue;
 		} catch { continue; }
 		if (read >= MAX_NOTICE_CARS) { out.truncated = true; break; }
-		const listing = listCars(io.stateDir, project, { max: Math.min(MAX_CAR_FILES, MAX_NOTICE_CARS - read) });
+		const listing = train === undefined ? listCars(io.stateDir, project, { max: Math.min(MAX_CAR_FILES, MAX_NOTICE_CARS - read) }) : archivedCars(io.stateDir, project, train);
 		read += listing.cars.length + listing.unreadable.length;
 		if (listing.truncated) out.truncated = true;
 		out.unreadable.push(...listing.unreadable.map((u) => ({ project, file: plain(u.file, 128), reason: plain(u.reason, 200) })));
@@ -545,9 +566,22 @@ export function trainNotices(io: Pick<TrainIo, "stateDir">, opts: { project?: st
 	return out;
 }
 
+/** The cars a finished train took into the archive; none for a train that is not there. */
+function archivedCars(stateDir: string, project: string, code: string): CarListing {
+	const kept = readArchived(stateDir, project, code), out: CarListing = { cars: [], unreadable: [], truncated: false };
+	if (!kept) return out;
+	if ("refusal" in kept) return { ...out, unreadable: [{ file: `${code}.json`, reason: kept.refusal }] };
+	for (const name of Object.keys(kept.train.cars).filter((n) => !n.endsWith(".notice.json"))) {
+		const car = archivedCar(kept.train, name);
+		if (car) out.cars.push({ name, ...car }); else out.unreadable.push({ file: name, reason: `its copy in the archive of train ${code} does not read` });
+	}
+	return out;
+}
+
 function notices(flags: Record<string, string | true>, io: TrainIo): number {
 	if (flags.project !== undefined && (typeof flags.project !== "string" || !isName(flags.project))) return usage(io, "--project needs a project name");
-	const result = trainNotices(io, { ...(flags.project !== undefined ? { project: flags.project as string } : {}), pending: flags.pending === true });
+	if (flags.train !== undefined && !isCode(flags.train)) return usage(io, "--train needs a train code (YYYY-MM-DD-<letters>)");
+	const result = trainNotices(io, { ...(flags.train !== undefined ? { train: flags.train as string } : {}), ...(flags.project !== undefined ? { project: flags.project as string } : {}), pending: flags.pending === true });
 	if (flags.json === true) return (io.out(`${JSON.stringify(result)}\n`), 0);
 	const lines: string[] = ["from the journal on disk (<state>/trainboard/*/cars): what the server wrote, which a train could also have written; the server's own record is in its memory"];
 	for (const c of result.cars) {

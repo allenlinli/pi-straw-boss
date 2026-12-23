@@ -29,6 +29,7 @@ import { dispatcherLookup, unitLabel } from "./dispatcher.ts";
 import { towerOpener } from "./opentower.ts";
 import type { PruneStart } from "./stateprune.ts";
 import { startPrunes } from "./worktreeprunedaily.ts";
+import { startArchiver } from "./trainarchive.ts";
 import { createLedgerSweep, type LedgerSweepOptions } from "./ledgersweep.ts";
 import { createLinkService, type LinkService, operateGranted, type ServiceDeps } from "../link/service.ts";
 import { boxesOf, createOperateHost, type OperateHost } from "./operatehost.ts";
@@ -129,6 +130,8 @@ export interface ServerOptions {
 	unitsMs?: number;
 	/** Test seams for the daily cleanup and morning head event. */
 	prune?: Pick<PruneStart, "alive" | "every">;
+	/** How often finished trains are looked for (trainarchive.ts; tests). */
+	archiveMs?: number;
 	ledgerSweep?: Pick<LedgerSweepOptions, "every" | "exec">;
 	watch?: HerdrWatch;
 	herdr?: HeadlessDeps;
@@ -723,7 +726,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	threads = startThreads({ slot, env, now, client: () => client, log: (event, facts) => log.line(event, facts), stops, ...(o.threads ? { over: o.threads } : {}) }); // the review threads (threadsops.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2)
 	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), log: (event, facts) => log.line(event, facts) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
 	stops.push(() => bossAsks?.stop());
-	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), stops });
+	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), leaving: maintenanceLeaving, stops });
 	waitsHub = startLinkWaits({ slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, client: () => client, serverId: serverId(slot), owners: () => procs, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });
 	towers = createTowers({
 		meter,
@@ -888,10 +891,13 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		}
 	} else log.line("dialog-forwarder", { state: "skipped", primary: slot.primary, leaving: Boolean(leaving), phase });
 	if (!leaving && phase === "starting") {
-		prune = startPrunes({ slot, env, now, carHolders: () => cars!.book.carHolders(), log: (event, facts) => log.line(event, facts), skip: maintenanceLeaving, recovering: () => towers?.recovering() ?? false,
+		prune = startPrunes({ slot, env, now, carHolders: () => cars!.book.carHolders(), carNames: () => cars!.book.carNames(), log: (event, facts) => log.line(event, facts), skip: maintenanceLeaving, recovering: () => towers?.recovering() ?? false,
 			panes: () => panes(cfg.run), workspaces: () => workspaces(cfg.run), sessions: () => client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected")), ...o.prune });
 		stops.push(prune.stop);
-		void prune.first.catch((error: Error) => recordError("state-prune", error.message));
+		// The first look for finished trains comes after the first sweep: what is past its keep time goes and is not moved first.
+		void prune.first.catch((error: Error) => recordError("state-prune", error.message)).then(() => {
+			if (slot.primary && !maintenanceLeaving()) stops.push(startArchiver(cars!.archiver!, (event, facts) => log.line(event, facts), o.archiveMs));
+		});
 		if (ledgerSweep) stops.push(ledgerSweep.start());
 	}
 	// Ready: `restarting` goes, and the start-error of this attempt (and any before it) with it.

@@ -1,5 +1,5 @@
 import { carRepos, readAppIntegration } from "../train/appsconfig.ts";
-import { readYard, yardPath } from "../train/board.ts";
+import type { readYard } from "../train/board.ts";
 import { type CarFile, endOf, type Forward, type SlipFacts } from "../train/cars.ts";
 import { bumpedTier, heavierTier, type Tier, declarationRefusal } from "../train/risk.ts";
 import type { BookDeps } from "./carcontext.ts";
@@ -19,6 +19,13 @@ export interface ReceiptLife { file: CarFile; handover?: { session: string; path
 export const holderOf = (life: ReceiptLife) => life.handover?.session ?? life.file.states[0]?.by.session;
 
 export type ReceiptWeight = Pick<CarFile, "effectiveTier" | "retained">;
+/** The tier an ending car rode with: what the integrator's yard gave it on its train, else what the car has already. */
+export function rideTier(yardOf: () => ReturnType<typeof readYard>, file: CarFile): Pick<CarFile, "effectiveTier"> {
+	const train = endOf(file)?.carrier ?? file.states.find((s) => s.state === "received")?.train;
+	if (train === undefined) return {};
+	const yard = yardOf(), row = yard.ok ? yard.yard.trains.find((t) => t.app === file.app && t.code === train)?.cars.find((c) => c.head === file.car.head) : undefined;
+	return row?.risk ? { effectiveTier: row.risk.tier } : {};
+}
 export async function receiptWeight(d: BookDeps, lives: Iterable<ReceiptLife>, project: string, integrator: string, slip: SlipFacts, cwd: string, dir: string): Promise<ReceiptWeight> {
 	if (!slip.risk || declarationRefusal(slip.risk, slip.head)) return {};
 	const config = readAppIntegration(dir, slip.app);
@@ -31,9 +38,7 @@ export async function receiptWeight(d: BookDeps, lives: Iterable<ReceiptLife>, p
 	if (!end || (end.state !== "returned" && end.state !== "dropped")) return { effectiveTier: declared };
 	const ordinary = { effectiveTier: bumpedTier(declared) };
 	if (head === slip.head) return ordinary;
-	const train = end.carrier ?? file.states.find(s => s.state === "received")?.train, yard = readYard(yardPath(d.stateDir, project));
-	const row = yard.ok ? yard.yard.trains.find(t => t.app === slip.app && t.code === train)?.cars.find(c => c.head === head) : undefined;
-	const tier = row?.risk?.tier ?? file.effectiveTier ?? file.retained?.tier;
+	const tier = file.effectiveTier ?? file.retained?.tier;
 	if (!tier) return ordinary;
 	for (const repo of carRepos(dir, slip.app, cwd)) {
 		try {

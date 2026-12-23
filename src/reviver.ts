@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { alive } from "./remote.ts";
-import { boardState, readTrainboards } from "./train/board.ts";
+import { readTrain } from "./train/archive.ts";
+import { boardState } from "./train/board.ts";
 import { createTab, type Pane, panes, report, type HerdrRun, type Session, type Sleep, startPi, workspaces } from "./herdr.ts";
 import { integratorOf } from "./integrator.ts";
 import { processReader } from "./terminal/herdr-processes.ts";
@@ -98,7 +99,7 @@ async function revive(env: OpenerEnv, { session, reason, origin }: ReviveRequest
 		// A train has its own checks (§4, P4): its board says it is still under way, its writer is gone, and no pane carries its code; the open's "a code is used once" is set aside on this path, and on the opener's take-back of a train whose session still runs (train/takeback.ts).
 		const train = row.train;
 		if (train) {
-			const read = readTrainboards(env.stateDir, { project: train.project }).trains.find((b) => b.code === train.code);
+			const read = readTrain(env.stateDir, train.project, train.code);
 			if (!read?.ok) throw new ReviveRefused(`the trainboard of ${trainLabel(train.code)} of project ${train.project} cannot be read${read && !read.ok ? `: ${read.reason}` : ""}`);
 			if (read.end || boardState(read.board, { now, alive: false, ...(read.end ? { end: read.end } : {}) }) === "ended") throw new ReviveRefused(`${trainLabel(train.code)} of project ${train.project} has ended (its board says so); a new train takes a new code`);
 			if (read.board.writer.session !== row.session) throw new ReviveRefused(`the trainboard of ${trainLabel(train.code)} was written by session ${read.board.writer.session.slice(0, 8)}, not this one`);

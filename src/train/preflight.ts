@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { dirname } from "node:path";
+import { isArchived } from "./archive.ts";
 import { boardPath } from "./board.ts";
 import { isObject } from "./spec.ts";
 import { trainFromRequest, trainToken, type TrainId } from "../trainrole.ts";
@@ -24,9 +25,9 @@ export const retryLine = (text: string) => /^[ \t]*retry-before-assembly\b/im.te
 export const requestKey = (sender: string, text: string) => createHash("sha256").update(JSON.stringify([sender, text, "train"])).digest("hex");
 export interface AbortProof { train: string; sender: string; pane: string; key: string }
 
-/** A board can only veto. A broken symlink or an unreadable path is not proof of absence. */
+/** A board can only veto, live or in the archive of finished trains. A broken symlink or an unreadable path is not proof of absence. */
 export function unusedBoard(stateDir: string, train: TrainId): boolean {
-	try { return !lstatSync(dirname(boardPath(stateDir, train.project, train.code)), { throwIfNoEntry: false }); }
+	try { return !lstatSync(dirname(boardPath(stateDir, train.project, train.code)), { throwIfNoEntry: false }) && !isArchived(stateDir, train.project, train.code); }
 	catch { return false; }
 }
 

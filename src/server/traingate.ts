@@ -201,8 +201,11 @@ const STATES: readonly string[] = ["waiting", "running", "verifying", "passed", 
 /** The gate file as the server reads it: bounded and opened as `readJsonFile` does (no link, no wait for a writer), parsed, and checked for the fields it uses; undefined when it is not one. */
 export function readGate(file: string, budget?: ReadBudget): GateFile | undefined {
 	const read = readJsonFile(file, MAX_SPEC_BYTES, budget);
-	if (!read.ok) return undefined;
-	const value = read.value as GateFile;
+	return read.ok ? gateOf(read.value) : undefined;
+}
+/** A parsed gate file, when it is one. */
+export function gateOf(parsed: unknown): GateFile | undefined {
+	const value = parsed as GateFile;
 	const ok = isObject(value) && value.v === 1 && typeof value.train === "string" && Number.isInteger(value.step) && STATES.includes(value.state) && typeof value.since === "string" && typeof value.updated === "string"
 		&& Array.isArray(value.waits) && Number.isInteger(value.pid) && typeof value.spec === "string";
 	return ok ? value : undefined;

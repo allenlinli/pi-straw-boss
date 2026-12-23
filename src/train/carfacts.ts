@@ -48,6 +48,8 @@ export interface FactInput {
 	/** `yard.json`: its writer (the integrator) and its trains. */
 	yard?: { writer: string; trains: readonly YardTrain[] };
 	/** Each train that read: its view (steps with waits and gate times) and the cars of its board as written, coordinators included. */
+	/** Whether a train the yard opened has finished and left the live folder: its cars are told by its own row, or no longer. */
+	left?(code: string): boolean;
 	trains: readonly { view: YardTrainRow; cars: readonly CarRow[]; /** The heads of the cars a round left out (the board's `removed`). */ removed?: readonly string[] }[];
 	/** The current life of a car, from the book, else the journal. */
 	life(app: string, head: string): Life | undefined;
@@ -125,7 +127,7 @@ export function carFacts(input: FactInput): CarFact[] {
 		out.push({ ...base, phase: "waiting", ...(forming ? { train: forming.code } : code ? { train: code } : {}), since: ms(received?.at) ?? arrived ?? input.seen(`${project}/${app}-${head}`), ...(forming?.departs ? { departs: { ...forming.departs } } : {}) });
 	};
 	for (const t of input.trains) if (t.view.app) for (const c of t.cars) one(t.view.app, c.head, c, t.view);
-	for (const t of input.yard?.trains ?? []) for (const c of t.cars) one(t.app, c.head, c);
+	for (const t of input.yard?.trains ?? []) if (t.status !== "opened" || !input.left?.(t.code)) for (const c of t.cars) one(t.app, c.head, c);
 	// A car a round left out is told by its own life (dropped, with the reason), which the book or the journal holds.
 	for (const t of input.trains) if (t.view.app) for (const head of t.removed ?? []) one(t.view.app, head, undefined, t.view);
 	for (const l of input.others) one(l.file.app, l.file.car.head);

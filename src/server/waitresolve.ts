@@ -10,6 +10,7 @@ import { projectLinks } from '../pool/waitstore.ts';
 import { parseLinks } from '../pool/links.ts';
 import type { LinkState } from '@weihung1017/work-store/rules';
 import { endOf as trainEnd, MAX_BOARD_BYTES, MAX_END_BYTES, trainboardDir, validateBoard, validateEnd, validateYard, type Board, type BoardEnd, type Yard } from '../train/board.ts';
+import { archiveIndex } from '../train/archive.ts';
 import { endOf, type CarFile, type StateEntry } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
 
@@ -72,6 +73,9 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 			const b = raw && !validateBoard(raw).length ? raw as Board : undefined, e = end && !validateEnd(end).length ? end as BoardEnd : undefined;
 			if (raw && (!b || b.project !== project || b.code !== code)) continue;
 			if (b || e) found.set(project, !!found.get(project) || !!(b ? trainEnd(b, e) : e));
+			// A finished train has left the live folder; one line of the archive's index says how it ended.
+			const left = b || e ? undefined : archiveIndex(stateDir, project).lines.get(code);
+			if (left) found.set(project, !!found.get(project) || left.outcome === 'landed' || left.by === 'end');
 		}
 		if (found.size > 1) return ambiguous('more than one project uses this train code; use car:<sha> for the car you need');
 		return !found.size ? { state: 'open', unknown: true } : [...found.values()][0] ? LANDED : { state: 'open', owners: [...owners] };

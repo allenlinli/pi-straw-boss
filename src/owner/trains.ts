@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { clean } from "../boardtext.ts";
+import { archiveIndex } from "../train/archive.ts";
 import { type Live, sameTicket } from "../owner.ts";
 import { type Board, type BoardEnd, factsOf, MAX_BOARD_BYTES, MAX_END_BYTES, trainboardDir, validateBoard, validateEnd, validateYard, type Yard } from "../train/board.ts";
 import { compareCodes, isCode, isName } from "../train/spec.ts";
@@ -64,6 +65,18 @@ export async function trainHits(d: { stateDir: string; now: number; live?: Reado
 			out.push({ ...base, relation, state: badEnd && !ended ? "unreadable end" : state, head, at: Date.parse(board.updated), evidence: [{ source: "trainboard", round: board.round, ...(ended ? { ended } : {}) }] });
 		}
 		for (const r of board.removed ?? []) if (sameTicket(r.ticket, key)) out.push({ ...base, relation: "dropped", ...(r.head ? { head: r.head } : {}), evidence: [{ source: "trainboard", why: clean(r.why, 120) }] });
+	}
+	// The finished trains that left the live folder, from the one file that lists them; the live folder wins.
+	const live = new Set(all.map(({ project, code }) => `${project}/${code}`));
+	for (const project of projects) {
+		const { lines, problem } = archiveIndex(d.stateDir, project);
+		if (problem) cut();
+		for (const line of lines.values()) {
+			if (live.has(`${project}/${line.code}`)) continue;
+			const base = { project, kind: "train" as const, match: "ticket" as const, session: line.session, train: line.code, app: line.app };
+			for (const { head } of line.cars.filter(matches)) out.push({ ...base, relation: line.outcome === "landed" ? "landed" : "done", state: "ended", head, at: Date.parse(line.updated), evidence: [{ source: "trainboard", round: line.round, ...(line.outcome ? { ended: line.outcome } : {}) }] });
+			for (const r of line.removed ?? []) if (sameTicket(r.ticket, key)) out.push({ ...base, relation: "dropped", ...(r.head ? { head: r.head } : {}), evidence: [{ source: "trainboard", why: clean(r.why, 120) }] });
+		}
 	}
 	return out;
 }

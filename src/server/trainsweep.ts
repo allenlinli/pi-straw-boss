@@ -1,10 +1,12 @@
 import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Board, carsDir, expired, KEEP_MS, readTrainboards, readYard, trainboardDir, type Writer, yardPath } from "../train/board.ts";
+import { headsOf } from "../train/archive.ts";
+import { type Board, type BoardRead, carsDir, expired, KEEP_MS, readTrainboards, readYard, trainboardDir, type Writer, yardPath } from "../train/board.ts";
 import { carFileName } from "../train/cars.ts";
 import { departureFile, staleDepartures } from "../train/departure.ts";
 import { isName } from "../train/spec.ts";
 import { carsFolderOk } from "../trainboard.ts";
+import { sweepArchive, sweepCars } from "./archivesweep.ts";
 import { writerAlive } from "./traingate.ts";
 import { type LedgerIndexes, ledgerOf } from "./trainledger.ts";
 
@@ -13,24 +15,44 @@ export interface SweepDeps {
 	now?: () => number;
 	alive?: (writer: Writer, board: Board) => boolean;
 	dryRun?: boolean;
+	/** The car files the server's book names now, as `<project>/<file name>`; its saved copies are read besides (archivesweep.ts). */
+	named?: () => Iterable<string>;
 }
 export interface Sweep {
 	removed: { project: string; code: string; cars: number }[];
+	/** Trains gone from the archive, and car files gone that nothing carried. */
+	archived: { project: string; code: string }[]; orphans: number;
 	boards: number;
 	files: number;
 	ledgerFiles: number;
 	problems: string[];
 }
 
-const headsOf = (board: Board): string[] => [...board.cars.map((c) => c.head), ...(board.removed ?? []).flatMap((r) => r.head ? [r.head] : [])];
 const isDir = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 const projectsOf = (root: string): string[] => { try { return readdirSync(root).filter(isName); } catch { return []; } };
 const countFiles = (folder: string): number => readdirSync(folder, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? countFiles(join(folder, e.name)) : 1), 0);
 
-/** Ended train folders and unreferenced per-train ledgers go together. A kept board or yard protects its shared car and notice files. */
+/** What has aged out of the live folder, of the archive of finished trains, and of the car files nothing carries. */
 export function sweepTrainboards(d: SweepDeps): Sweep {
+	const now = (d.now ?? Date.now)(), indexes: LedgerIndexes = new Map(), at = { stateDir: d.stateDir, now, ...(d.dryRun ? { dryRun: true } : {}) };
+	const { trains, ...out } = sweepLive({ ...d, now: () => now }, indexes), kept = sweepArchive(at, indexes);
+	out.archived.push(...kept.removed);
+	out.boards += kept.trains;
+	out.files += kept.files;
+	out.ledgerFiles += kept.ledgerFiles;
+	out.problems.push(...kept.problems);
+	if (trains) {
+		const loose = sweepCars({ ...at, ...(d.named ? { named: d.named } : {}) }, trains);
+		out.orphans = loose.cars;
+		out.files += loose.files;
+		out.problems.push(...loose.problems);
+	}
+	return out;
+}
+/** Ended train folders and unreferenced per-train ledgers go together. A kept board or yard protects its shared car and notice files. `trains`: the live trains that stay, when the live folder could be listed whole. */
+function sweepLive(d: SweepDeps, indexes: LedgerIndexes): Sweep & { trains?: BoardRead[] } {
 	const { stateDir } = d, now = (d.now ?? Date.now)(), alive = d.alive ?? ((writer: Writer) => writerAlive(writer));
-	const out: Sweep = { removed: [], boards: 0, files: 0, ledgerFiles: 0, problems: [] };
+	const out: Sweep & { trains?: BoardRead[] } = { removed: [], archived: [], orphans: 0, boards: 0, files: 0, ledgerFiles: 0, problems: [] };
 	const root = trainboardDir(stateDir), rootStat = lstatSync(root, { throwIfNoEntry: false });
 	if (!rootStat) return out;
 	if (!rootStat.isDirectory()) throw new Error("trainboard is not a directory");
@@ -40,7 +62,6 @@ export function sweepTrainboards(d: SweepDeps): Sweep {
 	if (unlisted.length) return out;
 	const carried = new Set<string>(), unsure = new Set<string>(), gone = new Set<typeof trains[number]>();
 	const yards = new Map<string, ReturnType<typeof readYard>>();
-	const indexes: LedgerIndexes = new Map();
 	const carKey = (project: string, app: string, head: string) => `${project}/${carFileName(app, head)}`;
 	for (const t of trains) {
 		if (!t.ok) { unsure.add(t.project); continue; }
@@ -89,5 +110,6 @@ export function sweepTrainboards(d: SweepDeps): Sweep {
 		}
 		out.removed.push({ project: t.project, code: t.code, cars });
 	}
+	out.trains = trains.filter((t) => !gone.has(t));
 	return out;
 }

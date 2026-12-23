@@ -7,7 +7,7 @@ import { type Got, hubRelay } from "./bossrelay.ts";
 import type { Bus } from "./owners.ts";
 import type { Kit } from "./state.ts";
 import { todosOfBranch } from "./todo.ts";
-import { callServer } from "./traincar.ts";
+import { callServer } from "./server-call.ts";
 import { type AskClient, askClient, type AskState, gotOf, repliesOf } from "./askclient.ts";
 
 // A decision only the boss can make, asked by code (docs/specs/2026-11-25-idle-wrap-up.md part 2; boss 2026-11-25: 「「自己問我」應該做成程式碼，直接從程式碼發出」). `call_tower` with `why: blocked` and `boss`

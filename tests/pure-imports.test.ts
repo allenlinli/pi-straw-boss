@@ -130,7 +130,7 @@ function reachable(entry: string): Set<string> {
 test("a pi session loads no GUI or server watches; a child also skips the parent and run factories", () => {
 	const session = reachable("src/index.ts"), child = reachable("src/panesession.ts");
 	for (const file of ["src/gui.ts", "src/server/capops.ts", "src/server/towergate.ts"]) assert.ok(!session.has(file), file);
-	for (const file of ["src/session.ts", "src/tools.ts", "src/runmode.ts", "src/tower.ts"]) {
+	for (const file of ["src/session.ts", "src/tools.ts", "src/runmode.ts", "src/tower.ts", "src/traincar.ts", "src/trainguard.ts"]) {
 		assert.ok(session.has(file), file);
 		assert.ok(!child.has(file), file);
 	}

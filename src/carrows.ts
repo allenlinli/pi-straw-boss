@@ -6,7 +6,7 @@ import { todosOf } from "./items.ts";
 import { snapshotScan } from "./todo.ts";
 import type { CarFact } from "./train/carfacts.ts";
 import { slipsInText } from "./train/cars.ts";
-import { callServer, type ServerCall } from "./traincar.ts";
+import { callServer, type ServerCall } from "./server-call.ts";
 
 // A session's car rows (docs/specs/2026-11-28-car-rows.md): it asks the sb server every 15 s for the facts of the cars it coordinates or received (`cars-rows`), remembers the slips it sent that no integrator has received
 // yet, answers `straw-boss:car-rows:v1` from both at once (the probe is synchronous), prints them for `/boss cars`, and tells its model once of a slip nobody received in 15 minutes (boss 2026-11-28). No other notice is added.

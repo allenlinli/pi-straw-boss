@@ -7,7 +7,7 @@ import { herdrSocket } from "../endpoint.ts";
 import { answersLive, readRecord, type GuiRecord, type StartRead } from "../handover.ts";
 import { alive } from "../remote.ts";
 import { startedLater, startOf } from "../startof.ts";
-import { callServer } from "../traincar.ts";
+import { callServer } from "../server-call.ts";
 import type { Kit } from "../state.ts";
 import { answerFile, answerOf, ensureDir, MAX_FILE, readJson, remove, requestFile, resultFile, sweep, trustDir, writeAtomic } from "./files.ts";
 import { canonical, digestOf, foundIn } from "./found.ts";

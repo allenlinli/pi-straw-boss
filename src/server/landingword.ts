@@ -14,8 +14,8 @@ import { iso } from "./phrase.ts";
 const OPEN_MS = 10 * 60_000;
 /** How long a project without a live releaser is left alone. */
 const AWAY_MS = 60_000;
-/** How long a landing waits for a releaser before the integrator's tower hears that there is none. */
-const NOBODY_MS = 60 * 60_000;
+/** How long a landing waits for a releaser before the integrator's tower hears that there is none, and how long until it hears that of the project's next ones. */
+const NOBODY_MS = 60 * 60_000, AGAIN_MS = 24 * NOBODY_MS;
 const MAX_CARS = 40;
 
 interface Landing { project: string; app: string; code: string; landed: { life: TodoLife; end: StateEntry }[]; out: { file: CarFile; end: StateEntry }[]; open: CarFile[] }
@@ -50,12 +50,13 @@ export interface LandingDeps { book: Pick<CarBook, "todoRead" | "updateTodo">; n
 export function landingWord(d: LandingDeps) {
 	const away = new Map<string, number>();
 	const mark = (t: Landing, step: "releaser" | "nobody", how: string) => { for (const { life, end } of t.landed) d.book.updateTodo(life.project, life.key, end, (r) => { r.done[step] = { at: iso(d.now()), how: how.slice(0, 128) }; }); };
-	/** The book lets a landing go after three days: with no releaser, the integrator's tower hears once of what has waited an hour. */
+	/** The book lets a landing go after three days: with no releaser, the integrator's tower hears of what has waited an hour in one note a day, which wakes nobody. */
 	const nobody = async (intercom: Intercom, project: string, all: readonly Landing[]) => {
+		if (all.some((t) => t.project === project && t.landed.some(({ life }) => d.now() - Date.parse(life.notice?.todo?.done.nobody?.at ?? "") < AGAIN_MS))) return;
 		const due = all.filter((t) => t.project === project && t.landed.some(({ life }) => !life.notice?.todo?.done.nobody) && d.now() - Math.max(...t.landed.map(({ end }) => Date.parse(end.at))) >= NOBODY_MS), by = due.at(-1)?.landed.at(-1)!.end.by;
 		if (!by?.workspace) return;
-		const to = d.tower(by.workspace), text = `${project} has no live releaser, and these landings wait for one for an hour or more: ${list(due.map((t) => `${t.project}/${t.app} ${versionsOf(t)}, train ${shortCode(t.code)}`))}. If a main should release them, ask the boss for a releaser; sb hands them to it. Otherwise nothing is left to do.`;
-		const sent = await intercom.send(to, { text: stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text), messageId: `landing-${idOf(due)}-nobody` }).catch(() => undefined);
+		const to = d.tower(by.workspace), text = `${project} has no live releaser, and these landings wait for one for an hour or more: ${list(due.map((t) => `${t.project}/${t.app} ${versionsOf(t)}, train ${shortCode(t.code)}`))}. If a main should release them, ask the boss for a releaser; sb hands them to it. Otherwise nothing is left to do; the next ones come in one note a day.`;
+		const sent = await intercom.send(to, { text: stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text), messageId: `landing-${idOf(due)}-nobody`, noWake: true }).catch(() => undefined);
 		if (sent?.delivered === true) for (const t of due) mark(t, "nobody", to);
 	};
 	/** Asked at each look of the notice sender. A project without a releaser keeps its landings as long as the book does; the next releaser gets them. */

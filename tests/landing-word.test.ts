@@ -24,7 +24,7 @@ function world(lives: TodoLife[]) {
 		book: { todoRead: () => ({ lives, forwards: [] }), updateTodo: (_p, key, _e, change) => { const l = lives.find((x) => x.key === key)!; l.notice ??= { v: 1, states: {} }; change((l.notice.todo ??= { done: {} })); } },
 		intercom: () => ({ listSessions: async () => [], send: async (to: string, m: { text: string; messageId: string; noWake?: boolean }) => (sent.push({ to, text: bodyOf(m.text), id: m.messageId, ...(m.noWake ? { noWake: true } : {}) }), { delivered: take, delivery: take ? "socket_delivered" : "failed" }) }) as never,
 	});
-	return { tell, sent, seat: (id?: string | null) => void (seat = id), take: (v: boolean) => void (take = v), tick: (ms: number) => void (clock += ms), asked: () => asked };
+	return { tell, sent, seat: (id?: string | null) => void (seat = id), take: (v: boolean) => void (take = v), tick: (ms: number) => void (clock += ms), now: () => clock, asked: () => asked };
 }
 
 test("a landing goes to the releaser once, when the train's last car has its end: app, version, targets, cars, heads, commits, and what did not land", async () => {
@@ -71,7 +71,7 @@ test("no releaser, or one that is not reached: looked for once a minute, and the
 	assert.equal(w.sent[0]!.id, w.sent[1]!.id, "the same id, so a copy that did arrive is dropped");
 });
 
-test("F013 a landing that no releaser takes for an hour is told to the integrator's tower once, and still goes to the next releaser", async () => {
+test("F013 a landing that no releaser takes for an hour is told to the integrator's tower in one note a day, and still goes to the next releaser", async () => {
 	const lives = [life(1, ["landed", 5]), life(2, ["landed", 3], {}, OTHER)], w = world(lives);
 	w.seat(null);
 	const run = async (min: number) => { for (let i = 0; i < min; i++) (await w.tell(), w.tick(MIN)); };
@@ -82,13 +82,15 @@ test("F013 a landing that no releaser takes for an hour is told to the integrato
 	w.take(true);
 	await run(30);
 	assert.deepEqual(w.sent.map((s) => s.to), ["tower-wA", "tower-wA"], "asked again until the tower has it, and then no more");
-	assert.equal(w.sent[1]!.text, "acme has no live releaser, and these landings wait for one for an hour or more: acme/web 1.68.0, train 1224ha; acme/web 1.68.0, train 1224hb. If a main should release them, ask the boss for a releaser; sb hands them to it. Otherwise nothing is left to do.");
-	lives.push(life(3, ["landed", -101], {}, "2026-12-24-hc"));
-	await run(59);
-	assert.equal(w.sent.length, 2, "a new landing has its own hour");
+	assert.equal(w.sent[1]!.text, "acme has no live releaser, and these landings wait for one for an hour or more: acme/web 1.68.0, train 1224ha; acme/web 1.68.0, train 1224hb. If a main should release them, ask the boss for a releaser; sb hands them to it. Otherwise nothing is left to do; the next ones come in one note a day.");
+	assert.equal(w.sent[1]!.noWake, true);
+	for (const [n, code] of [[3, "2026-12-24-hc"], [4, "2026-12-24-hd"]] as const) { lives.push(life(n, ["landed", 5 - (w.now() - NOW) / MIN], {}, code)); await run(120); }
+	assert.equal(w.sent.length, 2, "more landings the same day wait for the next note");
+	w.tick(20 * 60 * MIN);
 	await run(2);
-	assert.match(w.sent.at(-1)!.text, /for an hour or more: acme\/web 1\.68\.0, train 1224hc\. If/);
+	assert.equal(w.sent.length, 3);
+	assert.match(w.sent.at(-1)!.text, /for an hour or more: acme\/web 1\.68\.0, train 1224hc; acme\/web 1\.68\.0, train 1224hd\. If/);
 	w.seat("rel-2");
 	await run(1);
-	assert.deepEqual(w.sent.slice(3).map((s) => s.to), ["rel-2", "rel-2", "rel-2"]);
+	assert.deepEqual(w.sent.slice(3).map((s) => s.to), ["rel-2", "rel-2", "rel-2", "rel-2"]);
 });

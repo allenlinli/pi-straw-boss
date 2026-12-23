@@ -32,6 +32,9 @@ Straw Boss lists coordinators that have been idle for 30 minutes and have finish
 The list also shows mains still open after wrapping up or handing over.
 The lead gets this list when a main joins it, at most once every 30 minutes, and can leave a main open, give it more work, or ask it to wrap up.
 
+The same list names mains that claimed a ticket and have changed nothing on it for a day, with the ticket and the number of days.
+Straw Boss asks each of those mains itself, once. The lead steps in if nothing changes: it can give the work to another main or bring it to you.
+
 A wrap-up request closes nothing on its own and expires after 30 minutes or when new work arrives.
 The lead can still close a main that has already wrapped up, as any standing main can.
 The coordinator checks for unfinished tasks, work running or queued, and decisions and replies still owed.

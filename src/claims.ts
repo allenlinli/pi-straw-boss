@@ -229,20 +229,22 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		const v = any(all.map(([, x]) => x)), holds = all.flatMap(([l, x]) => (x.state === "waiting" || x.state === "unknown" ? [l] : []));
 		return { ...v, on: holds.length && holds.length <= ON && holds.every((l) => l.startsWith("todo:")) ? holds : undefined };
 	};
-	/** R2 and R3: what its wait stands on, then what blocks it. */
+	/** R2 and R3: what its wait stands on, then what blocks it. A time holds beside anything that does not. */
 	const waits = (t: Track, seen: ReadonlySet<string>): Verdict => {
-		const links = parseLinks(t.wait), set = t.waitAt ?? t.since;
+		const links = parseLinks(t.wait), set = t.waitAt ?? t.since, timed = t.until !== undefined && t.rounds <= 2 && w.now < Math.min(t.until, set + WEEK), over: Verdict | undefined = t.until !== undefined && t.rounds >= 2 ? { state: "lead" } : undefined;
 		if (links && links !== "invalid") {
 			const v = upon(links.links.map((l) => [l, linked(t, l, seen)])), outside = links.links.filter((l) => !l.startsWith("todo:"));
+			if (v.state !== "waiting" && timed) return WAITING;
+			if (v.state === "idle" && v.ended === undefined && over) return over;
 			return v.state === "waiting" && outside.length && w.now - set >= WEEK ? { ...v, late: outside.join(" ") } : v;
 		}
+		if (timed) return WAITING;
 		const own = t.wait?.split(/\s+/).filter((x) => /^(?:loop|monitor):/.test(x)) ?? [];
 		if (own.length && !w.armed) return UNKNOWN;
 		if (own.some((x) => w.armed!.has(x) && (x.startsWith("monitor:") || t.fired === undefined)) && w.now - set < WEEK) return WAITING;
 		if (w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id) || (a.id === undefined && a.uid === undefined && t.wait !== undefined))) return WAITING;
 		if (t.wait && !w.asks) return UNKNOWN; // it may be a question the boss still has open
-		if (t.until !== undefined && t.rounds <= 2 && w.now < Math.min(t.until, set + WEEK)) return WAITING;
-		if (t.until !== undefined && t.rounds >= 2) return { state: "lead" };
+		if (over) return over;
 		return t.wait ? IDLE : upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [b.key.startsWith("t_") ? `todo:${b.key}` : `todo:${me}#${b.id}`, ((v) => (v.state === "worked" ? WAITING : v.state === "lead" ? IDLE : v))(verdict(b, seen))]));
 	};
 	const asksFor = (t: Track) => (t.ticket !== undefined || t.pool !== undefined) && (t.status === "in_progress" || t.tickets.some((x) => held.has(x))), shown = (t: Track) => t.status === "in_progress" || asksFor(t);

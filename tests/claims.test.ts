@@ -350,3 +350,14 @@ test("a wait answers the question, so its end is a new stretch: the same todo is
 	const e = long(), until = (h: number) => ({ metadata: { waitsOn: "Molly", until: new Date(T0 + h * HOUR).toISOString() } });
 	assert.deepEqual(hourly(e, 14, () => ({}), { 48: (at) => e.delta(at, row(1, until(80))), 110: (at) => e.delta(at, row(1, until(130))) }), [24, 80], "a first time that ran out; after the second the lead decides");
 });
+
+test("a time beside a link holds while the link does not, and ends the wait at that time", () => {
+	const md = (h: number, more: object = {}) => ({ waitsOn: `todo:bbbbbbbb#7`, until: new Date(NOW + h * HOUR).toISOString(), ...more });
+	for (const state of ["idle", "unknown"] as const) assert.equal(stateOf(old(md(72)), links(state)), "waiting", state);
+	assert.equal(stateOf(old(md(72)), { ...links("open"), asks: undefined }), "waiting");
+	assert.equal(stateOf(old(md(-1)), links("idle")), "unworked", "the time is over");
+	assert.equal(stateOf(old(md(-1)), links("open")), "waiting", "the link is still open");
+	assert.equal(stateOf(old({ waitsOn: "Molly", until: new Date(NOW + DAY).toISOString() }), { asks: undefined }), "waiting", "nobody has to be asked what the time says");
+	const twice = old(md(-60)).delta(NOW - 2 * DAY, row(1, { metadata: md(-1) }));
+	assert.equal(stateOf(twice, links("idle")), "lead", "a second time that ran out beside an idle link");
+});

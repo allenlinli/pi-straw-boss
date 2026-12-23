@@ -148,7 +148,7 @@ test("the built themes and page stay within their byte budgets", guiArtifactTest
 		assert.ok(actual.raw <= row.ceiling, `${name}: ${actual.raw} raw bytes exceed ceiling ${row.ceiling}`);
 		for (const unit of ["raw", "gz"] as const) {
 			const limit = Math.floor(row[unit] + Math.max(row[unit] / 100, 2048));
-			assert.ok(actual[unit] <= limit, `${name}: ${actual[unit]} ${unit} bytes exceed ${limit} (recorded ${row[unit]})`);
+			assert.ok(actual[unit] <= limit, `${name}: ${actual[unit]} ${unit} bytes exceed ${limit} (recorded ${row[unit]}); this build: ${JSON.stringify(figures)}`);
 		}
 	}
 });

@@ -482,8 +482,8 @@ test("A1: on an unattended device boss_wrap approves without a dialog (no boss s
 });
 
 // A main a tower opened used to report done and wait for the tower's close (docs/specs/2026-12-23-car-settle.md): its wrap is the word and the close, and the session that asked for the work hears nothing.
-test("a main a tower opened wraps with no dialog, tells the tower in a milestone that wakes no run, and tells the session that asked nothing; once the boss wrote in its pane, he is asked", async () => {
-	for (const typed of [false, true]) {
+test("a main a tower opened wraps with no dialog, tells the tower in a milestone that wakes no run, and tells the session that asked nothing; once the boss wrote in its pane, or a draft of his waits in its editor (F009), he is asked", async () => {
+	for (const typed of [undefined, "sent", "draft"]) {
 		await world.tower("tower-wA", "wA:t9", "wA:p9").start();
 		const asker = world.agent({ id: "asker-1", pane: "wA:p3", tab: "wA:t3" });
 		await asker.start();
@@ -491,7 +491,8 @@ test("a main a tower opened wraps with no dialog, tells the tower in a milestone
 		world.herdr.pane("wA:p1").tokens = { ...world.herdr.pane("wA:p1").tokens, sb_open_main: "1", sb_opened_by: "asker-1" };
 		await a.start();
 		await settle();
-		if (typed) a.transcript.push({ type: "message", message: { role: "user", content: "also look at the footer" } } as never);
+		if (typed === "sent") a.transcript.push({ type: "message", message: { role: "user", content: "also look at the footer" } } as never);
+		if (typed === "draft") a.terminalEditor().key("a", "also look at the foo");
 		const wrapped = a.tool("boss_wrap", { summary: "Shipped MP-3." });
 		if (typed) { await until(() => a.dialogs.length === 1, "the boss is asked"); a.dialogs[0]!.settle(true); }
 		assert.match(textOf(await wrapped), /Wrapped up: the tower has your summary: your board line/);

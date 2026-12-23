@@ -81,6 +81,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		}
 		const sent = (reason: string) => reply(`Milestone sent to the tower, but the session did not close: ${reason}. ${saved ?? ""} Resolve the blocker and use /boss close; do not send the milestone again.`, { wrapped: false });
 		try {
+			if (unattended === "tower" && !towers()) throw new Error("the boss is writing in this pane");
 			delivery?.accepted();
 			if (delivery) await delivery.verify();
 			// Only a main whose milestone was accepted may be closed by the tower or standing main.
@@ -97,7 +98,9 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		}
 	};
 
-	const towers = () => !!s.openedBy && !s.openedBy.startsWith("link:") && !bossWrote(s);
+	/** Text he typed and has not sent: closing now would lose it. */
+	const drafting = () => { try { return s.hasUI && !!s.ui?.getEditorText().trim(); } catch { return false; } };
+	const towers = () => !!s.openedBy && !s.openedBy.startsWith("link:") && !bossWrote(s) && !drafting();
 	const flow = wrapFlow(kit, { ...d, probe, name, refusal, finish, towers, approval: lead.approval, hold: (refused) => { nudge.clock.hold(); if (refused) lead.hold(); } });
 	let closer = false, wrapping = false;
 	const wrap = async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal) => {

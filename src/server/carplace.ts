@@ -47,9 +47,9 @@ export function headLanded(head: string, lives: readonly TodoLife[], forwards: r
 }
 /** The ledger's answers to a receipt that leave the car without a todo. */
 export const LOST: readonly string[] = ["none", "unknown", "invalid", "refused"];
-/** The cars a todo that was handed over is with now, by its uid or by `<session>#<number>`; none while its own list still has it. `waits`: its last slip has no answer yet. */
+/** The cars a todo that was handed over is with now, by its uid or by `<session>#<number>`; none while its own list still has it. `waits`: a slip of it has no answer yet. */
 export function carsOfTodo(ref: string, lives: readonly TodoLife[], forwards: readonly ForwardRecord[]): { cars: TodoLife[]; waits: boolean; holder: string } | undefined {
 	const [session, n] = ref.split("#"), holder = (l: TodoLife) => l.notice?.todo?.holder ?? l.file.coordinator, went = (l: TodoLife) => l.notice?.todo?.done.received;
-	const mine = lives.filter((l) => (n === undefined ? uidOf(l) === ref : holder(l).startsWith(session!) && went(l)?.id === Number(n))), by = mine.map((l) => cameBack(l) && replacedBy(l, lives, forwards)), cars = mine.filter((_, i) => !by[i]);
-	return !mine.length || cars.some((l) => !went(l) || LOST.includes(went(l)!.how)) ? undefined : { cars, waits: by.some((x) => x && !x.car), holder: holder(mine.at(-1)!) };
+	const mine = lives.filter((l) => (n === undefined ? uidOf(l) === ref : holder(l).startsWith(session!) && went(l)?.id === Number(n))), by = mine.map((l) => cameBack(l) && replacedBy(l, lives, forwards)), cars = mine.filter((_, i) => !by[i]), uid = mine[0] && uidOf(mine[0]);
+	return !mine.length || cars.some((l) => !went(l) || LOST.includes(went(l)!.how)) ? undefined : { cars, waits: forwards.some((f) => f.slips.some((s) => s.todo === uid && slipWaits(f, s, lives, forwards))), holder: holder(mine.at(-1)!) };
 }

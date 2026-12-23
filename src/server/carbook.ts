@@ -82,10 +82,10 @@ export class CarBook {
 		const { lives, forwards } = this.todoRead(), now = known.map(({ file, endedAt }) => { const life = lives.find((l) => l.file === file), by = life && cameBack(life) && replacedBy(life, lives, forwards); return { file: by?.car?.file ?? file, waits: by && !by.car, unread: endedAt !== undefined && !endOf(file) }; });
 		return now.some((c) => c.waits) ? "rides" : fateOf(now);
 	}
-	/** The same for the work of a todo that went with its cars, and the session whose list has that todo (carplace.ts): that list may be gone by the landing, and nothing else says then what became of it. */
-	todoFate(ref: string): { fate: Fate; holder: string } | undefined {
+	/** The same for the work of a todo that went with its cars, when that was, and the session whose list has that todo (carplace.ts): that list may be gone by the landing, and nothing else says then what became of it. */
+	todoFate(ref: string): { fate: Fate; at: number; holder: string } | undefined {
 		const { lives, forwards } = this.todoRead(), of = carsOfTodo(ref, lives, forwards);
-		return of && { fate: of.waits ? "rides" : fateOf(of.cars), holder: of.holder };
+		return of && { fate: of.waits ? "rides" : fateOf(of.cars), at: Math.max(...of.cars.map(({ file }) => Date.parse(file.states.at(-1)!.at))), holder: of.holder };
 	}
 	private readonly registration: CarRegistration;
 	private forwards: ForwardRecord[] = [];

@@ -118,10 +118,15 @@ test("the book says where the work of a todo is that went with its cars, by its 
 	await t.set("received");
 	assert.equal(of(), undefined, "not handed over yet: its list has it");
 	await t.work();
-	assert.deepEqual(of(), { fate: "rides", holder: COORD });
+	assert.deepEqual([of()!.fate, of()!.holder], ["rides", COORD]);
 	assert.deepEqual(of(`${COORD.slice(0, 8)}#3`), of());
 	assert.equal(of(`${COORD.slice(0, 8)}#4`), undefined);
+	t.w.tick(SECOND);
+	t.w.cars.book.noteForward({ fwd: "d".repeat(16), from: COORD, to: [INTEG], text: `${slipBlock({ head: SHA_B, branch: "fix-2" })}\ntodo: ${T}` });
 	await t.set("landed");
+	assert.equal(of()!.fate, "rides", "another slip of it has no answer yet");
+	t.w.tick(SECOND);
+	t.w.cars.book.noteForward({ fwd: "c".repeat(16), from: COORD, to: [INTEG], text: `${slipBlock({ head: SHA_B, branch: "fix-2" })}\ntodo: none` });
 	assert.equal(of()!.fate, "landed");
 	const back = await world();
 	await back.set("received"); await back.work(); await back.set("returned");

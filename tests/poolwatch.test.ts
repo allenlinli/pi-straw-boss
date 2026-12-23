@@ -253,6 +253,19 @@ for (const end of ["landed", "returned", "none"] as const) test(`a holder that w
 	if (end === "none") assert.match(String(after.task.description), /nothing here says how car:a{40} ended: look whether it landed/, "a car nobody knows is no proof of a landing");
 });
 
+test("a live holder whose copy is gone: the item is done half an hour after the landing, not before, and not when the claim rides in no car", async () => {
+	const w = world(), uid = "t_zyxwvutsrq", post = (subject: string) => postItem(w.dir, { project: w.r.sb, task: { subject }, by: "boss", now: w.now() }), rides = post("rides"), plain = post("plain");
+	for (const it of [rides, plain]) {
+		claimItem(w.dir, w.key, it.id, { by: "main-1", now: w.now() });
+		updateItem(w.dir, w.key, it.id, 1, (x) => ({ ...x, claim: { ...x.claim!, uid, imported: w.now(), ...(it === rides ? { cars: [`car:${"a".repeat(40)}`] } : {}) } }));
+	}
+	const at = w.now();
+	Object.assign(w.deps, { live: () => new Set(["main-1"]), fate: () => "landed", todoFate: () => ({ fate: "landed", at, holder: "main-1" }) });
+	const watch = createPoolWatch(w.deps), look = async (ms: number) => { w.step(ms); await watch.tick(w.facts, w.caps); return [rides, plain].map((it) => readItem(w.dir, w.key, it.id)!.state); };
+	assert.deepEqual(await look(29 * MIN), ["claimed", "claimed"], "its own list has the time to settle it");
+	assert.deepEqual(await look(2 * MIN), ["done", "claimed"]);
+});
+
 test("a holder that only reloads when its car comes back keeps its item: the todo is its own again; one that stays away 30 minutes gives it back with what the next one needs", async () => {
 	const w = world(), head = "a".repeat(40), it = postItem(w.dir, { project: w.r.sb, task: { subject: "rides", description: "Port it." }, by: "boss", now: w.now() });
 	claimItem(w.dir, w.key, it.id, { by: "away-1", now: w.now() });

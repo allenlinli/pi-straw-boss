@@ -112,6 +112,12 @@ export function createPoolWatch(d: PoolWatchDeps) {
 				return;
 			}
 		}
+		// A live holder's list settles its copy itself, unless the copy is no longer there: tidied away, or left behind by a rotation.
+		const settled = !gone && carried.length && it.claim!.uid ? d.todoFate?.(it.claim!.uid) : undefined;
+		if (settled?.fate === "landed" && now - settled.at >= DEAD_HOLD_MS) {
+			finishItem(d.stateDir, key, it.id, { n, now, evidence: undefined });
+			return d.log("pool-done", { item: it.id, by: it.claim!.by.slice(0, 8) });
+		}
 		if (verdict === "held" && !cars.length) return;
 		if (verdict === "done" || cars.length) {
 			const sha = (Array.isArray(copy?.evidence) ? copy.evidence : []).filter((e: Json) => e?.result === "pass" && typeof e.sha === "string").map((e: Json) => e.sha as string).at(-1);

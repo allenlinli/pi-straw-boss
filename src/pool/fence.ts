@@ -78,7 +78,8 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 				if (t.status === "deleted" && isObject(t.moved) && typeof t.moved.to === "string") {
 					const to = t.moved.to;
 					handItem(guiDir, m.key, m.item, m.claim, to, now); // the record's holder moves with the claim (handOp, RV2-F001)
-				} else if (t.status === "deleted") returnItem(guiDir, m.key, m.item, { n: m.claim, now, why: "its holder deleted its copy", copy: t, ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
+				} else if (t.status === "deleted" && it.claim!.cars?.length) continue; // tidied away while its work rides: the item ends with the car (server/poolwatch.ts)
+				else if (t.status === "deleted") returnItem(guiDir, m.key, m.item, { n: m.claim, now, why: "its holder deleted its copy", copy: t, ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
 				else if (cars.length) noteCars(guiDir, held, cars); // handed over with its car: what waits for the item waits until the landing, and a return opens the copy again
 				else if (t.status === "completed") finishItem(guiDir, m.key, m.item, { n: m.claim, now, ...((sha) => (sha ? { sha } : {}))(shaOf(t)), evidence: t.evidence });
 				else noteCars(guiDir, held, []), mirrorCopy(guiDir, m.key, it, { subject: it.task.subject, metadata: isObject(t.metadata) ? t.metadata : undefined }, now);

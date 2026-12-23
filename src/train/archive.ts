@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { open, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { stamp } from "../displayfiles.ts";
@@ -268,6 +268,9 @@ export function restoreTrain(stateDir: string, project: string, code: string): A
 		const notice = noticeFile(name);
 		if (train.cars[notice] !== undefined) fill(join(cars, notice), train.cars[notice], [...folders, cars]);
 		fill(join(cars, name), text, [...folders, cars]);
+		// Its age is that of its last state: `listCars` reads only the newest files, and those of the open trains must stay among them.
+		const last = archivedCar(train, name)?.file.states.at(-1);
+		if (last) utimesSync(join(cars, name), new Date(last.at), new Date(last.at));
 	}
 	const departure = departurePath(stateDir, project, code);
 	if (train.departure !== undefined) fill(departure, train.departure, [...folders, dirname(departure)]);

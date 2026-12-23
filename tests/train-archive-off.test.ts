@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fs, { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { archiveCommand, archivedCodes } from "../src/server/archivecli.ts";
 import { lockArchive } from "../src/server/archivelock.ts";
+import { run } from "../src/server/cli.ts";
 import { takeLock } from "../src/server/trainlock.ts";
 import { archivePath, leavingDir, liveFolder, offMarker } from "../src/train/archive.ts";
 import { carsDir, trainboardDir, writeBoard } from "../src/train/board.ts";
 import { carFileName } from "../src/train/cars.ts";
-import { ago, archiver, boardOf, cleanStates, filesOf, HOUR, liveCodes, MIN, newState, NOW, plantCar, plantTrain, sha } from "./train-archive-rig.ts";
+import { ago, archiver, boardOf, cleanStates, filesOf, HOUR, liveCodes, MIN, newState, NOW, plantCar, plantTrain, sha, step } from "./train-archive-rig.ts";
 
 // `train archive --off` beside a server that moves trains (docs/specs/2026-12-23-train-archive.md, "The way back"): whichever comes first, each train is whole in one place, and a train's archive file goes only when the train is whole in the live folder.
 
@@ -129,4 +130,27 @@ test("a file that was written as the train left comes back into a live folder th
 	writeFileSync(cars, "no folder");
 	const said = await off(other.dir);
 	assert.deepEqual([said.exit, said.back, said.failed.map((f) => f.code), archivedCodes(other.dir)], [1, 0, [A], [{ project: "acme", codes: [A] }]]);
+});
+
+test("more cars put back than `train end` reads do not push out the cars of an open train", async () => {
+	const dir = newState(), OPEN = "2026-11-20-z", car = sha(900), cars = carsDir(dir, "acme"), old = (n: number) => `2026-11-19-${String.fromCharCode(97 + n)}`;
+	const at = (head: string, time: string) => utimesSync(join(cars, carFileName("web", head)), new Date(time), new Date(time));
+	for (let n = 0; n < 9; n++) {
+		const heads = Array.from({ length: 30 }, (_, i) => sha(n * 30 + i + 1));
+		plantTrain(dir, old(n), heads);
+		for (const head of heads) (plantCar(dir, head, { end: "landed", train: old(n) }), at(head, ago(4 * MIN)));
+	}
+	plantTrain(dir, OPEN, [car], { updated: ago(HOUR), steps: [step(1, "merge", "completed", { outcome: "passed" }), step(2, "land", "pending")] });
+	plantCar(dir, car, { train: OPEN });
+	at(car, ago(3 * MIN));
+	const said = async () => {
+		const out: string[] = [], err: string[] = [];
+		assert.equal(await run(["train", "end", "--project", "acme", "--train", OPEN, "--outcome", "landed", "--commit", sha(99), "--reason", "lost", "--evidence", "e"], { out: (t) => out.push(t), err: (t) => err.push(t), stateDir: dir, train: { now: () => NOW, alive: () => false, user: "t" } }), 0, err.join(""));
+		rmSync(join(liveFolder(dir, "acme", OPEN), "end.json"));
+		return (JSON.parse(out.join("")) as { cars: { ticket: string }[] }).cars.map((c) => c.ticket);
+	};
+	assert.deepEqual(await said(), ["T-900"]);
+	assert.equal(await archiver(dir).look(), 9);
+	assert.equal((await off(dir)).back, 9);
+	assert.deepEqual(await said(), ["T-900"]);
 });

@@ -105,6 +105,8 @@ The integrator's own index (`trains/<project>/<app>.json`) may still name the he
 
 The command turns the switch and then takes the archive's lock, so it and a move are never under way at once. A server that is moving a train finishes that one, and the command waits up to 30 seconds for it. If the lock is not free by then, the command puts nothing back, says which process holds it and exits 1, and it can run again. With the lock it restores every train, the newest first, so a car that two trains carried comes back in the life it lived last. It deletes a train's archive file only when it sees the train whole in the live folder right before: its files, its cars and their notices, and its departure settings.
 
+A car file comes back with the time of its last state as its file time. `train end` and `train notices` read the newest 256 car files of a project, so hundreds of files dated today would push out the cars of an open train.
+
 A second look at the switch after the rename would not have been enough. A server can be held up for longer than any wait while it removes the car files of a train, and those would be gone from a train the command had already put back.
 
 An older sb beside the new one sees an archived train as one it has already deleted. Its lookups refuse or find nothing. Two rules are looser there until the session reloads:

@@ -176,6 +176,7 @@ test("F102: every call the question names is taken as it is written, without a p
 		if (tool === "call_tower") await tower.run(args); else await ok(a, tool, args);
 	}
 	assert.equal(calls, 10 + 8, "each part names its step: a call for each todo, item and wait, and two for the ticket");
+	await a.fire("agent_end"); // the moves are posted when the turn ends
 	assert.deepEqual([posted().filter((i) => i.state === "open").length, closed.map((c) => c[1]), waitOps.length], [4, ["MP-3"], 4]);
 	assert.equal(a.dialogs.length, 0);
 });

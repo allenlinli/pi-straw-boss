@@ -297,7 +297,7 @@ test("F107: a clock ten days ahead at the question, then put right, keeps nobody
 	assert.equal((await r.look()).length, 1);
 	m.advance(-10 * DAY);
 	r.a.entries.push(m.list(m.now(), [row(1), row(2)]));
-	for (let h = 0; h < 23; h++) { m.advance(HOUR); assert.deepEqual(await r.look(), [], `${h + 1} h`); }
+	for (let h = 0; h < 24; h++) { m.advance(HOUR); assert.deepEqual(await r.look(), [], `${h + 1} h`); } // the first look after the turn is an hour later, and the question counts from there
 	m.advance(HOUR);
 	assert.match((await r.look())[0]!, /: #2 MP-2 \(1 d\)\./);
 });

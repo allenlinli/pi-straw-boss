@@ -23,17 +23,20 @@ const text = (value: unknown, max = 1000): value is string => typeof value === "
 /**
  * The keys of a slip (the receive-car playbook's block); any other key refuses the slip. `car:` names the car's app (its `name` in apps.json), never a ticket: the tickets go in `tickets:`, and the first of them is what `train_car`'s
  * `car` names. `app:` is the same field under its plain name (0.77.3); a slip may give either, or both when they agree.
+ * `then:` (one line per step, or `none`) is what the sender still does after the landing, and `todo:` the todo the car carries (docs/specs/2026-12-23-car-settle.md): both are the sender's own, so the train reads neither.
  */
-export const SLIP_KEYS = ["car", "app", "tickets", "branch", "head", "tested-on", "review", "risk", "light", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator", "needs", "changelog"];
+export const SLIP_KEYS = ["car", "app", "tickets", "branch", "head", "tested-on", "review", "risk", "light", "migrations", "lane", "deploy", "departs", "accept", "uat", "auth", "coordinator", "needs", "changelog", "then", "todo"];
 const REQUIRED_FIELDS = ["car", "tickets", "branch", "head", "tested-on", "review", "risk", "migrations", "lane", "deploy", "accept", "auth", "coordinator"];
 const missingField = (key: string) => `sb: the slip has no ${key}: field`;
 /** Only for a new slip. Manifest reads and server restarts still accept older receipts. */
 export const missingSlipFields = (fields: ParsedSlip["fields"]) => REQUIRED_FIELDS.filter(key => !fields[key]).map(missingField);
-/** One needs line per needed app, one changelog line per ticket. */
-const REPEATED = new Set(["needs", "changelog"]);
+/** One needs line per needed app, one changelog line per ticket, one then line per step. */
+const REPEATED = new Set(["needs", "changelog", "then"]);
+/** The steps a car carries home, and how much of each. The todo made of them cuts at 500 too: more is cut, not refused. */
+export const MAX_THEN = 20, MAX_THEN_CHARS = 500;
 /** One `key: value` of a slip, in the order written; a segment with no key has `key` empty. Every entry is read for a request, including a repeated key and a keyless line. */
 export interface SlipEntry { key: string; value: string; line: number }
-export interface ParsedSlip { fields: Record<string, string>; tickets: string[]; entries: SlipEntry[]; problems: string[]; deploy: string[] | { refusal: string } }
+export interface ParsedSlip { fields: Record<string, string>; tickets: string[]; entries: SlipEntry[]; problems: string[]; deploy: string[] | { refusal: string }; /** The steps of the `then:` lines, none for `then: none`; undefined when the slip has no such line. */ then?: string[] }
 
 /** Splits at ` | ` outside double quotes and parentheses, so a quoted `auth` or a parenthesised `light` keeps its pipes; says when a quote or a parenthesis is left open at the end of the line. */
 function segments(line: string): { parts: string[]; open?: "quote" | "parenthesis" } {
@@ -61,7 +64,7 @@ export function parseSlip(slip: string): ParsedSlip {
 	let deployProblem: string | undefined;
 	slip.split(/\r?\n/).forEach((line, index) => {
 		if (line.trim() === "") return;
-		const at = `sb: slip line ${index + 1}:`, { parts, open } = /^\s*risk:/i.test(line) ? { parts: [line], open: undefined } : segments(line);
+		const at = `sb: slip line ${index + 1}:`, { parts, open } = /^\s*(?:risk|then):/i.test(line) ? { parts: [line], open: undefined } : segments(line);
 		if (open) {
 			const problem = `${at} unbalanced ${open === "quote" ? 'quote (")' : "parenthesis"}: the rest of the line cannot be told apart from its field`;
 			problems.push(problem);
@@ -101,7 +104,8 @@ export function parseSlip(slip: string): ParsedSlip {
 	const tickets = (fields.tickets ?? "").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
 	problems.push(...needsOf(entries, fields.car).problems);
 	const deploy = fields.deploy && !deployProblem ? targetNames(fields.deploy, `car ${tickets[0]} deploy`) : { refusal: deployProblem ?? missingField("deploy") };
-	return { fields, tickets, entries, problems, deploy };
+	const steps = entries.filter((e) => e.key === "then").map((e) => e.value);
+	return { fields, tickets, entries, problems, deploy, ...(steps.length ? { then: steps.filter((s) => s && s.toLowerCase() !== "none").slice(0, MAX_THEN).map((s) => s.slice(0, MAX_THEN_CHARS)) } : {}) };
 }
 
 /** A line that starts a slip block: one that starts with `car:`, or with `app:` and goes on to a `car:` or `tickets:` segment (a manifest's header `app: <name>` line stands alone, and starts none). */
@@ -114,17 +118,33 @@ export const slipLines = (body: string) => body.replace(/([^\s|])[ \t]+((?:car|a
 
 /** A slip block starts at a `car:` line (or an `app:` slip line, `startsSlip`) and runs over the lines of `key: value | key: value` segments up to a blank line or the next `car:` line; what comes before the first block is the manifest's header. */
 export function slipBlocks(text: string): { header: string; blocks: string[] } {
-	const header: string[] = [], blocks: string[][] = [];
+	const parts = slipParts(text), first = parts.findIndex((p) => p.slip);
+	return { header: parts.slice(0, first < 0 ? parts.length : first).flatMap((p) => p.lines).join("\n"), blocks: parts.filter((p) => p.slip).map((p) => p.lines.join("\n")) };
+}
+/** The text as its slip blocks and the runs of lines between them, in order. */
+function slipParts(text: string): { slip: boolean; lines: string[] }[] {
+	const parts: { slip: boolean; lines: string[] }[] = [];
 	let open = false;
 	for (const line of text.split(/\r?\n/)) {
-		if (startsSlip(line)) (blocks.push([line]), (open = true));
-		else if (open && line.trim() !== "" && /^\s*[A-Za-z][A-Za-z0-9-]*:/.test(line)) blocks.at(-1)!.push(line);
+		if (startsSlip(line)) (parts.push({ slip: true, lines: [line] }), (open = true));
+		else if (open && line.trim() !== "" && /^\s*[A-Za-z][A-Za-z0-9-]*:/.test(line)) parts.at(-1)!.lines.push(line);
 		else {
 			open = false;
-			if (!blocks.length) header.push(line);
+			if (parts.at(-1)?.slip !== false) parts.push({ slip: false, lines: [] });
+			parts.at(-1)!.lines.push(line);
 		}
 	}
-	return { header: header.join("\n"), blocks: blocks.map((b) => b.join("\n")) };
+	return parts;
+}
+/** A message with the `todo:` of each slip set to what `of` answers for it: the line is added under the slip that has none, and a slip it gives nothing for stays as it was written. */
+export function withSlipTodos(text: string, of: (slip: ParsedSlip) => string | undefined): string {
+	const parts = slipParts(slipLines(text)).map(({ slip, lines }) => {
+		const block = lines.join("\n"), parsed = slip ? parseSlip(block) : undefined, todo = parsed && of(parsed);
+		if (!parsed || todo === undefined || todo === parsed.fields.todo) return block;
+		return parsed.fields.todo === undefined ? `${block}\ntodo: ${todo}` : block.replace(/(^|[\n|])(\s*todo:[ \t]*)[^\n|]*?(?=\s*(?:$|\n|\|))/i, `$1$2${todo}`);
+	});
+	const out = parts.join("\n");
+	return out === slipLines(text) ? text : out;
 }
 
 /** Check every block before forwarding, even one whose missing head means it has no car identity yet. */
@@ -190,8 +210,8 @@ export function asksTrain(value: string): { word: string; phrase: string } | und
 /** Where a refusal of `asksTrain` points: the place, the word and the phrase as matched. */
 const matched = (where: string, a: { word: string; phrase: string }) => `${where}, matched ${JSON.stringify(a.word)} with ${JSON.stringify(a.phrase)}`;
 
-/** Slip keys whose value is read by its own rule and not as free text: the commit and id fields, `departs` and `accept` (parsed to a closed grammar and a `.json` name), and `uat` (always refused). */
-const NOT_SCANNED = new Set(["head", "tested-on", "coordinator", "departs", "accept", "uat", "needs", "changelog"]);
+/** Slip keys whose value is read by its own rule and not as free text: the commit and id fields, `departs` and `accept` (parsed to a closed grammar and a `.json` name), `uat` (always refused), and the sender's own `then` and `todo`. */
+const NOT_SCANNED = new Set(["head", "tested-on", "coordinator", "departs", "accept", "uat", "needs", "changelog", "then", "todo"]);
 const base = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const namesCheckpoints = (path: string) => base(path).toLowerCase().split(/[^a-z0-9]+/).some((token) => /^(checkpoints?|conditions?)$/.test(token));
 

@@ -475,7 +475,7 @@ export class CarBook {
 			// After the last await: the integrator's receipt for a train it opened that is still forming joins the car to it (carjoin.ts); one past forming refuses.
 			const code = String(fields.train), record = this.trainOf(project, code);
 			if (state === "received") joins = joining(this.d, { project, code }, record, { ticket: label, app: slip.app, head, session: setter.session, label }, [...(this.cars.get(project)?.values() ?? [])].map((h) => h.file).filter((f) => f.states.some((s) => s.state === "received" && s.train === code)), record !== undefined && this.registration.registered(record.session));
-			if (!file) (file = emptyCar({ project, app: slip.app, tickets: slip.tickets, branch: slip.branch, head, coordinator: sent.from })), (slipText = sent.blocks?.[head]);
+			if (!file) (file = emptyCar({ project, app: slip.app, tickets: slip.tickets, branch: slip.branch, head, coordinator: sent.from, todo: slip.todo, then: slip.then })), (slipText = sent.blocks?.[head]);
 			const prior = state === "received" && !record ? this.d.openOf?.(project, code) : undefined;
 			const plan = record?.deployment ?? prior?.kept?.deployment;
 			if (state === "received" && plan && (record?.integrator ?? prior?.sender) === setter.session) {

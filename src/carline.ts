@@ -83,9 +83,11 @@ export function factLine(f: CarFact, lang: Locale, now: number): { line: string;
 	}
 }
 
+/** Whether a subject names one of the tickets, as a word of its own. */
+export const namesTicket = (subject: string, tickets: readonly string[]): boolean => tickets.some((k) => new RegExp(`(?<![A-Za-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`, "i").test(subject));
 /** The open todo a car goes under: the open todos whose subject names one of its tickets as a word; the first in progress, else the first by id. */
 export function itemOf(tickets: readonly string[], todos: readonly TodoRef[], me: string): string | undefined {
-	const named = todos.filter((t) => (t.status === "pending" || t.status === "in_progress") && tickets.some((k) => new RegExp(`(?<![A-Za-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`, "i").test(t.subject))).sort((a, b) => a.id - b.id);
+	const named = todos.filter((t) => (t.status === "pending" || t.status === "in_progress") && namesTicket(t.subject, tickets)).sort((a, b) => a.id - b.id);
 	const hit = named.find((t) => t.status === "in_progress") ?? named[0];
 	return hit && (hit.uid ?? `${me.slice(0, 8)}#${hit.id}`);
 }

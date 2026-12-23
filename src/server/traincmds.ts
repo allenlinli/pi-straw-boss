@@ -156,6 +156,8 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 				const heads = headRefusals(fields, repos, io);
 				refusals.push(...heads.refusals);
 				for (const warning of heads.warnings) io.err(`${warning}\n`);
+				// The form asks for it (docs/specs/2026-12-23-car-settle.md); a slip without it is as good as before.
+				if (parsed!.then === undefined) io.err("sb: note: the slip has no then: line. Add one line per step you still do after the landing (then: <step>), or then: none; sb brings them back as a new todo when the car lands.\n");
 			}
 		}
 	}

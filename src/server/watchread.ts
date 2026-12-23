@@ -172,7 +172,7 @@ export function createWatchRead(d: WatchReadDeps) {
 		if (fresh.length) return (told.load = over), answer("load", hold, at, seen, more);
 		if (q.idleMs !== undefined && since !== undefined && at - since >= q.idleMs && told.idle !== since) return (told.idle = since), answer("idle", hold, at, seen, more);
 		const quiet = quiets.get(q.key);
-		if (!(seen.unit.mark === "commanding" && (seen.unit.background || seen.unit.monitors?.some(m => m.status === "running"))) && q.quietMs !== undefined && quiet && quiet.at - quiet.from >= q.quietMs && told.stalled !== quiet.move) return (told.stalled = quiet.move), answer("stalled", hold, at, seen);
+		if (!(seen.unit.mark === "commanding" && (seen.unit.background || seen.unit.monitors?.some(m => m.status === "running"))) && q.quietMs !== undefined && quiet && quiet.at - quiet.from >= q.quietMs && told.stalled !== quiet.move) return (told.stalled = quiet.move), answer("stalled", hold, at, seen, more);
 		return undefined;
 	};
 

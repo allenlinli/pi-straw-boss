@@ -63,7 +63,8 @@ export function watchReply(routes: WatchRoutes | undefined, request: Request, en
 	if (key.startsWith(WARD)) return no("a ward is set with sb_ward");
 	const workspace = text(request.workspace, 200);
 	if (!workspace) return no("watch-add needs workspace");
-	return routes.watches.add({ session, workspace, key, ...(quietMs !== undefined ? { quietMs } : {}), ...(idleMs !== undefined ? { idleMs } : {}), ...(untilMs !== undefined ? { untilMs } : {}) });
+	if (request.everyChange !== undefined && typeof request.everyChange !== 'boolean') return no('everyChange must be boolean');
+	return routes.watches.add({ session, workspace, key, ...(request.everyChange ? { everyChange: true } : {}), ...(quietMs !== undefined ? { quietMs } : {}), ...(idleMs !== undefined ? { idleMs } : {}), ...(untilMs !== undefined ? { untilMs } : {}) });
 }
 /** A ward of a live main on a pane of its own workspace, asked by that main's own pi process (its registration secret): the workspace and the main's pane are the server's reading, never the request's. The pane is read now for its session file, which the ward keeps. */
 async function wardAdd(routes: WatchRoutes, session: string, key: string, request: Request, untilMs: number | undefined): Promise<Reply> {

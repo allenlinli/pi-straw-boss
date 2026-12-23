@@ -23,7 +23,8 @@ const GONE_MS = 24 * HOUR_MS, RETRY_MS = 10_000, MAX_LINE = 600, ENDS = new Set(
 /** What changes with every reading and is no state: a monitor's age, last line and load reading, and the note. */
 const VOLATILE = new Set(["ageMs", "last", "note", "load", "capacity"]);
 
-export interface WatchAdd { session: string; workspace: string; key: string; quietMs?: number; idleMs?: number; untilMs?: number; ward?: WardRec }
+import { actionable, signals, type Signals } from './watchsignals.ts';
+export interface WatchAdd { everyChange?: boolean; session: string; workspace: string; key: string; quietMs?: number; idleMs?: number; untilMs?: number; ward?: WardRec }
 export interface WatchesDeps {
 	/** One hold of watch-read (watchread.ts `read`). */
 	/** `live`: the watch instance's cancel signal (ended at its end), which a ward's look checks before it keeps anything (ward-review F008). */
@@ -44,7 +45,7 @@ export interface WatchesDeps {
 interface Told { state: string; facts: string; at: number }
 /** One watch instance's cancel signal: `ended` turns true once, at any end of that instance (a replace makes a new one). */
 export interface Live { ended: boolean }
-interface Watch extends WatchAdd { live: Live; deadline: number; added: number; since?: string; told?: Told; sentAt: number; pending?: Told & { line: string; id: string; heldBy?: Bucket }; newest?: { state: string; line: string; at: number }; away?: number; fails: number; ended: boolean; sending?: boolean; timer?: () => void; restarted?: boolean; recheck?: boolean }
+interface Watch extends WatchAdd { signals?: Signals; observed?: string; progress?: string[]; live: Live; deadline: number; added: number; since?: string; told?: Told; sentAt: number; pending?: Told & { line: string; id: string; heldBy?: Bucket }; newest?: { state: string; line: string; at: number }; away?: number; fails: number; ended: boolean; sending?: boolean; timer?: () => void; restarted?: boolean; recheck?: boolean }
 interface Bucket { from: number; count: number; held: number; keys: Map<string, string>; timer?: () => void }
 
 const no = (error: string): Reply => ({ ok: false, error });
@@ -95,7 +96,7 @@ export function createWatches(d: WatchesDeps) {
 	const save = () => {
 		if (!d.file) return;
 		// A change not taken yet is kept with the `since` that found it (ward-review F004): a restart sends it, where the read's next verdict would say `unchanged`.
-		const rows = [...watches.values()].map(({ session, workspace, key, quietMs, idleMs, deadline, added, since, told, sentAt, ward, pending }) => ({ session, workspace, key, quietMs, idleMs, deadline, added, since, told, sentAt, ward, ...(pending ? { pending: { state: pending.state, facts: pending.facts, at: pending.at, line: pending.line, id: pending.id } } : {}) }));
+		const rows = [...watches.values()].map(({ session, workspace, key, quietMs, idleMs, deadline, added, since, told, sentAt, ward, pending, everyChange, signals, observed, progress, newest }) => ({ everyChange, signals, observed, progress, newest, session, workspace, key, quietMs, idleMs, deadline, added, since, told, sentAt, ward, ...(pending ? { pending: { state: pending.state, facts: pending.facts, at: pending.at, line: pending.line, id: pending.id } } : {}) }));
 		try {
 			write(d.file, rows.filter((r) => !r.ward), gone);
 			write(wardsFile(d.file), rows.filter((r) => r.ward));
@@ -131,7 +132,8 @@ export function createWatches(d: WatchesDeps) {
 		const text = `watch: ${b.held} more watch change${b.held > 1 ? "s" : ""} in the last hour were held (at most ${PER_HOUR} messages an hour); newest: ${[...b.keys].map(([key, state]) => `${plain(key, 60)} ${state}`).join("; ")}. boss_watch with no key lists every watch.`.slice(0, MAX_LINE);
 		const next = bucketOf(session, d.now());
 		next.count++;
-		const sent = await d.send({ session, workspace: to.workspace }, text, { key: "*", state: "summary" }).catch(() => false);
+		const summary = [text, ...held.flatMap(([w]) => w.progress?.length ? [`${w.key}: ${w.progress.join(' → ')}`] : [])].join(' · ').slice(0, 1000);
+		const sent = await d.send({ session, workspace: to.workspace }, summary, { key: "*", state: "summary" }).catch(() => false);
 		if (!sent) (next.count--, d.log?.("watch-undelivered", { session: session.slice(0, 8), key: "*" }));
 		// A change still waiting for its watch's minute was not held and goes out when the minute ends; one replaced while the summary went out is the newer line's to send.
 		for (const [w, p] of held) {
@@ -158,7 +160,9 @@ export function createWatches(d: WatchesDeps) {
 		const p = w.pending!;
 		[w.sending, w.sentAt] = [true, d.now()];
 		b.count++;
-		const sent = await d.send({ session: w.session, workspace: w.workspace }, p.line, { key: w.key, state: p.state, id: p.id }).catch(() => false);
+		const progress = w.progress;
+		const message = progress?.length ? `${p.line} · progress: ${progress.join(' → ')}`.slice(0, 1000) : p.line;
+		const sent = await d.send({ session: w.session, workspace: w.workspace }, message, { key: w.key, state: p.state, id: p.id }).catch(() => false);
 		w.sending = false;
 		if (!sent) {
 			b.count--;
@@ -171,6 +175,7 @@ export function createWatches(d: WatchesDeps) {
 			}
 			return flush(w);
 		}
+		if (w.progress === progress) w.progress = undefined;
 		w.fails = 0;
 		w.told = { state: p.state, facts: p.facts, at: w.sentAt };
 		if (w.pending === p) w.pending = undefined;
@@ -182,10 +187,24 @@ export function createWatches(d: WatchesDeps) {
 	const note = (w: Watch, r: Reply) => {
 		// An ending found is the watch's last word: no later verdict (an `expired` past the deadline, the same ending found again) replaces it or gives it another id.
 		if (w.pending && ENDS.has(w.pending.state)) return;
-		const state = String(r.state), facts = factsOf(r), line = lineOf(w.key, r, w), at = d.now();
+		const state = String(r.state), facts = factsOf(r), at = d.now();
+		let line = lineOf(w.key, r, w);
 		w.newest = { state, line, at };
+		if (!w.everyChange && !w.ward) {
+			const before = w.signals, previous = w.observed ?? w.told?.facts;
+			w.signals = signals(r, w.idleMs); w.observed = facts;
+			const current = w.signals;
+			const ended = before?.waits.filter(id => !current.waits.includes(id));
+			if (ended?.length) line = w.newest.line = `link wait ended: ${plain(ended.join(', '))} · ${line}`;
+			const same = previous === facts && (state === 'changed' || w.restarted && state === w.told?.state);
+			w.restarted = false;
+			if (same || !actionable(state, before, w.signals)) {
+				if (!same) w.progress = [...(w.progress ?? []), line.slice(line.indexOf(': ') + 2)].slice(-32);
+				save(); return flush(w);
+			}
+		}
 		// A `changed` that carries the facts told last is no change (a state that came and went, or a restarted server's first verdict); after a restart a repeat of the last state is none either.
-		if (w.told && w.told.facts === facts && (state === "changed" || (w.restarted && w.told.state === state))) return void ((w.pending = undefined), save());
+		if ((w.everyChange || w.ward) && w.told && w.told.facts === facts && (state === "changed" || (w.restarted && w.told.state === state))) return void ((w.pending = undefined), save());
 		w.restarted = false;
 		w.pending = { state, facts, line, at, id: hash(`${w.session}\n${w.key}\n${state}\n${facts}\n${at}`) };
 		save();
@@ -243,7 +262,7 @@ export function createWatches(d: WatchesDeps) {
 			if (ENDS.has(String(first.state))) return (dropped(), no(`${q.key} is ${String(first.state)}: there is nothing to watch`));
 			const old = watches.get(id);
 			if (old) end(old, "replaced");
-			const w: Watch = { live, session: q.session, workspace: q.workspace, key: q.key, ...(q.quietMs ? { quietMs: q.quietMs } : {}), ...(q.idleMs ? { idleMs: q.idleMs } : {}), ...(q.ward ? { ward: q.ward } : {}), deadline, added: at, ...(typeof first.since === "string" ? { since: first.since } : {}), told: { state: String(first.state), facts: factsOf(first), at }, sentAt: 0, fails: 0, ended: false };
+			const w: Watch = { live, everyChange: q.everyChange, signals: signals(first, q.idleMs), session: q.session, workspace: q.workspace, key: q.key, ...(q.quietMs ? { quietMs: q.quietMs } : {}), ...(q.idleMs ? { idleMs: q.idleMs } : {}), ...(q.ward ? { ward: q.ward } : {}), deadline, added: at, ...(typeof first.since === "string" ? { since: first.since } : {}), told: { state: String(first.state), facts: factsOf(first), at }, sentAt: 0, fails: 0, ended: false };
 			w.newest = { state: String(first.state), line: lineOf(q.key, first, w), at };
 			watches.set(id, w);
 			save();
@@ -258,7 +277,7 @@ export function createWatches(d: WatchesDeps) {
 		},
 		/** A session's watches: each with its options, its newest state, and what was last sent. */
 		list(session: string): Reply {
-			const rows = [...watches.values()].filter((w) => w.session === session).map((w) => ({ key: w.key, ...(w.ward ? { ward: { pane: w.ward.pane, file: w.ward.file, ...(w.ward.item ? { item: w.ward.item } : {}) } } : {}), ...(w.quietMs ? { quietMs: w.quietMs } : {}), ...(w.idleMs ? { idleMs: w.idleMs } : {}), until: w.deadline, ...(w.newest ? { newest: w.newest } : {}), ...(w.told && w.sentAt ? { sent: { state: w.told.state, at: w.sentAt } } : {}), ...(w.pending ? { pending: w.pending.state } : {}) }));
+			const rows = [...watches.values()].filter((w) => w.session === session).map((w) => ({ key: w.key, ...(w.everyChange ? { everyChange: true } : {}), ...(w.progress?.length ? { progress: w.progress } : {}), ...(w.ward ? { ward: { pane: w.ward.pane, file: w.ward.file, ...(w.ward.item ? { item: w.ward.item } : {}) } } : {}), ...(w.quietMs ? { quietMs: w.quietMs } : {}), ...(w.idleMs ? { idleMs: w.idleMs } : {}), until: w.deadline, ...(w.newest ? { newest: w.newest } : {}), ...(w.told && w.sentAt ? { sent: { state: w.told.state, at: w.sentAt } } : {}), ...(w.pending ? { pending: w.pending.state } : {}) }));
 			return { ok: true, watches: rows };
 		},
 		has: (session: string) => [...watches.values()].some((w) => w.session === session),
@@ -281,7 +300,7 @@ export function createWatches(d: WatchesDeps) {
 				const ward = wardOf(row.ward);
 				if (row.key.startsWith("ward:") && !ward) continue;
 				const p = row.pending, pending = p && typeof p.state === "string" && typeof p.facts === "string" && typeof p.line === "string" && typeof p.id === "string" && typeof p.at === "number" ? { state: p.state, facts: p.facts, line: p.line, id: p.id, at: p.at } : undefined;
-				const w: Watch = { live: { ended: false }, session: row.session, workspace: row.workspace, key: row.key, ...(ward ? { ward } : {}), ...(pending ? { pending } : {}), ...(typeof row.quietMs === "number" ? { quietMs: row.quietMs } : {}), ...(typeof row.idleMs === "number" ? { idleMs: row.idleMs } : {}), deadline: row.deadline, added: typeof row.added === "number" ? row.added : d.now(), ...(typeof row.since === "string" ? { since: row.since } : {}), ...(told ? { told } : {}), sentAt: typeof row.sentAt === "number" ? row.sentAt : 0, fails: 0, ended: false, restarted: true };
+				const w: Watch = { live: { ended: false }, everyChange: row.everyChange === true, signals: row.signals, observed: row.observed, progress: row.progress, newest: row.newest, session: row.session, workspace: row.workspace, key: row.key, ...(ward ? { ward } : {}), ...(pending ? { pending } : {}), ...(typeof row.quietMs === "number" ? { quietMs: row.quietMs } : {}), ...(typeof row.idleMs === "number" ? { idleMs: row.idleMs } : {}), deadline: row.deadline, added: typeof row.added === "number" ? row.added : d.now(), ...(typeof row.since === "string" ? { since: row.since } : {}), ...(told ? { told } : {}), sentAt: typeof row.sentAt === "number" ? row.sentAt : 0, fails: 0, ended: false, restarted: true };
 				// A pending ending goes out as it was found; any other pending change waits for the first reading (`recheck`).
 				if (pending && !ENDS.has(pending.state)) w.recheck = true;
 				watches.set(idOf(w.session, w.key), w);

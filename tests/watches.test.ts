@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import type { Found, Net, Unit } from "../src/net.ts";
 import { createWatches, HOUR_MS, OWNER_GRACE_MS, PER_HOUR, RATE_MS } from "../src/server/watches.ts";
 import { createWatchRead, type WatchNet } from "../src/server/watchread.ts";
+import { actionable, signals } from '../src/server/watchsignals.ts';
 import { fakeClock } from "./fake-clock.ts";
 
 // The server-owned watches behind `boss_watch` (docs/specs/2026-11-23-lite-b2-d-e-f.md §3.3): each watch runs watch-read's verdict over the server's own readings and wakes its main with one line, at most one a minute per watch, the
@@ -44,9 +45,38 @@ function world(o: { file?: string; clock?: ReturnType<typeof fakeClock>; net?: N
 		/** One reading of the GUI host `ms` later. */
 		async beat(reading: Net, ms = 2000) { clock.advance(ms); last = reading; for (const cb of listeners) cb(reading); await settle(); },
 		async pass(ms: number) { clock.advance(ms); await settle(); },
-		async add(over: Record<string, unknown> = {}) { const r = await watches.add({ session: "s1", workspace: "w1", key: "u1", ...over } as never); await settle(); return r; },
+		async add(over: Record<string, unknown> = {}) { const r = await watches.add({ session: "s1", workspace: "w1", key: "u1", everyChange: true, ...over } as never); await settle(); return r; },
 	};
 }
+
+test('a default watch retains progress across restart and reports it on the next blocking change', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'quiet-watch-')), file = join(dir, 'watches.json'); dirs.push(dir);
+	const w = world({ file }); await w.add({ everyChange: undefined });
+	const child = unit({ key: 'child', name: 'worker' });
+	await w.beat(netOf([unit({ mark: 'commanding', subs: [child] })]));
+	const net = netOf([unit({ subs: [child], todo: { done: 1, total: 3 } })]);
+	await w.beat(net); assert.equal(w.sent.length, 0);
+	assert.match(JSON.stringify(w.watches.list('s1')), /worker/);
+	w.watches.stopAll(); const b = world({ file, clock: w.clock, net }); b.watches.start(); await settle();
+	assert.equal(b.sent.length, 0); await b.beat(netOf([unit({ mark: 'waiting' })]));
+	assert.match(b.sent[0]!.text, /waiting.*worker.*todo 1\/3/); b.watches.stopAll();
+});
+
+test('only edges needing attention wake by default', () => {
+	const before = signals({ ok: true, unit: { mark: 'working' } });
+	for (const state of ['stalled', 'idle', 'offline', 'gone', 'expired', 'finished', 'failed', 'blocked', 'asking']) assert.ok(actionable(state, before, before), state);
+	for (const unit of [{ mark: 'waiting' }, { mark: 'error' }, { mark: 'done' }, { mark: 'idle' }, { state: 'blocked' }, { state: 'asking' }, { train: { status: 'stale' } }, { train: { status: 'ended' } }, { train: { status: 'live', step: 'test failed' } }, { monitors: [{ id: '1', status: 'done' }] }]) {
+		const after = signals({ ok: true, unit });
+		assert.ok(actionable('changed', before, after), JSON.stringify(unit));
+		assert.ok(!actionable('changed', after, after));
+	}
+	for (const unit of [{ waits: [{ id: 'L1' }] }, { monitors: [{ id: '1', status: 'running' }] }, { subs: [{ name: 'a', mark: 'working' }] }]) {
+		const active = signals({ ok: true, unit });
+		assert.ok(!actionable('changed', before, active)); assert.ok(actionable('changed', active, before));
+	}
+	const busy = signals({ ok: true, unit: { subs: [{ name: 'a', mark: 'working' }, { name: 'b', mark: 'working' }] } });
+	assert.ok(!actionable('changed', busy, signals({ ok: true, unit: { train: { status: 'live', step: 'test passed' }, subs: [{ name: 'a', mark: 'done' }, { name: 'b', mark: 'working' }] } })));
+});
 
 const marks = ["waiting", "error", "working"] as const;
 const two = (a: Unit["mark"], b: Unit["mark"]) => netOf([unit({ mark: a }), unit({ id: "u2", key: "u2", name: "api", mark: b })]);

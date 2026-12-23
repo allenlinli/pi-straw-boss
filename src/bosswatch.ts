@@ -12,7 +12,7 @@ import type { Kit } from "./state.ts";
 // follow-up) or starts a turn when the main is idle; it never steers. The channel registers at the first `boss_watch` and at each join that finds a watch of this session on the server, so a /reload keeps receiving.
 
 export const WATCH_MESSAGE = "straw-boss-watch";
-export const WATCH_DESCRIPTION = "Main/train: watch one net unit; don't poll. Wakes for mark, monitor status/exit, todo progress, train step, subagents, stalled/idle, link wait, offline, gone or expired. Latest state only, max 1/min/watch and 12/hour, after any busy turn.";
+export const WATCH_DESCRIPTION = "Main/train: watch one net unit; don't poll. Wakes for blocks, stalls, idle, offline, endings and failures. Progress comes with the next wake or list. Max 1/min/watch and 12/hour, after any busy turn.";
 const MIN_MS = 60_000, MAX_MS = 48 * 3_600_000;
 
 /** A length: `90s`, `20m`, `2h`, or plain milliseconds. */
@@ -57,25 +57,26 @@ export function createBossWatch({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?
 					quiet: Type.Optional(Type.String({ description: "Stalled after no activity (min 1m; e.g. 30m, 2h)." })),
 					idle: Type.Optional(Type.String({ description: "Idle threshold (min 1m)." })),
 					until: Type.Optional(Type.String({ description: "How long the watch lasts. Default 48h for a standing main, 6h otherwise. Maximum 48h." })),
+					everyChange: Type.Optional(Type.Boolean({ description: 'Wake on progress too.' })),
 					stop: Type.Optional(Type.Boolean({ description: "true: end the watch on key." })),
 				}),
-				execute: async (_id, { key, quiet, idle, until, stop }) => {
+				execute: async (_id, { key, quiet, idle, until, stop, everyChange }) => {
 					if (s.isTower || role() === "tower") throw new Error("A tower does not watch: the head tower's auto-watch is its watch");
 					if (role() !== "main" && role() !== "train") throw new Error("Only a tab's main or a train watches; call boss_promote first if your work grows");
 					if (s.remoteOrigin || d.remote()) throw new Error("A teammate's turn cannot set this main's watches");
 					const reply = (text: string, details: unknown) => ({ content: [{ type: "text" as const, text }], details });
 					if (key === undefined) {
 						// With the registration secret when it can be had, so a main sees its wards' files (sb_ward's, wardtool.ts); else the plain list.
-						const rows = (await (d.owned && role() === "main" ? d.owned({ cmd: "watch-list", session: me() }).catch(() => ask({ cmd: "watch-list", session: me() })) : ask({ cmd: "watch-list", session: me() }))).watches as { key: string; until: number; newest?: { line: string } }[];
-						return reply(rows.length ? rows.map((r) => `- ${r.newest?.line ?? `watch ${r.key}`} (until ${new Date(r.until).toTimeString().slice(0, 5)})`).join("\n") : "You watch nothing.", { watches: rows });
+						const rows = (await (d.owned && role() === "main" ? d.owned({ cmd: "watch-list", session: me() }).catch(() => ask({ cmd: "watch-list", session: me() })) : ask({ cmd: "watch-list", session: me() }))).watches as { key: string; until: number; progress?: string[]; everyChange?: boolean; newest?: { line: string } }[];
+						return reply(rows.length ? rows.map((r) => `- ${r.newest?.line ?? `watch ${r.key}`} (until ${new Date(r.until).toTimeString().slice(0, 5)}${r.everyChange ? ', every change' : ''})${r.progress?.length ? ` · progress: ${r.progress.join(' → ')}` : ''}`).join("\n") : "You watch nothing.", { watches: rows });
 					}
 					if (stop) return (await (key.startsWith("ward:") && d.owned ? d.owned : ask)({ cmd: "watch-stop", session: me(), key }), reply(`Stopped watching ${key}.`, { key, stopped: true }));
 					if (!towerRunsEnabled(cfg.stateDir ?? guiDir)) throw new Error("tower runs are off on this computer (towerRuns.enabled is false): boss_watch needs the workspace's tower identity of the sb server, which sends the wakes. Watch with MonitorCreate instead");
 					const quietMs = span("quiet", quiet), idleMs = span("idle", idle), untilMs = span("until", until) ?? (role() === "main" && s.duty === "standing" ? MAX_MS : undefined);
 					await d.openTower(undefined, true); // the workspace's tower identity sends the lines, as it carries call_tower
 					try { d.control.register(); } catch (error) { throw new Error(`boss_watch cannot listen for the server's lines: ${(error as Error).message}`); }
-					const added = (await ask({ cmd: "watch-add", session: me(), workspace: s.at.workspaceId, key, ...(quietMs ? { quietMs } : {}), ...(idleMs ? { idleMs } : {}), ...(untilMs ? { untilMs } : {}) })).watch as { until: number; line: string };
-					return reply(`Watching ${key} until ${new Date(added.until).toTimeString().slice(0, 5)}. Now: ${added.line}. Each change comes to you as one message, after your turn while you work; do not poll it in your own turns. boss_watch with stop ends it.`, { key, until: added.until });
+					const added = (await ask({ cmd: "watch-add", session: me(), workspace: s.at.workspaceId, key, ...(everyChange ? { everyChange } : {}), ...(quietMs ? { quietMs } : {}), ...(idleMs ? { idleMs } : {}), ...(untilMs ? { untilMs } : {}) })).watch as { until: number; line: string };
+					return reply(`Watching ${key} until ${new Date(added.until).toTimeString().slice(0, 5)}. Now: ${added.line}. ${everyChange ? 'Each change' : 'A change needing attention, with recent progress,'} comes to you as one message, after your turn while you work; do not poll it in your own turns. boss_watch with stop ends it.`, { key, until: added.until });
 				},
 			});
 		},

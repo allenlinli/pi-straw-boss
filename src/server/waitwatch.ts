@@ -125,7 +125,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 						delivery ??= await d.waitDelivery();
 						if (!delivery) return nudges.finish(false);
 						const to = await owner(w, l, delivery.live);
-						if (to) nudge(to);
+						if (to && (!l.startsWith('todo:') || headOf(to) !== target)) nudge(to);
 					}
 					if (!w.session) continue;
 					for (const [car, event] of progress.get(l) ?? []) {

@@ -1,13 +1,20 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { holdFault, validRun } from "./queuehold.ts";
-import { directory, pending } from "./queuejournal.ts";
+import { directory, pending, quarantineCount } from "./queuejournal.ts";
 import type { RunCore } from "./runcore.ts";
 import type { Svc } from "./runtypes.ts";
 import { listRuns, type RunRecord, saveExitWait, waitingExit, withCovers } from "./towerrunstore.ts";
 import { readQueue, safe, towerDir } from "./towerstore.ts";
 
 /** The service and activation loop are shared; a bad record must stop only its own local queue. */
+export function showQuarantine(c: RunCore, svc: Svc) {
+	try {
+		const { count: n, at } = quarantineCount(towerDir(c.slot, svc.ref.workspace));
+		svc.quarantine = n ? { id: "quarantine", kind: "late", level: "warning", at, text: `${n} quarantined ${n === 1 ? 'event awaits' : 'events await'} review.` } : undefined;
+	} catch { svc.quarantine = { id: 'quarantine', kind: 'late', level: 'warning', at: 0, text: 'Cannot read quarantine count; check the queue archive.' }; }
+}
+
 export function blockQueue(c: RunCore, svc: Svc, reason: "evidence" | "exit" = "evidence") {
 	if (svc.queueBlocked === reason) return;
 	svc.queueBlocked = reason;
@@ -79,6 +86,7 @@ export function recoverQueue(c: RunCore, svc: Svc, trigger: "attach" | "release"
 		const batch = holdFault(slot, ws, last, c.now());
 		if (waiting) saveExitWait(slot, ws);
 		if (batch && "count" in batch) {
+			showQuarantine(c, svc);
 			svc.ref.quarantined?.();
 			c.log.line("queue-recovered", { workspace: ws, count: batch.count });
 		}

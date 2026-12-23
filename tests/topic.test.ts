@@ -192,7 +192,7 @@ test("migration: a main with no topic keeps working; sb derives a provisional to
 	const board = (await a.tool("board_read", { level: "detail", name: "sb main" })).details as { local: { main: string; topic?: { name: string; repos: string[]; provisional?: string } }[] };
 	assert.deepEqual(board.local.find((x) => x.main === "sb main")?.topic, { name: "sb main", scope: t.scope, repos: ["pi-straw-boss"], provisional: "derived" });
 	assert.ok(a.active?.includes("boss_topic"), "boss_topic is active for a main");
-	assert.match(a.tools.get("boss_topic")!.description, /Once the tower records it, sb refuses workers, worktrees and todos outside it; while it is provisional, sb lets them through and tells you to ask the tower to confirm\./, "the description says when sb refuses");
+	assert.match(a.tools.get("boss_topic")!.description, /Workers, worktrees and todos outside it proceed with a notice\./, "the description names the notice");
 	assert.match(textOf(await a.tool("boss_topic", {})), /Your topic: «sb main» \(pi-straw-boss\) \[provisional: derived\].*call_tower why blocked/);
 });
 
@@ -324,7 +324,7 @@ test("boss_open_main records the tower's topic for the main it opens, before the
 	const id = (opened.details as { main: string }).main, t = readTopic(topicsDir(world.stateDir), id)!;
 	assert.deepEqual([t.by, t.name, t.scope, t.repos, t.tower], ["tower", "ttt fixes", "ttt and pi-team-work", [r.ttt, "pi-team-work"], "tower-wA"]);
 	const handoff = world.broker.delivered.find((d) => d.to === id)!.message;
-	assert.match(handoff, /Topic \(recorded by the tower; sb refuses workers, worktrees and todos outside it, and boss_topic narrows it\): «ttt fixes» \(ttt, pi-team-work\): ttt and pi-team-work\nmodel: pi default \(no categories\)\nRequest, verbatim:\nfix ttt$/);
+	assert.match(handoff, /Topic \(recorded by the tower; sb flags work outside it without blocking it, and boss_topic narrows it\): «ttt fixes» \(ttt, pi-team-work\): ttt and pi-team-work\nmodel: pi default \(no categories\)\nRequest, verbatim:\nfix ttt$/);
 	const other = world.agent({ id: "sender-2", name: "other", pane: "wA:p2", tab: "wA:t2" });
 	await other.start();
 	await other.promote();

@@ -61,6 +61,21 @@ test('one owner reminder covers the same link on two todos and an item; retries 
 	assert.equal(Object.keys(journal(w.dir)).filter(k => k.startsWith('nudge:') && k.endsWith(':3')).length, 3);
 });
 
+test('a moved todo nudges another owner, never the waiter or its successor', async () => {
+	const w = rig(), target = 't_zyxwvutsrq', wait = waits(`todo:${target}`);
+	const tasks = [{ id: 9, uid: target, status: 'pending' }];
+	const index = waitIndexer()({ tasks }, start);
+	w.at(first);
+	await w.tick({ ...wait, ...index, waits: wait.waits });
+	w.at(first + day);
+	writeHeir(w.dir, poster, heir, start); w.live.add(heir);
+	await w.tick(wait, cap(heir, index));
+	await w.tick({ ...wait, session: heir }, cap(poster, index));
+	assert.equal(w.notices.length, 0);
+	await w.tick(wait, cap(owner, index));
+	assert.deepEqual(w.notices.map(n => n.to), [owner]);
+});
+
 const journal = (dir: string) => JSON.parse(readFileSync(join(dir, 'pool', '_sent.json'), 'utf8')) as Record<string, number>;
 test('an ended lineage leaves no reminder rows behind once the seven-day retention expires', async () => {
 	const w = rig(); w.at(first); await w.tick(waits(car)); assert.equal(w.notices.length, 1);

@@ -42,7 +42,7 @@ export interface WatchReadDeps {
 }
 export type State = "changed" | "stalled" | "load" | "idle" | "waiting" | "offline" | "unchanged" | "expired" | "gone";
 
-type Holder = Pick<Unit, "mark" | "note" | "todo" | "background" | "monitors" | "ticks"> & { key: string; id?: string; duty?: string; subs?: Unit[] };
+type Holder = Pick<Unit, "asks" | "pending" | "ended" | "mark" | "note" | "todo" | "background" | "monitors" | "ticks"> & { key: string; id?: string; duty?: string; subs?: Unit[] };
 interface Seen { unit: Holder; train?: YardTrainRow }
 /** What a stamp carries besides the instance: the facts' hash, the move the last `stalled` was told for (0: none), the short ids of the monitors whose load was told, the waits' hash, and the idle spell and stale status told (0: none). */
 interface Told { hash: string; stalled: number; load: string[]; waits: string; idle: number; offline: number }
@@ -61,22 +61,24 @@ const waitFact = (w: YardTrainRow["steps"][number]["waits"][number]) => ("load" 
 /** The facts that wake a hold, as one hash. */
 function factsOf({ unit, train }: Seen): string {
 	return short(JSON.stringify([
-		unit.mark, unit.background, (unit.monitors ?? []).map((m) => [m.id, m.status, m.exit ?? null]), unit.todo ? [unit.todo.done, unit.todo.total, unit.todo.now ?? null] : null,
+		unit.mark, unit.asks, unit.pending?.callId, unit.ended, unit.background, (unit.monitors ?? []).map((m) => [m.id, m.status, m.exit ?? null]), unit.todo ? [unit.todo.done, unit.todo.total, unit.todo.now ?? null] : null,
 		train ? [train.state, train.round ?? null, train.steps.map((s) => [s.id, s.status, s.round, s.outcome ?? null, s.status === "in_progress" ? s.waits.map(waitFact) : null])] : null,
-		(unit.subs ?? []).map((s) => [s.key, s.mark]),
+		(unit.subs ?? []).map((s) => [s.key, s.mark, s.asks, s.pending?.callId, s.ended]),
 	]), 16);
 }
 
 /** The unit as a reply shows it: no file, no transcript, no monitor command. */
 function viewOf({ unit, train }: Seen, now: number): Record<string, unknown> {
 	const monitor = (m: Monitor) => ({ id: m.id, status: m.status, ...(m.exit !== undefined ? { exit: m.exit } : {}), ...(m.last !== undefined ? { last: m.last } : {}), ...(m.load ? { load: { max: m.load.max, now: m.load.now } } : {}), ageMs: Math.max(0, now - m.at) });
+	const question = (u: Holder) => u.pending?.callId ? { question: short(u.pending.callId, 16) } : {};
 	const step = train && stepOf(train);
+	const failedSteps = train?.steps.filter(s => s.outcome === 'failed').map(s => s.id);
 	return {
-		mark: unit.mark, ...(unit.background ? { background: unit.background } : {}), ...(unit.note ? { note: unit.note } : {}), ...(unit.duty ? { duty: unit.duty } : {}),
+		mark: unit.mark, ...question(unit), ...(unit.pending?.callId || unit.asks ? { asking: true } : {}), ...(unit.ended ? { finished: true } : {}), ...(unit.background ? { background: unit.background } : {}), ...(unit.note ? { note: unit.note } : {}), ...(unit.duty ? { duty: unit.duty } : {}),
 		...(unit.todo ? { todo: { done: unit.todo.done, total: unit.todo.total, ...(unit.todo.now ? { now: unit.todo.now } : {}) } } : {}),
 		...(unit.monitors?.length ? { monitors: unit.monitors.map(monitor) } : {}),
-		...(train ? { train: { status: train.state, ...(step ? { step: `${step.id} ${step.kind} ${step.name} ${step.status}${step.outcome ? ` ${step.outcome}` : ""}` } : {}), ...(step?.status === "in_progress" && step.waits.length ? { waits: waitMessage(step.waits) } : {}) } } : {}),
-		...(unit.subs?.length ? { subs: unit.subs.map((s) => ({ name: s.name, mark: s.mark })) } : {}),
+		...(train ? { train: { status: train.state, ...(failedSteps?.length ? { failedSteps } : {}), ...(step ? { step: `${step.id} ${step.kind} ${step.name} ${step.status}${step.outcome ? ` ${step.outcome}` : ""}` } : {}), ...(step?.status === "in_progress" && step.waits.length ? { waits: waitMessage(step.waits) } : {}) } } : {}),
+		...(unit.subs?.length ? { subs: unit.subs.map((s) => ({ name: s.name, ...question(s), mark: s.pending?.callId || s.asks ? 'asking' : s.ended && s.mark !== 'error' ? 'finished' : s.mark })) } : {}),
 	};
 }
 
@@ -172,7 +174,7 @@ export function createWatchRead(d: WatchReadDeps) {
 		if (fresh.length) return (told.load = over), answer("load", hold, at, seen, more);
 		if (q.idleMs !== undefined && since !== undefined && at - since >= q.idleMs && told.idle !== since) return (told.idle = since), answer("idle", hold, at, seen, more);
 		const quiet = quiets.get(q.key);
-		if (!(seen.unit.mark === "commanding" && (seen.unit.background || seen.unit.monitors?.some(m => m.status === "running"))) && q.quietMs !== undefined && quiet && quiet.at - quiet.from >= q.quietMs && told.stalled !== quiet.move) return (told.stalled = quiet.move), answer("stalled", hold, at, seen);
+		if (!(seen.unit.mark === "commanding" && (seen.unit.background || seen.unit.monitors?.some(m => m.status === "running"))) && q.quietMs !== undefined && quiet && quiet.at - quiet.from >= q.quietMs && told.stalled !== quiet.move) return (told.stalled = quiet.move), answer("stalled", hold, at, seen, more);
 		return undefined;
 	};
 

@@ -284,6 +284,7 @@ export interface Svc {
 	holdReported?: boolean;
 	recovery?: CrashRetry;
 	/** The server could not verify the queue. A Retry or boss event cannot lift this hold. */
+	quarantine?: Notice;
 	queueBlocked?: "evidence" | "exit";
 	/** The last local start failed because the standing pane runs a program of the boss's (its names): a held service starts again when the pane is free (standing.ts). */
 	paneBusy?: string[];

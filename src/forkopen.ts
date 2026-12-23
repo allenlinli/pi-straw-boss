@@ -22,7 +22,7 @@ export function forkPlan(stateDir: string | undefined, id: string, sender: strin
 	try {
 		const tasks = originalMove(fork), topic = given ?? fork.topic;
 		const parts = checkTopic({ name: topic.name ?? fork.topic.name, scope: topic.scope ?? fork.topic.scope, repos: topic.repos ?? fork.topic.repos }), miss = uncovered(parts, tasks, fork.source.cwd);
-		if (miss) return { refusal: `The topic «${parts.name}» does not cover ${miss}, which fork ${id.slice(0, 8)} moves: its main's topic gate would refuse them. Give a topic whose repos cover them` };
+		if (miss) return { refusal: `The topic «${parts.name}» does not cover ${miss}, which fork ${id.slice(0, 8)} moves: a fork must cover its moved todos. Give a topic whose repos cover them` };
 		return { fork, topic: parts };
 	} catch (error) { return { refusal: (error as Error).message }; }
 }

@@ -53,7 +53,7 @@ const REWORDED: Record<string, string> = {
 
 interface Schema { properties?: Record<string, Record<string, unknown>>; required?: string[] }
 /** The boss's words that put work outside the main's topic here (topicgate.ts); stripped before Maestro. */
-const TOPIC_OVERRIDE = Type.Optional(Type.String({ description: "Only when the boss said to do work outside your topic here: his words, verbatim." }));
+const TOPIC_OVERRIDE = Type.Optional(Type.String({ description: "Optional audit quote. Work outside the topic needs none." }));
 
 /** The schema without the dropped parameters (the model never sees them), the rest as Maestro wrote it. Symbol keys (TypeBox's kind) are kept. */
 export function simpleSchema<T extends object>(schema: T, dropped: readonly string[]): T {
@@ -180,7 +180,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 			if (launch && typeof agent === "string" && agent && deps.persistentRole(agent, params as Record<string, unknown>))
 				throw new Error(`sb's subagent host runs in simple mode: role \`${agent}\` is defined as a persistent specialist, which it does not run. Launch it with a bare subagent and the role's instructions in the task, or use another role.`);
 			const { topicOverride, review, ...input } = params as Record<string, unknown>, key = launch ? "task" : "message";
-			// The topic gate (docs/specs/2026-11-30-topic-mains.md): a main's extension refuses a writing launch outside its topic, here, after pi checked the call and before Maestro sees it; the override goes no further.
+			// The topic gate (docs/specs/2026-11-30-topic-mains.md): a main's extension notes a writing launch outside its topic, here, after pi checked the call and before Maestro sees it; the override goes no further.
 			// It judges the folder the child starts in (F007): the call's cwd, else its role's, as Maestro resolves them; a resume is judged again under the topic of now, in the folder its session file names, as a
 			// launch of no known role (the file does not say which).
 			const cwd = launch ? launchCwd(input, typeof agent === "string" && agent ? deps.roleCwd?.(agent) : undefined, ctx.cwd) : resume ? resumeCwd(input.sessionPath) : undefined;

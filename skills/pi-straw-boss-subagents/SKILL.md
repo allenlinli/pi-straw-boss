@@ -31,10 +31,13 @@ The simple mode has no persistent specialists (`subagent_send`, `subagent_stop`)
 | `solutionSpace` | One or two sentences on how open the work is (fix given, or causes still open). The child gets it as `PI_SUBAGENT_SOLUTION_SPACE`. |
 | `item` | The todo this launch works on (its uid or `<session8>#<id>`). Optional: a quick scout or check off the plan is launched without it, and that is a normal worker. |
 | `cwd` | The child's working directory. For a parallel writer, create the worktree yourself (`git worktree add`) and pass its path. |
-| `topicOverride` | Only when the boss said to do work outside your topic here: his words, verbatim, from his message in this session. |
+| `topicOverride` | Optional audit quote from the boss's terminal prompt in this session. A topic notice requires no override. |
 | `systemPrompt`, `skills`, `tools`, `fork`, `interactive` | As their descriptions say. |
 
-A tab's main is held to its topic (`boss_topic`): a writing launch (any role but `reader`, `scout`, `reviewer`, `adversarial-reviewer`, `media-tester`, `visual-tester`, or a research or review role; a bare launch writes) whose `cwd` is in a repository outside the topic is refused, and so are a `git worktree add` or a new branch there and a todo anchored there. The refusal gives the `call_tower` arguments (`why: "route"`, the repository as `route`) that hand the work to the tower, which routes it to that topic's main or opens one. Only the tower widens a topic. A tower, a train, an integrator, and a chatter are not held to one.
+For a tab's main, a writing launch or resume outside its topic (`boss_topic`) proceeds with one notice per target, as does creating a worktree, branch or todo there.
+The notice names known owners and gives the `call_tower` arguments (`why: "route"`, the repository or app path as `route`) to hand the work off.
+Only the tower confirms or widens a topic.
+Read-only roles get no notice. Towers, trains, integrators and chatters have no topic.
 
 Name coordinated children `<task>-<role>[-n]`, for example `login-api`.
 

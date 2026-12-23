@@ -155,12 +155,21 @@ test("a second heads-up on the same resource from another main wakes the tower w
 	await until(() => replies("main-1").length === 1, "the first heads-up answered");
 	tower().incoming(b, call(b, "h2", "restoring moldplan_staging from backup until 23:59", "shared", false));
 	const id = await runOf(1);
-	const got = await drain(s, (await claimed(s, id)).token);
-	assert.equal(got.length, 2, JSON.stringify(got));
+	const { token } = await claimed(s, id);
+	const got = await drain(s, token);
+	assert.equal(got.length, 1, JSON.stringify(got));
+	assert.equal((await ask(s, { cmd: "run-done", token, note: "handled clash" })).ok, true);
 	assert.match(got[0]!, /Heads-up clash, seen by sb: «web-main» \(main-2\).*overlaps the heads-up of «docs-main» \(main-1\).*on «moldplan_staging»/);
-	assert.equal(got[1], "restoring moldplan_staging from backup until 23:59");
+	assert.match(got[0]!, /restoring moldplan_staging from backup until 23:59$/);
 	assert.equal(replies("main-2").length, 0, "the tower answers a clash, not the code");
 	assert.equal(book().find((e) => e.from.id === "main-2")?.woke, true);
+	world.live.delete(world.pis.get(id)!.pid);
+	await until(() => readRun(world.slot, 'wA', id)?.outcome, 'the first run to end');
+	tower().incoming(b, call(b, 'h3', 'checking moldplan_staging for 15 min', 'shared', false));
+	const next = await claimed(s, await runOf(2));
+	assert.equal((await ask(s, { cmd: 'run-done', token: next.token, note: 'too early' })).ok, false);
+	const later = await drain(s, next.token);
+	assert.equal(later.length, 1); assert.match(later[0]!, /Heads-up clash.*checking moldplan_staging/s);
 });
 
 test("a heads-up from the same main again, or after the other one ended, is no clash", async () => {
@@ -184,7 +193,7 @@ test("a heads-up that names what another main of the workspace has on its board 
 	const id = await runOf(1);
 	const got = await drain(s, (await claimed(s, id)).token);
 	assert.match(got[0]!, /overlaps the board of «web-main» \(main-2\), a main of the sender's workspace: «MP-5740 UAT on ws01 · recheck ws01 print», on «ws01»/);
-	assert.equal(got[1], "redeploying ws01 for 15 min");
+	assert.match(got[0]!, /redeploying ws01 for 15 min$/);
 	assert.equal(replies("main-1").length, 0);
 });
 
@@ -302,7 +311,8 @@ const intake = (ws: string, read: () => Promise<{ sessions: Session[]; ps: Pane[
 	const sent: { to: string; text: string }[] = [], n = { queued: 0, seen: 0 };
 	const record = { workspace: ws, label: `L-${ws}`, name: `tower · L-${ws}`, id: `sb-tower-${ws.toLowerCase()}`, pane: "", tab: "", seq: 0 } as unknown as ServiceRecord;
 	const client = { send: async (to: string, o: { text: string }) => (sent.push({ to, text: o.text }), { id: "x", delivered: true }) } as unknown as IntercomLike;
-	return { sent, n, i: { record, client, read, queue: () => void n.queued++, seen: () => void n.seen++ } };
+	const notes: string[] = [];
+	return { sent, n, notes, i: { record, client, read, queue: (note?: string) => { if (note) notes.push(note); n.queued++; }, seen: () => void n.seen++ } };
 };
 const netOf = (sessions: Session[], ps: Pane[]) => async () => ({ sessions, ps });
 
@@ -320,7 +330,7 @@ test("quiet-F001: each Herdr slot keeps its own logbook, so two servers never ov
 	await g1.gate.take(i1.i, a, call(a, "h1", "redeploying ws01 for 1h", "shared", false));
 	await g2.gate.take(i2.i, b, call(b, "h2", "restoring ws01 for 30 min", "shared", false));
 	assert.deepEqual([i1.n.queued, i2.n.queued], [0, 1], "the second slot's tower wakes on the first slot's heads-up");
-	assert.match(g2.notices[0]!, /overlaps the heads-up of «a-main» \(main-a\) of L-w1/);
+	assert.match(i2.notes[0]!, /overlaps the heads-up of «a-main» \(main-a\) of L-w1/);
 	assert.match(bookText(world.stateDir, now), /L-w1 \(w1\):[\s\S]*a landed[\s\S]*L-w1 \(w1 · 01234567\):[\s\S]*b landed/, "/boss board log reads both slots, each under its own");
 });
 
@@ -377,7 +387,7 @@ test("quiet-F004: a host and its endpoints (host:port, a URL) are one name, and 
 	const it = intake("wA", netOf([a, b], [pane("wB:p1"), pane("wB:p2")]));
 	await g.gate.take(it.i, a, call(a, "h1", "restarting ws01 for 10 min", "shared", false));
 	assert.equal(it.n.queued, 1, "another workspace's main calls this tower: the board of its own workspace is compared");
-	assert.match(g.notices[0]!, /overlaps the board of «db-main» \(main-2\), a main of the sender's workspace/);
+	assert.match(it.notes[0]!, /overlaps the board of «db-main» \(main-2\), a main of the sender's workspace/);
 });
 
 test("quiet-F005: the read mark moves only to the last row a run was shown at its start, not past the rows the brief left out or a refresh added", async () => {
@@ -451,7 +461,7 @@ test("quiet-F010: two heads-ups whose net reads overlap still see each other's c
 	release();
 	await Promise.all([ta, tb]);
 	assert.deepEqual([ia.n.queued, ib.n.queued], [0, 1], "the second to be written wakes the tower");
-	assert.match(g.notices[0]!, /«db-main» \(main-2\).*overlaps the heads-up of «ops-main» \(main-1\).*on «ws01»/);
+	assert.match(ib.notes[0]!, /«db-main» \(main-2\).*overlaps the heads-up of «ops-main» \(main-1\).*on «ws01»/);
 	assert.equal(ia.sent.length + ib.sent.length, 1, "only the first hears go ahead");
 });
 
@@ -471,7 +481,7 @@ test("quiet-F010: a heads-up waits while another slot's server holds the logbook
 	naps.shift()!();
 	await taken;
 	assert.equal(it.n.queued, 1, "the heads-up the holder wrote under the lock is seen");
-	assert.match(notices[0]!, /overlaps the heads-up of «ops-main» \(main-1\)/);
+	assert.match(it.notes[0]!, /overlaps the heads-up of «ops-main» \(main-1\)/);
 });
 
 test("quiet-F010: a logbook lock that stays busy past its wait records the heads-up and wakes the tower, the safe way to be wrong", async () => {

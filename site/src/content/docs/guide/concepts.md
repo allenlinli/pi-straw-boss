@@ -143,7 +143,9 @@ There is no worker count limit. On an attended computer, a worker may queue at r
 
 A main or a train asks the sb server to watch one unit of the net with `boss_watch`: a main with its monitors and todos, a train, another subagent, or a teammate device's `link:` key.
 On a box's `link:<short>` watch, `activeMinutesAgo` tells you how many minutes ago a main last acted. An unchanged board line can be hours old while that main is working. Boxes that don't report activity omit the field.
-The server wakes the main with one line when the unit changes state, stalls, idles, or ends; no subagent watches, and the main checks nothing in its own turns.
+The server wakes the main for a block or question, a stall, idle, offline, disappearance, completion or failure, the end of a monitor or link wait, a stopped or failed train, or expiry.
+The next wake and the watch list include recent progress, such as completed todos and passing train steps.
+Set `everyChange: true` to wake on progress too.
 
 - `key`: the unit's session id or its key in the net;
 - `quiet` and `idle` (`30m`, `2h`; at least `1m`): when a stall or an idle spell matters;

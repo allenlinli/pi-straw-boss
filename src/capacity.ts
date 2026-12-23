@@ -324,8 +324,8 @@ export const underFor = (d: Pick<DeviceCap, "under">, now: number): number | und
 
 export const writeDevice = (dir: string, d: DeviceCap) => writeJson(dir, DEVICE, d);
 /** The device row the server wrote, when it is no older than `maxMs`: 5 minutes, or what a reader that knows better asks (the slot table in a wake's minute, heavyslots.ts). */
-export function readDevice(dir: string, now: number, maxMs = DEVICE_FRESH_MS): DeviceCap | undefined {
-	const raw = readJson(join(dir, DEVICE)) as Partial<DeviceCap> | undefined;
+export function readDevice(dir: string, now: number, maxMs = DEVICE_FRESH_MS, read: (file: string) => unknown = readJson): DeviceCap | undefined {
+	const raw = read(join(dir, DEVICE)) as Partial<DeviceCap> | undefined;
 	if (raw?.v !== 1 || num(raw.at, 0, 8.64e15) === undefined || now - raw.at! > maxMs || !Array.isArray(raw.mains)) return undefined;
 	return raw as DeviceCap;
 }

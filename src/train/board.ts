@@ -1,5 +1,6 @@
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { displayFiles } from "../displayfiles.ts";
 import { rowRefusal, type Risk, type Departs } from './risk.ts';
 import { FOLDER_CODE_RE, compareCodes, MAX_CAR_TICKETS, MAX_TICKET_CHARS, isCode, isObject, isoTime, jsonBytes, KINDS, MAX_SB_BYTES, type Holds, type Kind, type LoadSpec, isName, SHA_RE, kb } from "./spec.ts";
 import type { Clear, FactStep, StepStatus, TrainFacts, TrainState, Unwritten, Wait } from "./waits.ts";
@@ -329,12 +330,12 @@ function unwrittenClearsRefusals(value: unknown): string[] {
 }
 
 /** The clears of an unwritten train, beside its board file: none when there is no `clears.json`, and none when it does not read, which keeps what the train holds (the safe side); `problem` says why it was not taken. */
-export function readUnwrittenClears(boardFile: string): { clears: Clear[]; problem?: string } {
+export function readUnwrittenClears(boardFile: string, files?: TrainFiles): { clears: Clear[]; problem?: string } {
 	const file = join(dirname(boardFile), UNWRITTEN_CLEARS);
 	try {
 		if (!lstatSync(file, { throwIfNoEntry: false })) return { clears: [] };
 	} catch { /* the read says why */ }
-	const read = readJsonFile(file, MAX_BOARD_BYTES);
+	const read = readJsonFile(file, MAX_BOARD_BYTES, undefined, files);
 	if (!read.ok) return { clears: [], problem: `${UNWRITTEN_CLEARS}: ${read.reason}` };
 	const refusals = unwrittenClearsRefusals(read.value);
 	return refusals.length ? { clears: [], problem: `${UNWRITTEN_CLEARS}: ${reasonOf(refusals)}` } : { clears: (read.value as { clears: Clear[] }).clears };
@@ -392,13 +393,32 @@ export function capBoard(board: Board): Board {
 export type FileRead<T> = ({ ok: true } & T) | { ok: false; reason: string };
 
 /** A byte budget a reading spends file by file (the size of each file it reads): the server's look at the trains stops reading when it is spent (TY-F003). */
-export interface ReadBudget { left: number }
+export interface ReadBudget { left: number; files?: TrainFiles }
+
+type JsonRead = FileRead<{ value: unknown }>;
+/** Only the display seam keeps a reader between ticks. Validation, liveness and joins still run every time. */
+export const trainFiles = () => displayFiles<{ result: JsonRead; spent: number }>(({ result }) => result.ok || result.reason.startsWith("not JSON"));
+export type TrainFiles = ReturnType<ReturnType<typeof trainFiles>>;
+const spentReason = "the byte budget of this reading is spent";
+
+/** Reuse the bytes, not the allowance. Charge each logical read (even a second use for a car's life after its notice),
+ * so a warm cache neither extends the budget nor changes which later files fit. */
+export function readJsonFile(file: string, max: number, budget?: ReadBudget, files = budget?.files): JsonRead {
+	if (!files) return readDisk(file, max, budget);
+	const { result, spent } = files(file, () => {
+		const allowance = budget && { left: budget.left }, result = readDisk(file, max, allowance);
+		return { result, spent: budget && allowance ? budget.left - allowance.left : 0 };
+	}, `${max}:${!!budget}`);
+	if (budget && spent > budget.left) return { ok: false, reason: spentReason };
+	if (budget) budget.left -= spent;
+	return result;
+}
 
 /**
  * A JSON file a train's session could have written, read with no trust in the path: the descriptor is opened without following a link and without waiting for a writer (a FIFO opens at once), and what the file is and how big it is
  * are asked of that descriptor, so a file swapped for a FIFO or a device between a check and the read cannot block the caller or lift the cap (TY-F004). The read itself stops at `max` bytes. Never throws; a reason is the file's own.
  */
-export function readJsonFile(file: string, max: number, budget?: ReadBudget): { ok: true; value: unknown } | { ok: false; reason: string } {
+function readDisk(file: string, max: number, budget?: ReadBudget): JsonRead {
 	let fd: number | undefined;
 	try {
 		// Where the system has no O_NOFOLLOW (Windows) a link is refused by looking first.
@@ -407,7 +427,7 @@ export function readJsonFile(file: string, max: number, budget?: ReadBudget): { 
 		const stat = fstatSync(fd);
 		if (!stat.isFile()) return { ok: false, reason: "not a regular file" };
 		if (stat.size > max) return { ok: false, reason: `file is ${kb(stat.size)} KB, more than ${max / 1024} KB` };
-		if (budget && stat.size > budget.left) return { ok: false, reason: "the byte budget of this reading is spent" };
+		if (budget && stat.size > budget.left) return { ok: false, reason: spentReason };
 		if (budget) budget.left -= stat.size;
 		const buffer = Buffer.allocUnsafe(max + 1);
 		let length = 0;
@@ -430,7 +450,7 @@ export function readJsonFile(file: string, max: number, budget?: ReadBudget): { 
 		if (fd !== undefined) closeSync(fd);
 	}
 }
-const readFile = (file: string) => readJsonFile(file, MAX_BOARD_BYTES);
+const readFile = (file: string, files?: TrainFiles) => readJsonFile(file, MAX_BOARD_BYTES, undefined, files);
 
 const reasonOf = (list: string[]) => list.map((r) => r.replace(/^sb: /, "")).join("; ");
 
@@ -443,8 +463,8 @@ function safely<T>(read: () => FileRead<T>): FileRead<T> {
 	}
 }
 
-export const readBoard = (file: string): FileRead<{ board: Board }> => safely(() => {
-	const read = readFile(file);
+export const readBoard = (file: string, files?: TrainFiles): FileRead<{ board: Board }> => safely(() => {
+	const read = readFile(file, files);
 	if (!read.ok) return read;
 	const refusals = validateBoard(read.value);
 	if (refusals.length) return { ok: false, reason: reasonOf(refusals) };
@@ -457,31 +477,31 @@ export const readBoard = (file: string): FileRead<{ board: Board }> => safely(()
 /**
  * The `end.json` in a board's folder: undefined when there is none, and when it does not read or validate, since the board then reads as it did without one (stale, holding what it held), which is the safe side. `problem` says why it was not taken.
  */
-export function readEnd(boardFile: string): { end?: BoardEnd; problem?: string } {
+export function readEnd(boardFile: string, files?: TrainFiles): { end?: BoardEnd; problem?: string } {
 	const file = join(dirname(boardFile), "end.json");
 	try {
 		if (!lstatSync(file, { throwIfNoEntry: false })) return {};
 	} catch { /* the read says why */ }
-	const read = readJsonFile(file, MAX_END_BYTES);
+	const read = readJsonFile(file, MAX_END_BYTES, undefined, files);
 	if (!read.ok) return { problem: `end.json: ${read.reason}` };
 	const refusals = validateEnd(read.value);
 	return refusals.length ? { problem: `end.json: ${reasonOf(refusals)}` } : { end: read.value as BoardEnd };
 }
 
 /** The `stack.json` beside a board file: none when it is not there, `problem` when it is there and does not read or validate (the train is then unknown, §1). */
-export function readStackFile(boardFile: string): { stack?: StackFile; problem?: string } {
+export function readStackFile(boardFile: string, files?: TrainFiles): { stack?: StackFile; problem?: string } {
 	const file = join(dirname(boardFile), STACK_FILE);
 	try {
 		if (!lstatSync(file, { throwIfNoEntry: false })) return {};
 	} catch { /* the read says why */ }
-	const read = readJsonFile(file, MAX_STACK_BYTES);
+	const read = readJsonFile(file, MAX_STACK_BYTES, undefined, files);
 	if (!read.ok) return { problem: `${STACK_FILE}: ${read.reason}` };
 	const refusals = validateStack(read.value);
 	return refusals.length ? { problem: `${STACK_FILE}: ${reasonOf(refusals)}` } : { stack: read.value as StackFile };
 }
 
-export const readYard = (file: string): FileRead<{ yard: Yard }> => safely(() => {
-	const read = readFile(file);
+export const readYard = (file: string, files?: TrainFiles): FileRead<{ yard: Yard }> => safely(() => {
+	const read = readFile(file, files);
 	if (!read.ok) return read;
 	const refusals = validateYard(read.value);
 	if (refusals.length) return { ok: false, reason: reasonOf(refusals) };
@@ -511,7 +531,7 @@ const dirs = (path: string, failed: string[]) => {
  * Every train's board under the state folder, the newest `max` (64 unless asked for more) by code, then listed by project and code; `truncated` when there are more. A folder that does not read shows as unreadable with its reason. Folders that are
  * not trains (the car files, the yard) are skipped. A folder that exists and cannot be listed (a permission, a descriptor limit, an I/O error) is in `unlisted` with the reason: what is in it is unknown, which the gate takes as a refusal.
  */
-export function readTrainboards(stateDir: string, opts: { project?: string; max?: number } = {}): { trains: BoardRead[]; truncated: boolean; unlisted: string[] } {
+export function readTrainboards(stateDir: string, opts: { project?: string; max?: number; files?: TrainFiles } = {}): { trains: BoardRead[]; truncated: boolean; unlisted: string[] } {
 	const root = trainboardDir(stateDir), found: { project: string; code: string }[] = [], unlisted: string[] = [];
 	const projects = (opts.project === undefined ? dirs(root, unlisted).filter(isName).sort() : isName(opts.project) ? [opts.project] : []);
 	for (const project of projects) for (const code of dirs(join(root, project), unlisted).filter((c) => FOLDER_CODE_RE.test(c)).sort(compareCodes)) found.push({ project, code });
@@ -520,8 +540,8 @@ export function readTrainboards(stateDir: string, opts: { project?: string; max?
 	const kept = [...found].sort((a, b) => compareCodes(a.code, b.code) || (a.project < b.project ? -1 : a.project > b.project ? 1 : 0)).slice(Math.max(0, found.length - max));
 	const trains = kept.sort((a, b) => (a.project < b.project ? -1 : a.project > b.project ? 1 : compareCodes(a.code, b.code))).map(({ project, code }): BoardRead => {
 		const file = join(root, project, code, "board.json");
-		const read = readBoard(file), ended = read.ok ? readEnd(file) : {}, stack = read.ok ? readStackFile(file) : {};
-		return { project, code, file, ...(read.ok ? { ...read, ...ended.end ? { end: ended.end } : {}, ...ended.problem ? { endProblem: ended.problem } : {}, ...stack.stack ? { stack: stack.stack } : {}, ...stack.problem ? { stackProblem: stack.problem } : {} } : read.reason === "cannot read: ENOENT" ? { ok: false, reason: "no board.json", unwritten: true, ...((c) => (c.length ? { clears: c } : {}))(readUnwrittenClears(file).clears) } : { ok: false, reason: read.reason }) } as BoardRead;
+		const read = readBoard(file, opts.files), ended = read.ok ? readEnd(file, opts.files) : {}, stack = read.ok ? readStackFile(file, opts.files) : {};
+		return { project, code, file, ...(read.ok ? { ...read, ...ended.end ? { end: ended.end } : {}, ...ended.problem ? { endProblem: ended.problem } : {}, ...stack.stack ? { stack: stack.stack } : {}, ...stack.problem ? { stackProblem: stack.problem } : {} } : read.reason === "cannot read: ENOENT" ? { ok: false, reason: "no board.json", unwritten: true, ...((c) => (c.length ? { clears: c } : {}))(readUnwrittenClears(file, opts.files).clears) } : { ok: false, reason: read.reason }) } as BoardRead;
 	});
 	return { trains, truncated: found.length > max, unlisted };
 }

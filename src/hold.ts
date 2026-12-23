@@ -14,12 +14,13 @@ export interface Holding { device: string; label: string; short: string; main: s
 /** `held`: the hold this box honours; `holds`: the holds this device has on teammates' boxes. */
 export interface HoldFile { v: 1; at: number; held?: HeldBy; holds?: Holding[] }
 const HOLD = "_hold.json";
+const json = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
 
 export const writeHold = (dir: string, f: HoldFile) => writeJson(dir, HOLD, f);
 /** The hold the box honours, when the file is under 5 minutes old (or `any` age) and names one. */
-export function readHold(dir: string, now: number, any = false): HeldBy | undefined {
+export function readHold(dir: string, now: number, any = false, read = json): HeldBy | undefined {
 	try {
-		const f = JSON.parse(readFileSync(join(dir, HOLD), "utf8")) as Partial<HoldFile>;
+		const f = read(join(dir, HOLD)) as Partial<HoldFile>;
 		const h = f.held as Partial<HeldBy> | undefined;
 		if (f.v !== 1 || typeof f.at !== "number" || (!any && now - f.at > DEVICE_FRESH_MS) || !h) return undefined;
 		return [h.team, h.device, h.label, h.short, h.by, h.byName].every((x) => typeof x === "string") && typeof h.since === "number" ? (h as HeldBy) : undefined;
@@ -79,9 +80,9 @@ export function readIgnored(dir: string, now: number): (Ignored & { at: number }
 export const addIgnored = (dir: string, now: number, i: Ignored) => writeJson(dir, IGNORED, { ignored: [...readIgnored(dir, now), { ...i, at: now }].slice(-50) });
 
 /** This device's holds on teammates' boxes as the capacity watch last saw them, when the file is fresh. */
-export function readHolding(dir: string, now: number): Holding[] {
+export function readHolding(dir: string, now: number, read = json): Holding[] {
 	try {
-		const f = JSON.parse(readFileSync(join(dir, HOLD), "utf8")) as Partial<HoldFile>;
+		const f = read(join(dir, HOLD)) as Partial<HoldFile>;
 		return f.v === 1 && typeof f.at === "number" && now - f.at <= DEVICE_FRESH_MS && Array.isArray(f.holds) ? f.holds.filter((h) => typeof h?.device === "string" && typeof h.label === "string" && typeof h.main === "string" && typeof h.since === "number").slice(0, 8) : [];
 	} catch { return []; }
 }

@@ -138,7 +138,8 @@ export function netSource(env: { leads?: () => ReadonlySet<string>; auto?: () =>
 		refs = next;
 		const seen = lately(net); // after the dialogs and the finished: the marks the page shows
 		if (lite) return seen; // a timer's reading (the backstop, the dialog forwarder): the registry and the dialogs' binding, not what only the page draws
-		const board = env.board?.rows(seen, live.map((x) => x.id)), cap = board && env.board?.capacity?.(), pool = board && env.board?.pool?.(), boarded = board ? { ...seen, board, ...(cap ? { capacity: cap } : {}), ...(pool ? { pool } : {}) } : seen, snap = env.auto?.(), able = env.autoable?.() ? { ...boarded, autoable: true as const } : boarded, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
+		const files = env.board?.begin?.();
+		const board = env.board?.rows(seen, live.map((x) => x.id), files), cap = board && env.board?.capacity?.(files), pool = board && env.board?.pool?.(), boarded = board ? { ...seen, board, ...(cap ? { capacity: cap } : {}), ...(pool ? { pool } : {}) } : seen, snap = env.auto?.(), able = env.autoable?.() ? { ...boarded, autoable: true as const } : boarded, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
 		if (!yards) return shown;
 		const load = env.trainyard!.load();
 		return { ...shown, yards, ...(load ? { load } : {}) };

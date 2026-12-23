@@ -26,6 +26,7 @@ import { TRAIN, type TrainId, trainFromToken } from "../trainrole.ts";
 import { slotOf } from "./record.ts";
 import { trainOpenOf } from "./towerstore.ts";
 import { archiveCommand } from "./archivecli.ts";
+import { waitsCommand } from "./carwaits.ts";
 import { ownFile } from "../netdata.ts";
 
 // The `train` commands of cli.mjs (docs/specs/2026-11-07-train-workers.md §9.2): `gate` (traingate.ts), `check`, `status`, `clear`, `end`. Kept out of cli.ts (procscli.ts is the model). Exit codes: `gate` as the wrapper
@@ -77,8 +78,9 @@ export async function runTrain(flags: Record<string, string | true>, io: TrainIo
 		case "clear": return await clear(flags, io);
 		case "end": return await end(flags, io);
 		case "archive": return flags.on === true && flags.off === true ? usage(io, "--on or --off, not both") : await archiveCommand(flags, io);
+		case "waits": return await waitsCommand(flags.json === true, io);
 	}
-	return usage(io, "train needs gate, check, status, clear, end, notices or archive");
+	return usage(io, "train needs gate, check, status, clear, end, notices, archive or waits");
 }
 
 // ---- check

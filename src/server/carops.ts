@@ -13,7 +13,7 @@ import { waitDelivery } from './waitdelivery.ts';
 import { CarNotices, TICK_MS } from "./carnotices.ts";
 import { postSteps } from "./carsteps.ts";
 import { landingWord } from "./landingword.ts";
-import { trainEnds } from "./waitresolve.ts";
+import { linkEnds } from "./linkends.ts";
 import { seatMain } from "../seat.ts";
 import { CarTodos, type MoveReport } from "./cartodos.ts";
 import { roleFiles } from "../roles.ts";
@@ -160,7 +160,7 @@ export function startCars(o: StartCars): Cars {
 	o.stops.push(() => book.flush());
 	// A coordinator that cannot be told, whose work a live session took over (a rotation or a handover), has the notice sent there by code (docs/specs/2026-12-02-tower-direct.md §3).
 	const wrapped = (id: string) => endedByWrap(o.slot.stateDir, id), successor = async (id: string, path?: string[]) => successorOf(id, handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), "", path);
-	const ends = trainEnds(o.slot.stateDir, () => book.waitCars(), o.now);
+	const ends = linkEnds(o.slot.stateDir, () => book.waitCars(), o.now);
 	todos = new CarTodos({ book, now: o.now, successor, departures: () => book.departures(), over: ends, log: o.log, kick: () => notices?.kick() });
 	// A sender that wrapped or died left its steps after the landing to nobody: they go to the pool of the integrator's project.
 	const post = async (file: CarFile, entry: StateEntry) => {

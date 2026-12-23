@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { ABSENT_LOOKS, BLOCKED_LOOKS, CAR_TODOS, createCarTodos, waitingOn } from "../src/cartodo.ts";
 import { type CarFile, type CarTodo, emptyCar, type NoticeRecord } from "../src/train/cars.ts";
 import { type ForwardRecord } from "../src/server/carbook.ts";
+import type { LinkEnd } from "../src/server/linkends.ts";
 import { carMoves, CarTodos, type Departure, HOLD_MS, type Move, type TodoLife } from "../src/server/cartodos.ts";
 
 // docs/specs/2026-12-23-car-settle.md, "The rule": the sender's todo by the state of its car. The server says what is due from its book (`carMoves`), the session writes it in its own ledger and says so.
@@ -84,7 +85,7 @@ test("a slip without a todo: the session is asked which one waited on the car", 
 
 // ---- the server: who is asked, and what a session's word changes
 
-function server(lives: TodoLife[], o: { successor?: Record<string, string>; forwards?: ForwardRecord[]; departures?: Departure[]; over?: Record<string, "landed" | "none"> } = {}) {
+function server(lives: TodoLife[], o: { successor?: Record<string, string>; forwards?: ForwardRecord[]; departures?: Departure[]; over?: Record<string, LinkEnd> } = {}) {
 	let clock = T0 + 60_000 * 1000;
 	const todos = new CarTodos({
 		now: () => clock, successor: (id) => o.successor?.[id] ?? id, departures: () => o.departures ?? [], over: async (link) => o.over?.[link],
@@ -148,9 +149,18 @@ test("a notice somebody must act on waits for the todo, then says what became of
 	assert.equal(s.todos.settles(ME), false, "a session that stops asking is told as before");
 });
 
+test("a car sent before the slip had these lines: what its todo still named comes back at the landing, since nobody was asked for it", () => {
+	const was = { uid: T, done: { received: { at: at(0), how: "moved", id: 3 } } }, states: State[] = [["received", 14], ["landed", 60]];
+	assert.deepEqual(due([life(A, states, { todo: undefined, record: was })]).map(([event, , f]) => [event, (f as { subject?: string }).subject, (f as { lines?: string[] }).lines]), [["todo:settle", undefined, undefined], ["todo:follow-up", "After MP-1 landed: what todo #3 still names",
+		["web landed 1.68.0 @ 9f9f9f9f9, train 1224ha", "The slip of this car did not say what comes after the landing. Do what todo #3 still names, or complete this one if that is nothing."]]]);
+	assert.deepEqual(events([life(A, states, { todo: undefined, then: [], record: was })]), ["todo:settle"], "then: none is an answer");
+	assert.deepEqual(events([life(A, states, { record: was })]), ["todo:settle"], "and so is a slip that sb filled in");
+	assert.deepEqual(events([life(A, states, { todo: undefined, record: { uid: "none", done: {} } })]), [], "no todo went with it");
+});
+
 const LEFT: Departure = { project: "acme", code: "2026-12-24-ha", session: "01a29c65-train", integrator: ME, at: at(5) };
 test("departure: the integrator's train todo is handed over to the train when it opened, once for each session of it; a wait on the train is over when it ended", async () => {
-	const s = server([], { departures: [LEFT], over: { "train:2026-12-24-ha": "landed", "train:2026-12-24-hb": "none" } });
+	const s = server([], { departures: [LEFT], over: { "train:2026-12-24-ha": { line: "train 1224ha ended", at: at(90) } } });
 	assert.deepEqual((await s.todos.ask("someone", [])).moves, []);
 	const { moves: [gone] } = await s.todos.ask(ME, []);
 	assert.deepEqual([gone!.event, gone!.find, gone!.fields], ["todo:hand-over", { project: "acme", train: "2026-12-24-ha" }, { to: "train:2026-12-24-ha", receipt: "opened as session 01a29c65-train", line: "train 1224ha, session 01a29c65", at: at(5) }]);
@@ -158,8 +168,8 @@ test("departure: the integrator's train todo is handed over to the train when it
 	assert.equal(await s.todos.moved("someone", gone!.id, { ok: true }), false);
 	assert.equal(await s.todos.moved(ME, gone!.id, { none: true }), true, "the integrator completed it itself");
 	assert.deepEqual([(await s.todos.ask(ME, [])).moves, s.todos.openTrain("acme", "2026-12-24-ha")], [[], []]);
-	const { landed } = await s.todos.ask(ME, ["train:2026-12-24-ha", "train:2026-12-24-hb", "train:2026-12-24-hc"]);
-	assert.deepEqual(landed.map((l) => [l.link, l.line]), [["train:2026-12-24-ha", "train 1224ha ended"], ["train:2026-12-24-hb", "train 1224hb ended and landed nothing, so check what waited for it"]]);
+	const { landed } = await s.todos.ask(ME, ["train:2026-12-24-ha", "train:2026-12-24-hc"]);
+	assert.deepEqual(landed, [{ link: "train:2026-12-24-ha", line: "train 1224ha ended", at: at(90) }]);
 });
 
 test("a train waits an hour only for a todo that a session can move now", async () => {

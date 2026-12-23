@@ -18,6 +18,7 @@ import { slipTodos } from "../src/sliptodo.ts";
 import { snapshotScan } from "../src/todo.ts";
 import { endOf } from "../src/train/cars.ts";
 import { attachLedger, type Task } from "./ledger-fake.ts";
+import { attachReal, realLedger } from "./ledger-real.ts";
 import { carWorld, COORD, INTEG } from "./train-car-rig.ts";
 import { slipBlock } from "./train-guard-rig.ts";
 
@@ -71,9 +72,11 @@ export async function main(t: Scene, id = COORD) {
 	const { w } = t, bus = new Map<string, Set<(d: unknown) => void>>(), entries: object[] = [], tools = new Map();
 	const on = (c: string, fn: (d: unknown) => void) => { bus.set(c, (bus.get(c) ?? new Set()).add(fn)); return () => void bus.get(c)!.delete(fn); }, emit = (c: string, d: unknown) => { for (const fn of bus.get(c) ?? []) fn(d); };
 	const events = { on, emit };
-	attachLedger({ id, on, emit, tools, entries: { push: (e: object) => entries.push({ type: "custom", ...e }) } } as never, join(w.root, "moves"));
+	const agent = { id, on, emit, tools, entries: { push: (e: object) => entries.push({ type: "custom", ...e }) } } as never;
+	const real = realLedger ? await attachReal(agent, join(w.root, "journals"), t.project) : undefined, branch = real?.branch ?? (() => entries);
+	if (!real) attachLedger(agent, join(w.root, "moves"));
 	registerPoolFence({ pi: { events }, cfg: { now: w.now, cwd: () => t.project }, guiDir: w.stateDir, me: () => id } as never);
-	const file = join(w.root, "journals", `2026-11-07T00-00-00-000Z_${id}.jsonl`), scan = snapshotScan(), snapshot = () => scan(entries as never), msgs: string[] = [];
+	const file = real?.file ?? join(w.root, "journals", `2026-11-07T00-00-00-000Z_${id}.jsonl`), scan = snapshotScan(), snapshot = () => scan(branch() as never), msgs: string[] = [];
 	mkdirSync(dirname(file), { recursive: true });
 	const call = async (params: object): Promise<void> => { const r = await tools.get("todo").execute("c", params, undefined, undefined, { cwd: t.project }); if (r.isError) throw new Error(r.content[0].text); if ("session" in params) endCarry(w.stateDir, id); };
 	const net = { lose: 0 };
@@ -81,7 +84,7 @@ export async function main(t: Scene, id = COORD) {
 	const tasks = () => ((snapshot() as { tasks?: Task[] } | undefined)?.tasks ?? []), task = (n: number) => tasks().find((x) => x.id === n)!;
 	/** Its file and its role record, as a session that is there, or ended without a wrap, has them. */
 	const record = (over: object = {}) => {
-		writeFileSync(file, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
+		if (!real) writeFileSync(file, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
 		mkdirSync(dirname(recordPath(w.stateDir, file)), { recursive: true });
 		writeFileSync(recordPath(w.stateDir, file), JSON.stringify({ role: "main", pane: "wA:p1", tab: "wA:t1", workspace: "wA", file, at: w.now(), ...over }));
 	};
@@ -98,7 +101,7 @@ export async function main(t: Scene, id = COORD) {
 			return message;
 		},
 		claim: async (item: string): Promise<number> => {
-			const got = claimItem(w.stateDir, t.key, item, { by: id, now: w.now() });
+			const got = claimItem(w.stateDir, t.key, item, { by: id, now: w.now(), uids: new Set(tasks().flatMap((x) => x.uid ?? [])) });
 			if ("refusal" in got) throw new Error(got.refusal);
 			await call({ action: "import", path: got.file, append: true });
 			const n = tasks().at(-1)!.id;
@@ -106,7 +109,7 @@ export async function main(t: Scene, id = COORD) {
 			return n;
 		},
 		/** As `boss_wrap` leaves it: its claims name their cars, and its role record is gone. */
-		wrap: () => { keepCars(w.stateDir, id, entries); t.wrapped.add(id); t.live.delete(id); rmSync(recordPath(w.stateDir, file), { force: true }); },
+		wrap: () => { keepCars(w.stateDir, id, branch()); t.wrapped.add(id); t.live.delete(id); rmSync(recordPath(w.stateDir, file), { force: true }); },
 	};
 }
 export type Main = Awaited<ReturnType<typeof main>>;

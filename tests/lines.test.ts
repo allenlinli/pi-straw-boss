@@ -17,9 +17,9 @@ function world() {
 	const w = {
 		root, wall, gone, programs, dir: join(root, "box2"),
 		/** The line as one process sees it. */
-		process(line = "box2") {
+		process(line = "box2", runs = (p: { pid: number }) => programs.has(p.pid)) {
 			const me = ++pid;
-			return { pid: me, line: openLine({ root, line, now: wall.now, mono: wall.now, pid: me, alive: (p) => !gone.has(p), startOf: () => "start", runs: (p) => programs.has(p.pid), heartbeatMs: 2 ** 30 }) };
+			return { pid: me, line: openLine({ root, line, now: wall.now, mono: wall.now, pid: me, alive: (p) => !gone.has(p), startOf: () => "start", runs, heartbeatMs: 2 ** 30 }) };
 		},
 		join(what: string, over: Partial<TurnRequest> = {}, line = "box2") {
 			wall.advance(1); // two entries of one millisecond stand by their random ids
@@ -206,6 +206,23 @@ test("a turn's file is rewritten only inside the line's step: leaving it waits f
 	assert.equal(next.end("done"), true);
 });
 
+test("two processes that find the same dead turn: while one frees it no other changes the line, so it does not remove the turn the other has just taken (review F009)", () => {
+	const w = world(), dead = w.join("dead"), turn = dead.ticket.try().turn!;
+	turn.starts({ pid: 7 });
+	w.gone.add(dead.pid);
+	// b looks twice: in line, then inside the step, where it has read the waiters when it asks whether the dead turn's program runs. Right then an urgent entry comes and takes the turn, if it can.
+	let asked = 0, urgent: ReturnType<Line["enter"]>, taken: Turn | undefined;
+	const a = w.process();
+	w.wall.advance(1);
+	const b = w.process("box2", () => { if (++asked === 2) (urgent = a.line.enter(req("a", { urgent: "now" })), taken = urgent?.try().turn); return false; }), ticket = b.line.enter(req("b"))!;
+	asked = 0;
+	const mine = ticket.try().turn;
+	assert.deepEqual([Boolean(mine), Boolean(taken), w.locks(), w.body().what], [true, false, ["1.lock"], "b"], "one turn, and its file is its holder's");
+	assert.equal(asked, 2);
+	assert.equal(urgent, undefined, "the other was told to look again");
+	assert.equal(a.line.enter(req("a", { urgent: "now" }))!.try().turn, undefined);
+});
+
 test("a holder that stood still for over 3 minutes: with its program running it keeps the turn; before its program it loses it, and `starts` says so", () => {
 	for (const running of [true, false]) {
 		const w = world(), a = w.join("a"), b = w.join("b"), first = a.ticket.try().turn!;
@@ -321,7 +338,7 @@ function simulate(seed: number) {
 	let state = seed >>> 0;
 	const rnd = () => (state = (Math.imul(1664525, state) + 1013904223) >>> 0) / 2 ** 32, int = (low: number, high: number) => low + Math.floor(rnd() * (high - low + 1)), chance = (p: number) => rnd() < p;
 	interface Proc { pid: number; key: string; line: Line; ticket: Ticket; turn?: Turn; phase: "wait" | "start" | "run" | "end" | "over"; still: number; program?: number; begun: number; cap: number; beatAt: number }
-	const w = world(), ends = new Map<number, number>(), procs: Proc[] = [], count = { runs: 0, kills: 0, caps: 0, lost: 0, back: 0, stale: 0, sleeps: 0 }, width = chance(0.2) ? 2 : 1, total = int(3, 6);
+	const w = world(), ends = new Map<number, number>(), procs: Proc[] = [], count = { runs: 0, kills: 0, caps: 0, lost: 0, back: 0, stale: 0, sleeps: 0, unguarded: 0 }, width = chance(0.2) ? 2 : 1, total = int(3, 6);
 	if (width > 1) w.config({ width });
 	const t = () => w.wall.now(), tiers = ["low", "normal", "normal", "high", "urgent"] as const;
 	let nextProgram = 10_000, joined = 0, live = true;
@@ -335,7 +352,8 @@ function simulate(seed: number) {
 	const kill = (p: Proc) => {
 		w.gone.add(p.pid);
 		count.kills++;
-		if (p.program !== undefined && ends.has(p.program)) ends.set(p.program, Math.min(ends.get(p.program)!, t() + int(0, 5) * 1000)); // its guard ends the program within 5 s
+		if (p.program !== undefined && ends.has(p.program) && chance(0.5)) count.unguarded++; // its guard is killed with it: the program runs on to its own end
+		else if (p.program !== undefined && ends.has(p.program)) ends.set(p.program, Math.min(ends.get(p.program)!, t() + int(0, 5) * 1000)); // its guard ends the program within 5 s
 		if (p.phase === "wait" && chance(0.7)) enter(p.key);
 		p.phase = "over";
 	};
@@ -352,7 +370,7 @@ function simulate(seed: number) {
 			count.runs++;
 			check(`after ${p.key} started`);
 			Object.assign(p, { program, phase: "run", begun: t(), beatAt: t() });
-			ends.set(program, t() + int(1, 100) * 1000);
+			ends.set(program, t() + (chance(0.2) ? int(100, 900) : int(1, 100)) * 1000); // a long one outlasts its cap where nobody stops it: a wrapper that stands still, or was killed with its guard (review F008)
 			if (chance(0.15)) (p.still = t() + int(4, 8) * MIN, count.stale++);
 		} else if (p.phase === "run" || p.phase === "end") {
 			if (t() - p.beatAt >= 30_000) (p.turn!.beat(), p.beatAt = t());
@@ -376,7 +394,7 @@ function simulate(seed: number) {
 		if (joined < total && chance(0.3)) enter(`k${joined++}`);
 		for (const p of [...procs].sort(() => rnd() - 0.5)) {
 			if (p.phase === "over" || p.still > t()) continue;
-			if (chance(0.006)) kill(p); else act(p);
+			if (chance(p.phase === "run" ? 0.03 : 0.006)) kill(p); else act(p);
 			check(`after ${p.key} acted`);
 		}
 		live = joined < total || procs.some((p) => p.phase !== "over");
@@ -388,6 +406,6 @@ function simulate(seed: number) {
 test(`${RUNS} random runs with kills, caps, stale holders and sleeps: programs of one line never overlap, and every entry gets its turn`, () => {
 	const sum: Record<string, number> = {};
 	for (let seed = FIRST; seed < FIRST + RUNS; seed++) for (const [k, n] of Object.entries(simulate(seed))) sum[k] = (sum[k] ?? 0) + n;
-	if (RUNS >= 200) for (const k of ["runs", "kills", "caps", "lost", "back", "stale", "sleeps"]) assert.ok(sum[k]! >= 20, `the runs met too few of ${k}: ${JSON.stringify(sum)}`);
+	if (RUNS >= 200) for (const k of ["runs", "kills", "caps", "lost", "back", "stale", "sleeps", "unguarded"]) assert.ok(sum[k]! >= 20, `the runs met too few of ${k}: ${JSON.stringify(sum)}`);
 	console.log(JSON.stringify(sum));
 });

@@ -264,9 +264,13 @@ export function restoreTrain(stateDir: string, project: string, code: string): A
 	for (const [name, text] of Object.entries(train.files).sort(([a], [b]) => Number(a === "board.json") - Number(b === "board.json"))) fill(join(live, name), text, [live]);
 	const cars = carsDir(stateDir, project);
 	for (const [name, text] of Object.entries(train.cars)) {
-		if (name.endsWith(".notice.json") || there(join(cars, name))) continue; // a car file that is there keeps its own notice
+		if (name.endsWith(".notice.json")) continue;
+		// A car file that is there and says something else keeps its own notice. One that is as it was lost its notice when the server stopped between the two as it removed them.
+		const held = readText(join(cars, name));
+		if ("text" in held ? held.text !== text : !held.gone) continue;
 		const notice = noticeFile(name);
 		if (train.cars[notice] !== undefined) fill(join(cars, notice), train.cars[notice], [...folders, cars]);
+		if ("text" in held) continue;
 		fill(join(cars, name), text, [...folders, cars]);
 		// Its age is that of its last state: `listCars` reads only the newest files, and those of the open trains must stay among them.
 		const last = archivedCar(train, name)?.file.states.at(-1);

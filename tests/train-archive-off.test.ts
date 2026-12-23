@@ -8,7 +8,7 @@ import { archiveCommand, archivedCodes } from "../src/server/archivecli.ts";
 import { lockArchive } from "../src/server/archivelock.ts";
 import { run } from "../src/server/cli.ts";
 import { takeLock } from "../src/server/trainlock.ts";
-import { archivePath, leavingDir, liveFolder, offMarker } from "../src/train/archive.ts";
+import { archivePath, leavingDir, liveFolder, noticeFile, offMarker } from "../src/train/archive.ts";
 import { carsDir, trainboardDir, writeBoard } from "../src/train/board.ts";
 import { carFileName } from "../src/train/cars.ts";
 import { ago, archiver, boardOf, cleanStates, filesOf, HOUR, liveCodes, MIN, newState, NOW, plantCar, plantTrain, sha, step } from "./train-archive-rig.ts";
@@ -153,4 +153,14 @@ test("more cars put back than `train end` reads do not push out the cars of an o
 	assert.equal(await archiver(dir).look(), 9);
 	assert.equal((await off(dir)).back, 9);
 	assert.deepEqual(await said(), ["T-900"]);
+});
+
+test("a server that died between a car's notice and the car as it removed them leaves nothing `--off` cannot put back", async (t) => {
+	const { dir, before } = ended(), car = join(carsDir(dir, "acme"), carFileName("web", one)), { rmSync: rm } = fs;
+	t.mock.method(fs, "rmSync", (...args: Parameters<typeof rm>) => { if (args[0] === car) throw new Error("stopped"); return rm(...args); });
+	syncBuiltinESMExports();
+	try { assert.equal(await archiver(dir).look(), 0); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+	assert.deepEqual([existsSync(car), existsSync(noticeFile(car))], [true, false]);
+	const said = await off(dir);
+	assert.deepEqual([said.exit, said.failed, filesOf(trainboardDir(dir))], [0, [], before]);
 });

@@ -159,6 +159,8 @@ test("boss_open_main {forward} opens a main whose first todo is the item, outsid
 	const opened = await run.tool("boss_open_main", { forward: ev.id, sender: api.id, model, thinking: "medium", topic: { name: "web", scope: "web app", repos: [web] } });
 	assert.equal(opened.ok, true, JSON.stringify(opened));
 	const d = opened.details as { main: string; item: string };
+	assert.match(String(opened.text), /sb tells api name who took it\. The work is its own now: no report comes, and it closes itself when it wraps\./, "F010: a dispatched main reports to nobody");
+	assert.doesNotMatch(String(opened.text), /reports/);
 	assert.deepEqual(world.herdr.commands("agent", "start").find(args => args.includes(d.main))?.slice(-8), ["--model", model, "--thinking", "medium", "--jev-thinking", "off", "--session-id", d.main]);
 	assert.match(String(sentTo(d.main).at(-1)?.text), new RegExp(`sb opened you for pool item ${d.item}`));
 	const it = findItem(world.stateDir, d.item)!.item as Dispatched;

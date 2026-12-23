@@ -5,7 +5,7 @@ import { deadList } from "../deadpane.ts";
 import { INTEGRATOR } from "../integrator.ts";
 import { type Opened, type OpenRequest, type PeerSender, type Revived, type ReviveRequest } from "../opener.ts";
 import { DispatchHandOver } from "../openlimits.ts";
-import type { Dispatched } from "../pool/dispatch.ts";
+import { type Dispatched, resultWanted } from "../pool/dispatch.ts";
 import { dispatchForOpen, forwardWork, handOver, runMainFacts, type RunSide } from "./dispatch.ts";
 import { checkThinking, type PickedLaunch } from "../host/main-launch.ts";
 import { type DeadRow, ReviveRefused, revivedText, rowLine } from "../revive.ts";
@@ -691,7 +691,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			// A sender whose own opened main died (docs/specs/2026-11-23-tower-revive.md §3): the run hears of it, since a revive of that main is refused while this one runs (one per sender).
 			const died = !ally && !opened.repeated && host.dead ? (await host.dead().catch(() => [])).filter((r) => r.openedBy === opened.sender && r.verdict.state === "dead") : [];
 			const hint = died.map((r) => ` Note: ${clean(sender, 40)}'s main ${clean(r.name ?? r.session.slice(0, 8), 40)} (session ${r.session.slice(0, 8)}) died ${r.ageMs === undefined ? "earlier" : `${Math.round(r.ageMs / 60_000)} min ago`}; boss_revive_main revives it, once this main is closed (a sender gets one at a time).`).join("");
-			const text = (opened.repeated ? `A main was already opened for this request (tab ${opened.tab}); nothing new opened.` : opt(args, "duty") === "standing" ? `Opened tab ${opened.tab} with a standing main (session ${opened.main}) and handed it the request. It tells ${peer ? "the tower" : sender} once and sends no done report; do not close it, only the boss does.` : `Opened tab ${opened.tab} with a main agent (session ${opened.main}) and handed it the request. ${peer ? `It reports to the tower only; each report wakes a run for ${peer.label} that sends it to the sender.` : `The work is its own now: no report comes, and it closes itself when it wraps.`}`) + hint;
+			const text = (opened.repeated ? `A main was already opened for this request (tab ${opened.tab}); nothing new opened.` : opt(args, "duty") === "standing" ? `Opened tab ${opened.tab} with a standing main (session ${opened.main}) and handed it the request. It tells ${peer ? "the tower" : sender} once and sends no done report; do not close it, only the boss does.` : `Opened tab ${opened.tab} with a main agent (session ${opened.main}) and handed it the request. ${peer ? `It reports to the tower only; each report wakes a run for ${peer.label} that sends it to the sender.` : ownsText(wantsResult(request) ? sender : undefined)}`) + hint;
 			return mainResult(host, opened, text, extra);
 		}
 		case "boss_revive_main": {
@@ -757,6 +757,8 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 const workOf = (host: ToolHost, id: string) => (host.stateDir && poolEnabled(host.stateDir) ? host.workEvent?.(id) : undefined);
 /** What the dispatch calls read of a run's host (dispatch.ts `RunSide`). */
 const sideOf = (host: ToolHost): RunSide => ({ stateDir: host.stateDir!, identity: host.identity, label: host.label, workspace: host.who.workspace, now: host.now, reach: host.reach as unknown as RunSide["reach"], peer: (id) => (host.openedAnywhere ?? host.openedFor)?.(id) !== undefined, expect: host.expect, ...(host.expectFor ? { expectFor: host.expectFor } : {}), ...(host.checkout ? { checkout: host.checkout } : {}), ...(host.towerIdOf ? { towerIdOf: host.towerIdOf } : {}), ...(host.note ? { note: host.note } : {}), ...(host.book ? { book: host.book } : {}), ...(host.log ? { log: host.log } : {}) });
+/** What still comes of work a main was opened for: its result, once, when the request wanted it (moments.ts `ownWork`). */
+const ownsText = (wantedBy?: string) => `The work is its own now: ${wantedBy === undefined ? "no report comes" : `its result goes to ${wantedBy} once, and no other report comes`}, and it closes itself when it wraps.`;
 function mainResult(host: ToolHost, { modelLine, ...details }: Opened & { item?: string }, text: string, extra: CallExtra): ToolResult {
 	if (modelLine && !details.repeated) host.log?.("main-opened", { workspace: host.who.workspace, main: details.main, model: modelLine });
 	return { text: text + (details.cwd ? `\ncwd: ${details.cwd}` : "") + (modelLine ? `\n${modelLine}` : ""), details, settles: turnAct(host, extra) };
@@ -767,7 +769,7 @@ async function openDispatched(host: ToolHost, args: Record<string, unknown>, ext
 	const r = it.dispatch.requester, sender = r.tower ? host.identity : r.id;
 	try {
 		const opened = await host.open({ request: it.task.description ?? it.task.subject, sender, project, ...launch, ...(r.tower ? { senderId: true as const } : {}), pool: it.id, ...(opt(args, "label") ? { label: opt(args, "label")! } : {}), ...(opt(args, "duty") ? { duty: opt(args, "duty")! } : {}), ...(typeof args.topic === "object" && args.topic !== null ? { topic: args.topic as TopicInput } : {}) });
-		return mainResult(host, { ...opened, item: it.id }, `Opened tab ${opened.tab} with a main agent (session ${opened.main}), which claims pool item ${it.id} «${it.task.subject}» as its first todo. sb tells ${r.tower ? "nobody (relay the result when it reports)" : clean(r.name ?? r.id, 40)} who took it; it reports to ${opened.sender === host.identity ? "you" : opened.sender} and to you.`, extra);
+		return mainResult(host, { ...opened, item: it.id }, `Opened tab ${opened.tab} with a main agent (session ${opened.main}), which claims pool item ${it.id} «${it.task.subject}» as its first todo. sb tells ${r.tower ? "nobody" : clean(r.name ?? r.id, 40)} who took it. ${ownsText(resultWanted(it.dispatch) ? (opened.sender === host.identity ? "you" : opened.sender) : undefined)}`, extra);
 	} catch (error) {
 		if (!(error instanceof DispatchHandOver)) throw error;
 		const moved = handOver(sideOf(host), it, error.workspace, launch);

@@ -161,14 +161,17 @@ export function trainArchiver(d: ArchiverDeps) {
 		mkdirSync(leavingDir(stateDir, project), { recursive: true, mode: 0o700 });
 		renameSync(liveFolder(stateDir, project, code), join(leavingDir(stateDir, project), code));
 		d.step?.("out");
-		await clear(project, code, ended);
+		await breathe();
+		if (!(await clear(project, code, ended))) return false;
 		if (missing.length) d.log("train-archive-missing", { project, code, missing: missing.join("; ").slice(0, 400) });
 		return true;
 	}
 
-	/** The rest of a move, also of one an earlier server began: a write that slipped in goes into the archive, then the departure, the car files and the folder go. */
-	async function clear(project: string, code: string, ended: Ended): Promise<void> {
-		const dir = join(leavingDir(stateDir, project), code), live = liveFolder(stateDir, project, code), kept = readArchived(stateDir, project, code), now = folderText(dir);
+	/** The rest of a move, also of one an earlier server began: a write that slipped in goes into the archive, then the departure, the car files and the folder go. False when it came back instead. */
+	async function clear(project: string, code: string, ended: Ended): Promise<boolean> {
+		const dir = join(leavingDir(stateDir, project), code);
+		if (!there(dir)) return false; // a late word took it back
+		const live = liveFolder(stateDir, project, code), kept = readArchived(stateDir, project, code), now = folderText(dir);
 		if (!kept || "refusal" in kept || "refusal" in now) {
 			// Nothing whole says it left, so it comes back; a live folder that is there already keeps its own files.
 			if (!there(live)) renameSync(dir, live);
@@ -177,7 +180,7 @@ export function trainArchiver(d: ArchiverDeps) {
 				rmSync(dir, { recursive: true });
 			}
 			d.log("train-archive-undone", { project, code });
-			return;
+			return false;
 		}
 		let { train } = kept;
 		if (!holdsAll(train.files, now.files)) {
@@ -185,7 +188,8 @@ export function trainArchiver(d: ArchiverDeps) {
 			await writeArchived(stateDir, train);
 			addLine(stateDir, project, lineOf(stateDir, train)!);
 		}
-		if (!there(dir)) return; // a late word took it back meanwhile
+		await breathe();
+		if (!there(dir)) return false;
 		if (!there(live)) {
 			const departure = departurePath(stateDir, project, code), text = readText(departure);
 			if ("text" in text && text.text === train.departure) rmSync(departure);
@@ -194,6 +198,7 @@ export function trainArchiver(d: ArchiverDeps) {
 			d.step?.("cars");
 		}
 		rmSync(dir, { recursive: true });
+		return true;
 	}
 	/** Removes the car files of a train that left, but for one that a live train or the yard carries, that the book still holds open, or that says something new since. */
 	function clearCars(project: string, code: string, train: ArchivedTrain, ended: Ended): void {

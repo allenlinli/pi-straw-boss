@@ -180,6 +180,15 @@ test("a folder on its way out with no whole archive file comes back live", async
 	assert.deepEqual([liveCodes(dir), w.events()[0]], [[A], "train-archive-undone"]);
 });
 
+test("a late word that comes while the train is on its way out takes it back whole", async () => {
+	const dir = newState();
+	plantTrain(dir, A, [one]);
+	plantCar(dir, one, { end: "landed" });
+	const before = filesOf(trainboardDir(dir)), w = archiver(dir, { step: (name) => { if (name === "out") w.keep("acme", A)(); } });
+	assert.equal(await w.look(), 0);
+	assert.deepEqual([filesOf(trainboardDir(dir)), w.events()], [before, ["train-archive-back"]]);
+});
+
 test("a write before the train leaves keeps it for the next look; one that slips in as it leaves is in the archive", async () => {
 	const dir = newState(), note = (name: string) => writeFileSync(join(name === "listed" ? liveFolder(dir, "acme", A) : join(leavingDir(dir, "acme"), A), `${name}.json`), "late");
 	plantTrain(dir, A, [one]);

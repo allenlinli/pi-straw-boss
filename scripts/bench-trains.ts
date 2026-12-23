@@ -3,7 +3,6 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { monitorEventLoopDelay } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { fileCalls } from "../tests/fs-calls.ts";
@@ -54,12 +53,20 @@ try {
 		"train status": () => trainStatus({ stateDir: root, alive, load: () => ({ now: 1, cores: 8 }) }), "daily prune (dry run)": () => sweepTrainboards({ stateDir: root, alive, dryRun: true }),
 	};
 	if (existsSync(join(src, "src/server/trainarchive.ts"))) {
-		const { trainArchiver } = await load("server/trainarchive.ts"), archiver = trainArchiver({ stateDir: root, now: Date.now, log: () => {}, alive, opens: store.archivedOpens(slot, Date.now), pause: () => sleep(2) }), lag = monitorEventLoopDelay({ resolution: 1 });
-		lag.enable();
-		const began = performance.now(), moved = await archiver.look();
+		const { trainArchiver } = await load("server/trainarchive.ts");
+		let step = "start", idle = true;
+		const archiver = trainArchiver({ stateDir: root, now: Date.now, log: () => {}, alive, opens: store.archivedOpens(slot, Date.now), pause: () => ((step = "pause"), sleep(2)), step: (name: string) => { step = name; } });
+		// Every gap over 1 ms in which this thread could not run a timer, with the last step of the move before it; the same watch over an idle process shows what the machine adds.
+		const gaps: { ms: number; after: string }[] = [], quiet: number[] = [];
+		let last = performance.now();
+		const watch = setInterval(() => { const now = performance.now(), ms = now - last - 1; last = now; if (idle) quiet.push(ms); else gaps.push({ ms, after: step }); }, 1);
+		await sleep(5000);
+		idle = false;
+		const began = performance.now(), moved = await archiver.look(), took = performance.now() - began;
 		await sleep(5);
-		lag.disable();
-		out.move = { trains: moved, totalMs: round(performance.now() - began), longestStallMs: round(lag.max / 1e6), p99StallMs: round(lag.percentile(99) / 1e6) };
+		clearInterval(watch);
+		gaps.sort((a, b) => b.ms - a.ms);
+		out.move = { trains: moved, totalMs: round(took), longestStallsMs: gaps.slice(0, 5).map((g) => `${round(g.ms)} after ${g.after}`), p99StallMs: round(gaps[Math.floor(gaps.length / 100)]!.ms), idleLongestStallMs: round(Math.max(...quiet)) };
 		readers["look for finished trains (each minute)"] = () => archiver.look();
 	}
 	const rows: Record<string, unknown> = {};

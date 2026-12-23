@@ -164,7 +164,7 @@ test("merge train: apps-config names the integration fields and points to the sk
 	for (const term of ["`integration`", "`maxCars`", "`maxWaitMin`", "`base`", "`integrating`'s Project skill contract", "## Light checks", "## Load", "`why=blocked`"]) assert.ok(cfg.includes(term), `apps-config.md names ${term}`);
 	const integrator = readFileSync(`${PROMPT_DIR}/integrator.md`, "utf8");
 	assert.match(integrator, /^# Integrator/);
-	for (const term of ["`integrating` skill", "`deploying` skill", "Seam bindings in your role prompt", "(the merge-train contract)", "quoting the refusal", "`why=blocked`", "`why=milestone`", "{{dir}}/apps-config.md", "`<project>/<app>.json` in the `trains` folder your role prompt names", "integ <project>", "never rename again", "`coordinator` is a session id"]) assert.ok(integrator.includes(term), `integrator.md names ${term}`);
+	for (const term of ["`integrating` skill", "`deploying` skill", "Seam bindings in your role prompt", "(the merge-train contract)", "quoting the refusal", "`why=blocked`", "{{dir}}/apps-config.md", "`<project>/<app>.json` in the `trains` folder your role prompt names", "integ <project>", "never rename again", "`coordinator` is a session id"]) assert.ok(integrator.includes(term), `integrator.md names ${term}`);
 	assert.ok(!integrator.includes("<state dir>") && !integrator.includes("reserve") && !integrator.includes("~/.pi"), "integrator.md has no placeholder, undefined path, hard-coded agent folder, or reserve");
 	assert.match(readFileSync(`${PROMPT_DIR}/main.md`, "utf8"), /Record: under `\{\{state\}\}\/trains\/<project>\//, "the role prompt names the ledger file");
 	// The procedure (slip block, checks, departure, assembly, review, red handling, urgent lane, deploy, UAT) moved to the `integrating` and `deploying` skills (docs/specs/2026-11-06-seam-bindings.md maps every old line):
@@ -201,9 +201,10 @@ test("merge train: main hands cars to sb with why shared; the tower handles deli
 	assert.match(main, /Handoff route: `call_tower` `why: shared`; sb delivers slip to project integrator \(tower fallback; `coordinator` = sender's session ID\)/);
 	assert.doesNotMatch(main, /tower forwards slip|Only blocked always wakes/);
 	// 0.92.0 (just-in-time prompts): a slip's wait for the car notice is call_tower's result, the board's privacy and "not a report" board_set's description (tests/just-in-time.test.ts).
-	assert.match(SLIP_NOTE, /received notice/);
-	assert.match(main, /`received`.*todo.*ready.*boss_wrap.*car and head/);
-	assert.match(main, /only landing remains/);
+	assert.match(SLIP_NOTE, /On the integrator's receipt, not this forward, sb hands the slip's todo over/);
+	// The sender's todo is sb's to move (docs/specs/2026-12-23-car-settle.md): no prompt asks a model to finish it.
+	assert.match(main, /`then:`: your steps after landing, or none\. sb moves the car's todo; no reports\..*ready.*boss_wrap.*car and head/);
+	assert.doesNotMatch(main, /finish the car todo|only landing remains/);
 	assert.match(main, /To wrap, pool only `todo`-suggested waits/);
 	const plan = readFileSync(`${PROMPT_DIR}/planning.md`, "utf8");
 	for (const term of ["project skill's `## Acceptance`", "`accept:`", "`train check`"]) assert.ok(plan.includes(term), `planning.md names ${term}`);
@@ -332,7 +333,7 @@ test("train workers: train.md ends with its own block of the seven seams in the 
 	const at = (seam: string) => mainLines.find((line) => line.startsWith(`- ${seam}:`))!;
 	assert.ok(at("Batch owner").includes("one integrator per project schedules; sb opens each departed `train`"));
 	assert.ok(at("Record").includes("under `{{state}}/trains/<project>/`") && at("Record").includes("integrator owns `<app>.json`; train owns `<app>/<code>.json`"), "Record names the index and the per-train files, both under trains/");
-	assert.match(at("Handoff route"), /`received`.*car todo.*cite the notice/);
+	assert.match(at("Handoff route"), /`then:`.*sb moves the car's todo/);
 	assert.ok(at("Approval").includes("`accept` for acceptance"), "the boss's nod on acceptance is quoted in accept");
 });
 

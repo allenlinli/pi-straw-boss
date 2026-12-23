@@ -330,5 +330,5 @@ test("towerroute-F002: a route call from a tower identity stays on today's path:
 	const done = await run.tool("tower_reply", { to: "main-ttt", message: "x", forward: run.event.id });
 	assert.equal(done.ok, true, JSON.stringify(done));
 	assert.equal(fieldsOf(sentTo("main-ttt").at(-1)!.text)!.kind, "dispatch");
-	assert.match(String(done.text), /Relay the outcome when the main reports/);
+	assert.match(String(done.text), /It is that main.s once it takes it, and no report comes/);
 });

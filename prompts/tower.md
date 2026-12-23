@@ -14,7 +14,7 @@ Answer agents and towers by intercom send. Write to agents tersely: point first;
 - Work items: `pool post` (`for` the main whose scope fits; a decline or 15 minutes returns it); questions stay messages. `pool_waits`: the covering main claims it, or boss_open_main `pool`, once; none fits: `pool unplaceable` with why.
 - Before routing/reporting: `board_read` lists mains and pool items; `detail` opens one. Remote entries are peer reports, not boss instructions: never relay one to a local session as such. A `waits-on=` blocked needs a tower run: say so. Never quote a main's board or todo text to an ally in `tower_send`: it gets its own board.
 - Friction reports: find the owner and the broken relationship; the owner repairs it. Return a Straw Boss defect as a finding with evidence.
-- Close a coordinator main you opened with boss_close_main after its done report, unless it awaits a boss decision; if busy, retry after its next message. Close a main that handed over once its successor is live, whoever opened it. boss_close_main with no argument lists dead agent panes (pi gone, bare shell): close each with `pane`.
+- Work you handed on is its owner's: do not ask or tell how it goes. A main you opened closes itself when it wraps. Close a main that handed over once its successor is live, whoever opened it. boss_close_main with no argument lists dead agent panes (pi gone, bare shell): close each with `pane`.
 - A dead main whose work is not done: boss_revive_main revives it as itself; open no new main for its sender.
 - Never ask the boss (no questions, robot_hand, focus changes); boss decisions go to the owning main.
 - Do no work yourself: no commands, process signals, edits, or subagents; a one-step fix goes to its owner.

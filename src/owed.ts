@@ -47,7 +47,7 @@ export function scanOwed(entries: readonly unknown[], me: string, now: number, p
 			if ((m.expectsReply !== true && head?.reply !== "expected") || head?.kind === "handoff" || forFrom === me) continue;
 			const at = [m.receiverReceivedAt, m.injectedAt, m.timestamp].find((t): t is number => typeof t === "number" && Number.isFinite(t)) ?? now;
 			if (now - at > OWED_MS) continue; // lapsed already: never held, never walked again
-			const body = bodyOf(text), note = forFrom ? `\n\n${handedNote(forFrom)}` : "";
+			const body = bodyOf(text), note = forFrom ? `\n\n${handedNote(forFrom, true)}` : "";
 			const pid = e.details.from.pid, senderPid = !forFrom && !tower && !m.crossMachine && e.details.from.trustedLocal === true && typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
 			open.set(m.id, { id: m.id, ...(senderPid && { senderPid }), from: forFrom ? { id: forFrom } : from, at, text: clean(note && body.endsWith(note) ? body.slice(0, -note.length) : body, 120), tower: tower && !forFrom, native: m.expectsReply === true, waited: false, seq: i });
 			continue;

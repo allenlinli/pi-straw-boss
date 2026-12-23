@@ -10,6 +10,7 @@ import { dispatchForOpen, forwardWork, handOver, runMainFacts, type RunSide } fr
 import { checkThinking, type PickedLaunch } from "../host/main-launch.ts";
 import { type DeadRow, ReviveRefused, revivedText, rowLine } from "../revive.ts";
 import { bodyOf } from "../header.ts";
+import { wantsResult } from "../moments.ts";
 import { headsIn, slipsInText } from "../train/cars.ts";
 import { remoteTowers } from "../link/remotelist.ts";
 import type { AllyBoard, AllyTeam } from "../link/holdertypes.ts";
@@ -223,7 +224,7 @@ const PEERS_SLIP = (name: string, id: string) => `${clean(name, 40)} (session ${
  * What is forwarded is the event's own text, never the run's message, so a run cannot change a slip's `auth` here either (RR151-F002). A slip of a main opened for a teammate's device is not forwarded (the two witnesses of `slipOf`),
  * and a `tower_reply` goes only to an integrator the door named for this slip, which was not opened for a device either.
  */
-async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: string): Promise<{ fwd: string; fwdFrom: string; body: string; /** What the delivery id is made from: the event, or the key a direct try used (RV-F003). */ key: string; route?: true } | undefined> {
+async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: string): Promise<{ fwd: string; fwdFrom: string; body: string; /** What the delivery id is made from: the event, or the key a direct try used (RV-F003). */ key: string; route?: true; /** The route's sender asked for the result (`result: wanted`). */ wanted?: boolean } | undefined> {
 	const id = opt(args, "forward");
 	if (id === undefined) return undefined;
 	const event = host.forwardEvent?.(id);
@@ -235,7 +236,7 @@ async function forwardOf(host: ToolHost, args: Record<string, unknown>, to?: str
 		if (to === undefined) throw new Error(`forward ${event.id} is a route call: hand its work to the one main that takes it with tower_reply (to, forward), not with tower_send`);
 		if (towerSender(event.from)) throw new Error(`forward ${event.id} is a route call from a tower (${clean(event.from, 40)}): hand its work on as before, with tower_reply and the request verbatim as the message, and relay the result to that tower; nothing was sent.`);
 		if (peers(event.from) || peers(to)) throw new Error(`${peers(event.from) ? `${clean(event.from, 40)}, the sender,` : `Session ${clean(to, 40)}`} was opened for a teammate's device, so the code forwards no route's work from it or to it.`);
-		return { fwd: event.id, fwdFrom: event.from, body: handedText(bodyOf(event.text), event.from), key: event.dlv ?? event.id, route: true };
+		return { fwd: event.id, fwdFrom: event.from, body: handedText(bodyOf(event.text), event.from), key: event.dlv ?? event.id, route: true, wanted: wantsResult(bodyOf(event.text)) };
 	}
 	if (peers(event.from)) throw new Error(PEERS_SLIP(event.from, event.from));
 	if (to !== undefined && !namedFor.get(`${host.identity} ${event.id}`)?.includes(to)) throw new Error(`forward ${event.id} goes only to an integrator the door named for this slip: call boss_open_main with role "integrator", the slip as the request, and its sender, and forward to one of the sessions its answer names.${restartWord(host, event.at)}`);
@@ -645,8 +646,8 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const stamped = await forwardOf(host, args, target.id), sent = stamped?.body ?? message;
 			// What the reply settles, known before it goes: the event it names, else its turn's (a waits-on call only for its raiser); it goes under that event's delivery id (docs/specs/2026-11-29-tower-delivery.md, (b), (d)).
 			const answers = answering ?? ((t) => (t && !t.slip && (!t.wait || t.from === target.id) ? t : undefined))(host.took?.(extra.turn));
-			// A route's work always expects its result, which goes to its sender, never to the tower (docs/specs/2026-12-02-tower-direct.md §4): `reply` is the direct hand-off's, so the two share a delivery id.
-			const reply = stamped?.route === true || args.reply === true, settles = stamped ? (stamped.route ? [stamped.fwd] : slipSettles(host, stamped.fwd)) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent, { reply }), dlv = stamped ? deliveryId(stamped.key, send) : host.deliveryOf?.(settles, send);
+			// A route's work expects a result only when its sender wants one, and that goes to the sender, never to the tower (docs/specs/2026-12-02-tower-direct.md §4): `reply` is the direct hand-off's, so the two share a delivery id.
+			const reply = stamped?.route ? stamped.wanted === true : args.reply === true, settles = stamped ? (stamped.route ? [stamped.fwd] : slipSettles(host, stamped.fwd)) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent, { reply }), dlv = stamped ? deliveryId(stamped.key, send) : host.deliveryOf?.(settles, send);
 			// A forward, and a reply that settles a slip, count only when the target itself took them (confirmsend.ts).
 			const result = await reach.post(target.id, sent, "tower_reply", "session", reply, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) }, stamped !== undefined || answered !== undefined);
 			if (result.status !== "sent") throw new Error(`${shown} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
@@ -654,7 +655,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			if (stamped && !stamped.route) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [target.id], text: sent });
 			host.decided?.(target.id, message, args.basis);
 			if (reply && !stamped?.route) host.expect(target.id, shown, message);
-			return { text: `Sent to ${shown}.${stamped ? ` The ${stamped.route ? "work" : "slip"} went as its sender wrote it, from the event: nothing of your message was sent.${stamped.route ? ` ${shown} sends the result to ${clean(stamped.fwdFrom, 40)}, not to you; tell that sender where it went.` : ""}` : ""}`, details: { to: target.id, status: result.status }, settles };
+			return { text: `Sent to ${shown}.${stamped ? ` The ${stamped.route ? "work" : "slip"} went as its sender wrote it, from the event: nothing of your message was sent.${stamped.route ? ` ${stamped.wanted ? `${shown} sends the result to ${clean(stamped.fwdFrom, 40)}, not to you` : `It is ${shown}'s now, and no report comes`}; tell that sender where it went.` : ""}` : ""}`, details: { to: target.id, status: result.status }, settles };
 		}
 		case "boss_open_main": {
 			const model = args.model === undefined ? undefined : str(args, "model"); // the run checked its pi registry before this call
@@ -688,7 +689,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			// A sender whose own opened main died (docs/specs/2026-11-23-tower-revive.md §3): the run hears of it, since a revive of that main is refused while this one runs (one per sender).
 			const died = !ally && !opened.repeated && host.dead ? (await host.dead().catch(() => [])).filter((r) => r.openedBy === opened.sender && r.verdict.state === "dead") : [];
 			const hint = died.map((r) => ` Note: ${clean(sender, 40)}'s main ${clean(r.name ?? r.session.slice(0, 8), 40)} (session ${r.session.slice(0, 8)}) died ${r.ageMs === undefined ? "earlier" : `${Math.round(r.ageMs / 60_000)} min ago`}; boss_revive_main revives it, once this main is closed (a sender gets one at a time).`).join("");
-			const text = (opened.repeated ? `A main was already opened for this request (tab ${opened.tab}); nothing new opened.` : opt(args, "duty") === "standing" ? `Opened tab ${opened.tab} with a standing main (session ${opened.main}) and handed it the request. It tells ${peer ? "the tower" : sender} once and sends no done report; do not close it, only the boss does.` : `Opened tab ${opened.tab} with a main agent (session ${opened.main}) and handed it the request. ${peer ? `It reports to the tower only; each report wakes a run for ${peer.label} that sends it to the sender.` : `It reports to ${opened.sender} and to you.`}`) + hint;
+			const text = (opened.repeated ? `A main was already opened for this request (tab ${opened.tab}); nothing new opened.` : opt(args, "duty") === "standing" ? `Opened tab ${opened.tab} with a standing main (session ${opened.main}) and handed it the request. It tells ${peer ? "the tower" : sender} once and sends no done report; do not close it, only the boss does.` : `Opened tab ${opened.tab} with a main agent (session ${opened.main}) and handed it the request. ${peer ? `It reports to the tower only; each report wakes a run for ${peer.label} that sends it to the sender.` : `The work is its own now: no report comes, and it closes itself when it wraps.`}`) + hint;
 			return mainResult(host, opened, text, extra);
 		}
 		case "boss_revive_main": {

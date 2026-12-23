@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { clean } from "./board.ts";
+import { ownWork, wantsResult } from "./moments.ts";
 import { checkoutOf, physical } from "./procs/worktree.ts";
 import { advanceFork, type Fork, forksDir, forkTargets, readFork } from "./fork.ts";
 import { sessionTasks } from "./todoledger.ts";
@@ -112,7 +113,7 @@ export function forkOpenHandoff(workspace: string, f: Fork, request: string, tow
 		`Straw Boss: the tower of workspace ${workspace} opened this tab for you: ${who(f)} forked part of its work to a new main, and you are that main.`,
 		`First, before anything else: ${importCall(f)}. It brings the ${f.tasks.length} todo${f.tasks.length === 1 ? "" : "s"} it moved to you. If it fails, call_tower (why: blocked) with its error and stop.`,
 		`Then read the fork's handoff, which sb wrote from those todos: ${handoff}.${f.replies.length ? ` You owe the ${f.replies.length === 1 ? "reply" : `${f.replies.length} replies`} it lists, which moved with the work.` : ""}`,
-		"Do the work, dispatching workers as your main agent prompt describes. When it is done, report the outcome to the sender with call_peer (to: caller) and to the tower with call_tower (why: milestone, reply: false). Then wait; the tower closes this tab after your done report.",
+		ownWork(wantsResult(request)),
 		`Sender: ${clean(f.source.name, 40)} (session id ${f.source.id})`,
 		`Tower: ${tower.name} (session id ${tower.id})`,
 		...(topicText ? [topicText] : []),

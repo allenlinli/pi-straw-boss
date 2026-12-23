@@ -50,7 +50,7 @@ export function callFlags(text: string): Record<string, string> {
 	const body = bodyOf(text);
 	return { why: f.why ?? "none", ...(carriesSlip(body) ? { slip: "yes" } : {}), ...(f["waits-on"] ? { waits: f["waits-cancel"] === "yes" ? "cancel" : "yes" } : {}), ...(/^For the boss: /m.test(body) ? { boss: "yes" } : {}) };
 }
-export type Sort = { book: false } | { book: "milestone" | "heads-up"; wake: boolean; /** A withdrawn wait under the direct path, judged as any milestone: the `tower-direct` line names it. */ quiet?: true } | { book: "reject"; why: string; /** The line to the sender, when it is no manifest's. */ line?: string };
+export type Sort = { book: false } | { book: "milestone" | "heads-up"; wake: boolean; /** A withdrawn wait under the direct path, judged as any milestone: the `tower-direct` line names it. */ quiet?: true; /** A main that wrapped closes its own pane, so nobody has to close it, whoever opened it. */ wrapped?: true } | { book: "reject"; why: string; /** The line to the sender, when it is no manifest's. */ line?: string };
 
 /** How the gate takes a message: `book: false` is queued as before; a milestone or heads-up is recorded, and `wake` says it answers the tower's request; `reject` is a manifest refused for a resend. */
 export function sortCall(text: string, from: string, asked: { opened(id: string): boolean; expects(id: string): boolean; /** The fork record of a session id (fork.ts). */ fork?(id: string): Fork | undefined }, direct = false): Sort {
@@ -76,7 +76,7 @@ function sortOne(text: string, from: string, asked: Parameters<typeof sortCall>[
 	if (asked.expects(from)) return { book: f.why === "milestone" ? "milestone" : "heads-up", wake: true };
 	// A fork's import: the new main says it took the todos, which is no done report, so it is recorded and wakes no run, although a tower opened that main.
 	if (f.why === "milestone" && rec?.id === from && rec.step === "imported") return { book: "milestone", wake: false };
-	return f.why === "milestone" ? { book: "milestone", wake: asked.opened(from) } : { book: "heads-up", wake: false };
+	return f.why === "milestone" ? { book: "milestone", wake: f.wrapped !== "yes" && asked.opened(from), ...(f.wrapped === "yes" ? { wrapped: true as const } : {}) } : { book: "heads-up", wake: false };
 }
 
 /** `sleep` waits between looks at a busy logbook lock; `lock` is the lock's own deps (trainlock.ts), for a test. */
@@ -156,7 +156,8 @@ export function createGate(d: GateDeps) {
 	const classify = async (i: Intake, from: Session, sort: Extract<Sort, { wake: boolean }>, e: Omit<BookEntry, "seq">): Promise<Verdict> => {
 		if (sort.book === "milestone") {
 			if (sort.wake) return { wake: true, why: "it answers the tower's request" };
-			// A milestone from a main whose pane says a tower opened it (`sb_opened_by`) is its done report: the tower relays it and closes the main.
+			if ("wrapped" in sort) return { wake: false };
+			// A milestone from a main whose pane says a tower opened it (`sb_opened_by`) answers the tower.
 			const net = await netOf(i);
 			if (net instanceof Error) return { wake: true, why: `the net could not be read: ${cutText(net.message, 80)}` };
 			return net.ps.find((p) => p.pane_id === net.sessions.find((s) => s.id === from.id)?.herdrLocation?.paneId)?.tokens?.sb_opened_by ? { wake: true, why: "a main a tower opened" } : { wake: false };

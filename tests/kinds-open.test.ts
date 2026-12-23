@@ -96,7 +96,7 @@ test("R0790-F003: a pane token that says integrator is taken only while integrat
 const SENDER = { id: "sender-1", name: "docs-main" }, TOWER = { id: "tower-1", name: "tower · tower-1" }, PEER = { id: "dev-1", label: "alice's laptop", short: "ab12" };
 test("the handoff of a standing main promises no close and no done report; a coordinator's, and one with no duty, keep their text", () => {
 	const coordinator = handoff("Alpha", SENDER, REQUEST, TOWER), peerCoordinator = handoff("Alpha", SENDER, REQUEST, TOWER, PEER);
-	assert.match(coordinator, /Then wait; the tower closes this tab after your done report/);
+	assert.match(coordinator, /When nothing is left, call boss_wrap: sb records it and closes this tab/);
 	assert.match(peerCoordinator, /the tower closes this tab after your done report/);
 	assert.equal(handoff("Alpha", SENDER, REQUEST, TOWER, undefined, "coordinator"), coordinator, "an explicit coordinator reads as before");
 	assert.equal(handoff("Alpha", SENDER, REQUEST, TOWER, PEER, "coordinator"), peerCoordinator);

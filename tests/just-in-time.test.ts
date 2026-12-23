@@ -37,7 +37,7 @@ test("pairing, kind, board, and call_tower: the tool descriptions carry the deta
 	for (const part of ["Write both briefs", "Thread: T<n>", "Start the worker only", "On review notice, use subagent with the current revision for the reviewer", "don't relay repairs"]) assert.ok(PAIR_DESCRIPTION.includes(part), part);
 	assert.ok(raw.includes("Name/todos are your board line; keep current."));
 	gone("Done: leave the board cleared"); // todo pool B4: the line goes with the todos
-	for (const term of ["milestone (task landed/request done)", "shared (before changes outside tab)", "blocked (external wait, unauthorized decision, unknown owner)", "Progress/incidents: todos only."]) assert.ok(raw.includes(term), term);
+	for (const term of ["milestone (asked-for result)", "shared (before changes outside tab)", "blocked (external wait, unauthorized decision, unknown owner)", "Progress/incidents: todos only."]) assert.ok(raw.includes(term), term);
 	for (const term of ["reply false unless needed", "port, database, shared branch, deploy target, another app's checkout, running service", "say what and for how long", "go ahead at once, and stop only on a clash the tower names", "need a work's owner and do not know who: say what, the tower finds them", "a teammate device: waitsOn"]) assert.ok(CALL_TOWER_DESCRIPTION.includes(term), `call_tower: ${term}`);
 	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1" });
 	await a.start();
@@ -57,10 +57,10 @@ test("waits: call_tower's blocked result names the wait_card answer and boss_wai
 	assert.match(parkedText("W1"), /do not ask it again/);
 });
 
-test("a main a tower opened reads its report and close in the brief that opens it", () => {
+test("a main a tower opened reads whose the work is and how the tab closes in the brief that opens it", () => {
 	gone("If a tower opened your tab", "wait to be closed");
 	const brief = handoff("Alpha", { id: "s-1", name: "asker" }, "do x", { id: "t-1", name: "tower" });
-	assert.ok(brief.includes("report the outcome to the sender with call_peer (to: caller) and to the tower that opened this tab with call_tower (why: milestone, reply: false). Then wait; the tower closes this tab"));
+	assert.ok(brief.includes("The work is yours now: tell nobody how it goes or that it is done. Write to the sender only to give the work back with a reason, or to ask what it alone can answer. When nothing is left, call boss_wrap: sb records it and closes this tab."));
 });
 
 test("integration: main.md keeps the base rule and the slip's route; the slip's result, the car notices, and the slip that reaches a main with integration off say the rest", () => {

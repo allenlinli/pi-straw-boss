@@ -27,11 +27,21 @@ test("the id is stable per event, the check comes from a check: line or the verd
 	assert.equal(it.id, dispatchId("e1"));
 	assert.equal(it.task.subject, "Port the parser");
 	assert.equal(it.task.anchor, "npm test");
-	assert.equal(checkOf({ body: "no check here", requester: { id: "0123456789", name: "api" } }), "verdict: result sent to api (01234567)");
+	const api = { id: "0123456789", name: "api" };
+	assert.equal(checkOf({ body: "no check here", requester: api }), "verdict: the request is done as it is written");
+	assert.equal(checkOf({ body: "no check here\nResult: wanted", requester: api }), "verdict: result sent to api (01234567)");
 	assert.match(it.task.description!, /^Requested by «api» \(session req\)\n\nPort the parser/);
 	assert.match(describe({ ...it.dispatch, boss: { own: true } }), /; the boss's own words to the tower \(event e1\)/);
 	assert.match(describe({ ...it.dispatch, boss: { relayed: "H4" } }), /; the boss's words relayed by the head tower \(ask H4\)/);
-	assert.match(describe({ ...it.dispatch, requester: { id: "sb-tower-wa", tower: true, workspace: "Alpha" } }), /Send the result with call_tower \{why: "milestone", workspace: "Alpha"\}/);
+	// Work handed on goes with its reports (docs/specs/2026-12-23-car-settle.md): the result goes back only to a requester that asked for it in so many words.
+	const tower = { id: "sb-tower-wa", tower: true as const, workspace: "Alpha" }, wanted = `${it.dispatch.body}\nresult: wanted`;
+	const own = describe(it.dispatch);
+	assert.match(own, /The work is yours now: tell nobody how it goes or that it is done\. Write to session req, .*only to give it back with a reason or to ask what it alone can answer/);
+	assert.doesNotMatch(own, /Send the result/);
+	assert.match(describe({ ...it.dispatch, body: wanted }), /Send the result to session req, which asked for it/);
+	assert.doesNotMatch(describe({ ...it.dispatch, requester: tower }), /call_tower|Send the result/);
+	assert.match(describe({ ...it.dispatch, requester: tower, body: wanted }), /Send the result with call_tower \{why: "milestone", workspace: "Alpha"\}/);
+	assert.match(describe({ ...it.dispatch, requester: tower, boss: { relayed: "H4" } }), /Send the result with call_tower/, "the head tower's ask waits for its answer");
 	assert.equal(it.posted.by, "session:sb-tower-wa");
 	assert.equal(it.task.metadata?.cwd, "/r/app/web");
 });

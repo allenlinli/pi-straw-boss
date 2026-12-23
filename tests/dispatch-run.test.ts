@@ -8,7 +8,7 @@ import type { Session } from "../src/herdr.ts";
 import { type Dispatched, handedNotice, newDispatch, withOffer } from "../src/pool/dispatch.ts";
 import { findItem, poolKey, postItem, postItemOnce, readItem, readItems } from "../src/pool/store.ts";
 import { callControl } from "../src/server/socket.ts";
-import { readRun } from "../src/server/towerrunstore.ts";
+import { readExpects, readRun } from "../src/server/towerrunstore.ts";
 import { readBook } from "../src/server/logbook.ts";
 import { readTopic, topicCovers, topicsDir, writeTopic } from "../src/topic.ts";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -137,8 +137,9 @@ test("a forward of the boss's message has the tower as requester and the boss's 
 	const it = findItem(world.stateDir, String((done.details as { item: string }).item))!.item as Dispatched;
 	assert.deepEqual([it.dispatch.requester.id, it.dispatch.requester.tower, it.dispatch.boss], ["sb-tower-wa", true, { own: true }]);
 	assert.match(it.task.description!, /^Requested by «tower of Alpha» \(session sb-tower-wa\); the boss's own words to the tower \(event /);
-	assert.match(it.task.description!, /Send the result with call_tower \{why: "milestone", workspace: "Alpha"\}/);
-	assert.match(String(done.text), /Relay the outcome when the main reports/);
+	assert.doesNotMatch(it.task.description!, /Send the result/);
+	assert.match(String(done.text), /It is that main's once it takes it, and no report comes/);
+	assert.deepEqual(readExpects(world.slot, "wA", Date.now()), [], "the tower waits for no answer");
 });
 
 test("boss_open_main {forward} opens a main whose first todo is the item, outside the sender's one-opened-main rule; a repository another workspace holds is handed over, one nobody holds opens here", async () => {

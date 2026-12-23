@@ -34,7 +34,7 @@ export function ledgerProjects(stateDir: string, app: string): string[] {
 export const integratorHandoff = (workspace: string, project: string, tower: { id: string; name: string }) =>
 	[
 		`Straw Boss: the tower of workspace ${workspace} opened this tab for you: you are the integrator of project ${project}, the tower's own main, of kind integrator and named integ ${project}.`,
-		"Car slips reach you as the tower's forwards, the first right after this message; each names its sender (fwd-from). Report to the tower that opened this tab with call_tower as your prompt describes; when your queue is empty and no train waits to be opened, report idle (why: milestone, reply: false) and the tower closes this tab.",
+		"Car slips reach you as the tower's forwards, the first right after this message; each names its sender (fwd-from). When your queue is empty and no train waits to be opened, call boss_wrap: sb closes this tab, and the next slip opens it again.",
 		`Tower: ${tower.name} (session id ${tower.id})`,
 	].join("\n");
 

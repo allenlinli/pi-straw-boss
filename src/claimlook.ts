@@ -150,7 +150,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		}
 	}
 
-	return async (ctx) => {
+	const look = async (ctx: ExtensionContext): Promise<boolean> => {
 		if (role() !== "main" || s.isTrain || s.isTower || s.stopped || !me()) { if (judges) { judges = false; d.write(undefined); } return false; }
 		inherit();
 		const now = cfg.now(), h = history(s.branch(), now), table = openTable({ dir: heavyDirOf(lockDirOf(guiDir)), now: () => now, slots: () => slotCountOf(guiDir, now) }).look();
@@ -176,4 +176,6 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		pi.sendMessage({ customType: CLAIMS, content: q.text, display: true, details: { keys: q.keys } }, { triggerTurn: true });
 		return true;
 	};
+	// The minute's other looks wait on this one: a file that does not read is "not known", and stops none of them.
+	return (ctx) => look(ctx).catch(() => ((stamp = undefined), judges && ((judges = false), d.write(undefined)), false));
 }

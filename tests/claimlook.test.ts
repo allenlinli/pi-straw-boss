@@ -213,6 +213,16 @@ test("a todo of another main counts as that main's own file says, and two mains 
 	assert.equal(of([back(`todo:${uid(31)}`), { ...c, waits: [{ id: 1, uid: uid(31), links: [`todo:${uid(21)}`] }] }]), "idle", "a circle it only leads to");
 });
 
+test("a look that fails says not known and leaves the minute's other looks alone", async () => {
+	let broken = false;
+	const m = machine({ cars: () => { if (broken) throw new Error("x"); return []; } }), r = await m.load({ entries: [m.list(m.now() - 3 * HOUR, [row(1)])] });
+	await r.look(); assert.equal(r.cap().claims!.length, 1);
+	broken = true; m.advance(2 * HOUR); await r.bare();
+	assert.equal(r.cap().claims, undefined);
+	assert.equal(r.a.sent.filter((x) => x.customType === "straw-boss-wrap").length, 1, "the idle nudge comes after it");
+	broken = false; m.advance(MIN); await r.look(); assert.equal(r.cap().claims!.length, 1);
+});
+
 test("a session that is no main writes no claims, and one that takes over from an older sb reads without them", async () => {
 	const m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] });
 	await r.look(); assert.equal(r.cap().claims!.length, 1);

@@ -46,16 +46,17 @@ export interface TurnRequest {
 	tier: Tier; /** Why it asks for the front. */ urgent?: string; /** A turn the boss started. */ boss?: true; /** The todo's uid and title; lines never write to it. */ todo?: string; title?: string; head: string;
 	/** Where its session is reached, when `session` is not its intercom id (a subagent's run id). */ to?: string; /** The project of the folder it was called in (lead.ts `leadProject`). */ project?: string;
 	/** The heavy slot this command itself runs in, idle while it waits here. */ slot?: { k: number; id?: string };
+	/** The attached entries whose work its session says this run does too: only for these does its `done` count. */ carries?: string[];
 }
 /** Put directly before or behind another entry, for as long as that one waits. */
 export interface Pin { at: number; before?: string; behind?: string }
 export interface Entry extends TurnRequest {
 	v: 1; id: string; line: string; kind: "command" | "join"; state: "waiting" | "offered" | "held"; pid: number; queuedAt: number;
-	/** When its process left the line; the place is kept for 15 minutes. */ left?: number;
+	/** When its process left the line, or was told to by `turn attach`; the place is kept for 15 minutes. */ left?: number;
 	takenAt?: number; program?: Leader; /** The process that ends the program when the wrapper dies. */ guard?: Leader; /** The groups that what the program started leads, where they are not the program's own. */ groups?: Leader[];
 	/** When the program started: elapsed time and the cap count from it. */ startedAt?: number; /** How the program ended, and after how long, while something it started still runs. */ end?: End; ran?: number;
 	/** What that is, and when the turn passes on whether it runs or not (server/turncli.ts). */ behind?: Left[]; passBy?: number;
-	pin?: Pin; /** The entry whose run carries this one's work too: it stands aside until that ended, and is back in its old place when that did not end `done`. */ with?: string;
+	pin?: Pin; /** The entry whose run is to carry this one's work too: it stands aside until that ended, a command's without its process, and is back in its old place unless that ended `done` and `carries` it. */ with?: string;
 	/** A joined entry's offer, and how many it missed. */ offeredAt?: number; misses?: number;
 	/** A word for its session, sent by the sb server (server/linewatch.ts): `told` when it went out last, `unread` when it could not be delivered. */ news?: string; told?: number; unread?: true;
 	/** The tower asked the holder to stop at a safe point. */ yield?: { at: number; why: string }; /** How much `turn extend` added. */ extended?: number;
@@ -72,7 +73,7 @@ export interface Pause { why: string; until?: number; at?: number; by?: string; 
 export const able = (w: Waiter) => !w.kept && !w.unmet && !w.carried;
 export interface LineLook { line: string; width: number; pause?: Pause; holders: Holder[]; /** In the order of the line. */ waiters: Waiter[] }
 /** One ended run: what was said, and the awake time it took. */
-export interface Past { id: string; key: string; what: string; session: string; est: Est; cap: number; end: End; ms: number; at: number; /** What the program left running when its turn passed on. */ behind?: Left[] }
+export interface Past { id: string; key: string; what: string; session: string; est: Est; cap: number; end: End; ms: number; at: number; /** What the program left running when its turn passed on. */ behind?: Left[]; carries?: string[] }
 
 export interface Turn {
 	id: string; k: number; waitedMs: number;
@@ -83,7 +84,7 @@ export interface Turn {
 	/** Gives the turn up before its program started; the place is kept. */ back(): true | undefined;
 	/** Leaves the lock to what is left of the program: the next look frees the turn once that is gone. Until it is written, the turn would be kept as `dead`. `free`: nothing that is left holds it. */ leave(how: End, ms?: number, free?: boolean): true | undefined;
 }
-export interface Attempt { turn?: Turn; /** The entry left the line without a turn: dropped, or carried by another's run. */ over?: Entry; /** 1 for the next; the kept and the unmet are not counted. */ place: number; waiting: number; look: LineLook; /** Another process was in the line's step: look again at once. */ busy?: true; /** The computer just woke: no turn passes yet. */ wake?: true }
+export interface Attempt { turn?: Turn; /** The entry waits here no longer: dropped (`end`), or attached to another's run. */ over?: Entry; /** 1 for the next; the kept and the unmet are not counted. */ place: number; waiting: number; look: LineLook; /** Another process was in the line's step: look again at once. */ busy?: true; /** The computer just woke: no turn passes yet. */ wake?: true }
 export interface Ticket { entry: Entry; /** Its earlier place was taken back. */ back: boolean; /** One look: takes the turn when it has come. */ try(): Attempt; /** Leaves the line; the place is kept. */ leave(): void }
 
 export interface LineDeps {
@@ -180,6 +181,7 @@ export function openLine(d: LineDeps) {
 			if (!isEntry(entry) || `${entry.id}.json` !== name) { if (entry === undefined && !kept) expired.push(file); continue; } // another version's entry is left alone
 			const joined = entry.kind === "join" && entry.left === undefined;
 			if (entry.end) { if (kept) over.push(entry); else expired.push(file); }
+			else if (entry.kind === "command" && entry.with !== undefined) waiters.push({ entry }); // it has no process any more, and stands for as long as the run that is to carry it
 			else if (joined ? alive(entry.pid) : entry.left === undefined && live(entry.pid, file, pass)) waiters.push({ entry });
 			else if (kept || joined) { waiters.push({ entry, kept: true }); if (joined) away.push({ entry }); }
 			else expired.push(file);
@@ -237,16 +239,17 @@ export function openLine(d: LineDeps) {
 		const before = look.waiters.slice(0, Math.max(0, look.waiters.findIndex((w) => w.entry.id === id))).filter(able).length;
 		return { place: before + 1, waiting: Math.max(before + 1, look.waiters.filter((w) => !w.kept && !w.carried).length), come: at >= 0 && at < free(look) };
 	}
-	const present = (look: LineLook, id: string) => look.waiters.some((w) => w.entry.id === id) || look.holders.some((h) => h.entry?.id === id);
+	/** Whether the entry `id` still carries others: not once its process is gone while the line is free, or they would wait for nobody. */
+	const carrying = (look: LineLook, id: string) => look.holders.some((h) => h.entry?.id === id) || look.waiters.some((w) => w.entry.id === id && !(w.kept && free(look) > 0));
 	/** Whether `tend` has something to do: a dead turn or an old place to clear, a session just found gone, a carried entry whose run is over, a joined entry to offer to, an offer to withdraw. */
-	const due = (s: ReturnType<typeof scan>, look: LineLook) => s.away.length > 0 || s.dead.length > 0 || s.expired.length > 0 || look.waiters.some((w) => w.entry.with !== undefined && !present(look, w.entry.with)) || look.waiters.filter(able).slice(0, free(look)).some((w) => w.entry.kind === "join")
+	const due = (s: ReturnType<typeof scan>, look: LineLook) => s.away.length > 0 || s.dead.length > 0 || s.expired.length > 0 || look.waiters.some((w) => w.entry.with !== undefined && !carrying(look, w.entry.with)) || look.waiters.filter(able).slice(0, free(look)).some((w) => w.entry.kind === "join")
 		|| look.holders.some((h) => h.entry?.state === "offered" && (look.pause || (h.lapsed && (!alive(h.entry.pid) || look.waiters.some(able)))));
 
 	const past = (): Past[] => ((h) => (object(h) && Array.isArray(h.ran) ? h.ran.filter(isPast) : []))(parse(read(pastFile)));
 	/** Keeps a run's time; a run already there (its turn was freed as dead while it stood still) gets its own word. Only inside the step. */
 	function keep(e: Entry, end: End, ms: number, behind: readonly Left[] = []) {
 		try {
-			const rows = trimPast([...past().filter((r) => r.id !== e.id), { id: e.id, key: e.key, what: e.what, session: e.session, est: e.est, cap: e.cap, end, ms: Math.max(0, Math.round(ms)), at: now(), ...(behind.length ? { behind: [...behind] } : {}) }]);
+			const rows = trimPast([...past().filter((r) => r.id !== e.id), { id: e.id, key: e.key, what: e.what, session: e.session, est: e.est, cap: e.cap, end, ms: Math.max(0, Math.round(ms)), at: now(), ...(e.carries ? { carries: e.carries } : {}), ...(behind.length ? { behind: [...behind] } : {}) }]);
 			publish(pastFile, dir, "history", { v: 1, ran: rows });
 		} catch { /* a time that cannot be kept holds no turn */ }
 	}
@@ -285,16 +288,16 @@ export function openLine(d: LineDeps) {
 	/** Whether nobody is to be judged by a file's or an offer's age: the computer just woke. */
 	const waking = () => lookInWake(wakes, now(), d.rowAt?.());
 	let seen: ReturnType<typeof lookWatch> | undefined; // the sb server's looks, which find a wake as a waiting command's do
-	/** Does what is due, whoever looks: frees the dead, marks the sessions that are gone, brings back the entries whose carrying run did not end `done`, withdraws the offers nobody took, and offers the free turns to the joined entries
+	/** Does what is due, whoever looks: frees the dead, marks the sessions that are gone, brings back the entries whose work no run did (theirs did not end `done`, or its session never said that it did their work too), withdraws the offers nobody took, and offers the free turns to the joined entries
 	 * whose turn has come. Only inside the step, outside a wake. */
 	function tend() {
 		clear(scan(dir));
 		for (const { entry, k } of scan(dir).away) put({ ...entry, left: now() }, k);
 		let look = lookOf(scan(dir));
-		for (const { entry: { with: carrier, ...e } } of look.waiters) if (carrier !== undefined && !present(look, carrier)) {
-			const run = past().find((r) => r.id === carrier), name = run ? `«${run.what}»` : `entry ${carrier}`;
-			if (run?.end === "done") out({ ...e, end: "done", news: `${name} ended done on ${d.line}, and its run carried your «${e.what}» too: that has left the line.` });
-			else put({ ...e, news: `${e.news === undefined ? "" : `${e.news}\n`}The run of ${name}, which carried your «${e.what}» on ${d.line}, did not end done${run ? ` (${run.end})` : ""}: «${e.what}» is back in its old place for a run of its own. \`cli.mjs turn end ${e.id}\` drops it.` });
+		for (const { entry: { with: carrier, ...e } } of look.waiters) if (carrier !== undefined && !carrying(look, carrier)) {
+			const run = past().find((r) => r.id === carrier), done = run?.end === "done", what = run?.what ?? look.waiters.find((w) => w.entry.id === carrier)?.entry.what, name = what === undefined ? `entry ${carrier}` : `«${what}»`;
+			if (done && run.carries?.includes(e.id)) out({ ...e, end: "done", news: `${name} ended done on ${d.line}, and its run carried your «${e.what}» too: that has left the line.` });
+			else put({ ...e, ...(e.kind === "command" ? { left: now() } : {}), news: `${e.news === undefined ? "" : `${e.news}\n`}The run of ${name}, which was to carry your «${e.what}» on ${d.line}, ${done ? "ended done, but its session never said that it did your work too" : `did not end done${run ? ` (${run.end})` : ""}`}: «${e.what}» is back in its old place for a run of its own. ${e.kind === "join" ? `\`cli.mjs turn end ${e.id}\` drops it` : "Start its turn run again with the same --key within 15 minutes, or it leaves the line"}.` });
 			log("turn-uncarried", { id: e.id, by: carrier, end: run?.end ?? "gone" });
 		}
 		look = lookOf(scan(dir));
@@ -379,7 +382,7 @@ export function openLine(d: LineDeps) {
 	function place(req: TurnRequest, kind: Entry["kind"], from: number): { entry: Entry; back: boolean } {
 		unstarted(scan(dir).dead);
 		const old = scan(dir).waiters.filter(({ entry: e }) => (d.owns ?? ((a, b) => a === b))(e.session, req.session) && e.key === req.key && (e.left !== undefined || !alive(e.pid) || (kind === "join" && e.kind === "join"))).sort((a, b) => a.entry.queuedAt - b.entry.queuedAt)[0]?.entry;
-		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, ...kept } = old ?? ({} as Partial<Entry>);
+		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, carries: _c, ...kept } = old ?? ({} as Partial<Entry>);
 		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...req, kind, state: "waiting", pid: from, queuedAt: old?.queuedAt ?? now() };
 		put(entry);
 		log(old ? "turn-back" : "turn-joined", { id: entry.id, kind, tier: lineTier(entry), key: entry.key, lowMs: entry.est.low, highMs: entry.est.high, capMs: entry.cap });
@@ -396,8 +399,9 @@ export function openLine(d: LineDeps) {
 			try(): Attempt {
 				const wake = looks.waking(stamp(), d.rowAt?.());
 				try { touch(file); } catch { (mkdirSync(waitDir, { recursive: true, mode: 0o700 }), publish(file, waitDir, id, entry)); } // removed, or this turn was lost: its place stands
-				const s = scan(dir, wake), look = lookOf(s), { come, ...at } = judge(look, id), over = s.over.find((e) => e.id === id);
+				const s = scan(dir, wake), look = lookOf(s), { come, ...at } = judge(look, id), over = s.over.find((e) => e.id === id), aside = s.waiters.find((w) => w.entry.id === id && w.entry.pid === pid && w.entry.left !== undefined)?.entry;
 				if (over) return (remove(file), { ...at, look, over });
+				if (aside) return { ...at, look, over: aside };
 				if (wake || !(come || due(s, look))) return { ...at, look, ...(wake ? { wake } : {}) };
 				const took = step((): Turn | undefined => {
 					tend();

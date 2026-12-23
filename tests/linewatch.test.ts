@@ -147,7 +147,7 @@ test("the tower's asks and the end of a carried run reach the sessions they are 
 	w.change((t) => askYield(t, LINE, undefined, "ws02 is down", w.wall.now()));
 	await w.run(10_000);
 	assert.deepEqual(w.take().map((x) => /^(\w: sb: the tower (?:suggests one run|asks «hold» \([0-9a-f]+\)))/.exec(x)?.[1]).sort(), ["A: sb: the tower suggests one run", "B: sb: the tower suggests one run", `H: sb: the tower asks «hold» (${held})`]);
-	w.change((t) => attach(t, LINE, a.by, one, two));
+	w.change((t) => attach(t, LINE, a.by, one, two, w.wall.now()));
 	await w.run(5000);
 	assert.match(w.take().join("\n"), /^B: sb: «gate a» of A \([0-9a-f]+\) now counts on your «gate b»[^\n]*$/);
 	hold.end();
@@ -155,10 +155,29 @@ test("the tower's asks and the end of a carried run reach the sessions they are 
 	b.start();
 	b.end("failed");
 	await w.run(5000);
-	assert.match(w.take().filter((x) => x.startsWith("A")).join("\n"), /^A: sb: The run of «gate b», which carried your «gate a» on box2, did not end done \(failed\): «gate a» is back in its old place for a run of its own\. `node sb\.mjs turn end [0-9a-f]+` drops it\.\nyour turn on box2 is here: «gate a»/, "one message for both");
+	assert.match(w.take().filter((x) => x.startsWith("A")).join("\n"), /^A: sb: The run of «gate b», which was to carry your «gate a» on box2, did not end done \(failed\): «gate a» is back in its old place for a run of its own\. `node sb\.mjs turn end [0-9a-f]+` drops it\.\nyour turn on box2 is here: «gate a»/, "one message for both");
 	w.change((t) => drop(t, LINE, one, "not needed", w.wall.now()));
 	await w.run(5000);
 	assert.match(w.take().join("\n"), /^A: sb: the tower took «gate a» \([0-9a-f]+\) off the line box2: not needed\.$/);
+});
+
+test("the session of an attached turn run hears how the carrying run ended, though that process is gone; a joined entry whose pi is gone tells nobody", async () => {
+	const w = server(), b = w.here("B"), hold = taker(w.command("hold").ticket), carrier = b.join("gate b"), one = w.command("one"), two = w.command("two"), c = w.here("C"), lost = c.join("lost");
+	hold.look();
+	for (const x of [one, two]) { w.change((t) => attach(t, LINE, { session: `s-${x === one ? "one" : "two"}`, pid: x.pid, owns: () => true }, x.id, carrier, w.wall.now())); assert.ok(x.ticket.try().over); w.gone.add(x.pid); }
+	b.agree("gate b", one.id);
+	hold.got.turn!.end("done");
+	b.start();
+	await w.run(HOUR);
+	w.take();
+	w.gone.add(c.pid);
+	w.change((t) => { const at = t.find(lost)!; t.put({ ...at.entry, news: "x" }); });
+	b.end("done");
+	await w.run(MIN);
+	const said = w.take();
+	assert.deepEqual(said.map((x) => x.slice(0, 5)).sort(), ["s-one", "s-two"]);
+	assert.match(said.join("\n"), /s-one: sb: «gate b» ended done on box2, and its run carried your «one» too/);
+	assert.match(said.join("\n"), /s-two: sb: The run of «gate b», [^]* never said that it did your work too: «two» is back in its old place[^]*same --key within 15 minutes/);
 });
 
 test("a waiting turn run hears of its end itself; its session is told only when that process is gone", async () => {

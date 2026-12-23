@@ -12,9 +12,9 @@ import { LOCK_NAME } from "./trainlock.ts";
 
 // The words of `cli.mjs turn …` (turncli.ts, joincli.ts): the usage, the options a turn is asked for with, and who calls.
 
-export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY] [--session ID] [--name NAME] -- PROGRAM [ARG...]
+export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY] [--carries ENTRY,ENTRY] [--session ID] [--name NAME] -- PROGRAM [ARG...]
        cli.mjs turn list [--line NAME] [--json]
-       cli.mjs turn join --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY]
+       cli.mjs turn join --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY] [--carries ENTRY,ENTRY]
        cli.mjs turn start|end [ENTRY] [--line NAME]   (end: [--failed | --yield])
        cli.mjs turn extend [ENTRY] --by 10m [--line NAME]
        cli.mjs turn attach [ENTRY] --to ENTRY [--line NAME]
@@ -23,7 +23,8 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
   join       for work that is not one command (a UAT, a dev server, steps with a decision between them): enters the line, and sb wakes
              this session at its turn; start takes it within 5 minutes, end passes it on, and before its start end leaves the line
   extend     more time for a joined turn, once, up to half its cap; at the cap sb asks you, and never takes the turn itself
-  attach     lets another entry's run carry this one's work: you get its result, or your old place back when it does not end done
+  attach     asks another entry to do this one's work in its run. When that session agrees (--carries) and its run ends done, both are done;
+             else you get your old place back. A waiting turn run that is attached ends with 125, and sb tells its session how it went
   order      for the project's lead, between entries of its own project; for any other order: call_tower why shared, first line "line: NAME"
   --line     the resource: 1 to 32 of a-z, 0-9 and -; the first turn makes the line
   --est      how long the program takes, as a range (10-20m, 90s-5m, 1-2h) or one figure
@@ -33,7 +34,10 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
   --key      names a repeated job: its actual times are kept under it, and its place for 15 minutes (default: --what)
   --after    not before a time of day or a date and time, or after another entry (its id in turn list); others pass meanwhile
   --urgent   goes to the front, behind the running turn; the reason is shown in turn list
-exit of run: the program's own, 124 at the cap, 2 usage, 127 program not found, 143 stopped or dropped; carried by another run: 0
+  --carries  the attached entries whose work this run does too, by id: say it only when it is true. To say it later, join or run again
+             with the same --key
+exit of run: the program's own, 124 at the cap, 125 attached to another run (the program did not run), 2 usage, 127 program not found,
+             143 stopped or dropped
 exit of the others: 0, 1 refused or not your turn yet, 2 usage
 `;
 export const oneLine = (text: string, max: number) => text.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, max);
@@ -58,10 +62,11 @@ export function sessionOf(env: NodeJS.ProcessEnv, given?: string): { session: st
 	const reached = env.PI_INTERCOM_SESSION_ID || env.PI_SESSION_ID, session = (given || env.PI_SUBAGENT_ID || reached || "terminal").slice(0, 200);
 	return { session, ...(!given && reached && reached !== session ? { to: reached.slice(0, 200) } : {}) };
 }
+const ENTRY_ID = /^[0-9a-f]{8,32}$/;
 export interface Asked { line: string; program: string[]; req: TurnRequest }
 /** The words after `turn run` or `turn join`; or what is wrong with them. `cwd` names the project. */
 export function parseTurn(sub: "run" | "join", argv: readonly string[], env: NodeJS.ProcessEnv, now: number, cwd?: string): Asked | string {
-	const read = readOptions(argv, ["line", "what", "est", "cap", "key", "after", "urgent", "session", "name"]);
+	const read = readOptions(argv, ["line", "what", "est", "cap", "key", "after", "urgent", "carries", ...(sub === "run" ? ["session", "name"] : [])]);
 	if (typeof read === "string") return read;
 	const { flags, rest: program } = read, { line = "" } = flags, what = oneLine(flags.what ?? "", 120), key = oneLine(flags.key ?? what, 80);
 	if (!LOCK_NAME.test(line)) return `turn ${sub} needs --line, 1 to 32 of a-z, 0-9 and -`;
@@ -75,6 +80,8 @@ export function parseTurn(sub: "run" | "join", argv: readonly string[], env: Nod
 	if (flags.after !== undefined && !after) return `--after ${flags.after} is neither a time such as 08:00 or 2026-12-24T08:00 nor an entry's id`;
 	const urgent = flags.urgent === undefined ? undefined : oneLine(flags.urgent, 200);
 	if (urgent === "") return "--urgent needs its reason";
+	const carries = flags.carries?.split(",").map((x) => x.trim());
+	if (carries && !carries.every((x) => ENTRY_ID.test(x))) return `--carries ${flags.carries} is not the ids of entries, such as ab12cd34,ef56ab78`;
 	if (sub === "run" && !program.length) return "turn run needs a program after --";
 	if (sub === "join" && program.length) return "turn join takes no program: turn run runs one";
 	const mark = todoMark(env), todo = mark?.uid ?? (mark ? undefined : env.SB_TODO), title = oneLine(mark?.title ?? "", 120); // a main's todo in progress, or the one a subagent was launched for
@@ -82,7 +89,7 @@ export function parseTurn(sub: "run" | "join", argv: readonly string[], env: Nod
 	return {
 		line, program,
 		req: {
-			what, key, ...sessionOf(env, flags.session), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(after ? { after } : {}), ...(urgent ? { urgent } : {}),
+			what, key, ...sessionOf(env, flags.session), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(after ? { after } : {}), ...(urgent ? { urgent } : {}), ...(carries ? { carries } : {}),
 			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(project ? { project } : {}), ...(sub === "run" && Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
 		},
 	};

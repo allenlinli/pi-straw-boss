@@ -141,27 +141,63 @@ test("a carried entry stands aside, its carrier has the best place of both, and 
 	assert.deepEqual(w.seen(), ["held hold", "gate a", "other", "gate b", "gate c"]);
 	a.attach(early, carrier);
 	const c = taker(waiting.ticket);
-	w.change((t) => attach(t, LINE, { session: "s-gate c", pid: 1, owns: (h) => h === "s-gate c" }, waiting.id, carrier));
+	w.change((t) => attach(t, LINE, { session: "s-gate c", pid: 1, owns: (h) => h === "s-gate c" }, waiting.id, carrier, w.wall.now()));
 	assert.deepEqual(w.seen(), ["held hold", "gate b", "carried gate a", "other", "carried gate c"]);
-	assert.match(w.entry(carrier)!.news!, /«gate a» of A .* now counts on your «gate b»[^]*«gate c»/);
+	assert.match(w.entry(carrier)!.news!, new RegExp(`«gate a» of A .* now counts on your «gate b»[^]*«gate c»[^]*If you do its work too, join again with the same --key, a range and cap for all, and --carries ${early},${waiting.id}\\. No answer`));
+	b.agree("gate b", early, waiting.id);
+	assert.deepEqual(w.seen(), ["held hold", "gate b", "carried gate a", "other", "carried gate c"], "agreeing changes no place");
+	c.look();
+	assert.equal(c.got.over?.with, carrier, "the turn run ends at its next look, and the entry stays");
+	w.gone.add(waiting.pid);
 	assert.throws(() => b.attach(carrier, early), /stands aside for/);
 	hold.end("done");
-	w.pass(30_000, other.look, c.look);
+	w.pass(30_000, other.look);
 	b.start();
-	w.pass(20 * MIN, other.look, c.look);
+	w.pass(20 * MIN, other.look);
 	assert.deepEqual(w.seen(), ["held gate b", "carried gate a", "other", "carried gate c"]);
 	b.end("done");
-	w.pass(30_000, other.look, c.look);
+	w.pass(30_000, other.look);
 	assert.deepEqual(w.seen(), ["held other"]);
-	assert.deepEqual([c.got.over?.end, c.got.turn], ["done", undefined], "a turn run hears of it at its next look");
-	assert.deepEqual(w.over().map(([what, end]) => [what, end]), [["gate a", "done"]]);
+	assert.deepEqual(w.over().map(([what, end]) => [what, end]).sort(), [["gate a", "done"], ["gate c", "done"]], "for the server to tell");
+});
+
+test("attached work counts as done only when the carrier's session said that its run does it too: a carrier that was never asked, or joined again for reasons of its own, finishes nothing but its own", () => {
+	const w = world(), a = w.session("A"), b = w.session("B"), hold = w.command("hold").ticket.try().turn!, one = a.join("gate a"), waits = w.command("gate c"), carrier = b.join("gate b");
+	a.attach(one, carrier);
+	w.change((t) => attach(t, LINE, { session: "s-gate c", pid: 1, owns: (h) => h === "s-gate c" }, waits.id, carrier, w.wall.now()));
+	assert.ok(waits.ticket.try().over);
+	w.gone.add(waits.pid);
+	assert.equal(b.join("gate b"), carrier, "the same join as before, after a /reload say");
+	hold.end("done");
+	w.pass(HOUR); // longer than a place is kept
+	b.start();
+	b.end("done");
+	assert.deepEqual([w.seen(), w.over()], [["offered gate a", "kept gate c"], []]);
+	assert.match(w.entry(one)!.news!, /The run of «gate b», which was to carry your «gate a» on box2, ended done, but its session never said that it did your work too: «gate a» is back in its old place/);
+	assert.match(w.entry(waits.id)!.news!, /Start its turn run again with the same --key within 15 minutes, or it leaves the line/);
+	const again = w.command("gate c");
+	assert.deepEqual([again.id, again.ticket.back], [waits.id, true]);
+});
+
+test("a carrier may agree after its start, before the others attach, and only for those it names", () => {
+	const w = world(), a = w.session("A"), b = w.session("B"), carrier = b.join("gate b"), one = a.join("one"), two = a.join("two");
+	assert.match(b.agree("gate b", two), /turn start/);
+	a.attach(two, carrier);
+	assert.equal(w.entry(carrier)!.news, undefined, "it said so already");
+	a.attach(one, carrier);
+	assert.match(w.entry(carrier)!.news!, new RegExp(`--carries ${two},${one}\\.`));
+	b.start();
+	assert.throws(() => b.join("gate b"), /has the turn on box2 already/);
+	b.agree("gate b", two);
+	b.end("done");
+	assert.deepEqual([w.seen(), w.over().map(([what, end]) => [what, end])], [["offered one"], [["two", "done"]]]);
 });
 
 test("a carrying run that failed, hit its cap or left the line: each carried entry is back in its old place for its own run, and its session is told", () => {
 	for (const how of ["failed", "cap", "gone"] as const) {
 		const w = world(), a = w.session("A"), hold = w.command("hold").ticket.try().turn!, id = a.join("gate a");
 		w.command("other");
-		const carrier = w.command("gate b");
+		const carrier = w.command("gate b", { carries: [id] });
 		a.attach(id, carrier.id);
 		hold.end("done");
 		if (how === "gone") { carrier.ticket.leave(); w.gone.add(carrier.pid); w.pass(KEEP_MS + MIN); }
@@ -182,9 +218,22 @@ test("a carrying run that failed, hit its cap or left the line: each carried ent
 	hold.end("done");
 });
 
+test("a carrier whose monitor stopped holds nobody back on a free line; while somebody has the turn, its place and what counts on it stand for its return", () => {
+	const w = world(), a = w.session("A"), hold = w.command("hold").ticket.try().turn!, id = a.join("gate a"), carrier = w.command("gate b");
+	a.attach(id, carrier.id);
+	carrier.ticket.leave();
+	w.gone.add(carrier.pid);
+	w.pass(MIN);
+	assert.deepEqual(w.seen(), ["held hold", "kept gate b", "carried gate a"]);
+	hold.end("done");
+	w.change(() => {});
+	assert.deepEqual(w.seen(), ["offered gate a", "kept gate b"], "at once, not after the 15 minutes its place is kept");
+	assert.match(w.entry(id)!.news!, /The run of «gate b», which was to carry your «gate a» on box2, did not end done: /);
+});
+
 test("a word not sent yet is never lost: it stays with an entry that is offered its turn, and turn start says it", () => {
 	const w = world(), hold = w.command("hold").ticket.try().turn!, b = w.session("B"), id = w.session("A").join("gate a"), carrier = b.join("gate b");
-	w.change((t) => attach(t, LINE, { session: "A", pid: 1, owns: (h) => h === "A" }, id, carrier));
+	w.change((t) => attach(t, LINE, { session: "A", pid: 1, owns: (h) => h === "A" }, id, carrier, w.wall.now()));
 	hold.end("done");
 	w.change(() => {});
 	assert.deepEqual(w.seen().slice(0, 1), ["offered gate b"]);
@@ -257,7 +306,7 @@ test("suggest tells the sessions and changes no place; drop takes an entry off a
 	assert.throws(() => w.change((t) => suggest(t, LINE, [one], "x")), /two or more/);
 	w.change((t) => suggest(t, LINE, [one, two], "both gate the same branch"));
 	assert.deepEqual(w.seen(), before);
-	assert.match(w.entry(one)!.news!, /one run on box2 for «a» .*, «b» .*: both gate the same branch\. If you agree to carry it/);
+	assert.match(w.entry(one)!.news!, new RegExp(`one run on box2 for «a» .*, «b» .*: both gate the same branch\\. If you agree to do the others' work in your run, join again .* --carries ${two}\\.`));
 	assert.match(w.entry(two)!.news!, new RegExp(`turn attach ${two} --to ${one}`));
 	assert.throws(() => w.change((t) => drop(t, LINE, hold.id, "x", 0)), /is a running command: ask with yield, or lower its cap/);
 	w.change((t) => drop(t, LINE, run.id, "the branch is gone", w.wall.now()));
@@ -331,7 +380,7 @@ function simulate(seed: number) {
 			if (!e) return void (count.dropped++, a.phase = "over");
 			if (e.state === "offered" && chance(0.08) && a.s.start(a.id)) return begin(a);
 			const other = actors[int(0, actors.length - 1)]!;
-			if (e.state === "waiting" && !e.with && chance(0.01) && other !== a && other.phase === "wait") try { a.s.attach(a.id, other.id); count.carried++; } catch { /* refused: it carries others, or stands aside itself */ }
+			if (e.state === "waiting" && !e.with && chance(0.01) && other !== a && other.phase === "wait") try { a.s.attach(a.id, other.id); if (other.s && chance(0.5)) other.s.agree(other.name, a.id); count.carried++; } catch { /* refused: it carries others, or stands aside itself */ }
 		} else if (a.phase === "wait") {
 			const got = a.ticket!.try();
 			if (got.over) return void (count.dropped++, a.phase = "over");

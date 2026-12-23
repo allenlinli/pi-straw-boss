@@ -65,14 +65,19 @@ export function placeText(look: LineLook, id: string, now: number): string {
 	return `${at < 0 ? "waiting for its --after; others pass meanwhile" : `${ordinal(at + 1)} in line`}, ${times}${look.pause ? `; the line is paused: ${look.pause.why}` : ""}`;
 }
 
-/** Joins with work that is not one command. A second join with the same key changes the estimate and cap of the entry it finds, in its place. */
+/** Joins with work that is not one command. A second join with the same key changes the estimate and cap of the entry it finds, in its place, and says whose work its run does too: that a holder may still say. */
 export function join(t: Table, line: string, req: TurnRequest, by: Caller, now: number): { id: string; text: string; back: boolean } {
 	adopt(t, by);
 	const has = t.look().holders.find((h) => h.entry?.kind === "join" && h.entry.key === req.key && by.owns(h.entry.session))?.entry;
-	if (has?.state === "held") throw new Error(`${has.id} ${quoted(has)} has the turn on ${line} already: cli.mjs turn end ${has.id} passes it on`);
-	if (has) return { id: has.id, back: true, text: `your turn on ${line} is here: ${startHint(has)}` };
+	if (has?.state === "held" && !req.carries) throw new Error(`${has.id} ${quoted(has)} has the turn on ${line} already: cli.mjs turn end ${has.id} passes it on`);
+	const too = req.carries ? `; when it ends done, that counts for ${req.carries.join(", ")} too` : "";
+	if (has) {
+		const { carries: _c, asked: _a, raised: _r, ...rest } = has;
+		t.put({ ...rest, est: req.est, cap: req.cap, ...(req.carries ? { carries: req.carries } : {}) }, t.find(has.id)!.k);
+		return { id: has.id, back: true, text: `${has.state === "held" ? `${quoted(has)} has the turn on ${line}: ${rangeText(req.est)}, cap ${spanText(req.cap)}` : `your turn on ${line} is here: ${startHint(has)}`}${too}` };
+	}
 	const { entry, back } = t.place(req, "join", by.pid);
-	return { id: entry.id, back, text: `${quoted(entry)} ${back ? "is back in its place" : "joined"} on ${line} as ${entry.id}: ${placeText(t.look(), entry.id, now)}` };
+	return { id: entry.id, back, text: `${quoted(entry)} ${back ? "is back in its place" : "joined"} on ${line} as ${entry.id}: ${placeText(t.look(), entry.id, now)}${too}` };
 }
 
 /** Takes the turn that was offered. */
@@ -115,8 +120,10 @@ export function extend(t: Table, line: string, by: Caller, id: string | undefine
 	return `the cap of ${quoted(e)} on ${line} is ${spanText(e.cap + ms)} now`;
 }
 
-/** Lets another entry's run carry this one's work: it stands aside and gets that run's result, or its old place back when the run does not end done. */
-export function attach(t: Table, line: string, by: Caller, id: string | undefined, to: string): string {
+/** How a carrier says that it does the work of `ids` too. */
+const agreeHow = (e: Entry, ids: readonly string[]) => `${e.kind === "join" ? "join again" : "stop its monitor and start turn run again, with a program that does it all,"} with the same --key, a range and cap for all, and --carries ${ids.join(",")}`;
+/** Asks another entry's run to carry this one's work: it stands aside, and is done with that run when its session agreed (`carries`) and it ended done; else it has its old place back. */
+export function attach(t: Table, line: string, by: Caller, id: string | undefined, to: string, now: number): string {
 	const mine = id !== undefined ? t.find(id) : own(t, line, by, id), carrier = t.find(to);
 	if (!mine || !by.owns(mine.entry.session)) throw new Error(`no entry ${id} of yours waits on ${line}`);
 	const { entry: e, k } = mine;
@@ -126,9 +133,10 @@ export function attach(t: Table, line: string, by: Caller, id: string | undefine
 	if (carrier.entry.state === "held") throw new Error(`${to} ${quoted(carrier.entry)} runs already, without your work in it`);
 	if (t.look().waiters.some((w) => w.entry.with === e.id)) throw new Error(`${e.id} carries others itself`);
 	const { pin: _p, ...rest } = e;
-	t.put({ ...rest, with: to });
-	t.put(add(carrier.entry, `${quoted(e)} of ${e.name ?? e.session} (${e.id}) now counts on your ${quoted(carrier.entry)} (${to}) on ${line}: run its work too. Join again with the same --key to state a range and cap for both.`), carrier.k);
-	return `${quoted(e)} (${e.id}) stands aside for ${quoted(carrier.entry)}, which carries it. You get its result; if it does not end done, ${quoted(e)} is back in its old place. Joining again with the same --key takes it out`;
+	t.put({ ...rest, with: to, ...(e.kind === "command" ? { left: now } : {}) });
+	const said = carrier.entry.carries ?? [];
+	if (!said.includes(e.id)) t.put(add(carrier.entry, `${quoted(e)} of ${e.name ?? e.session} (${e.id}) now counts on your ${quoted(carrier.entry)} (${to}) on ${line}. If you do its work too, ${agreeHow(carrier.entry, [...new Set([...said, ...t.look().waiters.filter((w) => w.entry.with === to).map((w) => w.entry.id)])])}. No answer changes nothing: it gets a run of its own after yours.`), carrier.k);
+	return `${quoted(e)} (${e.id}) stands aside for ${quoted(carrier.entry)}. When that session ${said.includes(e.id) ? "ends its run done" : "agrees and its run ends done"}, both are done; else ${quoted(e)} is back in its old place, and sb tells you. ${e.kind === "join" ? "Joining" : "Its turn run ends now; starting it"} again with the same --key takes it out`;
 }
 
 /** Asks the sessions whose entries still wait although the todo they name was closed whether to drop them, once each. The todo itself is only read. */
@@ -189,7 +197,7 @@ export function suggest(t: Table, line: string, ids: readonly string[], why: str
 	const all = [...new Set(ids)].map((id) => waiterOf(t, line, id)), first = all[0];
 	if (!first || all.length < 2) throw new Error("suggest needs two or more waiting entries; the first one is proposed to carry the run");
 	const names = all.map((e) => `${quoted(e)} (${e.id}, ${e.name ?? e.session})`).join(", ");
-	for (const e of all) t.put(add(e, `the tower suggests one run on ${line} for ${names}: ${why}. ${e.id === first.id ? "If you agree to carry it, run the others' work too, and join again with the same --key to state a range and cap for all" : `If you agree, \`cli.mjs turn attach ${e.id} --to ${first.id}\`: you get that run's result, or your old place back when it does not end done`}. No answer changes nothing.`));
+	for (const e of all) t.put(add(e, `the tower suggests one run on ${line} for ${names}: ${why}. ${e.id === first.id ? `If you agree to do the others' work in your run, ${agreeHow(first, all.slice(1).map((x) => x.id))}` : `If you agree, \`cli.mjs turn attach ${e.id} --to ${first.id}\`: you are done when that session agrees and its run ends done, and have your old place back when not`}. No answer changes nothing.`));
 	return `suggested to ${all.length} sessions; ${quoted(first)} would carry the run. They decide`;
 }
 /** Takes an entry off the line, a joined holder's turn too; a running command is stopped by nobody but its cap and its own session. */

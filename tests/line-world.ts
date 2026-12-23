@@ -25,7 +25,8 @@ export function world() {
 				start: (id?: string) => change((t) => start(t, LINE, by, id, wall.now())).started,
 				end: (how: "done" | "failed" | "yielded" = "done", id?: string) => change((t) => end(t, LINE, by, id, how, wall.now())),
 				extend: (ms: number, id?: string) => change((t) => extend(t, LINE, by, id, ms)),
-				attach: (id: string, to: string) => change((t) => attach(t, LINE, by, id, to)),
+				attach: (id: string, to: string) => change((t) => attach(t, LINE, by, id, to, wall.now())),
+				/** Joins again with the same key and says that its run does the work of `ids` too. */ agree: (what: string, ...ids: string[]) => change((t) => join(t, LINE, req(what, { session: name, name, carries: ids }), by, wall.now())).text,
 				adopt: () => change((t) => adopt(t, by)),
 			};
 		},

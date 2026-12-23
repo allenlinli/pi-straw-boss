@@ -36,7 +36,7 @@ export async function runJoined(sub: string, argv: readonly string[], io: JoinIo
 		if (sub === "start") { const { started, text } = await changed(line, (t) => start(t, line.name, by, id, now)); return (say(text), started ? 0 : 1); }
 		if (sub === "end") return say(await changed(line, (t) => end(t, line.name, by, id, flags.yield !== undefined ? "yielded" : flags.failed !== undefined ? "failed" : "done", now)));
 		if (sub === "extend") return say(await changed(line, (t) => extend(t, line.name, by, id, more)));
-		if (sub === "attach") return say(await changed(line, (t) => attach(t, line.name, by, id, flags.to!)));
+		if (sub === "attach") return say(await changed(line, (t) => attach(t, line.name, by, id, flags.to!, now)));
 		return say(await changed(line, (t) => order(t, line.name, id!, flags.before!, now, (e) => e.project !== undefined && seatOwner(io.stateDir, "leads", e.project) === by.session)));
 	} catch (error) {
 		return (io.err(`sb: ${(error as Error).message}\n`), 1);

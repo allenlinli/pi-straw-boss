@@ -18,12 +18,12 @@ import { LOCK_NAME } from "./trainlock.ts";
 import { type Asked, parseTurn, TURN_USAGE } from "./turnargs.ts";
 
 // `cli.mjs turn run` and `turn list` (joincli.ts has the others, turnargs.ts their words; docs/specs/2026-12-23-baton.md): the process waits for its turn on a line (lines.ts), runs the program in a group of its own, stops it at its cap, and passes the turn on
-// once all the program started is gone (procs/family.ts). What a program that ended by itself left running is waited for a minute at most (LEFT_MS), not at all when it is in a session of its own, and never killed. It exits with the program's code, 124 at the cap, 2 on a usage error, 127 for a program that is not found, 143 when it was stopped. What it says goes to stderr, so the
+// once all the program started is gone (procs/family.ts). What a program that ended by itself left running is waited for a minute at most (LEFT_MS), not at all when it is in a session of its own, and never killed. It exits with the program's code, 124 at the cap, 125 when another run is to carry its work, 2 on a usage error, 127 for a program that is not found, 143 when it was stopped: a program that did not run never exits 0. What it says goes to stderr, so the
 // program's stdout stays the program's; MonitorCreate reads its progress lines from both. A line that cannot be read or written runs nothing: a turn is the promise that nobody else runs.
 // `SB_TURN_HELD` names the turns a program runs in (`box2:<entry>`): a `turn run` for one of those lines inside it runs at once, since it would wait for itself. It counts only while that turn stands: a server or
 // a session started inside a turn carries the name on after it.
 
-export const CAPPED = 124;
+export const CAPPED = 124, /** The program did not run: the entry was attached to another run. */ ATTACHED = 125;
 const TELL_MS = 60_000, GRACE_MS = 4_000, TICK_MS = 1_000, PASS_MS = 3_000, FIRST_LOOK_MS = 250, LOOK_MS = 5_000;
 /** How long, in awake time, a turn waits for what its program left running; it says so 6 times meanwhile, since a monitor without output is stopped. */
 const LEFT_MS = 60_000;
@@ -67,9 +67,10 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	if (hint) io.err(`sb: ${hint}\n`);
 	for (;;) {
 		const turn = await waitTurn(ticket, asked, io, stop);
-		if (turn && "state" in turn) { // off the line without a turn: another run carried it, or the tower dropped it
-			io.err(`sb: ${turn.news ?? `the entry left the line ${asked.line}`}\n`);
-			return turn.end === "done" ? 0 : STOPPED;
+		if (turn && "state" in turn) { // no turn comes to this process: the entry was attached to another run, or the tower dropped it
+			const look = line.look(), by = [...look.holders, ...look.waiters].find((x) => x.entry?.id === turn.with)?.entry;
+			io.err(`sb: ${turn.with === undefined ? turn.news ?? `the entry left the line ${asked.line}` : `the program did not run: «${turn.what}» (${turn.id}) now counts on ${by ? `«${by.what}» of ${by.name ?? by.session}` : "the run of"} (${turn.with}), and sb tells this session how that ended`}\n`);
+			return turn.end && turn.end !== "done" ? STOPPED : ATTACHED;
 		}
 		if (!turn) {
 			ticket.leave();
@@ -105,12 +106,12 @@ async function waitTurn(ticket: Ticket, { line }: Asked, io: TurnIo, stop: Stop)
 		try {
 			a = ticket.try();
 			if (a.turn ?? a.over) return a.turn ?? a.over;
-			const { look, wake } = a, me = look.waiters.find((w) => w.entry.id === ticket.entry.id), ran = ranOf(now()), front = look.waiters.find(able), carrier = me?.carried && [...look.holders, ...look.waiters].find((x) => x.entry?.id === me.entry.with)?.entry;
+			const { look, wake } = a, me = look.waiters.find((w) => w.entry.id === ticket.entry.id), ran = ranOf(now()), front = look.waiters.find(able);
 			text = [
-				`waiting for ${line}: ${me?.carried ? `its work is carried by ${carrier ? `«${carrier.what}»` : me.entry.with}` : `${ordinal(a.place)} of ${a.waiting}`}`, pauseText(look, now()), me?.unmet && ticket.entry.after ? afterText(ticket.entry.after, look, now()) : undefined, wake ? "the computer just woke, so no turn passes for a minute" : undefined,
-				...look.holders.map((h) => `now: ${holderText(h, ran)}`), !look.holders.length && front && front !== me ? `next: «${front.entry.what}»` : undefined, me?.carried ? undefined : forecastText(forecast(look, now(), ran).get(ticket.entry.id)),
+				`waiting for ${line}: ${ordinal(a.place)} of ${a.waiting}`, pauseText(look, now()), me?.unmet && ticket.entry.after ? afterText(ticket.entry.after, look, now()) : undefined, wake ? "the computer just woke, so no turn passes for a minute" : undefined,
+				...look.holders.map((h) => `now: ${holderText(h, ran)}`), !look.holders.length && front && front !== me ? `next: «${front.entry.what}»` : undefined, forecastText(forecast(look, now(), ran).get(ticket.entry.id)),
 			].filter(Boolean).join(" · ");
-			is = [a.place, Boolean(look.pause), Boolean(me?.unmet), Boolean(wake), Boolean(me?.carried)].join();
+			is = [a.place, Boolean(look.pause), Boolean(me?.unmet), Boolean(wake)].join();
 		} catch (error) {
 			text = is = `waiting for ${line}: the line cannot be read or written (${(error as Error).message}); looking again`;
 		}

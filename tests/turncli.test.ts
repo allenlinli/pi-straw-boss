@@ -428,3 +428,22 @@ test("cli.mjs turn reaches both commands and is in its usage", async (t) => {
 	assert.match(out.join(""), /a stop ends a local ssh, not what it runs on the other machine: use ssh -tt, or a timeout there equal to the cap/, "review F005");
 	assert.match((await import("../src/server/cliusage.ts")).USAGE, /cli\.mjs turn run --line NAME[^\n]*\n +cli\.mjs turn list/);
 });
+
+test("a waiting turn run that is attached to another run ends with a code of its own and says who carries it; its program did not run, and nothing of it exits 0", { skip: SKIP }, async (t) => {
+	const w = world(t), hold = w.turn("hold", "while [ ! -e go ]; do sleep 0.05; done");
+	await until(() => hold.progress().some((x) => x.includes("runs")), "the holder");
+	const a = w.turn("gate a", "echo > a.txt"), id = (what: string) => w.line().look().waiters.find((x) => x.entry.what === what)?.entry.id;
+	await until(() => id("gate a"), "the first gate");
+	const b = w.turn("gate b", "echo > b.txt");
+	await until(() => id("gate b"), "the second gate");
+	const one = id("gate a")!, two = id("gate b")!, out: string[] = [];
+	assert.equal(await runTurn(["attach", one, "--to", two], { stateDir: w.state, env: { ...w.env, PI_SESSION_ID: "s-gate a" }, cwd: w.base, out: (x) => void out.push(x), err: (x) => void out.push(x) }), 0);
+	assert.equal(await a.code, 125);
+	assert.match(a.said.at(-1)!, new RegExp(`^sb: the program did not run: «gate a» \\(${one}\\) now counts on «gate b» of s-gate b \\(${two}\\), and sb tells this session how that ended\\n$`));
+	writeFileSync(join(w.base, "go"), "");
+	assert.deepEqual([await hold.code, await b.code, w.has("a.txt"), w.has("b.txt")], [0, 0, false, true]);
+	w.line().change(() => {});
+	assert.equal(id("gate a"), one, "back in line: the carrier's session never agreed");
+	const again = w.turn("gate a", "echo > a.txt");
+	assert.deepEqual([await again.code, w.has("a.txt")], [0, true]);
+});

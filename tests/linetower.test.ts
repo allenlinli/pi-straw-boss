@@ -77,7 +77,7 @@ test("the tower's brief names the lines in use and the pairs one run could serve
 	assert.match(text, /Resource lines in use \(you own them, tower_line; [^\n]*\n- box2: «hold», 0 s of 10–20 min, cap 30 min; waiting: «gate 1» in 10–20 min, «gate 2» in 20–40 min\n- one run may serve both on box2: «gate 1» [^\n]* both run gate of web \(tower_line suggest; they decide\)\n/);
 	assert.doesNotMatch(text, /idle/);
 	assert.doesNotMatch(buildBrief({ ...base, lines: briefLines([], Date.now()) }), /Resource lines/);
-	w.change((t) => attach(t, "box2", { session: "s-gate 2", pid: process.pid, owns: () => true }, two, one));
+	w.change((t) => attach(t, "box2", { session: "s-gate 2", pid: process.pid, owns: () => true }, two, one, Date.now()));
 	assert.doesNotMatch(briefLines(w.rows(), Date.now()).join("\n"), /one run may serve/, "they agreed already");
 	assert.ok(buildBrief({ ...base, lines: Array.from({ length: 30 }, (_, n) => `line${n}: ${"x".repeat(900)}`), note: { text: "n".repeat(5000), age: "1m" }, memory: "m".repeat(6000) }).length <= BRIEF_MAX);
 });

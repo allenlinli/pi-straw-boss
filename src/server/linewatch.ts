@@ -64,7 +64,7 @@ export function createLineWatch(d: LineWatchDeps) {
 		if (s.due) await again(() => changed(line, () => {}));
 
 		for (const e of s.over) if (e.news !== undefined && !(e.kind === "command" && alive(e.pid)) && (await send(`over:${e.id}`, () => tell(e, e.news!)))) await changed(line, (t) => t.out({ ...e, news: undefined } as Entry)); // a waiting command says it itself
-		const { look: l } = s, now = d.now(), ran = ranOf(now), entries = [...l.holders.flatMap((h) => (h.entry && !h.gone ? [h.entry] : [])), ...l.waiters.flatMap((w) => (w.kept ? [] : [w.entry]))];
+		const { look: l } = s, now = d.now(), ran = ranOf(now), entries = [...l.holders.flatMap((h) => (h.entry && !h.gone ? [h.entry] : [])), ...l.waiters.flatMap((w) => (w.kept && w.entry.kind === "join" ? [] : [w.entry]))]; // a command's session may live without its process
 		for (const e of entries) {
 			const offered = e.kind === "join" && e.state === "offered" && e.told === undefined;
 			if (!offered && e.news === undefined) continue;

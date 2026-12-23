@@ -1,6 +1,6 @@
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { linkStateFrom, type Binding, type WorkRecord } from "@weihung1017/work-store";
+import { linkStateFrom, openStore, type Binding, type Tomb, type WorkRecord } from "@weihung1017/work-store";
 import type { Item, Links } from "./rule.ts";
 import { readSide, type Side, sideFile } from "./side.ts";
 import { isItemId, itemsFrom, poolDir, poolKeys, poolProject, sideIds, storeDir, storeOf } from "./store.ts";
@@ -34,14 +34,17 @@ const empty = (): PoolSnapshot => ({ items: [], links: () => () => undefined });
 function projectReader(stateDir: string, folder: string, project: string) {
 	const store = storeOf(project), dir = storeDir(project), recordsDir = join(dir, "records");
 	let records = new Map<string, FileCopy<WorkRecord>>(), sides = new Map<string, FileCopy<Side>>();
-	let binding: FileCopy<Binding | undefined> | undefined;
+	let binding: FileCopy<Binding | undefined> | undefined, tombs: FileCopy<ReadonlyMap<string, Tomb>> | undefined;
 	// Like store.linkStates(), use all records (including backlog and hidden items), tombs and the
 	// current binding. A view with no links need not read store.json or encounter a broken counter.
 	const links = (rows: WorkRecord[]) => {
 		const info = stamp(join(dir, "store.json")), counter = stamp(join(dir, "counter.json"));
 		const version = info && counter && `${info}/${counter}`;
 		if (!binding || binding.version !== version) binding = { version: version ?? "", value: store.info()?.binding };
-		return linkStateFrom(rows, store.tombs(), binding.value);
+		// work-store keys its internal tomb cache by millisecond mtime, inode and size. On a new
+		// file version start a fresh cache, keeping the store's own validation of bad tombs.
+		tombs = load(join(dir, "tombs.json"), tombs, () => openStore(dir, { waitMs: 0 }).tombs());
+		return linkStateFrom(rows, tombs?.value ?? new Map<string, Tomb>(), binding.value);
 	};
 	return (): PoolSnapshot => {
 		const next = new Map<string, FileCopy<WorkRecord>>(), side = new Map<string, FileCopy<Side>>();

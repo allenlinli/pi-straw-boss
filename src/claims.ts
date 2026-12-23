@@ -221,6 +221,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	const held = new Map(w.claims.map((c) => [fold(c.ticket), c])), me = w.session.slice(0, 8), named = (t: Track, k: Kid) => (k.uid !== undefined ? k.uid === t.key : k.todo === t.id) || (k.id !== undefined && t.runs.includes(k.id)) || t.names.includes(fold(k.name)) || t.tickets.some((x) => carries(fold(k.name), x));
 	const riding = (t: Track) => w.cars?.some((c) => c.item === t.key || c.item === `${me}#${t.id}` || c.tickets.some((x) => t.tickets.includes(fold(x))));
 	const carEnd = (tickets: readonly string[]) => Math.max(0, ...(w.ended ?? []).flatMap((c) => (c.tickets.some((x) => tickets.includes(fold(x))) ? [c.at] : [])));
+	const linkOf = (t: Track) => (t.key.startsWith("t_") ? `todo:${t.key}` : `todo:${me}#${t.id}`);
 	const loose = w.kids?.some((k) => !open.some((t) => named(t, k)) && w.now - k.since < DAY), known = new Map<string, Verdict>(), commits = new Map<string, number>();
 	const dark = new Set<string>(), hidden = (t: Track, why: keyof typeof DARK): boolean => { const key = `${why} ${t.key}`; dark.add(key); return ran(w.dark?.get(key) ?? w.now) < DARK[why]; };
 	let circles = 0;
@@ -254,7 +255,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) || (nameless && t.wait)) return WAITING;
 		if (nameless && hidden(t, "look")) return BLIND; // it names no todo and this one names no wait
 		if (over) return over;
-		return t.wait ? (t.fired !== undefined ? { state: "idle", ended: t.fired } : IDLE) : upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [b.key.startsWith("t_") ? `todo:${b.key}` : `todo:${me}#${b.id}`, ((v) => (v.state === "worked" ? WAITING : v.state === "unknown" ? FAR : v.state === "lead" ? IDLE : v))(verdict(b, seen))]));
+		return t.wait ? (t.fired !== undefined ? { state: "idle", ended: t.fired } : IDLE) : upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [linkOf(b), ((v) => (v.state === "worked" ? WAITING : v.state === "unknown" ? FAR : v.state === "lead" ? IDLE : v))(verdict(b, seen))]));
 	};
 	const asksFor = (t: Track) => (t.ticket !== undefined || t.pool !== undefined) && (t.status === "in_progress" || t.tickets.some((x) => held.has(x))), shown = (t: Track) => t.status === "in_progress" || asksFor(t);
 	const verdict = (t: Track, from: ReadonlySet<string> = new Set()): Verdict => {
@@ -275,7 +276,10 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 			if (at && at > t.since) { commits.set(t.key, at); if (ran(at) < DAY) return WORKED; }
 			if (v.state === "unknown") return far ? v : { state: "idle", late: v.late }; // nobody knew for a week
 			const ended = Math.max(v.ended ?? 0, carEnd(t.tickets), holds(t) ? 0 : t.freed ?? 0);
-			return ended && ran(ended) < DAY ? WORKED : v;
+			if (ended && ran(ended) < DAY) return WORKED;
+			// A pending one of a ticket that is in work in another todo is what comes after it.
+			const mine = t.status === "pending" ? t.tickets.filter((x) => held.has(x)) : [], twins = open.filter((o) => o !== t && o.tickets.some((x) => mine.includes(x))).map((o) => [o, verdict(o, new Set([...from, t.key]))] as const).filter(([, x]) => x.state !== "idle" && x.state !== "lead");
+			return mine.length && mine.every((x) => twins.some(([o]) => o.tickets.includes(x))) ? { state: twins.every(([, x]) => x.state === "unknown") ? "unknown" : "waiting", on: twins.slice(0, ON).map(([o]) => linkOf(o)) } : v;
 		})();
 		if (!from.size || circles === before) known.set(t.key, v); // inside a circle the answer depends on where one came in
 		return v;

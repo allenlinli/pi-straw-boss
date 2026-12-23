@@ -407,3 +407,14 @@ test("the end of a car gives its todos and its ticket a day, as the end of a lin
 	const loop = "loop:0f8fad5b-d9cb-469f-a165-70867728950e";
 	assert.equal(stateOf(old({ waitsOn: loop }).loop(at, [uid(1)]), { armed: new Set([loop]) }), "worked", "nor is the loop's first firing an hour ago an idle day");
 });
+
+test("a pending follow-up is no idle claim while another todo of its ticket is in work or waits", () => {
+	const two = (first: object = {}) => new Branch().list(NOW - 5 * DAY, [row(1, first), row(2, { subject: "MP-1 follow-up", status: "pending" })]), claims = [{ ticket: "MP-1", at: NOW - 5 * DAY }];
+	const of = (b: Branch, w: Partial<World> = {}) => ((r) => [r.rows.find((x) => x.id === 2)?.state, r.items.map((i) => i.key)])(judge(b.history(), world({ claims, ...w })));
+	assert.deepEqual(of(two({ owner: "w" }), { kids: [kid("w")] }), ["waiting", []], "worked on");
+	assert.deepEqual(of(two({ metadata: { waitsOn: `car:${"a".repeat(40)}` } }), links("open")), ["waiting", []], "waits");
+	assert.deepEqual(of(two({ metadata: { waitsOn: `car:${"a".repeat(40)}` } }), links("unknown")), ["unknown", []], "not known");
+	assert.deepEqual(of(two()), ["unworked", [uid(1), uid(2)]], "both stand still");
+	assert.deepEqual(of(two({ metadata: { waitsOn: `todo:${uid(2)}` } })), ["unworked", [uid(1), uid(2)]], "the first waits on the follow-up: a circle");
+	assert.deepEqual(of(two({ owner: "w" }), { kids: [kid("w")], claims: [...claims, { ticket: "MP-2", at: NOW - 5 * DAY }] }).at(0), "waiting", "MP-2 is not named by it");
+});

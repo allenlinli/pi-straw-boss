@@ -117,7 +117,7 @@ const withZen = (call: (z: Zen) => void) => {
 			post: (key) => fixture && ((action, body) => fixture.data(key).post!(action, body)), trust: fixture && fixture.trust,
 			remind: (a) => notify.remind(a), sound: host.sound,
 			menu: { language: { get: getLocale, names: localeNames, set: setLocale }, sound: { effects: { ...notify.sound.effects, try: host.menuSound.try, all: host.menuSound.all }, background: notify.sound.background } }, // the corner menu's rows act through the settings page's own switches
-			music: host.music, newest: core.newest, unsent: () => begun.some((held) => held()),
+			music: host.music, newest: core.newest, unsent: () => begun.some((held) => held()), updating: (text) => ((newBuild = text), banner(linkNow)),
 			leave: core.leaveZen, terminals, watch: core.watchLog, companions: host.companions, activity: host.activity, trains: host.trains, settings: core.openSettings, start: fixture?.start,
 		}), zen.runs(runDialogs), zen);
 	});
@@ -231,6 +231,24 @@ const linkBar = mountLinkBar(allowed.server, core.news);
 const linkHome = mountLinkHome(el("link-home"), el("link-wait"), () => openSection("teams"), allowed.server);
 const notify = mountNotify(core.notified);
 
+/** What Zen says of a new build that waits for an answer begun (zen.ts `upgrade`): Dashboard's banner shows it when it has nothing to say of the link. */
+let newBuild = "", linkNow = CONNECTING;
+function banner(next: Status) {
+	const box = el("banner"), stale = next.state === "reconnecting" || next.state === "offline" || next.state === "replaced";
+	linkNow = next;
+	box.hidden = !stale && !next.problem && !newBuild;
+	if (!stale && !next.problem) return void (box.textContent !== newBuild && (box.textContent = newBuild));
+	const lead = next.state === "replaced"
+		? m.banner_replaced()
+		: next.state === "offline"
+			? m.banner_offline({ tries: next.attempt - 1 })
+			: next.state === "reconnecting"
+			? next.attempt ? m.banner_reconnecting_try({ attempt: next.attempt }) : m.banner_reconnecting()
+			: m.banner_problem({ problem: next.problem ?? "" });
+	const last = document.createElement("b");
+	last.textContent = time(next.lastContact);
+	box.replaceChildren(`${lead} ${m.banner_last()} `, last, m.banner_end());
+}
 function report(next: Status) {
 	linkHome.status(next, connect); // move the focused entry across the modal before Zen redraws
 	settings.live(next.state === "live");
@@ -247,18 +265,7 @@ function report(next: Status) {
 	el("link-text").textContent = { connecting: m.link_connecting, live: m.link_live, reconnecting: m.link_reconnecting, offline: m.link_offline, replaced: m.link_offline }[next.state]();
 	if (focus && core.latest) focus.net(core.latest); // the composer follows the link state
 	panels?.stack.redraw(); // and so do the dialogs' Focus terminal buttons
-	const banner = el("banner");
-	banner.hidden = !stale && !next.problem;
-	const lead = next.state === "replaced"
-		? m.banner_replaced()
-		: next.state === "offline"
-			? m.banner_offline({ tries: next.attempt - 1 })
-			: next.state === "reconnecting"
-			? next.attempt ? m.banner_reconnecting_try({ attempt: next.attempt }) : m.banner_reconnecting()
-			: m.banner_problem({ problem: next.problem ?? "" });
-	const last = document.createElement("b");
-	last.textContent = time(next.lastContact);
-	banner.replaceChildren(`${lead} ${m.banner_last()} `, last, m.banner_end());
+	banner(next);
 }
 
 /** A history or cards event from the stream; one the page cannot read is dropped. */

@@ -17,6 +17,6 @@ export function begunIn(el: HTMLElement): () => boolean {
 	el.addEventListener("input", (e) => void fields.add((e.composedPath?.()[0] ?? e.target) as HTMLInputElement));
 	return () => {
 		for (const f of fields) if (!f.isConnected) fields.delete(f);
-		return [...fields].some((f) => !f.disabled && !f.closest(".composer") && (/^(checkbox|radio)$/.test(f.type) || f.value.trim() !== "")) || [...el.querySelectorAll<HTMLButtonElement>('.ask-opt[aria-checked="true"]')].some((b) => !b.disabled);
+		return [...fields].some((f) => !f.disabled && !f.closest(".composer") && (/^(checkbox|radio)$/.test(f.type) ? f.checked !== f.defaultChecked : f.value.trim() !== "")) || [...el.querySelectorAll<HTMLButtonElement>('.ask-opt[aria-checked="true"]')].some((b) => !b.disabled);
 	};
 }

@@ -10,7 +10,7 @@ import { answerPost, canAnswer, trustPost } from "./answer.ts";
 import { forwardedAnswer, outcome, waitActions } from "./asks.ts";
 import { type AnswerPost, mountAsk } from "./ask.ts";
 import type { Chat, Data, HistoryEvent, Who } from "./chat.ts";
-import { mountComposer, withPulled } from "./composer.ts";
+import { editDraft, liftDraft, mountComposer, uploading, withPulled } from "./composer.ts";
 import { h } from "./dom.ts";
 import { begunIn, placeIn } from "./kept.ts";
 import { type PairRequest, pairLine } from "./pairs.ts";
@@ -112,21 +112,28 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		if (whole) face.net(alertsOf(whole, now()), whole); // a question answered on Dashboard meanwhile leaves its kept card nothing to lose
 		const listed = shown.kind === "item" ? alerts.get(shown.item.key) : undefined;
 		const open = shown.kind !== "item" || (shown.outcome !== "answered" && listed && rankOf(listed) === 0 && questionOf(listed) === questionOf(shown.item));
-		return Boolean((open && (held() || card?.sending())) || head.draft() || deps.unsent?.());
+		return Boolean((open && (held() || card?.sending())) || uploading() || head.draft() || deps.unsent?.());
 	}
-	const ready = () => (document.hidden || resting()) && !unsent();
+	const ready = () => deps.online() && (document.hidden || resting()) && !unsent(); // while the stream is down every control is off, an answer begun in it too, and nothing tells it from one that is over
+	/** The quiet line, here and on Dashboard, which shows it while Zen is hidden. */
+	const tell = (text: string) => {
+		if (update.textContent === text) return;
+		update.textContent = text;
+		root.toggleAttribute("data-update", text !== ""); // the page keeps its foot clear for the line (zen.css)
+		deps.updating?.(text);
+	};
 	function flush() {
 		const go = reload;
 		reload = undefined;
 		stopPoll();
-		update.textContent = "";
-		root.removeAttribute("data-update");
+		tell("");
 		go?.();
 	}
 	function recheck() {
 		stopPoll();
 		if (!reload) return;
 		if (ready()) return flush();
+		if (deps.online()) tell(unsent() ? m.zen_update_begun() : m.zen_update());
 		stopPoll = later(recheck, UPGRADE_MS);
 	}
 	/** Ink dissolving: the card that was on the page stays a moment longer, fading and blurring out, while the next thing begins. */
@@ -373,19 +380,15 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			if (company!.composer) company!.composer.box.readOnly = Boolean(over); // the box keeps its draft but takes no typing: a session that lost control is off, not just unsendable (R2, ZNR)
 		}
 	}
-	/** Words that move from one tower's box to another's: they leave the first, its stored draft included, and go in front of a draft the other has, kept as typed ones are. */
-	const put = (co: Company | undefined, words: string) => { const box = co?.composer?.box; if (box) ((box.value = words), box.dispatchEvent(new Event("input"))); };
-	const lift = (co: Company) => { const words = co.composer?.box.value ?? ""; return words && put(co, ""), words; };
-	const give = (co: Company | undefined, words: string) => words && put(co, withPulled(words, co?.composer?.box.value ?? ""));
+	/** Words that move to the companion's box go in front of a draft it has. */
+	const give = (words: string) => words && company && editDraft(company.key, (now) => withPulled(words, now));
 	/** An addressed tower as the companion (§5.3): the screen names it (its name, Direct · its base), its log with the live text, and its composer with the target button. A tower with no unit yet has the faint circle, one ash line, and a composer that posts through the head's route with `to`. */
 	function drawAddressed(c: { key: string; ws: string }) {
-		if (company?.bare && company.ws === c.ws && company.composer?.sending()) c = company; // his first words are on their way and wake it: the box that sent them settles first, or they would show as unsent in the next one
+		if (company?.ws === c.ws && company.composer?.sending()) c = company; // his words are on their way (the first ones wake it, and a live tower's key can change too): the box that sent them settles first and says how it went
 		stopLine();
-		if (view !== "companion" || company?.key !== c.key) {
-			const words = company?.ws === c.ws ? lift(company) : ""; // the tower woke while he typed: the words stay
-			openCompany(c);
-			give(company, words);
-		}
+		const was = company?.ws === c.ws && company.key !== c.key ? company.key : `addr:${c.ws}`; // the key it had when he typed: it woke, or its key changed
+		if (view !== "companion" || company?.key !== c.key) openCompany(c);
+		if (was !== c.key) give(liftDraft(was)); // the words stay with the tower, those of an answer that came late too
 		view = "companion";
 		const u = locate(net, c.key), label = deps.label(c.ws) || baseOf(c.ws)?.label || c.ws;
 		company!.name.textContent = label;
@@ -406,7 +409,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		disposeCompany();
 		drawCompany();
 		const box = company?.composer?.box;
-		give(company, draft);
+		give(draft);
 		box?.focus();
 		live.textContent = m.zen_with({ name: company?.name.textContent ?? ws });
 	}
@@ -441,7 +444,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		const ws = addressed && !histOpen ? c.ws : undefined, bare = Boolean(ws && c.key.startsWith("addr:"));
 		const toHeadRoute = (action: string, body: Record<string, unknown>) => (action === "input" ? answerPost(net?.head?.key ?? HEAD_KEY, deps.post)("input", { ...body, to: ws }) : Promise.resolve({ ok: false, status: 409, body: { reason: m.zen_no_tower_yet() } } as Answer));
 		const sent = bare ? toHeadRoute : answerPost(c.key, deps.post);
-		if (ws) co.picker = mountTarget({ rows: () => targets() ?? [], chosen: () => addressed ?? HEAD_KEY, pick: (t) => (t.ws === HEAD_KEY ? unaddress(true) : t.ws !== addressed && address(t.ws, lift(co))) });
+		if (ws) co.picker = mountTarget({ rows: () => targets() ?? [], chosen: () => addressed ?? HEAD_KEY, pick: (t) => (t.ws === HEAD_KEY ? unaddress(true) : t.ws !== addressed && address(t.ws, liftDraft(co.key))) });
 		co.bare = bare;
 		co.composer = mounts.composer(composerRoot, c.key, sent, undefined, co.picker ? { target: { button: co.picker.button, to: () => undefined, placeholder: () => m.zen_target_placeholder({ name: deps.label(c.ws) || c.ws }) } } : {});
 		if (co.picker) (co.picker.button.isConnected || composerRoot.prepend(co.picker.button), root.append(co.picker.veil)); // a composer that has no row for it (a stand-in) still gets the button first
@@ -538,7 +541,6 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			const o = model.update(alerts, true), kept = o.screen.kind === "item" && card?.key === o.screen.item.key && card.sig === cardSig(o.screen.item);
 			if (view === "item" && !kept) view = undefined; // the card's question ended meanwhile: it is gone with no word, and its answer with it
 			if (company && o.screen.kind === "companion") deps.watch(company.bare ? null : company.key); // its log goes on; `apply` says so for a card's
-			if (kept) chain = guard(card!.key); // it is under his hand again as when it was drawn: the second of two quick presses must not press it
 			apply(o);
 			if (kept && card && !card.el.dataset.result && card.el.dataset.sending === undefined) refocus();
 		},
@@ -631,15 +633,8 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		/** A step an accepted answer left: the layer's terminal card (zenterm.ts). */
 		step: (s: StepOpen) => void (active && term.step(s, net)),
 		companion: () => (company ? { key: company.key, ws: company.ws } : undefined),
-		/** The server's build changed: `go` (the page's reload) runs at once on the breathing circle with nothing open or on a hidden page; else it waits, with a quiet line, and runs when Zen is back on the breath. */
-		upgrade(go: () => void) {
-			if (ready()) return go();
-			reload = go;
-			update.textContent = m.zen_update();
-			root.setAttribute("data-update", ""); // the page keeps its foot clear for the line (zen.css)
-			stopPoll();
-			stopPoll = later(recheck, UPGRADE_MS);
-		},
+		/** The server's build changed: `go` (the page's reload) runs at once on the breathing circle with nothing open or on a hidden page; else it waits, with a quiet line, and runs when Zen is back on the breath and nothing he began would be lost. A `hello` comes before its stream's first snapshot, so after a drop it is judged once the stream is live and drawn. */
+		upgrade: (go: () => void) => ((reload = go), recheck()),
 	};
 	/** A Zen key of the keymap (hotkeys.ts), done: the page hands every one of them to this one call. False when it had nothing to do (the key stays the browser's). */
 	const key = (hotkey: Hotkey) => (hotkey === "pause" ? face.tap() : hotkey === "talk" ? face.talk() : hotkey === "history" ? face.toggleHistory() : hotkey === "palette" ? face.palette() : face.cycle(hotkey === "next-companion" ? 1 : -1));

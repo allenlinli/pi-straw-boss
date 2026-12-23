@@ -12,11 +12,11 @@ import { joined } from "../gui/asks.ts";
 import { quietForwards } from "../gui/zenhead.ts";
 import { hotkeyOf } from "../gui/hotkeys.ts";
 import "../gui/zenrows.ts"; // the Zen chunk registers the Zen rows
-import { El, page } from "./fake-dom.ts";
+import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { noun } from "../gui/nouns.ts";
 
 // The strip under Zen's circle, as the page drives it (docs/specs/2026-11-04-head-tower.md, Zen: the strip under the circle): the last lines of the head's conversation fading, the folded input that unfolds on a click or
-// Enter, what a send and a refusal do, the draft that holds the screen, the history as a companion, and the keys. The layer is the real one on the fake document; the log and the composer are stand-ins that record.
+// Enter, what a send and a refusal do, the draft that holds the screen, the history as a companion, and the keys. The layer is the real one on the fake document; the composer is the real one and the log a stand-in that records.
 const { mountZen, real } = await import("../gui/zen.ts");
 const { CLEAR_MS, FADE_MS, FILL } = await import("../gui/headlines.ts");
 const { LET_GO_MS } = await import("../gui/zenhead.ts");
@@ -27,23 +27,25 @@ const at = (min: number) => new Date(Date.UTC(2026, 10, 4, 9, min)).toISOString(
 const bossLine = (id: string, text: string, min = 0): Item => ({ id, kind: "notice", type: "straw-tower", event: "boss", text: `${BOSS_MARK}\n${text}`, at: at(min) });
 const headLine = (id: string, text: string, min = 0): Item => ({ id, kind: "assistant", text, at: at(min) });
 const service = (o: Partial<TowerService> = {}): TowerService => ({ state: "running", queued: 0, notices: [], parked: [], allyRuns: [], ...o });
+sessionGlobals(); // the composer is the real one
+const drafts = new Map<string, string>();
+Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: (k: string) => drafts.get(k) ?? null, setItem: (k: string, v: string) => void drafts.set(k, v), removeItem: (k: string) => void drafts.delete(k) } });
 const head = (o: Partial<HeadUnit> = {}): HeadUnit => ({ key: "sb-head", name: "head tower", mark: "idle", state: "running", service: service(), asks: [], ...o });
 const waiting = (): Unit => ({ id: "a", key: "a", control: true, name: "ops-main", role: "main", mark: "waiting" as Mark, since: 5, subs: [], pending: { callId: "c1", tool: "robot_hand", answer: { dialog: "d1", digest: "0".repeat(64), select: { title: "Deploy", choices: [{ label: "Yes" }, { label: "No" }] } } } } as Unit);
 const net = (h?: HeadUnit, units: Unit[] = []): Net => ({ bases: units.length ? [{ id: "w", label: "Harbor", mark: "idle", tower: null, tabs: [{ id: "t1", label: "t", units }], outposts: [], outside: [] }] : [], trust: [], ...(h ? { head: h } : {}) }) as Net;
 
 function rig(o: { head?: HeadUnit | null; items?: Item[]; offline?: boolean; music?: unknown; reply?: (action: string, body: Record<string, unknown>) => Promise<Answer> } = {}) {
 	let t = 1_000_000;
+	drafts.clear();
 	const timers: { at: number; fn: () => void }[] = [];
-	const calls = { sound: [] as string[], leave: [] as unknown[], watch: [] as (string | null)[], posts: [] as { key: string; action: string; body: Record<string, unknown> }[], composers: [] as { key: string; box: El; sending: boolean }[], logs: [] as string[], applied: [] as HistoryEvent[] };
+	const calls = { sound: [] as string[], leave: [] as unknown[], watch: [] as (string | null)[], posts: [] as { key: string; action: string; body: Record<string, unknown> }[], composers: [] as { key: string; box: El }[], logs: [] as string[], applied: [] as HistoryEvent[] };
 	let items = o.items ?? [];
 	const mounts = {
 		...real,
-		composer: ((root: El, key: string) => {
-			const box = new El("textarea");
-			root.replaceChildren(box);
-			const made = { key, box, sending: false };
-			calls.composers.push(made);
-			return { box, update() {}, sending: () => made.sending };
+		composer: ((...args: Parameters<typeof real.composer>) => {
+			const c = real.composer(...args);
+			calls.composers.push({ key: args[1], box: c.box as unknown as El });
+			return c;
 		}) as never,
 		chat: async () => (_root: El, _data: unknown, _deps: unknown) => (calls.logs.push("mounted"), { apply: (e: HistoryEvent) => calls.applied.push(e), setLive() {}, reveal() {}, box() {} } as unknown as Chat),
 	};
@@ -1428,30 +1430,72 @@ test("ZF §5.3: a pick moves the draft and the focus to the tower's companion; t
 	assert.equal(r.by("zen-company").length, 0, "and Esc goes back to the breath from it as before");
 });
 
-test("words on their way to a tower that wakes meanwhile are not carried into its box as unsent, and words typed for it go with him, leaving none behind (zen-review-2-F002)", async () => {
-	const awake = () => { const n = towers(headless()); return { ...n, bases: [n.bases[0]!, { ...n.bases[1]!, tower: { ...n.bases[0]!.tower!, key: "tQ" } }] } as Net; };
-	for (const sending of [true, false]) {
-		const r = rig();
-		await r.start(towers(headless()));
-		r.unfold();
-		r.typed("wake up");
-		r.by("target-btn")[0]!.click();
-		r.by("target-row")[2]!.click(); // Quarry: no tower yet
-		await r.settle();
-		const first = r.calls.composers.at(-1)!;
-		assert.deepEqual([first.key, first.box.value], ["addr:wQ", "wake up"]);
-		first.sending = sending;
-		r.feed(awake());
+/** Quarry's tower under a key, or none yet. */
+const quarry = (key?: string) => { const n = towers(headless()); return (key ? { ...n, bases: [n.bases[0]!, { ...n.bases[1]!, tower: { ...n.bases[0]!.tower!, key } }] } : n) as Net; };
+/** The boss at Quarry's box, with `words` in it; `reply` answers the posts there, oldest first. */
+async function atQuarry(key: string | undefined, words: string) {
+	const answers: ((r: Answer) => void)[] = [], r = rig({ reply: () => new Promise((done) => void answers.push(done)) });
+	await r.start(quarry(key));
+	r.unfold();
+	r.typed(words);
+	r.by("target-btn")[0]!.click();
+	r.by("target-row").find((x) => x.textContent?.startsWith("Quarry"))!.click();
+	await r.settle();
+	const box = () => r.calls.composers.at(-1)!;
+	return { r, box, enter: () => box().box.bubble("keydown", { key: "Enter" }), reply: async (status = 200) => (answers.shift()!({ ok: status < 400, status, body: status < 400 ? {} : { reason: "Not now." } } as Answer), await r.settle()) };
+}
+
+test("a tower's key that changes, asleep before or live: the words he typed go with him, and those on their way settle in the box that sent them first, never unsent in the next (zen-review-2-F002, zen-review-3-F005)", async () => {
+	for (const key of [undefined, "tQ1"]) for (const sending of [true, false]) {
+		const { r, box, enter, reply } = await atQuarry(key, "wake up"), first = box();
+		assert.deepEqual([first.key, first.box.value], [key ?? "addr:wQ", "wake up"]);
+		if (sending) enter();
+		r.feed(quarry("tQ2"));
 		await r.settle();
 		if (sending) {
-			assert.equal(r.calls.composers.at(-1), first, "the box that sent them stays until they are answered");
-			[first.sending, first.box.value] = [false, ""];
-			r.feed(awake());
+			assert.equal(box(), first, "the box that sent them stays until they are answered");
+			await reply();
+			r.feed(quarry("tQ2"));
 			await r.settle();
 		}
-		const now = r.calls.composers.at(-1)!;
-		assert.deepEqual([now.key, now.box.value, first.box.value], ["tQ", sending ? "" : "wake up", ""]);
+		assert.deepEqual([box().key, box().box.value, first.box.value], ["tQ2", sending ? "" : "wake up", sending ? "" : first.box.value]);
 	}
+});
+
+test("he left the box before its answer and the tower woke meanwhile: a refusal's words are in the tower's own box, not under the key it had", async () => {
+	const { r, box, enter, reply } = await atQuarry(undefined, "are you there");
+	enter();
+	(r.esc(), r.esc()); // out of the field, then back to the breath
+	await r.settle();
+	assert.equal(r.by("zen-company").length, 0);
+	r.feed(quarry("tQ3"));
+	await r.settle();
+	r.unfold();
+	r.by("target-btn")[0]!.click();
+	r.by("target-row").find((x) => x.textContent?.startsWith("Quarry"))!.click();
+	await r.settle();
+	assert.deepEqual([box().key, box().box.value], ["tQ3", ""], "still on their way: not shown as unsent");
+	await reply(409);
+	r.feed(quarry("tQ3"));
+	await r.settle();
+	assert.equal(box().box.value, "are you there");
+});
+
+test("a new build waits for the strip's words on their way too: a refusal gives them back", async () => {
+	let refuse = (_: Answer) => {}, reloads = 0;
+	const r = rig({ reply: () => new Promise((done) => void (refuse = done)) });
+	await r.start();
+	r.unfold();
+	r.typed("hello");
+	r.enter();
+	r.z.hide();
+	r.z.upgrade(() => void reloads++);
+	assert.equal(reloads, 0);
+	refuse({ ok: false, status: 409, body: { reason: "Not now." } } as Answer);
+	await r.settle();
+	assert.equal(r.box().value, "hello");
+	await r.advance(2_000);
+	assert.equal(reloads, 0);
 });
 
 test("ZF §5.3: a typed `@<workspace> text` posts `to` on the head's route, adds no line to the strip, and makes the tower the companion only after a 2xx; a refusal keeps the strip and the draft", async () => {

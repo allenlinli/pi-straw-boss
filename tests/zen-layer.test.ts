@@ -32,7 +32,7 @@ const secret = (): Pending => ({ callId: "c3", tool: "secret_drop", why: "It wai
 const readonly = (): Pending => ({ callId: "c4", tool: "ask_user_question", why: "Two dialogs are open.", asks: [{ header: "A", question: "First?", options: [{ title: "x" }], multiple: false, freeform: false }] });
 const TRUST = { id: "tr", digest: "d".repeat(64), folder: "/work/harbor", found: [{ kind: "skills", path: ".pi/skills", items: ["deploy"], more: 0 }], agents: [{ pane: "1", base: "Harbor", role: "member", at: 5 }] };
 
-function rig(o: { offline?: boolean; ripple?: Record<string, unknown>; remote?: boolean | null; /** The companion the visit starts with: the tower `t` unless given; null for none. */ start?: With | null; latest?: () => Promise<{ items: Item[]; before?: string }>; z4b?: boolean; /** The strip also says the trains (todo #125 task 7). */ trains?: boolean; /** Dashboard holds an answer begun. */ unsent?: () => boolean; candidates?: (n: Net | undefined) => { key: string; ws: string }[] } = {}) {
+function rig(o: { offline?: boolean; ripple?: Record<string, unknown>; remote?: boolean | null; /** The companion the visit starts with: the tower `t` unless given; null for none. */ start?: With | null; latest?: () => Promise<{ items: Item[]; before?: string }>; z4b?: boolean; /** The strip also says the trains (todo #125 task 7). */ trains?: boolean; /** Dashboard holds an answer begun. */ unsent?: () => boolean; updating?: (text: string) => void; candidates?: (n: Net | undefined) => { key: string; ws: string }[] } = {}) {
 	let t = 1_000_000;
 	const timers: { at: number; fn: () => void }[] = [];
 	const calls = { sound: [] as string[], leave: [] as Exit[], watch: [] as (string | null)[], remind: [] as string[], posts: [] as { key: string; action: string; body: Record<string, unknown> }[], trust: [] as Record<string, unknown>[], applied: [] as HistoryEvent[], settings: 0, composers: [] as { key: string; box: El; updates: unknown[]; post: (a: never, b: Record<string, unknown>) => Promise<Answer> }[], logs: [] as string[], embeds: [] as string[], debug: [] as string[], chats: [] as { away(): boolean }[], boxes: 0 };
@@ -60,7 +60,7 @@ function rig(o: { offline?: boolean; ripple?: Record<string, unknown>; remote?: 
 		remind: (a: { key: string }) => void calls.remind.push(a.key), sound: (s: string) => void calls.sound.push(s), leave: (e: Exit) => void calls.leave.push(e), terminals: async () => ({ embed: (key: string) => (calls.embeds.push(key), () => {}), watch: () => ({ conn: {}, stop() {} }), post: () => async () => ({ ok: true, status: 200, body: {} }), stream: () => "st" }), watch: (k: string | null) => void calls.watch.push(k),
 		remote: o.remote === null ? undefined : (o.remote ?? false), now: () => t, start: () => (o.start === null ? undefined : (o.start ?? { key: "t", ws: "w" })),
 		fs: { doc: { addEventListener() {}, documentElement: {} }, standalone: () => false, touch: () => false, seen: { getItem: () => "1", setItem() {} }, later: () => () => {} }, // no full screen here: the control hides
-		newest: () => netNow, ...(o.unsent ? { unsent: o.unsent } : {}),
+		newest: () => netNow, ...(o.unsent ? { unsent: o.unsent } : {}), ...(o.updating ? { updating: o.updating } : {}),
 		still: () => false, random: () => 0, ...(o.ripple ? { ripple: o.ripple } : {}),
 		...(o.z4b ? { companions: () => (o.candidates ?? companionsOf)(netNow), activity: () => activityOf(netNow), ...(o.trains ? { trains: () => zenTrains(netNow) } : {}), settings: () => void calls.settings++, menu: { sound: { effects: { on: () => false, volume: () => 50, set() {}, setVolume() {}, try() {}, onChange() {} }, background: { on: () => false, volume: () => 50, set() {}, setVolume() {}, try() {}, onChange() {} } } } } : {}),
 		later: (fn: () => void, ms: number) => {
@@ -3075,6 +3075,79 @@ test("a new build does not reload the page while an answer begun in the kept car
 	field.value = "";
 	await pass(c, 2_000);
 	assert.equal(typed.reloads, 1);
+});
+
+test("a card kept over the switch takes a mouse pick at once: only the switch holds off a second key (zen-review-3, Proportion)", async () => {
+	const r = await takenCard(questions());
+	r.z.hide();
+	r.z.show();
+	await r.advance(150);
+	let stopped = 0;
+	const radio = r.radio()[1]!, tap = { isTrusted: true, detail: 1, preventDefault() {}, stopPropagation: () => void stopped++ };
+	radio.bubble("pointerdown", tap);
+	radio.bubble("click", tap);
+	assert.equal(stopped, 0);
+});
+
+test("a new build's hello after a dropped stream is judged once the page is live again: while it is down every control is off, an answer begun too (zen-review-3-F002)", async () => {
+	for (const hidden of [false, true]) {
+		const o: NonNullable<Parameters<typeof rig>[0]> = { start: null }, r = rig(o), waits = net([unit("a", "waiting", { since: 5, pending: questions() })]), go = upgraded();
+		r.feed(waits);
+		r.z.show();
+		await r.settle();
+		r.z.key("talk");
+		await r.settle();
+		const radio = r.by((el) => el.getAttribute("role") === "radio")[1]!;
+		radio.click();
+		page.hidden = hidden;
+		if (!hidden) r.z.hide();
+		o.offline = true;
+		r.feed(waits);
+		if (hidden) (r.z.refresh(), assert.equal(radio.disabled, true));
+		r.z.upgrade(go);
+		await pass(r, 5_000);
+		assert.equal(go.reloads, 0, "not judged while the link is down");
+		o.offline = false;
+		r.feed(waits);
+		r.z.refresh();
+		await pass(r, 5_000);
+		assert.equal(go.reloads, 0, "live again: the answer begun is seen");
+		page.hidden = false;
+		r.z.show();
+		await r.settle();
+		r.button("Maybe later")!.click();
+		await pass(r, 5_000);
+		assert.equal(go.reloads, 1);
+	}
+	const o: NonNullable<Parameters<typeof rig>[0]> = { start: null, offline: true }, r = rig(o), go = upgraded();
+	r.feed(net([unit("b", "idle")]));
+	r.z.show();
+	r.z.upgrade(go);
+	assert.equal(updateLine(r), "", "nothing is said before it is judged");
+	o.offline = false;
+	await pass(r, 1_000);
+	assert.equal(go.reloads, 1, "nothing begun: loaded once live");
+});
+
+test("a waiting build says why it waits, on Dashboard too: at the breath it never promises to load at the breath (zen-review-3-F004)", async () => {
+	const said: string[] = [];
+	let begun = true;
+	const r = rig({ start: null, unsent: () => begun, updating: (text) => void (said.at(-1) !== text && said.push(text)) }), go = upgraded();
+	r.feed(net([unit("a", "waiting", { since: 5, pending: select() })]));
+	r.z.show();
+	await r.settle();
+	r.z.upgrade(go);
+	assert.equal(updateLine(r), m.zen_update_begun());
+	r.z.key("talk");
+	begun = false;
+	await pass(r, 1_000);
+	assert.equal(updateLine(r), m.zen_update(), "only the card holds it now");
+	begun = true;
+	r.z.hide();
+	assert.equal(said.at(-1), m.zen_update_begun(), "Dashboard has the line");
+	begun = false;
+	await pass(r, 1_000);
+	assert.deepEqual([go.reloads, said.at(-1)], [1, ""]);
 });
 
 test("ZNR upgrade: the pause after an answer is not the breath yet: the line shows on it, and the page loads when the circle is back", async () => {

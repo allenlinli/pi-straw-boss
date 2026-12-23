@@ -58,6 +58,8 @@ export interface ZenDeps {
 	/** The page's newest snapshot, which Zen is not told of while Dashboard is shown; and whether Dashboard keeps an answer begun (kept.ts). */
 	newest?(): Net | undefined;
 	unsent?(): boolean;
+	/** What the page says of a new build that waits to be loaded; "" once it does not. Zen has the line itself, Dashboard shows it while Zen is hidden. */
+	updating?(text: string): void;
 	/** The page's settings route (the palette's Settings); unset: no such entry. */
 	settings?(): void;
 	/** The music controls (zenmusicbar.ts): the server's tracks, the player, the stored switch. Unset: no music control. */

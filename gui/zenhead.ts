@@ -401,8 +401,8 @@ export function mountHead(io: HeadIo) {
 		/** The lines are on show and Esc can send them away (zenkeys.ts `rest`). */
 		restable,
 		isOpen: () => unfolded && showing,
-		/** The input holds words, folded or not. */
-		draft: () => box.value.trim() !== "",
+		/** The input holds words, folded or not, or some are on their way and come back if they are refused. */
+		draft: () => busy || box.value.trim() !== "",
 		/** The target list's veil: the layer puts it at its root, over everything the page shows (zen.ts). */
 		veil: picker?.veil,
 		/** The target list is open (zenkeys.ts `pick`): Esc closes it, nothing else. */

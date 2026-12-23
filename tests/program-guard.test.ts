@@ -10,10 +10,10 @@ import { until } from "./server-world.ts";
 
 const SKIP = process.platform === "win32" ? "process groups" : false, URL_OF = new URL("../src/procs/program.ts", import.meta.url).href;
 const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
-/** A `ps` that works for the first `good` calls and then does `bad`; how often it was called. */
-function brokenPs(good: number, bad: string) {
+/** A `ps` that works for the first `good` calls, then does `bad`, and works again after call `until`; how often it was called. */
+function brokenPs(good: number, bad: string, until = 9999) {
 	const dir = mkdtempSync(join(process.env.SB_TEST_ROOT!, "guard-")), count = join(dir, "count"), file = join(dir, "ps");
-	writeFileSync(file, `#!/bin/sh\necho x >> '${count}'\n[ "$(wc -l < '${count}')" -le ${good} ] && exec /bin/ps "$@"\n${bad}\n`);
+	writeFileSync(file, `#!/bin/sh\necho x >> '${count}'\nn=$(wc -l < '${count}')\n{ [ $n -le ${good} ] || [ $n -gt ${until} ]; } && exec /bin/ps "$@"\n${bad}\n`);
 	chmodSync(file, 0o755);
 	return { dir, calls: () => (existsSync(count) ? readFileSync(count, "utf8").split("\n").length - 1 : 0) };
 }
@@ -55,3 +55,14 @@ for (const [what, bad] of [["fails", "exit 1"], ["is cut off", '/bin/ps "$@" | h
 		assert.ok(ps.calls() > 1 && existsSync(termed), "it could clean up");
 	});
 }
+
+test("a guard whose first looks all fail does not give up when the program itself has ended: it ends the inner group once a look succeeds (review 3, F002)", { skip: SKIP }, async (t) => {
+	const ps = brokenPs(0, "exit 1", 3), inner = join(ps.dir, "inner");
+	const program = leader(t, `perl -e 'setpgrp(0,0); exec @ARGV' sh -c 'echo $$ > ${inner}; while :; do sleep 0.1; done'; :`);
+	await until(() => existsSync(inner) && readFileSync(inner, "utf8").trim(), "the inner group");
+	const pid = Number(readFileSync(inner, "utf8")), known = [program.pid, pid].map((p) => ({ pid: p, started: startOf(p)! }));
+	t.after(() => { try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ } });
+	const guard = await killedWrapper(ps.dir, known[0]!, known);
+	await until(() => !alive(guard), "the guard's end", 15_000);
+	assert.deepEqual([program.signalCode, alive(pid), ps.calls() > 3], ["SIGTERM", false, true]);
+});

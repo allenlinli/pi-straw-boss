@@ -31,8 +31,8 @@ export interface ArchiverDeps {
 	alive?(writer: Writer, board: Board): boolean;
 	/** The server's book of cars: the life a car lived for a train, and the life it lives now. A car it does not hold is read from its file. */
 	book?: { lifeOn(project: string, code: string, app: string, head: string): CarView | undefined; viewOf(project: string, app: string, head: string): CarView | undefined };
-	/** The train's row in the towers' opener ledgers (towerstore.ts): read before the move, put back when the train comes back, and dropped by the ledgers after a move. */
-	opens?: { of(project: string, code: string): ArchivedOpen | undefined; put(open: ArchivedOpen): void; prune(): Promise<void> };
+	/** The train's row in the towers' opener ledgers (towerstore.ts): read before the move, and put back when the train comes back. */
+	opens?: { of(project: string, code: string): ArchivedOpen | undefined; put(open: ArchivedOpen): void };
 	/** The merge train is off, or the server is leaving: nothing is moved. */
 	skip?(): boolean;
 	pause?(): Promise<void>;
@@ -245,7 +245,7 @@ export function trainArchiver(d: ArchiverDeps) {
 			}
 		}
 		for (const key of told.keys()) if (!seen.has(key)) told.delete(key);
-		if (moved) (await d.opens?.prune(), d.log("train-archive", { moved }));
+		if (moved) d.log("train-archive", { moved });
 		return moved;
 	}
 

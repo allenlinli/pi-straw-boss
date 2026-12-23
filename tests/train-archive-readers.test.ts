@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import fs, { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { Net } from "../src/net.ts";
@@ -11,7 +10,7 @@ import { run } from "../src/server/cli.ts";
 import { rideTier } from "../src/server/carretake.ts";
 import { carStore } from "../src/server/carstore.ts";
 import type { Slot } from "../src/server/record.ts";
-import { archivedOpen, archivedOpens, putLedger, trainOpenOf, writeDurable } from "../src/server/towerstore.ts";
+import { archivedOpen, archivedOpens, putLedger, readLedger, trainOpenOf } from "../src/server/towerstore.ts";
 import { sweepTrainboards } from "../src/server/trainsweep.ts";
 import { endedSlip, readYards } from "../src/server/trainyard.ts";
 import { waitResolver } from "../src/server/waitresolve.ts";
@@ -136,62 +135,23 @@ test("train end of a finished train says it has ended, as when it was live", asy
 // ---- the opener's ledger
 
 const slotAt = (dir: string): Slot => ({ stateDir: dir, dir, herdr: "", primary: true, hash: "0".repeat(16), slot8: "00000000" });
-test("the row of a train's open leaves the opener's ledger with the train, is found by its code, and comes back with it", async () => {
+test("the row of a train's open is read no more once the train has left, is found by its code, and comes back with it after the tower's next open dropped it", async () => {
 	const dir = newState(), slot = slotAt(dir), at = NOW - 3 * DAY;
-	const opened = { tab: "t", pane: "p", main: "s-train", sender: "s-integ", train: { project: "acme", code: A }, kept: { base: "develop", heads: [one] } }, entry = { key: "k", sender: "s-integ", outcome: "opened", at, opened } as unknown as LedgerRow;
+	const opened = { tab: "t", pane: "p", main: "s-train", sender: "s-integ", train: { project: "acme", code: A }, kept: { base: "develop", heads: [one] } }, entry = { key: "k", sender: "s-integ", outcome: "opened", at, opened } as unknown as LedgerRow, next = { key: "next", sender: "s-integ", outcome: "opened", at: NOW } as unknown as LedgerRow;
 	plantTrain(dir, A, [one]);
 	plantCar(dir, one, { end: "landed" });
 	putLedger(slot, "w1", entry, NOW);
 	const ledger = join(dir, "tower", "w1", "opened.json"), rows = () => (JSON.parse(readFileSync(ledger, "utf8")) as { entries: LedgerRow[] }).entries;
-	const w = archiver(dir, { opens: archivedOpens(slot, () => NOW) });
+	const w = archiver(dir, { opens: archivedOpens(slot) });
 	await w.look();
-	assert.deepEqual(rows(), []);
+	assert.deepEqual(readLedger(slot, "w1", NOW), []);
 	assert.equal(trainOpenOf(slot, "acme", A, NOW), undefined);
 	assert.deepEqual(archivedOpen(dir, "acme", A), opened);
+	putLedger(slot, "w1", next, NOW);
+	assert.deepEqual(rows(), [next]);
 	w.keep("acme", A)();
-	assert.deepEqual(rows(), [entry]);
+	assert.deepEqual(rows(), [next, entry]);
 	assert.deepEqual(trainOpenOf(slot, "acme", A, NOW), opened);
-});
-
-test("the opener's ledger is flushed off the main thread when rows leave it, and a row written meanwhile stays", async (t) => {
-	const dir = newState(), slot = slotAt(dir), ledger = join(dir, "tower", "w1", "opened.json"), keys = () => (JSON.parse(readFileSync(ledger, "utf8")) as { entries: LedgerRow[] }).entries.map((e) => e.key);
-	const entry = (key: string, at: number) => ({ key, sender: "s-integ", outcome: "opened", at, opened: { tab: "t", pane: "p", main: "m", sender: "s-integ", train: { project: "acme", code: B }, kept: { base: "develop", heads: [one], note: "x".repeat(2000) } } }) as unknown as LedgerRow;
-	const full = JSON.stringify({ entries: [...Array.from({ length: 577 }, (_, i) => entry(`old-${i}`, NOW - 3 * DAY)), entry("today", NOW - MIN)] }), opens = archivedOpens(slot, () => NOW);
-	mkdirSync(dirname(ledger), { recursive: true });
-	writeFileSync(ledger, full);
-	const flushes = t.mock.method(fs, "fsyncSync");
-	syncBuiltinESMExports();
-	t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-	let last = performance.now(), longest = 0, on = true;
-	const beat = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (on) setImmediate(beat); };
-	beat();
-	await opens.prune();
-	beat();
-	on = false;
-	assert.deepEqual([keys(), flushes.mock.callCount()], [["today"], 0]);
-	const flushed = performance.now();
-	writeDurable(join(dir, "same.json"), { entries: [entry("today", NOW - MIN)] });
-	t.diagnostic(`the main thread was held for ${longest.toFixed(1)} ms at most, for a ledger of ${Math.round(full.length / 1024)} KB; one flush of what stays takes ${(performance.now() - flushed).toFixed(1)} ms here`);
-
-	writeFileSync(ledger, full);
-	const pruned = opens.prune();
-	putLedger(slot, "w1", entry("meanwhile", NOW), NOW);
-	await pruned;
-	assert.deepEqual([keys(), readdirSync(dirname(ledger))], [["today", "meanwhile"], ["opened.json"]]);
-});
-
-test("a train that comes back while the opener's ledger is flushed keeps its row", async () => {
-	const dir = newState(), slot = slotAt(dir), ledger = join(dir, "tower", "w1", "opened.json"), T = "2026-11-17-a";
-	mkdirSync(dirname(ledger), { recursive: true });
-	writeFileSync(ledger, JSON.stringify({ entries: [{ key: "k", sender: "s-integ", outcome: "opened", at: NOW - 3 * DAY, opened: { tab: "t", pane: "p", main: "m", sender: "s-integ", train: { project: "acme", code: T } } }] }));
-	const opens = archivedOpens(slot, () => NOW), open = opens.of("acme", T)!, pruned = opens.prune();
-	plantTrain(dir, T, []);
-	opens.put(open); // the ledger still holds the row, so nothing is written here
-	await pruned;
-	assert.deepEqual([(JSON.parse(readFileSync(ledger, "utf8")) as { entries: LedgerRow[] }).entries.map((e) => e.key), trainOpenOf(slot, "acme", T, NOW)?.main], [["k"], "m"]);
-	rmSync(liveFolder(dir, "acme", T), { recursive: true });
-	await opens.prune();
-	assert.deepEqual(JSON.parse(readFileSync(ledger, "utf8")), { entries: [] }, "it goes once the train has left again");
 });
 
 test("the tier a car rode with is the one its yard row gives while it rides, else the car's own", () => {
@@ -270,13 +230,14 @@ test("train archive --off puts every train back as it was and stops the archivin
 	const dir = newState(), slot = slotAt(dir), env = { HOME: dir };
 	for (const [c, head] of [[A, one], [B, two]] as const) (plantTrain(dir, c, [head]), plantCar(dir, head, { end: "landed", train: c }));
 	putLedger(slot, "w1", { key: "k", sender: "s", outcome: "opened", at: NOW - 3 * DAY, opened: { tab: "t", pane: "p", main: "m", sender: "s", train: { project: "acme", code: A } } } as unknown as LedgerRow, NOW);
-	const before = filesOf(trainboardDir(dir)), ledger = readFileSync(join(dir, "tower", "w1", "opened.json"), "utf8"), w = archiver(dir, { opens: archivedOpens(slot, () => NOW) });
+	const before = filesOf(trainboardDir(dir)), ledger = join(dir, "tower", "w1", "opened.json"), row = JSON.parse(readFileSync(ledger, "utf8")).entries[0] as LedgerRow, next = { ...row, key: "next", at: NOW, opened: undefined } as unknown as LedgerRow, w = archiver(dir, { opens: archivedOpens(slot) });
 	assert.equal(await w.look(), 2);
+	putLedger(slot, "w1", next, NOW); // the tower's next open drops the row of the train that left
 	const ask = async (...args: string[]) => { const out: string[] = []; const exit = await run(["train", "archive", ...args, "--json"], { out: (t) => out.push(t), err: () => {}, stateDir: dir, env }); return { exit, ...JSON.parse(out.join("")) as object }; };
 	assert.deepEqual(await ask(), { exit: 0, on: true, trains: 2, projects: [{ project: "acme", trains: 2 }] });
 	assert.deepEqual(await ask("--off"), { exit: 0, on: false, back: 2, failed: [] });
 	assert.deepEqual(filesOf(trainboardDir(dir)), before);
-	assert.deepEqual(JSON.parse(readFileSync(join(dir, "tower", "w1", "opened.json"), "utf8")), JSON.parse(ledger));
+	assert.deepEqual(JSON.parse(readFileSync(ledger, "utf8")).entries.map((e: LedgerRow) => e.key), ["next", "k"]);
 	assert.equal(await w.look(), 0);
 	assert.deepEqual([liveCodes(dir), archiveIndex(dir, "acme").lines.size], [[A, B], 0]);
 	assert.deepEqual(await ask("--on"), { exit: 0, on: true, trains: 0, projects: [] });

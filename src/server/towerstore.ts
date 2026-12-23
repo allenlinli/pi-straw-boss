@@ -1,7 +1,6 @@
 import type { Requester } from "../autostate.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { open } from "node:fs/promises";
 import { entryName as nameOf, inherited, INHERITED, olderRows, owned, pending } from "./queuejournal.ts";
 import { admit, planNotice } from "./queueadmission.ts";
 export { QueueFull } from "./queueadmission.ts";
@@ -127,14 +126,6 @@ export function writeDurableText(file: string, text: string): void {
 		rmSync(temp, { force: true });
 		throw error;
 	}
-}
-/** `writeDurableText` with the write and the flush off the main thread. `still` is asked right before the rename, and nothing of this process comes between the two: when it says no, the file has moved on meanwhile and is left as it is. */
-async function writeDurableLater(file: string, text: string, still: () => boolean): Promise<void> {
-	const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`, handle = await open(temp, "wx", 0o600);
-	try {
-		try { await handle.writeFile(text); await handle.sync(); } finally { await handle.close(); }
-		if (still()) renameInto(temp, file);
-	} finally { rmSync(temp, { force: true }); }
 }
 export const ensureDir = (dir: string) => {
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -363,10 +354,10 @@ export function joinTrainOpen(slot: Slot, project: string, code: string, head: s
 	for (const [file, found] of files) writeDurable(file, found);
 }
 /**
- * The opens of finished trains (docs/specs/2026-12-23-train-archive.md), as the archiver moves them: `of` reads a train's newest open from the ledgers of every server on this state folder, `put` writes it back into the ledger it came from when
- * no ledger has one, and `prune` drops the rows that are kept no longer from this server's own ledgers. A ledger is parsed again only when its file changed, and one that is written while `prune` flushes, or holds the row of a train that came back meanwhile, keeps its rows until the next time.
+ * The opens of finished trains (docs/specs/2026-12-23-train-archive.md), as the archiver moves them: `of` reads a train's newest open from the ledgers of every server on this state folder, and `put` writes it back into the ledger it came from when
+ * no ledger has one. The readers skip the row of a train that left once it is a day old (`live`), and the tower's next open drops it (`putLedger`). A ledger is parsed again only when its file changed.
  */
-export function archivedOpens(slot: Slot, now: () => number) {
+export function archivedOpens(slot: Slot) {
 	const read = new Map<string, { stamp: string; rows: LedgerRow[] }>();
 	const files = () => [slot.stateDir, ...subfolders(join(slot.stateDir, "servers"))].flatMap((dir) => subfolders(join(dir, "tower")).map((tower) => join(tower, OPENED)));
 	const rowsOf = (file: string): LedgerRow[] => {
@@ -396,15 +387,6 @@ export function archivedOpens(slot: Slot, now: () => number) {
 				back.set(file, [...(back.get(file) ?? []), row]);
 			}
 			for (const [file, rows] of back) (ensureDir(dirname(file)), writeDurable(file, { entries: [...rowsOf(file), ...rows] }));
-		},
-		async prune(): Promise<void> {
-			for (const tower of subfolders(towersDir(slot))) {
-				const keeps = (e: LedgerRow) => typeof e?.at === "number" && live(slot, e, now()), file = join(tower, OPENED), rows = rowsOf(file), kept = rows.filter(keeps);
-				if (kept.length === rows.length) continue;
-				const left = new Set(kept), gone = rows.filter((e) => !left.has(e));
-				// A train that came back during the flush needs its row again: `put` found it still in the file and wrote nothing.
-				await writeDurableLater(file, JSON.stringify({ entries: kept }), () => rowsOf(file) === rows && !gone.some(keeps));
-			}
 		},
 	};
 }

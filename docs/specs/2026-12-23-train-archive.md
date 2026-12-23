@@ -67,7 +67,7 @@ The first run takes the newest train first, one at a time with a pause between t
 | Restart and reload guard (`restartguard.ts`) | on demand, reload pass | live | none |
 | The opener's quota (`door.ts`) | each open | live | none |
 | Code used once (`unusedBoard`) | each open | live folder, else whether the archive file exists | that the code was used |
-| Opener ledger rows (`towerstore.ts` `live`) | each ledger read | a row lives 24 h or while its train is live. 577 rows had stayed for ended trains | what the train went on, now `open` in the archive |
+| Opener ledger rows (`towerstore.ts` `live`) | each ledger read | a row lives 24 h or while its train is live. 577 rows had stayed for ended trains. A row of a train that left is skipped once it is a day old, and the tower's next open rewrites its ledger without it | what the train went on, now `open` in the archive |
 | `train:` waits (`waitresolve.ts`) | each pool round | live, else the index | that it landed or ended |
 | Owner lookup by ticket (`owner/trains.ts`) | on demand | live, and the index | who carried the ticket and how it ended |
 | Reminder of an overdue slip (`endedSlip`) | 15 min per slip | book, live car file, else the index | that the car landed or was dropped |
@@ -132,7 +132,7 @@ An older sb beside the new one sees an archived train as one it has already dele
 | Page reading, with nothing changed | 14.7 ms, 723 | 5.5 ms, 130 |
 | Restart guard | 4.5 ms, 194 | 0.7 ms, 32 |
 | Opener's quota | 5.3 ms, 193 | 0.5 ms, 31 |
-| Opener's ledger | 4.6 ms, 784 | 0.1 ms, 1 |
+| Opener's ledger, once the tower's next open has dropped the old rows; as before until then | 4.6 ms, 784 | 0.1 ms, 1 |
 | Owner lookup by ticket | 22 ms, 131 | 3.8 ms, 24 |
 | `train status` | 7.0 ms, 269 | 1.3 ms, 54 |
 | Daily prune (dry run) | 47 ms, 3,245 | 13 ms, 55 |
@@ -145,7 +145,7 @@ The overdue slip gains nothing. It reads one file either way.
 The first move of 800 trains takes 6 to 13 seconds there, and 99 of 100 gaps in which the main thread could do nothing else are about 5 ms or shorter. A few are longer, because a synchronous file call sometimes waits for the disk:
 
 - One early run had a gap of 212 ms. Nothing recorded what the thread did in it, so that one stays unexplained. A yield added afterwards did not cure it: a later run of the same code had gaps of 223 and 152 ms.
-- The first suspect was the flush of the opener's ledger (`opens.prune()`). It runs once a look, so it cannot explain two gaps in one run. It has left the main thread all the same.
+- The first suspect was a rewrite of the opener's ledger at the end of a look, which flushed the file. It ran once a look, so it could not explain two gaps in one run. It is gone since: the tower's next open rewrites the ledger anyway.
 - Ten runs that recorded every slow file call had gaps of up to 361 ms. Nearly all of that time was the rename of an archive file that had just been flushed. That rename is awaited now.
 - With another process flushing files on the same disk, eight runs each, the longest gap was 135 ms before that change and 72 ms after it, and gaps over 100 ms went from three to none. On a quiet disk the longest was 18 ms in ten runs.
 

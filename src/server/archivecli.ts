@@ -10,7 +10,7 @@ import { archivedOpens } from "./towerstore.ts";
 // `cli.mjs train archive` (docs/specs/2026-12-23-train-archive.md): how many finished trains the archive holds, and its switch. `--off` is the way back to a version before the archive: no server on this state folder moves a train any more, and
 // every archived train goes back to the live folder whole. Exit codes: 0 done, 1 when a train could not be put back (it stays in the archive, named) or a server stayed at work on the archive (nothing is put back).
 
-interface Io { stateDir: string; env: NodeJS.ProcessEnv; out(text: string): void; now?: () => number; /** How long `--off` waits for a move under way in a running server. */ waitMs?: number }
+interface Io { stateDir: string; env: NodeJS.ProcessEnv; out(text: string): void; /** How long `--off` waits for a move under way in a running server. */ waitMs?: number }
 const WAIT_MS = 30_000;
 const list = (dir: string, dirs: boolean): string[] => { try { return readdirSync(dir, { withFileTypes: true }).filter((e) => (dirs ? e.isDirectory() : e.isFile())).map((e) => e.name).sort(); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; } };
 
@@ -50,7 +50,7 @@ function restoreAll(io: Io): { back: number; failed: { project: string; code: st
 		stayLive(stateDir, project, code);
 	}
 	// The opens before the archive files go: a stop in between leaves both, and the command can run again.
-	archivedOpens(slotOf(stateDir, io.env), io.now ?? Date.now).put(...trains.flatMap((t) => (t.open ? [t.open] : [])));
+	archivedOpens(slotOf(stateDir, io.env)).put(...trains.flatMap((t) => (t.open ? [t.open] : [])));
 	// A train loses its archive file only when it is seen whole in the live folder right before.
 	for (const train of trains) try {
 		const lacks = lacking(stateDir, train);

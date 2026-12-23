@@ -12,9 +12,7 @@ import { lineageHead, lineageOf } from "../pool/lineage.ts";
 import { TAKES, clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
 import { type Item, WAITS_EVERY_MS, withHistory } from "../pool/rule.ts";
 import { findItem, newUid, poolEnabled, poolKey, postItemOnce, readItem, readItems, readPools, updateItem } from "../pool/store.ts";
-import { projectLinks } from '../pool/waitstore.ts';
-import { itemWaits, waitStates } from '../pool/waits.ts';
-import { timeBlocked } from '../pool/timeblock.ts';
+import { dispatchWaiting } from "../pool/waitstore.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { checkRepos, readTopic, type Topic, topicCovers, topicsDir, targetName } from "../topic.ts";
@@ -42,7 +40,6 @@ export type OfferResult = { status: "sent" | "unknown"; item: Dispatched; until:
 export const lineageFn = (stateDir: string) => { const memo = {}; return (s: string) => lineageOf(stateDir, s, memo); };
 /** The delivery id of an offer: from the item's event and its target, so a repeat keeps one copy at the main (§4 step 2). */
 export const offerDlv = (it: Dispatched, to: string) => deliveryId(it.dispatch.event, `dispatch\n${to}`);
-const waiting = (it: Dispatched, now: number) => timeBlocked(it.until, now) || (itemWaits(it).length > 0 && waitStates(it, projectLinks()(it.project)).some(w => w.state !== 'landed'));
 
 /**
  * Posts the item (create-if-absent) and offers it to `to` (§4 steps 2 and 3): the item's own refusals are checked under its lock, the offer written before the send and marked failed when the delivery failed
@@ -55,7 +52,7 @@ export async function offerDispatch(h: OfferHost, made: Dispatched, to: { id: st
 	let refusal: string | undefined;
 	const offered = updateItem(h.stateDir, key, stand.id, undefined, (x) => {
 		if (!isDispatched(x)) return void (refusal = "not a dispatched item");
-		if (waiting(x, now)) return void (refusal = `pool item ${x.id} is still waiting`);
+		if (dispatchWaiting(x, now)) return void (refusal = `pool item ${x.id} is still waiting`);
 		const p = pendingOffer(x.dispatch);
 		if (p && p.dlv === dlv) return x; // the same offer again: resent, not a second one
 		refusal = mayOffer(x, to.id, h.identity, lineageFn(h.stateDir), now);
@@ -128,7 +125,7 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 		}
 		// An offer's outcome: accepted by its lineage's claim, declined (pool return on the open item), closed by the holder facts, or 15 minutes with no answer.
 		if (p?.queued && it.state === "open" && now - p.at < OFFER_MS && !closedLineage(h, p.to)) { // a pi tower's directed post (§4, the resident tower): the offer goes now, as kind=dispatch under the server's name, unless 15 min passed since the post or its main closed (TD-F004)
-			if (waiting(it, now)) return;
+			if (dispatchWaiting(it, now)) return;
 			const send = (to: string, text: string) => (h.offer ? h.offer(to, text, it.id) : (h.tell ?? h.note)(to, text));
 			const receiver = lineageHead(h.stateDir, p.to);
 			const sent = await send(receiver, offerNotice(it, readTopic(topicsDir(h.stateDir), receiver), now + OFFER_MS, typeof it.task.metadata?.cwd === "string" ? targetName(it.task.metadata.cwd) : it.project)).catch(() => false);

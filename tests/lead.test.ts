@@ -11,6 +11,7 @@ import { ARM_TEXT, REARM_TEXT } from "../src/moments.ts";
 import { buildNet } from "../src/net.ts";
 import { instructions } from "../src/transfer/text.ts";
 import { type Agent, settle, until, World } from "./fakes.ts";
+import { bob, remoteMessage } from "./link/remote-world.ts";
 
 // The project lead (docs/specs/2026-12-23-lead.md, slice 1): one standing main per project holds the lead seat, after one confirm of the boss.
 
@@ -75,6 +76,17 @@ test("only a lead carries the coordinator opener to a turn; a stale call after l
 	await assert.rejects(a.tool("boss_open_main", { request: "again" }), /lead seat/);
 	await a.run(); assert.ok(!a.active?.includes("boss_open_main"));
 	assert.equal(sent.length, 1);
+});
+
+test("a remote message steered into a lead's local turn blocks even an already active opener", async () => {
+	const a = await tab("remote-lead", 1);
+	assert.ok((await take(a)).value); await a.run();
+	assert.ok(a.active?.includes("boss_open_main"));
+	await a.fire("message_start", { message: remoteMessage(bob) });
+	await assert.rejects(a.tool("boss_open_main", { request: "parser" }), /Only a local turn/);
+	await a.run(); assert.ok(!a.active?.includes("boss_open_main"));
+	await a.fire("agent_settled", { aborted: false });
+	await a.run(); assert.ok(a.active?.includes("boss_open_main"));
 });
 
 test("two standing mains: neither leads until one takes the seat, and the second is refused by the holder's name without asking the boss", async () => {

@@ -7,6 +7,7 @@ import { type Dispatched, MAX_ROUND, mayOffer, TAKES, withOffer } from "./dispat
 import { holdsFor, lineageOf } from "./lineage.ts";
 import { type Item, withHistory } from "./rule.ts";
 import { returnItem } from "./store.ts";
+import { dispatchWaiting } from "./waitstore.ts";
 
 /** A holder's offer or open spends a round. Check the holder inside the return lock too:
  * handover can change it without changing the claim number. Never release on a refusal. */
@@ -16,6 +17,7 @@ export function passDispatch(state: string, key: string, it: Item, by: string, n
 	const next = returnItem(state, key, it.id, { n: it.claim.n, now, copy, returner: by, why: to ? "offered on" : "opening a main", place: (x, holder) => {
 		if (!holdsFor(state, holder, by)) throw new Error(refused);
 		if (x.dispatch.held) throw new Error(`No new round after round ${MAX_ROUND}: keep the item or return it for the boss`);
+		if (dispatchWaiting(x, now)) throw new Error(`pool item ${x.id} is still waiting`);
 		if (!to) return x; // The opener claims next; a crash here leaves a return for the tower.
 		const { tower, event } = x.dispatch, memo = {};
 		const no = mayOffer(x, to, tower, id => lineageOf(state, id, memo), now);

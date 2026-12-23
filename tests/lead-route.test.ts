@@ -6,6 +6,7 @@ import { leadOf } from "../src/lead.ts";
 import { current } from "../src/pool/fence.ts";
 import { newDispatch, OFFER_MS, pendingOffer, withOffer } from "../src/pool/dispatch.ts";
 import { newUid, poolKey, postItemOnce, readItem } from "../src/pool/store.ts";
+import { mirrorCopy } from "../src/pool/waitstore.ts";
 import { dispatchLook } from "../src/server/dispatch.ts";
 import { topicsDir, writeTopic } from "../src/topic.ts";
 import { World } from "./fakes.ts";
@@ -42,6 +43,28 @@ async function rig() {
 	await take(main);
 	return { state, key, r, main, lead, other, last, original, id, item, take, offer, look, live, sent, notices, step: (t: number) => { now += t; } };
 }
+
+for (const wait of ["until", "waitsOn"]) test(`a holder cannot offer on while ${wait} blocks the item; its claim and round stay put`, async () => {
+	const w = await rig(), it = w.item();
+	const metadata = wait === "until" ? { until: new Date(Date.now() + 3 * 3600_000).toISOString() } : { waitsOn: "ticket:EX-4" };
+	mirrorCopy(w.state, w.key, it, { ...it.task, metadata: { ...it.task.metadata, ...metadata } }, Date.now());
+	const before = w.item();
+	await assert.rejects(w.offer(w.main, w.other), /still waiting/);
+	assert.deepEqual(w.item(), before);
+	await w.look(); w.step(OFFER_MS); await w.look();
+	assert.deepEqual([w.sent, w.notices], [[], []]);
+});
+
+test("each round records its own acceptance, even when the new holder accepts after the timeout", async () => {
+	const w = await rig();
+	await w.look();
+	const first = w.item().dispatch!.noted!.outcome!;
+	await w.offer(w.main, w.other); await w.look();
+	w.step(OFFER_MS); await w.look();
+	assert.equal(w.notices.length, 1);
+	await w.take(w.other); await w.look();
+	assert.equal(w.item().dispatch!.noted!.outcome, first + OFFER_MS);
+});
 
 test("a holder can offer on even before the acceptance look; the lead uses the same call, nobody can circle or start round four", async () => {
 	const w = await rig();

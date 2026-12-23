@@ -120,11 +120,15 @@ export function briefOf(i: BriefInput): { text: string; bookShown: number } {
 	const note = i.note ? [`Handoff note from the last run (${i.note.age} ago):`, cut(i.note.text, CAPS.note)].join("\n") : "";
 	const tools = cut(["Tools:", ...i.tools, "Call tower_done with a handoff note when nothing is left for you."].join("\n"), 4 * CAPS.tools);
 	const flags = [...i.flags, `A run ends after ${RUN_CAP_MINUTES} minutes.`].join("\n");
+	const projects = new Map<string, ProjectFacts>();
 	const mainLines = i.mains.map((m) => {
-		const lead = leadOf(m);
-		return lead ? `${m.tab}: ${lead.word} ${lead.row.name} (${lead.row.id.slice(0, 8)}) ${lead.row.state}${projectLine(lead.row.project)}${lead.row.openedBy ? `, opened by ${lead.row.openedBy}` : ""}${lead.row.topic ? `; topic ${lead.row.topic}` : ""}${lead.row.owes ? `; owes ${lead.row.owes} repl${lead.row.owes === 1 ? "y" : "ies"}` : ""}${lead.row.stale ? " [stale: idle, not updated for over 2 hours]" : ""}${lead.row.now ? `; now: ${lead.row.now}` : ""}${lead.row.open ? ` (${lead.row.open} open)` : ""}${m.members ? `; ${m.members} chatters` : ""}` : `${m.tab}: no main${m.members ? `; ${m.members} chatters` : ""}`;
+		const lead = leadOf(m), project = lead?.row.project;
+		if (project) projects.set(project.name, project);
+		return lead ? `${m.tab}: ${lead.word} ${lead.row.name} (${lead.row.id.slice(0, 8)}) ${lead.row.state}${lead.row.openedBy ? `, opened by ${lead.row.openedBy}` : ""}${lead.row.topic ? `; topic ${lead.row.topic}` : ""}${lead.row.owes ? `; owes ${lead.row.owes} repl${lead.row.owes === 1 ? "y" : "ies"}` : ""}${lead.row.stale ? " [stale: idle, not updated for over 2 hours]" : ""}${lead.row.now ? `; now: ${lead.row.now}` : ""}${lead.row.open ? ` (${lead.row.open} open)` : ""}${m.members ? `; ${m.members} chatters` : ""}` : `${m.tab}: no main${m.members ? `; ${m.members} chatters` : ""}`;
 	});
-	const mains = ["Mains you supervise:", ...(mainLines.length ? rowsOf(mainLines, CAPS.mains, CAPS.mainRow, 2400) : ["- none: no tab of this workspace has joined"])].join("\n")
+	const projectLines = rowsOf([...projects.values()].map(projectLine), CAPS.mains, CAPS.mainRow, 600, n => `(+${n} more projects)`);
+	const rowBudget = 2400 - projectLines.reduce((sum, line) => sum + line.length + 1, 0);
+	const mains = ["Mains you supervise:", ...projectLines, ...(mainLines.length ? rowsOf(mainLines, CAPS.mains, CAPS.mainRow, rowBudget) : ["- none: no tab of this workspace has joined"])].join("\n")
 		+ (i.dead?.length ? `\n${["Mains that ended without a close (boss_revive_main revives a dead one):", ...rowsOf(i.dead, 6, 400, 1600)].join("\n")}` : "");
 	// The tools, the tower_done line, the crash flags, and the 20-minute line are never cut. When the rest does not fit, the memory beyond its floor goes first, then the mains, the digest, the note, the topic writes, the logbook, the rest of the memory, and the obligations.
 	const talk = cut([i.conversation ?? "", ...(i.since?.length ? ["Since you last talked with the boss:", ...i.since.slice(0, 3)] : [])].filter(Boolean).join("\n"), CAPS.talk);
@@ -171,7 +175,7 @@ export interface GatherDeps {
 	within?: { project: string | undefined };
 }
 interface ProjectFacts { name: string; count: number; lead?: string }
-const projectLine = (p?: ProjectFacts) => p ? `; ${p.name}: ${p.count} coordinators${p.lead ? `, lead ${p.lead.slice(0, 8)}` : ""}` : "";
+const projectLine = (p: ProjectFacts) => `${p.name}: ${p.count} coordinator${p.count === 1 ? "" : "s"}${p.lead ? `, lead ${p.lead.slice(0, 8)}` : ""}`;
 
 /** Local, device-wide facts. A coordinator in a different workspace or worktree still counts. */
 function projectFacts(state: string, sessions: Session[], ps: Pane[]) {

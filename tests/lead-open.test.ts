@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createQueue, createQueueWatch, queueDir, readTickets } from "../src/capqueue.ts";
 import { capDir, writeDevice } from "../src/capacity.ts";
+import { writeHeir } from "../src/carry.ts";
 import { leadProject } from "../src/lead.ts";
 import { newDispatch, withOffer } from "../src/pool/dispatch.ts";
-import { claimItem, findItem, newUid, poolKey, postItemOnce, readPools } from "../src/pool/store.ts";
+import { claimItem, findItem, newUid, poolKey, postItemOnce, readItems, readPools } from "../src/pool/store.ts";
+import { mirrorCopy } from "../src/pool/waitstore.ts";
 import { readBook } from "../src/server/logbook.ts";
 import { callControl } from "../src/server/socket.ts";
 import { buildBrief, gatherMains } from "../src/server/towerbrief.ts";
@@ -67,16 +69,49 @@ test("the registered lead opens a coordinator in its own checkout through the to
 	assert.equal([...world.pis.keys()].filter(k => /^[0-9a-f]{16}$/.test(k)).length, 0);
 });
 
-test("a lead opens in its submodule, preserving the requester, body and check of the dispatch it holds", async () => {
-	const w = await setup(), sub = join(w.r.sb, "apps", "fe2"), git = join(w.r.sb, ".git", "modules", "fe2");
+function submodule(w: Awaited<ReturnType<typeof setup>>) {
+	const sub = join(w.r.sb, "apps", "fe2"), git = join(w.r.sb, ".git", "modules", "fe2");
 	mkdirSync(git, { recursive: true }); writeFileSync(join(sub, ".git"), `gitdir: ${git}\n`);
 	writeFileSync(join(git, "HEAD"), "ref: refs/heads/main\n");
 	assert.equal(leadProject(sub).ok && (leadProject(sub) as { project: string }).project, "pi-straw-boss");
+	return sub;
+}
+
+function hold(w: Awaited<ReturnType<typeof setup>>, sub: string) {
 	w.add("requester", 72, "coordinator");
 	const original = newDispatch({ event: "e", requester: { id: "requester" }, tower: "sb-tower-wa", body: request, cwd: sub, project: poolKey(sub).project, boss: { own: true }, uid: newUid(), now: Date.now() });
 	postItemOnce(w.dir, withOffer(original, { to: session, by: "run", at: Date.now(), dlv: "one", tower: "sb-tower-wa" }));
 	const claim = claimItem(w.dir, poolKey(sub).key, original.id, { by: session, now: Date.now() });
 	assert.ok("item" in claim);
+	return claim.item;
+}
+
+for (const wait of ["until", "waitsOn"]) test(`a lead keeps its claim when ${wait} prevents opening a coordinator`, async () => {
+	const w = await setup(), it = hold(w, w.r.sb), key = poolKey(w.r.sb).key;
+	const metadata = wait === "until" ? { until: new Date(Date.now() + 3 * 3600_000).toISOString() } : { waitsOn: "ticket:EX-4" };
+	mirrorCopy(w.dir, key, it, { ...it.task, metadata: { ...it.task.metadata, ...metadata } }, Date.now());
+	const before = findItem(w.dir, it.id)!.item;
+	const r = await w.open({ pool: it.id });
+	assert.deepEqual(findItem(w.dir, it.id)!.item, before);
+	assert.match(String(r.error), /still waiting/);
+	assert.deepEqual(w.started, []);
+});
+
+test("a lead hands a repository held only in another workspace to its tower without starting a tab", async () => {
+	const w = await setup(), project = w.r.ttt;
+	mkdirSync(join(project, ".straw-boss"));
+	writeFileSync(join(project, ".straw-boss", "apps.json"), JSON.stringify({ integration: { project: "pi-straw-boss" } }));
+	world.herdr.addPane("wB:p91", "wB:t91").cwd = project;
+	const r = await w.open({ request, project });
+	assert.equal(r.ok, true, JSON.stringify(r));
+	const { item, handed } = r.details as { item: string; handed: string };
+	assert.deepEqual([handed, w.started], ["sb-tower-wb", []]);
+	const next = findItem(w.dir, item)!.item;
+	assert.deepEqual([next.state, next.dispatch?.tower, next.dispatch?.handed?.from], ["open", handed, "sb-tower-wa"]);
+});
+
+test("a lead opens in its submodule, preserving the requester, body and check of the dispatch it holds", async () => {
+	const w = await setup(), sub = submodule(w), original = hold(w, sub);
 	const r = await w.open({ pool: original.id, project: sub });
 	assert.equal(r.ok, true, JSON.stringify(r));
 	const next = findItem(w.dir, original.id)!.item;
@@ -105,6 +140,46 @@ test("a lead cannot open another project, another kind, a fork, an adoption or u
 	assert.deepEqual([w.started, readPools(w.dir)], [[], []]);
 });
 
+test("a tower stopped during the seat lookup cannot open or post on a stale snapshot", async () => {
+	const w = await setup(), client = world.client("sb-tower-wa")!, list = client.listSessions;
+	client.listSessions = async () => {
+		client.listSessions = list;
+		await world.expose!.stop();
+		return list();
+	};
+	assert.match(String((await w.open({ request })).error), /lead seat/);
+	assert.deepEqual([w.started, readPools(w.dir)], [[], []]);
+});
+
+test("a closing, linked or succeeded lead cannot open through its still valid registration", async () => {
+	const w = await setup();
+	w.lead.tokens.sb_closing = "1";
+	assert.match(String((await w.open({ request })).error), /lead seat/);
+	delete w.lead.tokens.sb_closing;
+	w.lead.tokens.sb_opened_by = "link:peer";
+	assert.match(String((await w.open({ request })).error), /lead seat/);
+	delete w.lead.tokens.sb_opened_by;
+	writeHeir(w.dir, session, "next", Date.now());
+	assert.match(String((await w.open({ request })).error), /lead seat/);
+	assert.deepEqual([w.started, readPools(w.dir)], [[], []]);
+});
+
+test("losing the seat after posting stops the claim and returns the new request to the tower", async () => {
+	const w = await setup(), key = poolKey(w.r.sb).key, client = world.client("sb-tower-wa")!;
+	const list = client.listSessions;
+	client.listSessions = async () => {
+		if (readItems(w.dir, key).length) rmSync(w.seat, { force: true });
+		return list();
+	};
+	const r = await w.open({ request });
+	assert.match(String(r.error), /lead seat/);
+	assert.deepEqual(w.started, []);
+	const items = readItems(w.dir, key);
+	assert.equal(items.length, 1);
+	const [it] = items;
+	assert.deepEqual([it!.state, it!.dispatch?.tower, it!.dispatch?.returned?.round], ["open", "sb-tower-wa", 1]);
+});
+
 test("red queues one launch before posting; a worker-style grant names boss_open_main and is spent once", async () => {
 	const w = await setup(), dir = capDir(join(w.dir, "board")), queue = queueDir(dir);
 	const now = Date.now();
@@ -115,6 +190,10 @@ test("red queues one launch before posting; a worker-style grant names boss_open
 	const [ticket] = readTickets(queue);
 	assert.equal(createQueue(queue).find(session, ticket!.name), undefined, "a worker with the same name cannot use a main's grant");
 	assert.doesNotMatch(ticket!.name, /parser/, "a dispatch's subject stays out of the shared launch queue");
+	writeDevice(dir, { v: 1, at: now, points: 1, load1: 0, cores: 8, ready: 0, open: 0, pressure: "green", unattended: false, mains: [] });
+	assert.match(String((await w.open({ request })).error), /waiting for a grant/);
+	assert.deepEqual([w.started, readPools(w.dir)], [[], []]);
+	assert.equal(readTickets(queue)[0]?.id, ticket!.id, "green pressure alone cannot jump the queue");
 	const grant = createQueueWatch(queue).tick({ now, level: "green", live: new Set([session]), caps: [], log() {} });
 	assert.match(grant.notices[0]!.text, /boss_open_main/);
 	const r = await w.open({ request });
@@ -131,8 +210,12 @@ test("tower rows name the live project lead and count coordinators across worktr
 	w.add("other", 77, "coordinator", w.r.ttt);
 	const gather = (within?: { project: string }) => gatherMains({ boardDir: join(w.dir, "board"), sessions: async () => world.sessions, now: Date.now, run: world.herdr.runFor("none"), workspace: world.herdr.workspaces[0]!, ledger: [], within });
 	const rows = (await gather()).rows;
+	const scope = `${"parser ".repeat(17)}not the GUI, not trains`;
+	rows.find(r => r.main?.id === "old")!.main!.topic = scope;
 	const brief = buildBrief({ label: "Alpha", workspace: "wA", identity: "sb-tower-wa", head: "Head", woken: "12:00", counts: {}, mains: rows, obligations: [], flags: [], tools: [], digest: [] });
-	assert.match(brief, /pi-straw-boss: 2 coordinators, lead lead-abc/);
+	assert.ok(brief.includes(scope), "project facts do not cut into the row's topic budget");
+	assert.equal(brief.match(/pi-straw-boss: 2 coordinators, lead lead-abc/g)?.length, 1);
+	assert.ok(brief.indexOf("ttt: 1 coordinator") >= 0 && brief.indexOf("ttt: 1 coordinator") < brief.indexOf("lead-abc123"), "all project summaries precede the main rows");
 	assert.deepEqual(rows.find(r => r.main?.id === "old")?.main?.project, { name: "pi-straw-boss", count: 2, lead: session });
 	assert.deepEqual(rows.find(r => r.main?.id === "other")?.main?.project, { name: "ttt", count: 1 });
 	assert.ok((await gather({ project: w.r.sb })).rows.every(r => !r.main?.project));

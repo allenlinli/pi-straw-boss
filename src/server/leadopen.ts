@@ -5,10 +5,10 @@ import { dispatchFolder, openTarget } from "../host/main-facts.ts";
 import { launchPick, type PickedLaunch } from "../host/main-launch.ts";
 import { leadOf, leadProject } from "../lead.ts";
 import { DispatchHandOver } from "../openlimits.ts";
-import { isDispatched, mayOpen, newDispatch } from "../pool/dispatch.ts";
+import { isDispatched, mayOpen, newDispatch, stateOf, withOpenFailed } from "../pool/dispatch.ts";
 import { holdsFor } from "../pool/lineage.ts";
 import { passDispatch } from "../pool/pass.ts";
-import { findItem, newUid, poolEnabled, poolKey } from "../pool/store.ts";
+import { findItem, newUid, poolEnabled, poolKey, updateItem } from "../pool/store.ts";
 import { physical, realDisk } from "../procs/worktree.ts";
 import { checkRepos, repoAt, type TopicInput } from "../topic.ts";
 import { openTopicParts, topicProblem } from "../topictower.ts";
@@ -83,7 +83,12 @@ export async function leadOpen(slot: Slot, live: Live, now: () => number, sessio
 		return { text: `Opened coordinator ${opened.main} in ${opened.cwd} for ${it.id}.${held ? " Delete your old todo copy." : ""}\n${opened.modelLine ?? ""}`, details: { ...opened, item: it.id } };
 	} catch (error) {
 		if (ticket) queue.mark(ticket.id);
-		if (!(error instanceof DispatchHandOver)) throw error;
+		if (!(error instanceof DispatchHandOver)) {
+			// Before the opener claims, it has no reservation to release. Return only this post, never a retry's live claim.
+			if (!held && it.task.uid === made.task.uid) updateItem(stateDir, poolKey(it.project).key, it.id, undefined, x =>
+				isDispatched(x) && x.task.uid === made.task.uid && stateOf(x) === "fresh" ? withOpenFailed(x, now()) : undefined);
+			throw error;
+		}
 		const moved = handOver({ stateDir, now, towerIdOf: ws => towerId(slot, ws) }, it, error.workspace, launch);
 		if (ticket) queue.remove(ticket.id);
 		return { text: `Nothing opened here. ${it.id} went to ${moved.dispatch.tower}, which holds its repository.`, details: { item: it.id, handed: moved.dispatch.tower } };

@@ -223,6 +223,22 @@ async function twoApps() {
 	assert.deepEqual(await t.work(), []);
 	return { ...t, web, api: lives().find((l) => l.file.app === "rest-api")! };
 }
+for (const gone of ["wrapped", "died"] as const) test(`a car that came back while the computer slept over the weekend: the tower hears of it once when its sender has ${gone}`, async () => {
+	const t = await world({ then: ["check ws01"] });
+	await t.set("received"); await t.work(); await t.tick();
+	t.sent.length = 0;
+	if (gone === "wrapped") t.wrapped.add(COORD);
+	t.live.delete(COORD);
+	await t.set("returned");
+	await t.tick(60 * 3600 * SECOND); await t.tick(60 * SECOND);
+	assert.deepEqual(t.sent.map((s) => s.to), ["sb-tower-wa"]);
+	assert.match(t.sent[0]!.text, /gate red/);
+	// Told already, a day-old state wakes nobody any more, also not a sender that comes back.
+	t.live.add(COORD); t.wrapped.clear();
+	await t.tick(SECOND); await t.tick(60 * SECOND);
+	assert.equal(t.sent.length, 1);
+});
+
 test("the book names a sender's cars with their ends over a restart, for who asks what became of them", async () => {
 	for (const end of ["landed", "returned"] as const) {
 		const t = await world();

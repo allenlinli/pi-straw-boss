@@ -20,7 +20,7 @@ const AWAY_MS = 30_000, MAX_AWAY_MS = 600_000;
 const SUCCESSOR = "successor ";
 const ROUTE_REWORK = "Route rework to the main covering the topic, or open one.";
 
-/** Whether the sender no longer tries this state's notice: a day after the state was set, but for a receipt of a car that still rides. */
+/** Whether a state is too old to tell: a day after it was set, but for a receipt of a car that still rides. What somebody must act on is told all the same if nobody was yet (`step`). */
 export const noticeDropped = (file: CarFile, entry: StateEntry, now: number): boolean => !(entry.state === "received" && file.states.length === 1) && now - Date.parse(entry.at) > KEEP_MS;
 
 type Item = ReturnType<CarBook["pending"]>[number];
@@ -91,8 +91,8 @@ export class CarNotices {
 	private async step(item: Item): Promise<void> {
 		const { project, name, file, entry } = item, state = entry.state, record: StateNotice = item.notice ?? { attempts: [] };
 		const now = this.d.now();
-		// Steps after a landing stay due for as long as the book has the car: they may wait days for the last landing of its head.
-		if (record.deliveredAt || (noticeDropped(file, entry, now) && !this.steps(item))) return;
+		// What somebody must act on and nobody was told stays due for as long as the book has the car: the computer may have slept, and steps after a landing may wait days for the last landing of its head.
+		if (record.deliveredAt || (noticeDropped(file, entry, now) && (record.escalatedAt || this.needsNobody(item)))) return;
 		const wrap = this.d.wrap;
 		const wrapped = async (id: string, ended: (session: string) => Promise<boolean>) => {
 			if (await ended(id)) return true;

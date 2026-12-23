@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Pane, Session } from "../herdr.ts";
 import { CLOSING_WAIT_STATES as CLOSED, type MainStatus, type WaitWire, type WaitWireState, waitOwner, waitWhat } from "../link/kinds.ts";
+import { WHOLE_CAP } from "../link/holdertypes.ts";
 import type { InboxItem } from "../link/store.ts";
 import { restrictLabel, restrictOwner } from "../link/text.ts";
 import type { Locale } from "../locale.ts";
@@ -500,11 +501,11 @@ export function createLinkWaits(d: WaitsDeps) {
 		if (a.origin === "router") {
 			const own = readWaits(d.slot, ws).entries.find((e) => e.n === a.n && e.dir === "in" && isOpen(e));
 			if (!own) return;
-			const sent = await answer(ws, own, "done", `The boss's delegate of ${d.selfLabel()} (${who}) marked it done: «${cut(words, 1000)}»`);
+			const sent = await answer(ws, own, "done", `The boss's delegate of ${d.selfLabel()} (${who}) marked it done: «${words}»`);
 			if (!sent.ok) d.log("link-delegate-answer-failed", { ws, n: own.n, error: String(sent.error ?? "").slice(0, 160) });
 			return close(ws, own, "done", `done by the boss's delegate (${who})`);
 		}
-		const said = cut(words, NOTICE_WORDS), raiser = a.from && !a.from.gone ? a.from : undefined, what = cut(a.card.do, 120);
+		const said = words, raiser = a.from && !a.from.gone ? a.from : undefined, what = cut(a.card.do, 120);
 		const told = raiser ? await d.post(ws, [raiser.id], `${who}, the boss's delegate, approved what you asked the boss (L${w.n}: ${what}): «${said}». It answered for the boss, not the boss himself: never quote it as the boss's words (not as auth for a strict train target). The tower acts on it.`, "link_wait_state", { wait: `L${w.n}`, peer: peer(w) }).catch(() => false) : false;
 		d.notify?.(ws, `The boss's delegate (${who}) approved the card you sent it (L${w.n}, ${a.card.type}: "${what}"): «${said}». These are the delegate's words, not the boss's: a teammate's answer for the boss, which the boss named that device to give. Act on it as that card's answer and tell whoever waits; never quote it as the boss's words (never as auth for a strict train target).${raiser ? (told ? ` ${raiser.name} got it too.` : ` ${raiser.name} was not reached: tell it yourself.`) : ""}`, `delegate:L${w.n}`);
 	};
@@ -801,7 +802,10 @@ export function createLinkWaits(d: WaitsDeps) {
 			}
 			if (w.kind === "approval" || state === "escalated") {
 				// D14: the delegate's answer goes back as the wait's state with its words, which the raising device marks as the delegate's.
-				const said = message?.trim() || `${who.name} on ${d.selfLabel()} ${state === "done" ? "approved it" : state === "declined" ? "would not approve it" : "leaves it to the boss"}.`;
+				const own = message?.trim() ?? "", size = Array.from(own).length;
+				// Cause 1b of docs/specs/2026-12-24-claims.md: the device that receives an approval cuts it, so one it would cut is shortened here, by its writer.
+				if (state === "done" && size > NOTICE_WORDS && !d.caps(w.team, w.device).includes(WHOLE_CAP)) throw new Error(`Your approval is ${size} characters, and ${restrictLabel(w.label)} runs an older sb (or was not heard from for 2 hours), which cuts an approval at ${NOTICE_WORDS}. L${w.n} stays open: send it again in at most ${NOTICE_WORDS} characters, the conditions first`);
+				const said = own || `${who.name} on ${d.selfLabel()} ${state === "done" ? "approved it" : state === "declined" ? "would not approve it" : "leaves it to the boss"}.`;
 				const sent = await receipts.deliver(ws, [{ team: w.team, device: w.device, text: said, wait: { id: w.wait!, state, owner: waitOwner(who.name), what: w.what, handle: "", kind: "approval" } }], { n: w.n, label: w.label, writer: from });
 				if (!sent.ok) throw new Error(`L${w.n} stays open: the answer to ${restrictLabel(w.label)} was not sent (${sent.error ?? "no reason"})`);
 				close(ws, w, state, `${state} by ${who.name}`);

@@ -14,7 +14,7 @@ export const DELEGATE_LEVEL = "dispatch";
 export const BOSS_ONLY_KINDS: ReadonlySet<string> = new Set(["train", "integrator", "releaser"]);
 /** What a router keeps of a card it sent the delegate: the tower's card, its run and raiser and due, to raise it as it was; or the router's own wait whose card it was. */
 export type Approval = { origin: "tower"; run: string; card: Omit<Card, "from">; from?: Raiser; dueMin?: number } | { origin: "router"; n: number };
-/** The words a delegate's answer is shown in: cleaned to one line, as a card's text is. */
+/** The words a delegate's answer is shown in on a card: cleaned to one line, as a card's text is. `NOTICE_WORDS`: where a device that does not list `approval.whole` cuts an approval; this one passes it whole. */
 export const DELEGATE_WORDS = 120, NOTICE_WORDS = 300;
 
 /** Why a card was not sent to the delegate or came back, in the card's language; the card's own text comes first and this follows it. */

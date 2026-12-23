@@ -35,9 +35,13 @@ export function stallTarget(workspace: string | undefined, all: readonly Workspa
 
 /** The notice is one event in the tower's queue: a key that is still waiting there is not queued twice. */
 export async function tellTower(flag: Flag, run: HerdrRun, towers: ReturnType<StartStall["towers"]>): Promise<boolean> {
+	return noticeTower(flag.workspace, flag.text, `stall:${flag.pid}:${flag.started}:${flag.kind}:${flag.told}`, run, towers);
+}
+/** A notice to the tower that hears of `workspace`; false when there is none, or it did not take it. */
+export async function noticeTower(workspace: string | undefined, text: string, key: string, run: HerdrRun, towers: ReturnType<StartStall["towers"]>): Promise<boolean> {
 	if (!towers) return false;
-	const to = stallTarget(flag.workspace, await herdrWorkspaces(run).catch(() => []), towers.status().map((r) => r.workspace), towers.head.status()?.workspace);
-	return to !== undefined && towers.runs.notice(to, flag.text, `stall:${flag.pid}:${flag.started}:${flag.kind}:${flag.told}`);
+	const to = stallTarget(workspace, await herdrWorkspaces(run).catch(() => []), towers.status().map((r) => r.workspace), towers.head.status()?.workspace);
+	return to !== undefined && towers.runs.notice(to, text, key);
 }
 
 /** The watch of this server, or none: on Windows (there is no process table), and in a test run without seams. */

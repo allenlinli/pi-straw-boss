@@ -14,7 +14,7 @@ import { commanding, sessionMark, subagentsOfAll } from "../netdata.ts";
 import { nameOf, netMembers } from "../reach.ts";
 import { type AllySeen, type CapDeps, type CapEvent, createCapWatch, loadOf } from "./capwatch.ts";
 import { startLoadSampler } from "./loadsampler.ts";
-import { stallTarget } from "./stallops.ts";
+import { noticeTower, stallTarget } from "./stallops.ts";
 import { createPoolWatch } from "./poolwatch.ts";
 import { createRedNotice, type KnownSession, type RedNoticeDeps } from "./rednotice.ts";
 import { poolRound, type PoolRound } from "../pool/round.ts";
@@ -115,10 +115,9 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	const boardDir = join(o.stateDir, "board"), worked = o.from !== undefined ? createWorked(o.from) : undefined, cwds = new Map<string, string>();
 	let known: (KnownSession & { id: string })[] = []; // the sessions of the last reading with their folders, the red notice's owners
 	const tellHead = async (text: string, key: string) => { const t = o.towers(), to = t?.head.status()?.workspace; return to !== undefined && t!.runs.notice(to, text, key); };
-	const tellTower = async (workspace: string, text: string, key: string) => { const t = o.towers(), to = t ? stallTarget(workspace, await herdrWorkspaces(o.run).catch(() => []), t.status().map((r) => r.workspace), t.head.status()?.workspace) : undefined; return to !== undefined && t!.runs.notice(to, text, key); };
 	// The work pool's look rides on the same minute (poolwatch.ts): the sessions alive and their folders come from the reading the mains were made of.
 	const pool = createPoolWatch({ ...(o.cars?.waitDelivery && { waitCars: () => o.cars!.book.waitCars(), waitDelivery: o.cars.waitDelivery }), stateDir: o.stateDir, now: o.now, log: o.log, autoOn: o.autoOn, tell: (to, text) => o.tellSession(to, text).then((r) => r === "delivered" || r === "queued", () => false), budget: () => readBudget(o.stateDir), live: () => new Set(cwds.keys()), cwdOf: (id) => cwds.get(id) || undefined,
-		tellTower,
+		tellTower: async (workspace, text, key) => { const t = o.towers(), to = t ? stallTarget(workspace, await herdrWorkspaces(o.run).catch(() => []), t.status().map((r) => r.workspace), t.head.status()?.workspace) : undefined; return to !== undefined && t!.runs.notice(to, text, key); },
 		offer: (to, text, item) => o.tellSession(to, text, "dispatch", { item }).then((r) => r === "delivered" || r === "queued", () => false),
 		tellHead, note: (to, text) => o.tellSession(to, text, undefined, { noWake: true }).then((r) => r === "delivered" || r === "queued", () => false),
 		towerWorkspace: (id) => ((t) => t?.status().find((r) => r.id === id)?.workspace ?? (t?.head.status()?.id === id ? t.head.status()?.workspace : undefined))(o.towers()),
@@ -144,7 +143,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			net = { sessions, ps: panes };
 			return facts;
 		},
-		wrapLists: async (facts, caps, now) => { if (net) (await wrapLists(o.stateDir, net, facts, caps, now, o.tellSession), await waitedOut(o.stateDir, net, facts, caps, now, tellTower)); },
+		wrapLists: async (facts, caps, now) => { if (net) (await wrapLists(o.stateDir, net, facts, caps, now, o.tellSession), await waitedOut(o.stateDir, net, facts, caps, now, (workspace, text, key) => noticeTower(workspace, text, key, o.run, o.towers()))); },
 		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: metered(o.meter, "capacity-pool", pool.tick),
 		poolItems: metered(o.meter, "capacity-read", async () => {
 			const round = poolRound(o.stateDir), reading = await round.device();

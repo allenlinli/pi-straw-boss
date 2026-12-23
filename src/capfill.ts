@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { deriveBoard, moreOf } from "./boardauto.ts";
 import { waitIndexer } from './pool/waitindex.ts';
 import { todosOf } from "./items.ts";
-import { capDir, capOfTodos, capTasksOf, type Line, type MainCap, openOf, PAUSE_EVENT, type Pause, pauseOf, readCaps, removeCap, snoozeSaid, writeCap } from "./capacity.ts";
+import { capDir, capOfTodos, capTasksOf, type Line, type MainCap, openOf, PAUSE_EVENT, type Pause, pauseOf, readCaps, readSent, removeCap, snoozeSaid, writeCap } from "./capacity.ts";
 import type { Ask } from "./host.ts";
-import { type Snooze, snoozeOf, withSnooze } from "./snooze.ts";
+import { SNOOZE_END, type Snooze, snoozeId, snoozeOf, withSnooze } from "./snooze.ts";
 import { engaged } from "./engaged.ts";
 import type { Kit } from "./state.ts";
 import { snapshotScan } from "./todo.ts";
@@ -21,6 +21,8 @@ export const NOT_MAIN = "Only the main agent of a tab has a line on the work boa
 export interface CapFill {
 	onMain(): void;
 	refresh(): void;
+	/** The whole main's snooze, including the watch end the capacity watch recorded. */
+	snoozed(): boolean;
 	/** `boss_snooze`, checked against the open todos and, for a watch, this session's own watches (the sb server's `watch-list`), kept, and written; throws with what to fix. */
 	snooze(input: { watch?: string }, ask: Ask | undefined): Promise<{ text: string; details: { snooze: Snooze } }>;
 }
@@ -100,6 +102,13 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 	});
 	return {
 		onMain: () => { if (hadTurn) refresh(); }, refresh, // a resumed session can rejoin after session_start and then sit idle
+		snoozed() {
+			const id = me();
+			if (!id) return true;
+			restore(id);
+			const hold = snoozes.find(s => s.todo === undefined && s.until > cfg.now());
+			return !!hold && (!hold.watch || readSent(dir)[SNOOZE_END + snoozeId(id, hold)] === undefined);
+		},
 		async snooze(input, ask) {
 			const id = me();
 			if (!id || !ownsBoard(role())) throw new Error(NOT_MAIN);

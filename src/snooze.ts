@@ -7,6 +7,8 @@ export const SNOOZE_MAX_MS = 24 * 60 * MIN, WHY_MAX = 120, SNOOZES_MAX = 20;
 export interface Snooze { at: number; why: string; until: number; todo?: number; watch?: string }
 /** One of the main's watches as the sb server holds it: when it started and when its last line reached the main (`told.at` of server/watches.ts; the start when none has); `ended`, when it ended (kept a day). */
 export interface WatchFact { key: string; added: number; toldAt: number; ended?: number }
+/** The first end recorded by the capacity watch in _sent.json, keyed by snoozeId. */
+export const SNOOZE_END = "snooze-end:";
 /** A snooze's identity, which its wake is told by once (review F001): its main, its scope, and when it was set. */
 export const snoozeId = (session: string, s: Pick<Snooze, "at" | "todo">) => `${session}:${s.todo ?? "main"}@${s.at}`;
 

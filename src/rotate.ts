@@ -46,7 +46,7 @@ interface Scheduled { token: string; handoff: string; note?: string; reason: str
 type Ctx = { isIdle?(): boolean; hasPendingMessages?(): boolean; cwd?: string; ui?: { notify?(text: string, level?: string): void } };
 type CommandCtx = Ctx & { waitForIdle?(): Promise<void>; newSession?(o: { parentSession?: string; setup?: (sm: SessionManager) => Promise<void> }): Promise<{ cancelled: boolean }> };
 export function createRotate(k: Kit, d: RotateDeps) {
-	const { pi, cfg, s, me, guiDir } = k, { callerRefusal, blockers, canAdvise } = eligibility(k, d);
+	const { pi, cfg, s, me, guiDir } = k, { callerRefusal, blockers, canAdvise, canAdviseHandover } = eligibility(k, d);
 	let scheduled: Scheduled | undefined, underWay = false, torn = false, registered = false;
 	const shown = new Set<string>(); // the tickets whose team_work reminder this session showed
 	pi.on("session_shutdown", () => void (torn = true));
@@ -165,8 +165,10 @@ export function createRotate(k: Kit, d: RotateDeps) {
 			try { await run(p, ctx as CommandCtx); } finally { underWay = false; }
 		},
 	});
+	const available = () => !torn && !underWay && !scheduled;
 	return {
-		canAdvise: () => !torn && !underWay && !scheduled && canAdvise(),
+		canAdvise: () => available() && canAdvise(),
+		canAdviseHandover: () => available() && canAdviseHandover(),
 		addTool() {
 			if (registered) return;
 			registered = true;

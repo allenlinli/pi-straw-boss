@@ -76,6 +76,12 @@ Use `/sb-rotate retry` only when sb offers it for the same attempt in the same p
 Do not exit pi to fix a pending transfer: reloading or losing the runtime leaves only recovery records, not a live retry.
 Keep both session files, check `MonitorList`, `LoopList` and the live workers, and ask the tower for operator recovery before directing work or resubmitting unsent input.
 
+### Continuing in a new pi process
+
+If the main needs to release memory, `boss_rotate` and `/reload` both keep the old process. Update the todos, call `boss_handover` with `reason` alone, write the handoff, then call `boss_handover` with `handoff` and `reason`. The successor starts in a new pi process and tab.
+
+By default, sb suggests this at a break after 8 hours with at least 700 MB in use, or at 1,024 MB regardless of age. If no break comes for two hours, the reminder accompanies the next local run. It never forces a change. A whole-main `boss_snooze` delays it. To change the thresholds or turn it off, see `longRun` in [A main's own handover](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#a-mains-own-handover).
+
 ### Handing off a tracker ticket
 
 Keep the ticket ID in the todo’s `metadata.ticket` field. You can change the subject without breaking the link.

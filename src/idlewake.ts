@@ -32,6 +32,8 @@ export function idleClock(now: () => number, idleMs: number) {
 		dueAt: () => (since ?? now()) + idleMs,
 		/** The wake went out: the turn it starts is its own, not new work. */
 		sent() { nudged = true; nudgeTurn = true; },
+		/** Another reminder starts this turn. Keep this clock's own nudge or hold, if any. */
+		ownTurn() { nudgeTurn = true; },
 		/** The boss said not yet: no wake until the main has worked again. */
 		hold() { nudged = true; },
 	};

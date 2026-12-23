@@ -53,6 +53,8 @@ function rig() {
 		sentinel: (isIntersecting: boolean) => sentries.at(-1)!([{ isIntersecting }]),
 		/** An entry arrives: the log grows, the page is told, the frame's resize observers run. */
 		arrive(by = ROW) { content += by; chat.apply({ key: "a1", items: [user(++rows + 100)] }); frame(); },
+		/** The stream starts over with its newest page, `u<n>` for each number. */
+		reset(...ns: number[]) { chat.apply({ key: "a1", reset: true, items: ns.map(user) }); frame(); },
 		tick(ms: number) {
 			for (const first of firsts.splice(0)) first();
 			const to = clock + ms;
@@ -87,6 +89,25 @@ test("a short scroll up with the wheel is not pulled back by the next entry (the
 		r.arrive();
 		assert.equal(r.top, 650);
 		quiet(r);
+	} finally {
+		r.done();
+	}
+});
+
+test("a stream that starts over (Dashboard and back, a reconnection) leaves a reader where he is when its page goes on from the log; another log, and a log at its end, open at the end", () => {
+	const r = rig(), shown = () => r.log.all((el) => /message \d+$/.test(el.textContent) && el.children.length === 0).map((el) => Number(/\d+$/.exec(el.textContent)![0]));
+	try {
+		r.reset(1, 2, 3);
+		assert.equal(r.top, r.end, "at the end it stays at the end");
+		r.wheel(-400);
+		r.scroll(300);
+		r.tick(300);
+		r.writes.length = 0;
+		r.reset(2, 3, 4);
+		assert.deepEqual([r.top, r.writes.length], [300, 0], "nothing moved the reader");
+		assert.deepEqual([shown(), r.pill.hidden, r.pill.textContent], [[1, 2, 3, 4], false, m.new_entries({ count: 1 })], "the new entry is in the log, and offered");
+		r.reset(7, 8);
+		assert.deepEqual([shown(), r.top], [[7, 8], r.end], "another branch or session replaces it");
 	} finally {
 		r.done();
 	}

@@ -39,6 +39,6 @@ In `moldplan-center`, the releaser follows the project's `docs/release-workflow.
 
 ## Keep integration and release separate
 
-The releaser's prompt keeps merges to the base branch, train runs, and car decisions with integration; sb also refuses train todos, train departures, and `train_car` calls from the releaser.
+The releaser's prompt leaves merging cars and feature work to the base branch, train runs, and car decisions to integration; cutting a release and merging it back follow your project's release workflow and its approvals. sb also refuses train todos, train departures, and `train_car` calls from the releaser.
 The integrator's prompt leaves customer deployments to the releaser, and sb blocks recognized production deployment commands from the integrator.
 These checks catch direct calls; they do not sandbox shell access or replace the project's deployment controls.

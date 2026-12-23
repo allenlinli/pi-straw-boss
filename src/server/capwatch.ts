@@ -205,9 +205,10 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			}
 			woken.clear();
 			purgeCaps(d.dir, new Set(facts.map((m) => m.session)), now);
+			const items = await d.poolItems?.(); // before the caps: the launch queue below judges a ticket by its main's todos, so they are read with no wait in between
 			// The first end seen of each snooze, by its identity (review F001; docs/specs/2026-11-28-stale-snooze.md).
 			const caps = readCaps(d.dir, now, true), ends: SnoozeEnds = Object.fromEntries(Object.entries(sent).flatMap(([k, at]) => (k.startsWith(SNOOZE_END) ? [[k.slice(SNOOZE_END.length), at]] : [])));
-			const items = await d.poolItems?.(), { load1, cores, pressure, redTrialStart, busyPct, memPct, swapGrowPct, psiFull60 } = d.load(slept), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), adjust: d.adjust?.(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...(items && { pool: items }) });
+			const { load1, cores, pressure, redTrialStart, busyPct, memPct, swapGrowPct, psiFull60 } = d.load(slept), spans = d.stale?.() ?? STALE_DEFAULTS, dev = joinCaps({ mains: facts, caps, budget: d.budget(), adjust: d.adjust?.(), load1, cores, pressure, unattended: d.unattended(), now, stale: spans, ends, ...(items && { pool: items }) });
 			for (const [id, at] of Object.entries(ends)) sent[SNOOZE_END + id] = at;
 			const every = dev.unattended ? spans.unattendedMs : spans.attendedMs; // the stale reminder's interval, its repeat, and its throttle
 			underSince = roomFor(dev) ? (underSince ?? now) : undefined;

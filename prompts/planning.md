@@ -19,7 +19,7 @@ Plan record: one todo per task. A quick scout needs no todo.
 ```json
 {"subject":"Parser branch ready","check":{"commands":["npm test"]},"points":1,"metadata":{"checkpoint":"own"}}
 ```
-- Defer: `metadata.until` (ISO) or `metadata.waitsOn` (person). Your monitor, loop, or `boss_watch` (until its first wake) prevents stale notices.
+- Defer: `metadata.waitsOn`: a link (`car:`, `todo:`), or a name with `metadata.until` (ISO, at most 7 days). Claimed work on a bare name counts as unworked after a day. Your monitor, loop, or `boss_watch` (until its first wake) prevents stale notices.
 
 ## 3. Checkpoints
 

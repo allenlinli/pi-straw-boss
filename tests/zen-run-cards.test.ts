@@ -171,7 +171,7 @@ test("a run card that ends while queued leaves unseen; on the screen it stays wi
 	}
 });
 
-test("Dashboard and back: a run card's pick is not changed by the next Enter, and a kept approval takes no Enter for 400 ms, as when it was drawn (zen-review-2-F001, F005)", async () => {
+test("Dashboard and back: a run card's pick is not changed by the next Enter (zen-review-2-F001); a second quick Enter is the switch's to hold off (mode-switch.test.ts)", async () => {
 	const back = async (r: ReturnType<typeof rig>) => (r.z.hide(), (page.focused = undefined), r.z.show(), await r.settle());
 	const s = rig();
 	await s.start();
@@ -187,23 +187,6 @@ test("Dashboard and back: a run card's pick is not changed by the next Enter, an
 	send.focus = () => {}; // a browser does not focus what is off or not drawn
 	await back(s);
 	assert.equal(page.focused, options[1], "else his pick, not the first option");
-	const r = rig();
-	await r.start();
-	r.z.runs([dialog()]);
-	r.z.key("talk");
-	await r.advance(5_000);
-	const allow = r.button(m.zen_run_allow())!;
-	let stopped = 0;
-	const enter = () => allow.bubble("keydown", { key: "Enter", repeat: false, timeStamp: Infinity, preventDefault() {}, stopPropagation: () => void stopped++ });
-	enter();
-	assert.equal(stopped, 0, "its own guard is long over");
-	await back(r);
-	assert.equal(page.focused, allow);
-	enter();
-	assert.equal(stopped, 1, "the second of two quick presses does not approve");
-	await r.advance(500);
-	enter();
-	assert.equal(stopped, 1, "a later one is his");
 });
 
 test("ZF-3: a dialog boss_wait_ask draws is no card of its own: its wait card is the one, taken first as blocking", async () => {

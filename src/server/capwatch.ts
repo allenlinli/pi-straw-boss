@@ -1,5 +1,5 @@
 import { heavyMainFacts, heavyMark } from "./capheavy.ts";
-import { snoozeId } from "../snooze.ts";
+import { SNOOZE_END, snoozeId } from "../snooze.ts";
 import type { CapAdjust } from "../capadjust.ts";
 import { createQueueWatch, queueDir, queueSummary } from "../capqueue.ts";
 import { capLine, clock, DEVICE_FRESH_MS, type DeviceCap, type Pressure, inDialog, joinCaps, LOAD_SHARE, type MainCap, type MainFacts, type MainRow, pauseText, purgeCaps, readCaps, type SnoozeEnds, readDevice, readSent, roomFor, SILENT_MS, STALE_DEFAULTS, type StaleMs, THROTTLE_MS, UNDER_HOLD_MS, underFor, writeDevice, writeSent } from "../capacity.ts";
@@ -48,7 +48,7 @@ const FIRST = "first:", ESCALATED = "escalated:";
 export const UNDER_ESCALATE_MS = 30 * MIN;
 const UFIRST = "under-first:", UESCALATED = "under-escalated:";
 /** The stale reminder's marks in `_sent.json` (docs/specs/2026-11-28-stale-snooze.md): a snooze's first end and its told wake, by `snoozeId`; a main's last notice, its move then, and its open todos then (its episode), kept while it is live or for a day. */
-const SNOOZE_END = "snooze-end:", WAKE = "wake:", NOTICE = "notice:", NOTICE_MOVED = "notice-moved:", NOTICE_TODOS = "notice-todos:";
+const WAKE = "wake:", NOTICE = "notice:", NOTICE_MOVED = "notice-moved:", NOTICE_TODOS = "notice-todos:";
 /** One event: `subject` is the main's session (none for an ally device), `workspace` its workspace, `standing` this device's standing main other than the subject, when there is one. */
 /** `tag` is part of the flag's identity: a quota's resume time, so a new pause to another time is a new flag, told inside the 30 minutes. */
 /** `main`: the subject main's own session, told too for `under` and `stale` (field, box 2 2026-11-24: notices to the standing main and the tower alone started nothing for hours). */

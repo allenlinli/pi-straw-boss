@@ -32,6 +32,7 @@ import { type Ask, createHost } from "./host.ts";
 import { herdrApi, herdrCall, herdrRun, herdrWorld, socketRun, worldOf } from "./herdr.ts";
 import { createLink } from "./link/runtime.ts";
 import { createMainDuty } from "./mainduty.ts";
+import { registerLongRun } from "./longrun.ts";
 import { factoryChannel } from "./factorychannel.ts";
 import { factoryExit } from "./factoryexit.ts";
 import { createMembership } from "./membership.ts";
@@ -94,7 +95,7 @@ const ADOPT_MS = 2_000;
 const INTEGRATION_MS = 20_000;
 const JOIN_RETRY_MS = [1_000, 2_000, 5_000, 15_000];
 
-export function createStrawBoss({ rotation, run: given, world: reading, api = herdrApi(), call = herdrCall(), copy = copyText, env = process.env, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), promptDir = fileURLToPath(new URL("../prompts", import.meta.url)), openUrl = openBrowser, watch = herdrWatch(), stateDir, autoTower = true, nudgeMs = NUDGE_MS, version = VERSION, guardMs = GUARD_MS, couple = true, events = herdrEvents(), detectMs = DETECT_MS, now = Date.now, later = afterExit, adoptMs = ADOPT_MS, restoreMs = RESTORE_WAIT_MS, integrationMs = INTEGRATION_MS, joinRetryMs = JOIN_RETRY_MS, link, server = given ? null : {}, ask, startRead, runSide, face, cwd = () => process.cwd(), idleLook, leadAskMs }: Deps = {}) {
+export function createStrawBoss({ longRun, rotation, run: given, world: reading, api = herdrApi(), call = herdrCall(), copy = copyText, env = process.env, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), promptDir = fileURLToPath(new URL("../prompts", import.meta.url)), openUrl = openBrowser, watch = herdrWatch(), stateDir, autoTower = true, nudgeMs = NUDGE_MS, version = VERSION, guardMs = GUARD_MS, couple = true, events = herdrEvents(), detectMs = DETECT_MS, now = Date.now, later = afterExit, adoptMs = ADOPT_MS, restoreMs = RESTORE_WAIT_MS, integrationMs = INTEGRATION_MS, joinRetryMs = JOIN_RETRY_MS, link, server = given ? null : {}, ask, startRead, runSide, face, cwd = () => process.cwd(), idleLook, leadAskMs }: Deps = {}) {
 	// A run that is not injected is the real CLI, with its listings over the socket; an injected one answers everything itself, listings included.
 	const run = given ?? socketRun(herdrRun, call), world = reading ?? (given ? worldOf(given) : herdrWorld(call));
 	const cfg: Config = { rotation, run, world, api, call, copy, env, sleep, promptDir, openUrl, watch, stateDir, autoTower, nudgeMs, version, guardMs, couple, events, detectMs, now, later, adoptMs, restoreMs, integrationMs, joinRetryMs, link, server, ask, startRead, runSide, face, cwd, idleLook, leadAskMs };
@@ -184,12 +185,13 @@ export function createStrawBoss({ rotation, run: given, world: reading, api = he
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn, acceptsAbort: proof => trainGuard?.acceptsAbort(proof) === true });
 		const factory = factoryChannel(kit), leaveFactory = factoryExit(kit, reach, factory, () => Boolean(s.remoteOrigin || link.remoteScope()));
 		const wrap = createWrapUp(kit, { reach, factory, closeSelf, here: host.here, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
-			if (!s.isTrain) return rot.look(c);
+			if (!s.isTrain) return await rot.look(c) || remind(c);
 			if (!s.closing && c.isIdle() && !c.hasPendingMessages()) trainGuard?.remind(c, content => pi.sendMessage({ customType: "straw-boss-train-step", content, display: true }, { triggerTurn: true }));
 			return true;
 		} }); // idle wrap-up and boss_wrap (wrapup.ts)
 		const rot = createRotationClose(kit, { control, running: transferred => wrap.running(transferred), reach, closeSelf, remote: () => Boolean(link.remoteScope()) }); // an old main closes itself once its successor took over (rotclose.ts)
 		const rotate = createMainRotation(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks, parkingBusy: () => parking?.busy() ?? false }, cfg.ask ?? look?.ask); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
+		const remind = registerLongRun(kit, { probe: wrap.probe, canAdvise: rotate.canAdvise, snoozed: capFill.snoozed, parked: () => !!parking?.busy() }, longRun);
 		const watch = createBossWatch(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
 		const ward = createWard(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()) }); // sb_ward (wardtool.ts)
 		leadTool(kit, { owned: ward.owned, read: reach.read, remote: () => Boolean(link.remoteScope()) });

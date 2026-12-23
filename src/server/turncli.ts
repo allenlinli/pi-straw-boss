@@ -18,7 +18,8 @@ import { LOCK_NAME } from "./trainlock.ts";
 // `cli.mjs turn run` and `turn list` (docs/specs/2026-12-23-baton.md): the process waits for its turn on a line (lines.ts), runs the program in a group of its own, stops it at its cap, and passes the turn on
 // once that group is gone. It exits with the program's code, 124 at the cap, 2 on a usage error, 127 for a program that is not found, 143 when it was stopped. What it says goes to stderr, so the
 // program's stdout stays the program's; MonitorCreate reads its progress lines from both. A line that cannot be read or written runs nothing: a turn is the promise that nobody else runs.
-// `SB_TURN_HELD` names the lines a program already has a turn on: a `turn run` for one of them inside it runs at once, since it would wait for itself.
+// `SB_TURN_HELD` names the turns a program runs in (`box2:<entry>`): a `turn run` for one of those lines inside it runs at once, since it would wait for itself. It counts only while that turn stands: a server or
+// a session started inside a turn carries the name on after it.
 
 export const CAPPED = 124;
 const TELL_MS = 60_000, GRACE_MS = 4_000, TICK_MS = 1_000, PASS_MS = 3_000;
@@ -84,14 +85,14 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	const { program, req } = asked;
 	// A program nobody can start waits for no turn. A path may be made by a turn ahead of this one, so it is looked for at its own.
 	if (!/[\\/]/.test(program[0]!)) try { resolveExe(program[0]!, { env: io.env }); } catch (error) { return (io.err(`${(error as Error).message}\n`), 127); }
-	const stop = stopOf(io), held = heldLines(io.env);
-	if (held.includes(asked.line)) {
-		io.err(`sb: this already runs inside a turn on ${asked.line}, so it starts at once\n`);
-		return await inTurn(undefined, asked, io, stop) as number;
-	}
+	const stop = stopOf(io), outer = heldTurns(io.env).find((t) => t.startsWith(`${asked.line}:`))?.slice(asked.line.length + 1);
 	let ticket: Ticket, line: Line;
 	try {
 		line = open(asked.line);
+		if (outer && line.look().holders.some((h) => h.entry?.id === outer)) {
+			io.err(`sb: this already runs inside a turn on ${asked.line}, so it starts at once\n`);
+			return await inTurn(undefined, asked, io, stop) as number;
+		}
 		if (req.after && "entry" in req.after && !line.stands(req.after.entry)) io.err(`sb: no entry ${req.after.entry} waits or runs, so nothing is waited for\n`);
 		const entered = await settle(() => line.enter(req), Infinity, stop);
 		if (!entered) return STOPPED;
@@ -114,7 +115,7 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 		io.err(`sb: this process stood still and its turn on ${asked.line} went on; the program did not start and waits again\n`);
 	}
 }
-const heldLines = (env: NodeJS.ProcessEnv) => (env.SB_TURN_HELD ?? "").split(" ").filter(Boolean);
+const heldTurns = (env: NodeJS.ProcessEnv) => (env.SB_TURN_HELD ?? "").split(" ").filter(Boolean);
 const broken = (io: TurnIo, line: string, error: unknown) => (io.err(`sb: the line ${line} cannot be read or written (${(error as Error).message}), so the program does not run\n`), 1);
 
 /** Repeats a change of the line while another process is in its step, which lasts a few file calls; undefined after `ms`, or once this process is told to end. */
@@ -167,7 +168,7 @@ function capClock(cap: number, now: () => number) {
 
 /** Runs the program inside its turn: its heavy slot when it needs one, its cap, the end of its group, and the turn passed on. `lost`: the turn went on while this process stood still, and nothing ran. No `turn`: the program runs inside an outer one. */
 async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io: TurnIo, stop: Stop): Promise<number | "lost"> {
-	const now = io.now ?? Date.now;
+	const now = io.now ?? Date.now, graceMs = heldTurns(io.env).length ? GRACE_MS / 2 : GRACE_MS; // inside another turn this ends its program before that turn ends this process
 	const pass = async (how: End, ms?: number) => { try { if (turn && !(await settle(() => turn.end(how, ms), PASS_MS))) turn.leave(how); } catch { turn?.leave(how); } }; // a turn that cannot be passed on is freed as a dead one's is
 	const slot = await slotFor(program, line, req, io, stop);
 	if (slot === "stopped") return (await pass("stopped"), STOPPED);
@@ -175,10 +176,10 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 	try {
 		const p = await startProgram(program, {
 			cwd: io.cwd ?? process.cwd(), platform: io.platform, err: io.err, gate: true,
-			env: { ...io.env, ...Object.fromEntries(caps?.set ?? []), SB_TURN_HELD: [...heldLines(io.env).filter((l) => l !== line), line].join(" "), [TURN_BOSS]: undefined, ...(k ? { SB_HEAVY_HELD: String(k.k), SB_HEAVY_ID: k.id } : {}) },
+			env: { ...io.env, ...Object.fromEntries(caps?.set ?? []), ...(turn ? { SB_TURN_HELD: [...heldTurns(io.env).filter((t) => !t.startsWith(`${line}:`)), `${line}:${turn.id}`].join(" ") } : {}), [TURN_BOSS]: undefined, ...(k ? { SB_HEAVY_HELD: String(k.k), SB_HEAVY_ID: k.id } : {}) },
 		});
 		if (typeof p === "number") return (held?.release(), await pass("failed"), p);
-		const drop = async () => { p.drop(); await endGroup(p.child, { group: p.group, graceMs: GRACE_MS, sleep: realSleep }); await Promise.race([p.exited, realSleep(500)]); };
+		const drop = async () => { p.drop(); await endGroup(p.child, { group: p.group, graceMs, sleep: realSleep }); await Promise.race([p.exited, realSleep(500)]); };
 		let over = false;
 		try {
 			if (turn) {
@@ -214,7 +215,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 				return code;
 			}
 			if (first === "cap") io.err(`sb: «${req.what}» reached its cap of ${spanText(req.cap)} and is stopped\n`);
-			await endGroup(p.child, { group: p.group, graceMs: GRACE_MS, sleep: realSleep, ...(io.send ? { send: io.send } : {}) });
+			await endGroup(p.child, { group: p.group, graceMs, sleep: realSleep, ...(io.send ? { send: io.send } : {}) });
 			await Promise.race([p.exited, realSleep(500)]);
 			const gone = !p.group || (await groupEnds(p.pid, 500));
 			held?.release();

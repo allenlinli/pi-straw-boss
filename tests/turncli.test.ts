@@ -72,7 +72,7 @@ test("the next program starts within 5 s of the end of the one before, on the re
 	const gap = w.at("b.began") - w.at("a.ended");
 	assert.ok(gap >= 0 && gap < 5000, `${gap} ms`);
 	assert.equal(b.progress().at(-1), "box2: «second» runs, 10–20 min, cap 30 min", "a monitor shows that its turn came");
-	assert.equal(w.text("b.began"), "box2|\n", "the program knows its line, and does not carry the boss's mark");
+	assert.match(w.text("b.began"), /^box2:[0-9a-f]{8}\|\n$/, "the program knows its turn, and does not carry the boss's mark");
 	assert.ok(!a.said.some((l) => l.startsWith("OUT")) && !b.said.some((l) => l.startsWith("OUT")), "stdout stays the program's");
 	assert.match(await w.list(), /^box2: free\n {2}last: «second» done, \d s; said 10–20 min\n {2}last: «first» done/);
 	const json = JSON.parse(await w.list("--line", "box2", "--json")) as { lines: { line: string; past: unknown[] }[] };
@@ -147,6 +147,27 @@ test("a wrapper killed with SIGKILL (pi's bash tool at Escape): its program ends
 	assert.deepEqual(w.line().past().map((r) => [r.what, r.end]), [["killed", "dead"], ["next", "done"]]);
 });
 
+test("three processes that fight for one line never hold it at once, and all their turns come", { skip: SKIP }, async (t) => {
+	const w = world(t), url = new URL("../src/lines.ts", import.meta.url).href, TURNS = 12;
+	const code = `const { mkdirSync, rmdirSync, writeFileSync } = await import("node:fs"), { openLine } = await import(${JSON.stringify(url)});
+		const me = process.argv[1], nap = () => new Promise((done) => setTimeout(done, 1 + Math.random() * 4)), line = openLine({ root: "lines", line: "box2" });
+		let overlaps = 0, turns = 0;
+		for (let i = 0; i < ${TURNS}; i++) {
+			let ticket, turn;
+			while (!(ticket = line.enter({ what: me, key: me, session: me, est: { low: 1, high: 2 }, cap: 3, tier: "normal", head: "" }))) await nap();
+			while (!(turn = ticket.try().turn)) await nap();
+			try { mkdirSync("busy"); } catch { overlaps++; }
+			await nap();
+			try { rmdirSync("busy"); } catch { overlaps++; }
+			while (!turn.end("done", 1)) await nap();
+			turns++;
+		}
+		writeFileSync("result." + me, JSON.stringify([overlaps, turns]));`;
+	const children = ["a", "b", "c"].map((me) => spawn(process.execPath, ["--input-type=module", "-e", code, me], { cwd: w.base, env: w.env, stdio: ["ignore", "ignore", "inherit"] }));
+	await Promise.all(children.map((child) => new Promise((done) => child.once("exit", done))));
+	assert.deepEqual(["a", "b", "c"].map((me) => JSON.parse(w.text(`result.${me}`))), [[0, TURNS], [0, TURNS], [0, TURNS]]);
+});
+
 test("the outer turn run is not the heavy command, so a monitor or a bash call holds no heavy slot while it waits in line", () => {
 	const cli = "'/opt/node' '/sb/dist/server/cli.mjs' turn run --line box2 --what 'npm test' --est 1m --";
 	for (const inner of ["node --test tests/a.test.ts", "npm test", "sh -c 'npm test && make'", "vitest run"]) {
@@ -191,13 +212,22 @@ test("no deadlock: a turn's program that needs a slot runs on the one a heavy jo
 	x.release();
 });
 
-test("a turn run inside a turn on the same line runs at once", { skip: SKIP }, async (t) => {
-	const w = world(t), hold = w.turn("outer", "echo > began; while [ ! -e go ]; do sleep 0.1; done");
-	await until(() => w.has("began"), "the outer program");
-	assert.equal(await w.turn("inner", "echo > inner; exit 4", { env: { SB_TURN_HELD: "db1 box2" } }).code, 4);
-	assert.equal(w.line().past().length, 0);
-	writeFileSync(join(w.base, "go"), "");
-	assert.equal(await hold.code, 0);
+test("a turn run inside a turn on the same line runs at once, and only while that turn stands: a session started in it does not skip the line later", { skip: SKIP }, async (t) => {
+	const w = world(t), waits = (go: string) => `echo "$SB_TURN_HELD" > held.${go}; while [ ! -e ${go} ]; do sleep 0.1; done`, outer = w.turn("outer", waits("go1"), { env: { SB_TURN_HELD: "db1:00000001 box2:00000002" } });
+	await until(() => w.has("held.go1") && w.text("held.go1"), "the outer program");
+	const held = w.text("held.go1").trim();
+	assert.match(held, /^db1:00000001 box2:[0-9a-f]{8}$/);
+	assert.equal(await w.turn("inner", 'echo "$SB_TURN_HELD" > inner; exit 4', { env: { SB_TURN_HELD: held } }).code, 4);
+	assert.deepEqual([w.text("inner").trim(), w.line().past().length], [held, 0]);
+	writeFileSync(join(w.base, "go1"), "");
+	assert.equal(await outer.code, 0);
+	const other = w.turn("other", waits("go2"));
+	await until(() => w.has("held.go2"), "another's turn");
+	const late = w.turn("late", "echo > late", { env: { SB_TURN_HELD: held } });
+	await until(() => late.progress().length > 0, "it waits");
+	assert.equal(w.has("late"), false);
+	writeFileSync(join(w.base, "go2"), "");
+	assert.deepEqual([await other.code, await late.code, w.has("late")], [0, 0, true]);
 });
 
 test("a line that cannot be written runs nothing: a turn is the promise that nobody else runs", { skip: SKIP }, async (t) => {

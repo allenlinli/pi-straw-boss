@@ -920,7 +920,7 @@ Put it in `MonitorCreate`: the process waits for its turn, runs the program, pas
 
 **Stopped or reloaded.** `/reload` ends monitors. A running program ends with its `turn run` and the line is free. A waiting entry keeps its place for 15 minutes, passed over meanwhile, and the same session's next `turn run` on that line with the same key takes it back.
 
-**Heavy programs.** `turn run` is never taken for a heavy command itself, so it holds no [heavy slot](#device-capacity) while it waits. Its program takes one inside the turn when it needs one, and the cap counts from the program's start. When every slot is taken and one is held by a command that waits for this same line, the program runs on that one, since the two would otherwise wait for each other. A `turn run` inside a turn on the same line runs at once.
+**Heavy programs.** `turn run` is never taken for a heavy command itself, so it holds no [heavy slot](#device-capacity) while it waits. Its program takes one inside the turn when it needs one, and the cap counts from the program's start. When every slot is taken and one is held by a command that waits for this same line, the program runs on that one, since the two would otherwise wait for each other. A `turn run` inside a turn on the same line runs at once, for as long as that turn stands.
 
 **Better estimates.** A line keeps the last 20 actual times of each key, of the 50 keys that ran last. When more than half of the last five missed the range you give, `turn run` says so (`you said 10–20 min; the last five took 22–31 min`). It changes no estimate.
 

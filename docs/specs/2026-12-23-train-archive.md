@@ -83,7 +83,7 @@ The first run takes the newest train first, one at a time with a pause between t
 | Role records of trains (`stateprune.ts`) | 24 h | live | none: an archived train needs no restore |
 | pi-evals `work/sb.ts` (another package) | its extraction | `trainboard/<project>/cars` only | landed cars per coordinator and when. It has to read `index.jsonl` as well, whose lines keep each car's coordinator, tickets, end and time |
 
-A train's row keeps what the page showed before: the newest 64 trains, open ones first.
+A train's row keeps what the page showed before: the newest 64 trains, open ones first. The finished ones are cut together by code, whether they are still in the live folder or in the archive. So the page, the auto watch, which reads the page's rows, and `train status --state ended` miss no newer train while the first move is under way, which takes minutes.
 
 ## Late words about an archived train
 

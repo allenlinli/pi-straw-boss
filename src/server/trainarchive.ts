@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate as yieldNow, setTimeout as sleep } from "node:timers/promises";
 import { addLine, type ArchivedOpen, type ArchivedTrain, archivedCar, archiveDir, archivedRead, archiveOff, archivePath, departurePath, folderText, headsOf, lineOf, leavingDir, liveFolder, noticeFile, readArchived, readText, restoreTrain, stayLive, there, writeArchived } from "../train/archive.ts";
-import { type Board, type BoardRead, boardReadOf, boardState, carsDir, endOf as boardEnd, readYard, trainboardDir, trainFiles, type Writer, yardPath } from "../train/board.ts";
+import { type Board, type BoardRead, boardReadOf, carsDir, endOf as boardEnd, hasEnded, readYard, trainboardDir, trainFiles, type Writer, yardPath } from "../train/board.ts";
 import { carFileName, type CarView, endOf as carEnd } from "../train/cars.ts";
 import { compareCodes, FOLDER_CODE_RE, isCode, isName } from "../train/spec.ts";
 import { carsFolderOk } from "../trainboard.ts";
@@ -137,7 +137,7 @@ export function trainArchiver(d: ArchiverDeps) {
 		if (!snap) return false;
 		if ("refusal" in snap) return hold(project, code, "unreadable", snap.refusal);
 		const { read } = snap, { board } = read, now = d.now();
-		if (boardState(board, { now, alive: true, ...(read.end ? { end: read.end } : {}) }) !== "ended") return false;
+		if (!hasEnded(read)) return false;
 		if (read.endProblem ?? read.stackProblem) return hold(project, code, "unreadable", read.endProblem ?? read.stackProblem);
 		if (alive(board.writer, board)) return hold(project, code, "session");
 		const others = othersOf(project, code, ended), why = stackedOn(others, code);
@@ -224,10 +224,10 @@ export function trainArchiver(d: ArchiverDeps) {
 		const files = begin(), seen = new Set<string>(), failed = (project: string, code: string, error: unknown) => d.log("train-archive-error", { project, code, error: (error as Error).message.slice(0, 200) });
 		for (const project of new Set([...names(root), ...names(archiveDir(stateDir))].filter(isName))) {
 			const ended = new Map<string, BoardRead & { ok: true }>();
-			// The newest first: what the page shows comes from the archive soonest.
+			// The newest first, so the page reads the trains it lists from the archive once and early. It shows the same rows at any point of the move, since it cuts the live and the archived ones together (archivedtrains.ts).
 			for (const code of names(join(root, project)).filter(isCode).sort((a, b) => compareCodes(b, a))) {
 				const read = boardReadOf(root, project, code, files);
-				if (read.ok && boardState(read.board, { now: d.now(), alive: true, ...(read.end ? { end: read.end } : {}) }) === "ended") (ended.set(code, read), seen.add(keyOf(project, code)));
+				if (hasEnded(read)) (ended.set(code, read), seen.add(keyOf(project, code)));
 				await breathe();
 			}
 			// What an earlier server left on its way out.

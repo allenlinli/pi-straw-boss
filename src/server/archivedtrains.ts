@@ -37,20 +37,26 @@ export function keptTrain(stateDir: string, train: ArchivedTrain): KeptTrain {
 	};
 }
 
-/** The newest `max` archived trains of these projects that are not live, by code, and whether there are more; `left` says of any code whether it is in the archive and not live. */
-export function recentTrains(stateDir: string, projects: readonly string[], live: ReadonlySet<string>, max: number): { trains: KeptTrain[]; more: boolean; left(project: string, code: string): boolean } {
+/**
+ * The newest `max` finished trains of these projects by code, and whether there are more: those still in the live folder (`ended`, returned as `waiting`) and those of the archive that are not live (`trains`). The two are cut together, so a train keeps its place
+ * on the page while it is moved, and the first move of a full folder, which takes minutes, hides none. `left` says of any code whether it is in the archive and not live.
+ */
+export function recentTrains(stateDir: string, projects: readonly string[], live: ReadonlySet<string>, ended: readonly BoardRead[], max: number): { waiting: BoardRead[]; trains: KeptTrain[]; more: boolean; left(project: string, code: string): boolean } {
 	const lines = projects.flatMap((project) => {
 		const id = `${stateDir}\0${project}`, index = archiveIndex(stateDir, project);
 		if (!index.lines.size) { held.delete(id); return []; }
 		let mine = held.get(id);
 		if (mine?.lines !== index.lines) held.set(id, mine = { lines: index.lines, newest: [...index.lines.values()].sort((a, b) => compareCodes(b.code, a.code)), trains: mine?.trains ?? new Map() });
 		// One more than can be shown, so a cut is seen.
-		return mine.newest.slice(0, max + live.size + 1).filter((line) => !live.has(`${project}/${line.code}`)).map((line) => ({ project, line }));
-	}).sort((a, b) => compareCodes(b.line.code, a.line.code) || (a.project < b.project ? 1 : -1));
-	const trains: KeptTrain[] = [], used = new Set<string>();
+		return mine.newest.slice(0, max + live.size + 1).filter((line) => !live.has(`${project}/${line.code}`)).map((line) => ({ project, code: line.code, line }));
+	});
+	const finished: { project: string; code: string; line?: ArchiveLine; read?: BoardRead }[] = [...lines, ...ended.map((read) => ({ project: read.project, code: read.code, read }))];
+	const waiting: BoardRead[] = [], trains: KeptTrain[] = [], used = new Set<string>();
 	let more = false;
-	for (const { project, line } of lines) {
-		if (trains.length >= max) { more = true; break; }
+	for (const { project, line, read } of finished.sort((a, b) => compareCodes(b.code, a.code) || (a.project < b.project ? 1 : -1))) {
+		if (waiting.length + trains.length >= max) { more = true; break; }
+		if (read) waiting.push(read);
+		if (!line) continue;
 		const memory = held.get(`${stateDir}\0${project}`)!.trains, key = JSON.stringify(line);
 		let one = memory.get(line.code);
 		if (one?.line !== key) {
@@ -63,5 +69,5 @@ export function recentTrains(stateDir: string, projects: readonly string[], live
 		trains.push(one.train);
 	}
 	for (const project of projects) for (const code of held.get(`${stateDir}\0${project}`)?.trains.keys() ?? []) if (!used.has(`${project}/${code}`)) held.get(`${stateDir}\0${project}`)!.trains.delete(code);
-	return { trains, more, left: (project, code) => !live.has(`${project}/${code}`) && held.get(`${stateDir}\0${project}`)?.lines.has(code) === true };
+	return { waiting, trains, more, left: (project, code) => !live.has(`${project}/${code}`) && held.get(`${stateDir}\0${project}`)?.lines.has(code) === true };
 }

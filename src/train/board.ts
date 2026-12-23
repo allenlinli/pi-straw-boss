@@ -573,6 +573,9 @@ export function boardState(board: Board, { now, alive, end }: Life): "ended" | "
 	return !alive && now - Date.parse(board.updated) >= STALE_MS ? "stale" : "live";
 }
 
+/** Whether a train that read has ended. One that does not read is not known to have. */
+export const hasEnded = (read: BoardRead): read is BoardRead & { ok: true } => read.ok && boardState(read.board, { now: 0, alive: true, ...(read.end ? { end: read.end } : {}) }) === "ended";
+
 /** An open train stays even after `train clear`, which releases holds but does not end the train. An ended train with a live writer stays too. */
 export function expired(board: Board, life: Life): boolean {
 	return !life.alive && boardState(board, life) === "ended" && life.now >= Date.parse(endOf(board, life.end)?.at ?? board.updated) + KEEP_MS;

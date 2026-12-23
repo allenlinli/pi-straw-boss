@@ -9,7 +9,7 @@ import { departedApp, departureFile } from "../train/departure.ts";
 import { evidencePath } from "../train/evidencepath.ts";
 import { type Fetched, slipNeeds, type VersionSource } from "../train/needscheck.ts";
 import { appsPlaces, carRepos, enclosingAppsDir, openRefusal, projectAppsDir, readAppIntegration } from "../train/appsconfig.ts";
-import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, MAX_CLEARS, readBoard, readStackFile, readTrainboards, readUnwrittenClears, STALE_MS, UNWRITTEN_CLEARS, type Writer, writeBoard, writeUnwrittenClears } from "../train/board.ts";
+import { type Board, type BoardEnd, boardPath, boardState, endOf, readEnd, writeEnd, MAX_TRAINS, trainboardDir, factsOf, hasEnded, MAX_CLEARS, readBoard, readStackFile, readTrainboards, readUnwrittenClears, STALE_MS, UNWRITTEN_CLEARS, type Writer, writeBoard, writeUnwrittenClears } from "../train/board.ts";
 import { compareCodes, isCode, isName, isObject, SHA_RE, shortCode, validateStep } from "../train/spec.ts";
 import type { StackFile } from "../train/stackfile.ts";
 import { endOf as carEnd, noticeStatus, stateLine, type Attempt } from "../train/cars.ts";
@@ -237,9 +237,11 @@ function askedTrains(stateDir: string, ask: StatusAsk): ReturnType<typeof readTr
 	const live = readTrainboards(stateDir, ask.project !== undefined ? { project: ask.project } : {}), projects = projectsAsked(stateDir, ask.project);
 	if (ask.train !== undefined) return { ...live, truncated: false, trains: isCode(ask.train) ? projects.flatMap((project) => readTrain(stateDir, project, ask.train!) ?? []) : [] };
 	if (!ask.finished) return live;
-	const known = new Set(live.trains.map((t) => `${t.project}/${t.code}`)), room = Math.max(0, MAX_TRAINS - live.trains.length);
-	const left = projects.flatMap((project) => [...archiveIndex(stateDir, project).lines.values()].filter((l) => !known.has(`${project}/${l.code}`)).map((l) => ({ project, code: l.code }))).sort(newestFirst);
-	return { ...live, truncated: live.truncated || left.length > room, trains: [...live.trains, ...left.slice(0, room).flatMap((t) => readTrain(stateDir, t.project, t.code) ?? [])] };
+	const known = new Set(live.trains.map((t) => `${t.project}/${t.code}`)), room = Math.max(0, MAX_TRAINS - live.trains.filter((t) => !hasEnded(t)).length);
+	const left = projects.flatMap((project) => [...archiveIndex(stateDir, project).lines.values()].filter((l) => !known.has(`${project}/${l.code}`)).map((l) => ({ project, code: l.code })));
+	// The finished ones of the live folder and of the archive are cut together, by code: a train that is being moved is not missed.
+	const finished = [...live.trains.filter(hasEnded), ...left].sort(newestFirst), shown = new Set(finished.slice(0, room));
+	return { ...live, truncated: live.truncated || finished.length > room, trains: [...live.trains.filter((t) => !hasEnded(t) || shown.has(t)), ...left.filter((t) => shown.has(t)).sort(newestFirst).flatMap((t) => readTrain(stateDir, t.project, t.code) ?? [])] };
 }
 
 /** Every live train on this computer from the trainboards, and what `ask` names besides: its state, its steps with the wait each is in and the wrapper's last word, the load now, and the locks held. */

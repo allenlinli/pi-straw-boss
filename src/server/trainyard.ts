@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { displayFiles } from "../displayfiles.ts";
 import { SWITCH, type SwitchState, switchState } from "../trainswitch.ts";
 import { type ArchiveIndex, archiveIndex } from "../train/archive.ts";
-import { type BoardRead, type BoardStep, type CarRow, factsOf, MAX_TRAINS, readJsonFile, type ReadBudget, readTrainboards, readYard, trainboardDir, trainFiles, type TrainFiles, type Writer, yardPath } from "../train/board.ts";
+import { type BoardRead, type BoardStep, type CarRow, factsOf, hasEnded, MAX_TRAINS, readJsonFile, type ReadBudget, readTrainboards, readYard, trainboardDir, trainFiles, type TrainFiles, type Writer, yardPath } from "../train/board.ts";
 import { departedApp } from "../train/departure.ts";
 import { carFacts, type CarFact, type Life } from "../train/carfacts.ts";
 import { carFileName, type CarState, type CarView, noticeStatus } from "../train/cars.ts";
@@ -205,16 +205,16 @@ function unitOf(join: YardJoin, project: string, code: string, writer?: string):
 }
 
 /**
- * The yards of the snapshot: per project the forming trains of its `yard.json`, every train of its trainboards and the newest finished ones of the archive (64 in all), with the unit of the net that runs each. `undefined` when there is nothing to show (no trainboard folder, or no project in
+ * The yards of the snapshot: per project the forming trains of its `yard.json`, its open trains and the newest finished ones, live or in the archive (64 in all), with the unit of the net that runs each. `undefined` when there is nothing to show (no trainboard folder, or no project in
  * it has a train or a yard). Never throws on what a file holds; a folder that cannot be listed is told in `problems`.
  */
 export function readYards(deps: YardDeps, join_: YardJoin, files?: TrainFiles): Yards | undefined {
 	const { stateDir } = deps, now = (deps.now ?? Date.now)(), isAlive = deps.alive ?? ((w: Writer) => writerAlive(w)), clean = text(stateDir);
 	const root = trainboardDir(stateDir), listed = listDirs(root), problems = listed.failed ? [listed.failed] : [];
-	const names = listed.names.slice(0, MAX_PROJECTS), { trains: running, truncated, unlisted } = readTrainboards(stateDir, { files });
+	const names = listed.names.slice(0, MAX_PROJECTS), { trains: here, truncated, unlisted } = readTrainboards(stateDir, { files });
 	problems.push(...unlisted);
-	const { trains: finished, more, left } = recentTrains(stateDir, names, new Set(running.map((r) => `${r.project}/${r.code}`)), MAX_TRAINS - running.length);
-	const keptOf = new Map(finished.map((k) => [k.read, k])), reads = finished.length ? [...running, ...finished.map((k) => k.read)].sort((a, b) => (a.project < b.project ? -1 : a.project > b.project ? 1 : compareCodes(a.code, b.code))) : running;
+	const open = here.filter((r) => !hasEnded(r)), { waiting, trains: finished, more, left } = recentTrains(stateDir, names, new Set(here.map((r) => `${r.project}/${r.code}`)), here.filter(hasEnded), MAX_TRAINS - open.length);
+	const keptOf = new Map(finished.map((k) => [k.read, k])), reads = [...open, ...waiting, ...finished.map((k) => k.read)].sort((a, b) => (a.project < b.project ? -1 : a.project > b.project ? 1 : compareCodes(a.code, b.code)));
 	// A board's writer is asked once, however many ways its liveness is used.
 	const lives = new Map<BoardRead, boolean>(), opened = departedApp(stateDir, files);
 	const live = (read: BoardRead & { ok: true }) => (keptOf.has(read) ? false : lives.has(read) ? lives.get(read)! : (lives.set(read, isAlive(read.board.writer)), lives.get(read)!));

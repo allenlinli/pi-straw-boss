@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import type { Net } from "../src/net.ts";
 import { trainHits } from "../src/owner/trains.ts";
-import { run } from "../src/server/cli.ts";
 import { sweepCars } from "../src/server/archivesweep.ts";
+import { factsOf as watchFacts } from "../src/server/autowatch.ts";
+import { run } from "../src/server/cli.ts";
 import { rideTier } from "../src/server/carretake.ts";
 import { carStore } from "../src/server/carstore.ts";
 import type { Slot } from "../src/server/record.ts";
@@ -34,19 +36,22 @@ async function left() {
 	return dir;
 }
 
-test("the page's trains are the same before and after they leave, with more ended trains than it lists, and no reading opens a finished train's files", async () => {
+test("the page's trains, and the cars the auto watch tells as landed, are the same before the first move, at every train of it and after, with more ended trains than the page lists; no reading then opens a finished train's files", async () => {
 	const dir = newState();
 	for (let i = 0; i < 70; i++) (plantTrain(dir, code(i), [sha(i + 1)], { updated: ago((100 - i) * MIN) }), plantCar(dir, sha(i + 1), { end: i % 2 ? "landed" : "returned", train: code(i), at: ago((100 - i) * MIN) }));
 	plantTrain(dir, C, [sha(80)], { steps: [step(1, "merge", "in_progress")] });
 	plantCar(dir, sha(80), { train: C });
 	const yard: Yard = { v: 1, project: "acme", updated: ago(MIN), writer: { session: "s-integ", pid: 1, started: ago(DAY) }, trains: [{ code: code(69), app: "web", status: "opened", session: "s", cars: [row(sha(70))] }, { code: "2026-11-21-a", app: "web", status: "forming", cars: [row(sha(90))] }] };
 	writeYard(dir, yard);
-	const look = () => readYards({ stateDir: dir, now: () => NOW, alive: () => false }, { trains: [], mains: new Set(), integrators: new Set() })!;
-	const before = look();
-	assert.equal(before.projects[0]!.trains.length, 64);
-	assert.equal(await archiver(dir).look(), 70);
-	const after = look();
-	assert.deepEqual(after, before);
+	const look = () => readYards({ stateDir: dir, now: () => NOW, alive: () => false }, { trains: [], mains: new Set(), integrators: new Set(["s-integ"]) })!;
+	const landed = () => watchFacts({ bases: [{ id: "wA", label: "Alpha", outside: [], tabs: [{ units: [{ key: "s-integ", name: "integ", role: "main", subs: [] }] }] }], yards: look() } as unknown as Net, { now: NOW, since: NOW - 40 * MIN, notes: [], stalls: [], idleBefore: new Set() }).workspaces[0]!.landed;
+	const before = look(), told = landed();
+	assert.deepEqual([before.projects[0]!.trains.length, told.length], [64, 5]);
+	let moved = 0;
+	const same = () => (assert.deepEqual(look(), before, `with ${moved} trains moved`), assert.deepEqual(landed(), told));
+	assert.equal(await archiver(dir, { step: (name) => { if (name === "out") same(); }, pause: async () => { moved++; same(); } }).look(), 70);
+	assert.equal(moved, 70);
+	same();
 	for (let i = 0; i < 70; i++) writeFileSync(archivePath(dir, "acme", code(i)), "{");
 	assert.deepEqual(look(), before, "from memory");
 });
@@ -109,6 +114,16 @@ test("train status lists live trains; a finished one shows with its code or with
 	assert.deepEqual(await codes("--state", "ended"), [[A, "ended"]]);
 	assert.deepEqual((await ask("notices", "--train", A)).cars.map((c) => c.head), [one]);
 	assert.deepEqual((await ask("notices")).cars, []);
+});
+
+test("train status --state ended lists the newest finished trains while they are being moved", async () => {
+	const dir = newState(), out: string[] = [];
+	for (let i = 0; i < 70; i++) plantTrain(dir, code(i), []);
+	let moved = 0;
+	assert.equal(await archiver(dir, { skip: () => moved === 3, pause: async () => { moved++; } }).look(), 3);
+	assert.equal(await run(["train", "status", "--state", "ended", "--json"], { out: (t) => out.push(t), err: () => {}, stateDir: dir, train: { now: () => NOW, alive: () => false, load: () => undefined } }), 0);
+	const said = JSON.parse(out.join("")) as { trains: { code: string }[]; truncated: boolean };
+	assert.deepEqual([said.trains.map((t) => t.code).sort(), said.truncated], [Array.from({ length: 64 }, (_, i) => code(i + 6)).sort(), true]);
 });
 
 test("train end of a finished train says it has ended, as when it was live", async () => {

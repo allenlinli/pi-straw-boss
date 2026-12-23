@@ -97,6 +97,8 @@ A session that comes back and writes its board makes a new live folder. It wins 
 
 A car file on no live board and in no yard goes 30 days after its last state, with its notice. A car that any server's book names stays, in memory or in its saved copy; if a saved copy cannot be read, no such car goes. 123 of these had been left behind, 113 of them `received` cars no book knew any more.
 
+The integrator's own index (`trains/<project>/<app>.json`) may still name the head of such a car: it did for 63 of the 123. That does not keep the car file. The index keeps its own record, and no guard reads these files. They are read only for what is shown: the car rows and notices of the page, `train notices`, the list `train end` prints, and the reminder of an overdue slip.
+
 ## The way back to 0.186.0
 
 `node dist/server/cli.mjs train archive --off` stops the archiving, also in a running server, and moves every archived train back whole. Then install 0.186.0, which reads them as if they had never left. `train archive --on` starts it again. `train archive` alone prints how many trains it holds and whether it is on.
@@ -105,7 +107,10 @@ The command turns the switch and then takes the archive's lock, so it and a move
 
 A second look at the switch after the rename would not have been enough. A server can be held up for longer than any wait while it removes the car files of a train, and those would be gone from a train the command had already put back.
 
-An older sb beside the new one sees an archived train as one it has already deleted. Its lookups refuse or find nothing. Only one rule is weaker there: an older tower session would let a code be used again more than a day after its open, until it reloads. A code names its day, so that takes a deliberate reuse.
+An older sb beside the new one sees an archived train as one it has already deleted. Its lookups refuse or find nothing. Two rules are looser there until the session reloads:
+
+- An older tower session would let a code be used again more than a day after its open. A code names its day, so that takes a deliberate reuse.
+- An older integrator session checks an edit of a finished train's `train` todo against today's `apps.json`. The settings the train departed with have left the live folder with it, and `configOf` (`trainguard.ts`) falls back to the project's own. Reload the integrators after the install.
 
 ## Premises, checked before the build
 

@@ -9,10 +9,11 @@ export function poolRound(stateDir: string) {
 	const reader = createPoolReader(stateDir);
 	async function* projects() {
 		let first = true;
-		for (const project of reader.projects()) {
+		for (const { key } of reader.projects()) {
 			if (!first) await yieldToRequests();
 			first = false;
-			yield { ...project, ...reader.read(project.key) };
+			const { project, items, links } = reader.read(key);
+			if (project !== undefined) yield { key, project, items, links };
 		}
 	}
 	const across = (links: Links[]): Links => token => {
@@ -43,8 +44,9 @@ export function poolRound(stateDir: string) {
 		links(project?: string): Links {
 			const pools = reader.projects();
 			if (project === undefined) return across(pools.map(p => reader.read(p.key).links()));
-			const pool = pools.find(p => p.project === project);
-			return pool ? reader.read(pool.key).links() : storeOf(project, 0).linkStates();
+			const listed = pools.find(p => p.project === project);
+			const pool = listed && reader.read(listed.key);
+			return pool?.project === project ? pool.links() : storeOf(project, 0).linkStates();
 		},
 	};
 }

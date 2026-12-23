@@ -74,11 +74,12 @@ export async function autoLook(d: PlaceDeps, round = poolRound(d.stateDir)): Pro
 	for await (const { key, items: pool, links: resolve } of round.projects()) {
 		const links = resolve();
 		for (const it of pool) {
-		if (!autoDue(it, pool,now,links)) continue;
-		const to = pickAuto(it, d.targets(), self, now);
-		if (!to) continue;
-		try { await placeItem(d, key, it.id, to); n++; d.log("pool-auto", { item: it.id, to: to.short }); } catch (error) { d.log("pool-auto-failed", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
-	}}
+			if (!autoDue(it, pool, now, links)) continue;
+			const to = pickAuto(it, d.targets(), self, now);
+			if (!to) continue;
+			try { await placeItem(d, key, it.id, to); n++; d.log("pool-auto", { item: it.id, to: to.short }); } catch (error) { d.log("pool-auto-failed", { item: it.id, text: (error as Error).message.slice(0, 200) }); }
+		}
+	}
 	return n;
 }
 /** What a box's board says of the items this computer sent it (`sent → box 2 · claimed · worker feat/parser`): kept on the item for the views, written only when it changed. */

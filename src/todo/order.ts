@@ -29,11 +29,11 @@ export function orderedOpen(list: readonly Todo[]): Todo[] | undefined {
 	return out;
 }
 
-/** The headline can name active work anywhere in the list. A wait is neither a suggestion nor completion. */
-export function headline(open: readonly Todo[], at: number): string {
+/** The headline can name active work anywhere in the list. A wait is neither a suggestion nor completion, and `all` holds the todos handed over, which block until they land. */
+export function headline(open: readonly Todo[], at: number, all: readonly Todo[] = open): string {
 	const doing = open.find(t => t.status === "in_progress");
 	if (doing) return doing.activeForm || doing.subject;
-	const ids = new Set(open.map(t => t.id));
+	const ids = new Set([...open, ...all.filter(t => t.riding)].map(t => t.id));
 	const next = open.find(t => !t.waitsOn && !(t.until && Date.parse(t.until) > at) && !t.blockedBy?.some(id => ids.has(id)));
 	return next ? `next ${next.subject}` : "waiting";
 }

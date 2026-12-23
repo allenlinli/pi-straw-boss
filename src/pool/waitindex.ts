@@ -1,6 +1,7 @@
 import {untilOf,timeBlocked} from './timeblock.ts';
 import { parseLinks, waitLinks } from './links.ts';
 import { poolMark } from './waits.ts';
+import { ridingLinks } from '../todo/handed.ts';
 
 interface TodoKey { id: number; uid?: string }
 export interface WaitIndex {
@@ -48,7 +49,8 @@ export function waitIndexer(prior: TodoKey[] = [], priorWaits:WaitIndex['waits']
 				const local = { id: key.id };
 				ended.set(ident(local), local);
 				if (recent.has(ident(key))) recent.set(ident(key), local);
-			} else if (x.status === 'completed' || x.status === 'deleted') ended.set(ident(key), key);
+			} else if (ridingLinks(x).length) continue; // handed over: neither finished nor this session's to be asked about
+			else if (x.status === 'completed' || x.status === 'deleted') ended.set(ident(key), key);
 			else if (x.status === 'pending' || x.status === 'in_progress') {
 				const candidate = waitLinks(x.metadata?.waitsOn), at = untilOf(x.metadata?.until), old = times.get(ident(key));
 				const list = key.id <= manualThrough && candidate && 'inferred' in candidate ? undefined : candidate;

@@ -375,6 +375,7 @@
 	"todos_spend": "花費：{tokens} tokens · {cost} · {time} · {runs} 次執行",
 	"todos_count": "待辦 {done}/{total}",
 	"todos_checklist": "清單（{count}）",
+	"todos_handed": "已交出：{line}",
 	"todos_done": "全部完成",
 	"monitor_failed": "Monitor 出錯：{what}",
 	"monitor_stale": "Monitor 太久沒輸出，已停止：{what}",

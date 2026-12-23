@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { itemKey } from "./peertargets.ts";
+import { ridingLinks } from "./todo/handed.ts";
 import { snapshotScan } from "./todo.ts";
 import { askCheck } from "./todocontract.ts";
 import { childCwd } from "./host/surface.ts";
@@ -12,7 +13,7 @@ import { childCwd } from "./host/surface.ts";
 // repository lacks; with no ledger answering it launches and warns. A todo that carries a `check` is no longer judged by the prose heuristics below, which stay for a legacy string anchor.
 
 export interface Preflight { refusal?: string; warnings: string[] }
-type Raw = { id?: unknown; uid?: unknown; status?: unknown; anchor?: unknown; check?: unknown; metadata?: { anchor?: unknown }; blockedBy?: unknown };
+type Raw = { id?: unknown; uid?: unknown; status?: unknown; anchor?: unknown; check?: unknown; metadata?: { anchor?: unknown }; blockedBy?: unknown; handedOver?: unknown; settled?: unknown };
 
 /** Words that open a command line: an anchor that starts with one is runnable as written. */
 const COMMANDS = /^(?:npm|npx|pnpm|yarn|bun|bunx|node|deno|tsc|vitest|jest|go|cargo|make|just|uv|uvx|pytest|python3?|pip|dotnet|mvn|gradle|git|gh|glab|curl|bash|sh|zsh|rg|grep|ls|test|diff|jq|docker|kubectl|helm|terraform|ansible(?:-playbook)?|herdr|pi|sb|playwright|agent-browser|swift|xcodebuild|ruby|bundle|rake|php|composer|mix|elixir|ttt)\b/i;
@@ -68,10 +69,13 @@ function indexOf(snapshot: object, tasks: readonly Raw[]): Index {
 	indexes.set(snapshot, x);
 	return x;
 }
-/** The blockers that still hold a todo back, as capacity counts readiness (capacity.ts `capOfTodos`): known, neither done nor deleted. A done blocker frees it, whatever waits behind that one (review F005). */
+/** The blockers that still hold a todo back, as capacity counts readiness (capacity.ts `capOfTodos`): known, neither done nor deleted. A done blocker frees it, whatever waits behind that one (review F005); one handed over with its work frees it at the landing (todo/handed.ts), and itself waits on nothing. */
+const isOpen = (status: unknown) => status !== undefined && status !== "completed" && status !== "deleted";
+/** Whether a todo waits on `t`. The status is read once: this runs over every edge of a list of thousands. */
+const holds = (t: Raw | undefined) => { const s = t?.status; return isOpen(s) || (s === "completed" && ridingLinks(t).length > 0); };
 const openBlockers = (x: Index, id: number): readonly number[] => {
 	let out = x.open.get(id);
-	if (!out) x.open.set(id, (out = idsOf(x.byId.get(id)?.blockedBy).filter((b) => { const s = x.byId.get(b)?.status; return s !== undefined && s !== "completed" && s !== "deleted"; })));
+	if (!out) x.open.set(id, (out = ((t) => (isOpen(t?.status) ? idsOf(t!.blockedBy).filter((b) => holds(x.byId.get(b))) : []))(x.byId.get(id))));
 	return out;
 };
 

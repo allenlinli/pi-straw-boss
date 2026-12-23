@@ -3,8 +3,10 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { lex } from "./procs/guard.ts";
 import { topicRequest, handOffWork } from "./topiccalls.ts";
-import { nameOf, netMembers } from './reach.ts';
-import { type Topic, holdsTopic, readTopic, placeOf, repoAt, targetName, taskTargets, topicCovers, topicsDir, topicView } from "./topic.ts";
+import { clean } from './board.ts';
+import { routeMatch } from './server/topicroute.ts';
+import { nameOf } from './reach.ts';
+import { type Topic, placeOf, repoAt, targetName, taskTargets, topicCovers, topicsDir, topicView } from "./topic.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
@@ -252,13 +254,9 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 		ownerTargets.delete(event.toolCallId);
 		if (targets && s.c) try {
 			const [sessions, ps] = await Promise.all([s.c.listSessions(), panes(cfg.run)]);
-			const mains = netMembers(sessions, ps).filter(m => m.role === 'main' && holdsTopic(m) && m.s.id !== me());
 			for (const [text, place] of targets) {
-				const owners = mains.filter(m => {
-					const t = readTopic(topicsDir(guiDir), m.s.id);
-					return t?.by === 'tower' && topicCovers(t, place);
-				});
-				if (owners.length) texts[texts.indexOf(text)] += `\nLive mains covering this target: ${owners.map(m => `${nameOf(m.s)} (${m.s.id})`).join(', ')}.`;
+				const { covering, topics } = routeMatch({ stateDir: guiDir, net: { sessions, ps }, workspace: s.at.workspaceId, from: { id: me() }, route: place });
+				if (covering.length) texts[texts.indexOf(text)] += `\nLive mains covering this target: ${covering.map(m => `${clean(nameOf(m.s), 40)} (${m.s.id})${topics.get(m.s.id)?.by === 'tower' ? '' : ' (provisional)'}`).join(', ')}.`;
 			}
 		} catch { /* A missing net cannot stop the tool or its notice. */ }
 		return { content: [...event.content, ...texts.map((text) => ({ type: "text" as const, text }))] };
@@ -272,19 +270,16 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 	// pi-todo-ledger's change guard, registered from sb's side on its own event (as the train guard is, trainguard.ts); beside rpiv-todo the tool_call below judges the call, until the ledger is known. A move passes: it gives no todo a new target (docs/specs/2026-11-30-boss-fork.md).
 	let ledger = false;
 	// Each todo has its own targets and optional audit quote.
-	const todoRefusal = (params: Json, cwd: string, change?: LedgerChange, id?: string) => {
+	const noteTodos = (params: Json, cwd: string, change?: LedgerChange, id?: string) => {
 		const snap = change ? undefined : snapshotOfBranch(s.branch()), known = isObject(snap) && Array.isArray(snap.tasks) ? snap.tasks : [];
-		for (const t of todoTargets(params, cwd, change, known)) {
-			const refusal = decide("todo", "todo", t.paths, t.override, cwd, id);
-			if (refusal) return refusal;
-		}
+		for (const t of todoTargets(params, cwd, change, known)) decide("todo", "todo", t.paths, t.override, cwd, id);
 		return undefined;
 	};
 	const check = (change: LedgerChange) => {
 		ledger = true;
 		if (!isObject(change) || !isObject(change.params)) return "sb: the topic gate got a change it cannot read; try again";
 		// The call that made the change: the running todo or flow call whose input is the change's params, else the only one running (review F001: a flow's notice never lands on a later todo's result).
-		return todoRefusal(change.params, typeof change.cwd === "string" ? change.cwd : cfg.cwd(), change, callOf(["todo", "flow"], change.params));
+		return noteTodos(change.params, typeof change.cwd === "string" ? change.cwd : cfg.cwd(), change, callOf(["todo", "flow"], change.params));
 	};
 	const register = () => pi.events?.emit?.(GUARD_EVENT, { v: 1, id: LEDGER_TOPIC_GUARD, imports: true, moves: true, check });
 	register();
@@ -302,7 +297,6 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 		const input = event.input as Json, cwd = (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd();
 		running.set(event.toolCallId, { tool: event.toolName, input: JSON.stringify(input) });
 		if (!isObject(input)) return undefined;
-		let reason: string | undefined;
 		if (event.toolName === "bash" && typeof input.command === "string") {
 			const found = await Promise.all(createTargets(input.command, cwd).map(async (m) => (m.workspace === undefined ? m : ((repo) => (repo ? { ...m, repo } : { ...m, unknown: true }))(await workspaceRepo(m.workspace)))));
 			const made = found.filter((m) => !("unknown" in m)), unknown = found.find((m) => "unknown" in m);
@@ -313,9 +307,9 @@ export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: Topic
 					tell1(event.toolCallId, `sb: cannot tell which repository this herdr worktree create makes its worktree in (${unknown.workspace ? `workspace ${unknown.workspace} has no checkout sb can see` : 'Herdr has no one selected workspace'}). Use --cwd to identify it.`);
 				}
 			}
-			if (made.length) reason = decide("bash", made.some((m) => m.what === "worktree") ? "worktree" : "branch", made.map((m) => m.repo), BASH_OVERRIDE.exec(input.command)?.[1], cwd, event.toolCallId);
-		} else if (event.toolName === "todo" && !ledger) reason = todoRefusal(input, cwd, undefined, event.toolCallId);
-		return reason ? { block: true, reason } : undefined;
+			if (made.length) decide("bash", made.some((m) => m.what === "worktree") ? "worktree" : "branch", made.map((m) => m.repo), BASH_OVERRIDE.exec(input.command)?.[1], cwd, event.toolCallId);
+		} else if (event.toolName === "todo" && !ledger) noteTodos(input, cwd, undefined, event.toolCallId);
+		return undefined;
 	});
 	return { judgeLaunch };
 }

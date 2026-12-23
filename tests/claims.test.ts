@@ -418,3 +418,11 @@ test("a pending follow-up is no idle claim while another todo of its ticket is i
 	assert.deepEqual(of(two({ metadata: { waitsOn: `todo:${uid(2)}` } })), ["unworked", [uid(1), uid(2)]], "the first waits on the follow-up: a circle");
 	assert.deepEqual(of(two({ owner: "w" }), { kids: [kid("w")], claims: [...claims, { ticket: "MP-2", at: NOW - 5 * DAY }] }).at(0), "waiting", "MP-2 is not named by it");
 });
+
+test("a rotation keeps the age and the question of a pool todo; another claim of the same item starts anew", () => {
+	const of = (claim: number) => row(1, { metadata: { pool: { key: "k", item: "p_aaaaaaaaaa", claim } } });
+	const before = new Branch().list(NOW - 9 * DAY, [of(1)]).add(NOW - 8 * DAY, { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(1)]: NOW - 9 * DAY } } }).history();
+	const next = (claim: number) => { const h = new Branch().list(NOW - 2 * DAY, [of(claim)]).add(NOW - 2 * DAY + 1, { type: "custom", customType: CLAIMS, data: JSON.parse(JSON.stringify({ carried: { from: "old", ...recordOf(before) } })) }).history(), { rows, items } = judge(h, world()); return [Math.round((NOW - rows[0]!.since) / DAY), rows[0]!.asked, Boolean(question(items, h, NOW))]; };
+	assert.deepEqual(next(1), [9, NOW - 8 * DAY, false]);
+	assert.deepEqual(next(2), [2, undefined, true]);
+});

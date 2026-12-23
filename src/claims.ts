@@ -45,12 +45,12 @@ const carries = (name: string, ticket: string) => /\d$/.test(ticket) && new RegE
 
 /** One todo as its history knows it. `since`: its last change. `waitAt`: when its wait was set. `rounds`: how many times it got a new `until` since the last change (R6). `freed`: when a wait that counts was taken off it. `fired`: its loop fired, or its monitor ended, after the wait was set. `told`: when the stale reminder last named it. */
 export interface Track {
-	key: string; id: number; status: string; ticket?: string; tickets: string[]; pool?: string; names: string[]; runs: string[]; blockedBy: number[]; commands: string[];
+	key: string; id: number; status: string; ticket?: string; tickets: string[]; pool?: string; claim?: number; names: string[]; runs: string[]; blockedBy: number[]; commands: string[];
 	wait?: string; until?: number; bound?: { repo: string; ref: string };
 	since: number; touched: boolean; waitAt?: number; freed?: number; rounds: number; fired?: number; told?: number; closed?: number;
 }
 /** What a session keeps of a todo for the one that takes over from it: the import that restores a list dates nothing. */
-export interface Kept { since?: number; waitAt?: number; freed?: number; rounds?: number; asked?: number; about?: number }
+export interface Kept { since?: number; waitAt?: number; freed?: number; rounds?: number; asked?: number; about?: number; /** Its pool item and the number of the claim. */ pool?: string }
 /** What was asked: when, and the start of the stretch it was about. A stretch that began later is asked about anew, by one comparison for every kind of key. */
 export interface Asked { at: number; about: number }
 /** The entry of this feature: a span the clock stood still, since when something has not been known (`World.dark`; 0 when it is known again), or what a predecessor kept. */
@@ -59,17 +59,18 @@ export interface History { tracks: ReadonlyMap<string, Track>; asked: ReadonlyMa
 
 /** Whether its wait is one that counts: a link, a time, a loop or a monitor. Words alone hold nothing. */
 const holds = (t: Pick<Track, "wait" | "until">) => t.until !== undefined || isObject(parseLinks(t.wait)) || /(?<!\S)(?:loop|monitor):/.test(t.wait ?? "");
+const poolOf = (t: Pick<Track, "pool" | "claim">) => (t.pool ? `${t.pool}#${t.claim ?? ""}` : undefined);
 const uidOf = (t: Json) => (typeof t.uid === "string" && /^t_[a-z2-7]{10}$/.test(t.uid) ? t.uid : undefined);
 /** What counts as a change: the status, the owner, evidence, a recorded verdict, a child that started or ended. A subject, a note and a wait are none. */
 const signature = (t: Json) => {
 	const child = obj(obj(t.metadata).herdr), evidence = arr(t.evidence);
 	return JSON.stringify([t.status, t.owner ?? "", evidence.length, obj(evidence.at(-1)).at, arr(obj(t.check).recorded).length, child.id, child.older, arr(child.runs).length, obj(child.spend).runs]);
 };
-function facts(t: Json): Pick<Track, "id" | "status" | "ticket" | "tickets" | "pool" | "names" | "runs" | "blockedBy" | "commands" | "wait" | "until" | "bound"> {
+function facts(t: Json): Pick<Track, "id" | "status" | "ticket" | "tickets" | "pool" | "claim" | "names" | "runs" | "blockedBy" | "commands" | "wait" | "until" | "bound"> {
 	const md = obj(t.metadata), child = obj(md.herdr), bound = obj(md.boundBranch), pool = obj(md.pool), runs = [child, ...arr(child.runs).map(obj)], until = untilOf(md.until), wait = str(md.waitsOn), ticket = ticketOf(t as { subject: string });
 	return {
 		id: t.id as number, status: t.status as string, tickets: ticketsOf(t as { subject: string }), names: [...new Set([t.owner, ...runs.map((r) => r.name)].flatMap((n) => (str(n) ? [fold(n as string)] : [])))], runs: runs.flatMap((r) => (str(r.id) ? [r.id as string] : [])),
-		blockedBy: arr(t.blockedBy).filter((n): n is number => typeof n === "number"), commands: arr(obj(t.check).commands).flatMap((c) => str(c) ?? []), ...(ticket && { ticket }), ...(str(pool.item) && { pool: pool.item as string }), ...(wait && { wait }), ...(until !== undefined && { until }),
+		blockedBy: arr(t.blockedBy).filter((n): n is number => typeof n === "number"), commands: arr(obj(t.check).commands).flatMap((c) => str(c) ?? []), ...(ticket && { ticket }), ...(str(pool.item) && { pool: pool.item as string }), ...(num(pool.claim) !== undefined && { claim: pool.claim as number }), ...(wait && { wait }), ...(until !== undefined && { until }),
 		...(str(bound.repo) && str(bound.ref) && { bound: { repo: bound.repo as string, ref: bound.ref as string } }),
 	};
 }
@@ -88,8 +89,8 @@ function empty() {
 	const step = ledgerSteps(), tracks = new Map<string, Track>(), raw = new Map<string, { row: unknown; sig: string }>(), asked = new Map<string, Asked>(), still: Span[] = [], calls = new Map<string, { at: number; slip?: string }>(), from = new Set<string>(), dark = new Map<string, number>();
 	let kept: Record<string, Kept> = {}, last: number | undefined;
 	const change = (t: Track, at: number) => { if (at >= t.since) Object.assign(t, { since: at, touched: true, rounds: t.until !== undefined ? 1 : 0 }); };
-	/** A todo first seen by an import is as old as the predecessor knew it. A claim from the pool is a new owner's: its clock is its own. */
-	const inherit = (t: Track) => { const k = kept[t.key]; if (k?.since !== undefined && !t.touched && !t.pool) Object.assign(t, { since: Math.min(k.since, t.since), ...(k.freed !== undefined && { freed: k.freed }), ...(t.waitAt !== undefined && k.waitAt !== undefined && { waitAt: k.waitAt }), ...(t.until !== undefined && k.rounds && { rounds: k.rounds }) }); };
+	/** A todo first seen by an import is as old as the predecessor knew it. Another claim from the pool is a new owner's: its clock is its own. */
+	const inherit = (t: Track) => { const k = kept[t.key]; if (k?.since !== undefined && !t.touched && k.pool === poolOf(t)) Object.assign(t, { since: Math.min(k.since, t.since), ...(k.freed !== undefined && { freed: k.freed }), ...(t.waitAt !== undefined && k.waitAt !== undefined && { waitAt: k.waitAt }), ...(t.until !== undefined && k.rounds && { rounds: k.rounds }) }); };
 	function row(t: Json, at: number) {
 		const uid = uidOf(t), gone = t.status === "deleted" && isObject(t.moved), key = gone ? `moved:${uid ?? ""}#${String(t.id)}` : uid ?? `#${String(t.id)}`, seen = raw.get(key);
 		if (seen?.row === t) return;
@@ -162,7 +163,7 @@ function empty() {
 			still.push(...spansOf([mark.still]), ...spansOf(carried?.still));
 			for (const [k, since] of Object.entries({ ...obj(mark.dark), ...obj(carried?.dark) })) if (num(since)) dark.set(k, since as number); else dark.delete(k);
 			if (!carried) return;
-			for (const [k, raw] of Object.entries(obj(carried.rows))) { const v = obj(raw), row: Kept = Object.fromEntries((["since", "waitAt", "freed", "rounds", "asked", "about"] as const).flatMap((f) => (num(v[f]) !== undefined ? [[f, v[f]]] : []))); kept[k] = row; }
+			for (const [k, raw] of Object.entries(obj(carried.rows))) { const v = obj(raw), row: Kept = Object.fromEntries((["since", "waitAt", "freed", "rounds", "asked", "about"] as const).flatMap((f) => (num(v[f]) !== undefined ? [[f, v[f]]] : []))); kept[k] = { ...row, ...(str(v.pool) && { pool: v.pool as string }) }; }
 			from.add(carried.from);
 			last = Math.max(last ?? 0, num(carried.last) ?? 0) || undefined;
 			for (const [k, v] of Object.entries(kept)) if (v.asked !== undefined && v.about !== undefined && !((asked.get(k)?.at ?? -1) >= v.asked)) asked.set(k, { at: v.asked, about: v.about });
@@ -175,7 +176,7 @@ function empty() {
 /** What the session leaves for the one that takes over its list: each open todo as it stands, and what else was asked about and when. */
 export const keptOf = (h: Pick<History, "tracks" | "asked">): Record<string, Kept> => ({
 	...Object.fromEntries([...h.asked].map(([k, a]) => [k, { asked: a.at, about: a.about }])),
-	...Object.fromEntries([...h.tracks.values()].filter((t) => t.closed === undefined).map((t) => [t.key, { since: t.since, ...(t.waitAt !== undefined && { waitAt: t.waitAt }), ...(t.freed !== undefined && { freed: t.freed }), ...(t.rounds && { rounds: t.rounds }), ...(h.asked.has(t.key) && { asked: h.asked.get(t.key)!.at, about: h.asked.get(t.key)!.about }) }])),
+	...Object.fromEntries([...h.tracks.values()].filter((t) => t.closed === undefined).map((t) => [t.key, { since: t.since, ...(t.pool && { pool: poolOf(t)! }), ...(t.waitAt !== undefined && { waitAt: t.waitAt }), ...(t.freed !== undefined && { freed: t.freed }), ...(t.rounds && { rounds: t.rounds }), ...(h.asked.has(t.key) && { asked: h.asked.get(t.key)!.at, about: h.asked.get(t.key)!.about }) }])),
 });
 
 /** The record as the successor's session takes it, in its `carried` mark. */

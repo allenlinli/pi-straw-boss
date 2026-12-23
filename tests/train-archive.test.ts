@@ -211,6 +211,14 @@ test("a car file a live train or a forming train carries, or that says something
 	assert.equal(Object.keys((readArchived(dir, "acme", A) as { train: { cars: object } }).train.cars).length, 6);
 });
 
+test("a car the book still holds open keeps its file when its train goes at the longest wait", async () => {
+	const dir = newState();
+	plantTrain(dir, A, [one], { updated: ago(2 * HOUR) });
+	const open = plantCar(dir, one, { at: ago(2 * HOUR) }), car = join(carsDir(dir, "acme"), carFileName("web", one));
+	assert.equal(await archiver(dir, { book: { lifeOn: () => ({ file: open }), viewOf: () => ({ file: open }) } }).look(), 1);
+	assert.equal(existsSync(car), true);
+});
+
 test("a session that writes its board after the train left makes a live train that wins, and the next move joins the two", async () => {
 	const dir = newState();
 	plantTrain(dir, A, [one]);

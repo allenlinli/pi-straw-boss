@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { archivePath, isArchived, liveFolder } from "../src/train/archive.ts";
-import { type Board, writeBoard, writeEnd } from "../src/train/board.ts";
+import { type Board, writeBoard, writeEnd, writeYard } from "../src/train/board.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { until } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
@@ -72,6 +72,18 @@ test("a receipt for a train that has left is refused as for one that ended", asy
 	const other = slipBlock({ tickets: "T-16", head: SHA_B, branch: "fix/t-16" });
 	w.book.noteForward({ fwd: "d".repeat(16), from: COORD, to: [INTEG], text: other });
 	await assert.rejects(trainCar(deps(w), { car: "T-16", state: "received", train: CODE, departs: "next train", project: "acme" }, ctx(forwardEntry(COORD, other))), /train 2026-11-06-m already assembled/);
+});
+
+test("a returned car keeps the tier its yard row gave it, for when the yard lists its train no more", async () => {
+	const w = carWorld();
+	worlds.push(w);
+	repo(w);
+	w.forwarded();
+	await trainCar(deps(w), { car: "T-15", state: "received", train: CODE, departs: "next train", project: "acme" }, ctx(forwardEntry(COORD)));
+	const at = new Date(w.now()).toISOString();
+	writeYard(w.stateDir, { v: 1, project: "acme", updated: at, writer: { session: INTEG, pid: 111, started: at }, trains: [{ code: CODE, app: "web", status: "opened", session: "train", cars: [{ tickets: ["T-15"], branch: "fix/t-15", head: SHA_A, coordinator: COORD, departs: "next", accept: "none", risk: { declared: "light", tier: "medium", signals: ["core"], bumped: "2026-11-06-a" } }] }] });
+	await w.integ.set({ state: "returned", car: { project: "acme", head: SHA_A }, fields: { reason: "red" } });
+	assert.equal(w.book.viewOf("acme", "web", SHA_A)?.file.effectiveTier, "medium");
 });
 
 // ---- the server

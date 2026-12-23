@@ -1,6 +1,6 @@
 # A finished train leaves the live folder
 
-Status: ordered by the boss, 2026-12-23. Built on `feat/train-archive`. The next step, which also moves the sender's todos, is [car-settle](2026-12-23-car-settle.md).
+Status: ordered by the boss, 2026-12-23. Built on `feat/train-archive`. The next step, which also moves the sender's todos, is `2026-12-23-car-settle.md` (on `feat/car-settle`).
 
 > 列車記錄就算不清，一直讀取也並不合理，卸貨以後應該端時間那就該撤下
 
@@ -105,3 +105,27 @@ An older sb beside the new one sees an archived train as one it has already dele
 - Whoever writes a board makes its folder first (`writePrivate`), so a late writer makes a live folder again and never writes into the archive.
 - The server's book in memory, not the car files, decides a car. After a restart it holds no ended car, so every car it weighs again was ended by the running version.
 - No file under the state folder names a path of a train: 0 in the integrator's indexes, 0 in 3,800 car files, 0 in 802 boards.
+
+## Figures
+
+`node scripts/bench-trains.ts [--src <checkout>]` builds 800 ended trains and 10 open ones, 15 files and two cars each, and times one full round of each reader. Medians of 15 rounds on a GitHub runner (4 cores), 2026-12-24; file calls are the same in every run.
+
+| Reader | Before | After |
+|---|---|---|
+| Wait round of a step, and each todo call of a train | 76 ms, 3,241 file calls | 0.9 ms, 41 |
+| Page reading, with nothing changed | 14.7 ms, 723 | 5.5 ms, 130 |
+| Restart guard | 4.5 ms, 194 | 0.7 ms, 32 |
+| Opener's quota | 5.3 ms, 193 | 0.5 ms, 31 |
+| Opener's ledger | 4.6 ms, 784 | 0.1 ms, 1 |
+| Owner lookup by ticket | 22 ms, 131 | 3.8 ms, 24 |
+| `train status` | 7.0 ms, 269 | 1.3 ms, 54 |
+| Daily prune (dry run) | 47 ms, 3,245 | 13 ms, 55 |
+| `train:` wait on an ended train | 0.5 ms, 4 | 0.3 ms, 5 |
+| Reminder of an overdue slip | 0.1 ms, 4 | 0.2 ms, 4 |
+| New: the look for finished trains, each minute | none | 0.4 ms, 35 |
+
+The overdue slip gains nothing. It reads one file either way.
+
+The first move of 800 trains held the main thread for 22 ms at most in six runs, and for 5 ms or less in 99 of 100 gaps. An earlier run, before the last yield was added, had one gap of 212 ms. Its cause is not known, and it did not come back.
+
+These figures do not ask for `node:sqlite`. What was slow was reading trains nobody asked about, and the one lookup over many trains, by car or ticket, reads one file of about 500 bytes a train.

@@ -6,6 +6,8 @@ import { registerCarRows } from "../src/carrows.ts";
 import { slipsOf } from "../src/sliptodo.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import { type Cars, carsReply } from "../src/server/carops.ts";
+import { rehydrator } from "../src/server/carrehydrate.ts";
+import { CarTodos } from "../src/server/cartodos.ts";
 import { deliverSlip } from "../src/server/towerdirect.ts";
 import { noOldSb, OLD, oldSb } from "./old-sb.ts";
 import { carWorld, COORD, INTEG, repo, startOf } from "./train-car-rig.ts";
@@ -73,7 +75,8 @@ test(`F012 a rollback to sb ${OLD}: its server takes back every car the new one 
 	w.book.noteForward({ fwd: "e".repeat(16), from: COORD, to: [INTEG], text: `${NEW_SLIP}\ntodo: ${T1}` });
 	await w.integ.set({ state: "received", car: { project: "acme", app: "web", head: SHA_A, tickets: ["T-15"], branch: "fix/t-15", coordinator: COORD }, fields: { train: CODE, departs: "next" } });
 	Object.assign(w.book.todoRead().lives[0]!.file, { bumped: CODE, effectiveTier: "medium" });
-	w.book.updateTodo("acme", w.book.todoRead().lives[0]!.key, w.book.todoRead().lives[0]!.file.states[0]!, (r) => { r.done.received = { at: "2026-11-07T08:01:00Z", how: "moved", id: 3 }; });
+	const first = new CarTodos({ book: w.book, now: w.now, successor: (id) => id }), [over] = (await first.ask(COORD, [])).moves;
+	await first.moved(COORD, over!.id, { ok: true, id: 3, uid: T1 });
 	w.book.flush();
 	const whole = structuredClone(w.book.todoRead().lives[0]!.file), folder = join(w.stateDir, "trainboard", "acme", "cars");
 	for (const name of readdirSync(folder).filter((n) => !n.endsWith(".notice.json"))) assert.deepEqual(cars.validateCarFile(JSON.parse(readFileSync(join(folder, name), "utf8"))), [], "its board reads the car");
@@ -83,6 +86,18 @@ test(`F012 a rollback to sb ${OLD}: its server takes back every car the new one 
 	const look = back.rehydrator({ book: older, now: w.now, sessions: async () => [INTEG], successor: (id) => id, integrator: async () => INTEG, checkout: async () => w.checkout, log: (e, f) => void logs.push(`${e} ${JSON.stringify(f)}`) });
 	assert.equal(await look.tick(), true);
 	assert.match(logs.at(-1)!, /cars-rehydrated.*"outcome":"kept"/, "and its door still passes the slip");
+	// What the spec says a rollback costs, once the old server has saved its book: after the next update the car still has its todo, and its landing asks for what that todo names in place of the steps.
+	(older as unknown as { dirty(): void }).dirty(); older.flush();
+	const again = new CarBook(w.deps as never), todos = new CarTodos({ book: again, now: w.now, successor: (id) => id });
+	assert.equal(await rehydrator({ book: again, now: w.now, sessions: async () => [INTEG], successor: async (id) => id, integrator: async () => INTEG, checkout: async () => w.checkout, log: () => {} }).tick(), true);
+	const [life] = again.todoRead().lives;
+	assert.deepEqual([life!.file.car.head, life!.file.then, life!.file.todo, life!.notice?.todo?.uid], [SHA_A, undefined, undefined, T1]);
+	w.tick(60_000);
+	assert.deepEqual((await todos.ask(COORD, [])).moves, [], "its todo went with it already");
+	life!.file.states.push({ state: "landed", at: new Date(w.now()).toISOString(), by: life!.file.states[0]!.by, version: "1.68.0", commit: "9".repeat(40) });
+	const due = await todos.ask(COORD, [`car:${SHA_A}`]);
+	assert.deepEqual([due.landed.map((l) => l.link), due.moves.map((m) => [m.event, m.item])], [[`car:${SHA_A}`], [["todo:settle", T1], ["todo:follow-up", undefined]]]);
+	assert.match(JSON.stringify(due.moves[1]!.fields.lines), /did not say what comes after the landing\. Do what todo #3 still names/);
 	writeFileSync(join(w.dir, "carbook", "book.json"), saved);
 	const newer = new CarBook(w.deps as never);
 	assert.deepEqual(newer.heldCars()[0]!.file, whole);

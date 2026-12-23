@@ -222,6 +222,7 @@ export class CarTodos {
 			const at = iso(this.d.now()), how = said.none ? "none" : said.ok ? "moved" : (word(said.final, 40) ?? to ?? "ended");
 			this.change(due.lives, (r) => {
 				if (due.move.find) r.uid = said.none || !uid ? "none" : uid;
+				else if (due.step === "received" && due.move.item) r.uid = due.move.item; // here a server of 0.186.0 keeps it, in the car's own fields it does not
 				if (due.move.find && typeof said.text === "string" && said.text.trim()) r.text = said.text.trim().slice(0, MAX_TODO_TEXT);
 				r.done[due.step] = { at, how, ...(Number.isSafeInteger(said.id) ? { id: said.id! } : {}) };
 			});

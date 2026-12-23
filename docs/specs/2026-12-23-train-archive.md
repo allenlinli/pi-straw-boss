@@ -76,7 +76,7 @@ The first run takes the newest train first, one at a time with a pause between t
 | `train status`, `train end`, `train clear`, `train notices` | on demand | live; `--train CODE` and `--state ended` also read the archive by code | everything |
 | The daily prune (`trainsweep.ts`) | 24 h | live, and the index | when it ended |
 | Role records of trains (`stateprune.ts`) | 24 h | live | none: an archived train needs no restore |
-| pi-evals `work/sb.ts` (another package) | its extraction | `trainboard/<project>/cars` only | landed cars per coordinator. It has to read `index.jsonl` as well |
+| pi-evals `work/sb.ts` (another package) | its extraction | `trainboard/<project>/cars` only | landed cars per coordinator and when. It has to read `index.jsonl` as well, whose lines keep each car's coordinator, tickets, end and time |
 
 A train's row keeps what the page showed before: the newest 64 trains, open ones first.
 

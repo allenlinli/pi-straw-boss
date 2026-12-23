@@ -31,7 +31,7 @@ export interface ArchivedTrain {
 	departure?: string;
 	open?: ArchivedOpen;
 }
-export interface ArchiveCar { tickets: string[]; head: string; coordinator?: string; /** The car's own end, when its file has one. */ state?: TerminalState }
+export interface ArchiveCar { tickets: string[]; head: string; coordinator?: string; /** The car's own end and when, when its file has one. */ state?: TerminalState; at?: string }
 /** One line of `index.jsonl`: what is asked of a train that is not opened. The last line of a code counts. */
 export interface ArchiveLine {
 	v: 1; code: string; app: string; session: string; round: number; updated: string; ended: string; archived: string;
@@ -193,7 +193,7 @@ export function lineOf(stateDir: string, train: ArchivedTrain): ArchiveLine | un
 	const read = archivedRead(stateDir, train);
 	if (!read.ok) return undefined;
 	const { board } = read, outcome = factsOf(read, { now: Date.parse(train.archived), alive: () => false }).ended;
-	const ownEnd = (head: string) => ((car) => ({ ...(car ? { coordinator: car.file.coordinator } : {}), ...((end) => (end ? { state: end.state as TerminalState } : {}))(car && carEnd(car.file)) }))(archivedCar(train, carFileName(board.app, head)));
+	const ownEnd = (head: string) => ((car) => ({ ...(car ? { coordinator: car.file.coordinator } : {}), ...((end) => (end ? { state: end.state as TerminalState, at: end.at } : {}))(car && carEnd(car.file)) }))(archivedCar(train, carFileName(board.app, head)));
 	return {
 		v: 1, code: train.code, app: board.app, session: board.writer.session, round: board.round, updated: board.updated, ended: train.ended, archived: train.archived, ...(outcome ? { outcome } : {}), ...(endOf(board, read.end) ? { by: "end" as const } : {}),
 		cars: board.cars.map((c) => ({ tickets: c.tickets, head: c.head, coordinator: c.coordinator, ...ownEnd(c.head) })),

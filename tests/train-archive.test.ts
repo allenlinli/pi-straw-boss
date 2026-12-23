@@ -38,7 +38,7 @@ test("a train whose cars all have an end and whose notices are told leaves at th
 	assert.deepEqual(strip(readTrain(dir, "acme", A)), strip(read), "a lookup by code gives the same train");
 	assert.deepEqual(w.events(), ["train-archive"]);
 	const line = archiveIndex(dir, "acme").lines.get(A)!;
-	assert.deepEqual([line.app, line.outcome, line.cars.map((c) => [c.head, c.state])], ["web", "landed", [[one, "landed"], [two, "returned"]]]);
+	assert.deepEqual([line.app, line.outcome, line.cars.map((c) => [c.head, c.coordinator, c.state, c.at])], ["web", "landed", [[one, "s-coord", "landed", ago(4 * MIN)], [two, "s-coord", "returned", ago(4 * MIN)]]]);
 	assert.equal(existsSync(join(leavingDir(dir, "acme"), A)), false);
 	assert.equal(await w.look(), 0, "nothing more to do");
 });

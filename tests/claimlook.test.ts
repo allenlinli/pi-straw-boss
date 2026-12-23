@@ -260,3 +260,12 @@ test("a dialog whose end comes before its start leaves the main askable", async 
 	await r.a.fire("ui_prompt_end"); await r.a.fire("ui_prompt_start");
 	assert.equal((await r.look()).length, 1);
 });
+
+test("a main that took over and never told the old one is asked all the same, and so is one whose handed-over list never came", async () => {
+	const m = machine(), r = await m.load({ entries: [{ customType: ENTRY, data: { handoverFrom: "old" } }, m.list(m.now() - 5 * DAY, [row(1)])] });
+	assert.equal((await r.look()).length, 1);
+	const n = machine(), q = await n.load({ entries: [n.list(n.now() - 5 * DAY, [row(1)])] });
+	writeCarry(n.w.stateDir, "main-1", { from: "old", at: n.now() });
+	assert.deepEqual(await q.look(), [], "the list may still come");
+	n.advance(31 * MIN); assert.equal((await q.look()).length, 1, "the carry has lapsed");
+});

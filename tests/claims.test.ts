@@ -305,7 +305,7 @@ test("the capacity field: read back as written, absent from an older session, ju
 	assert.deepEqual(readClaims([on, { ...on, on: ["train:x"] }, { ...on, on: "todo:bbbbbbbb#7" }]), [on, { id: 1, since: 1, state: "waiting" }, { id: 1, since: 1, state: "waiting" }]);
 	assert.deepEqual(sumClaims([{ id: 1, since: 5, state: "unworked", claimed: true }, { id: 2, since: 3, state: "lead", claimed: true }, { id: 3, since: 1, state: "unworked" }, { id: 4, since: 1, state: "unknown", claimed: true }, { id: 5, since: 1, state: "waiting", claimed: true }]), { todos: 2, since: 3, other: 1, otherSince: 1, unknown: 1 });
 	assert.equal(sumClaims([{ id: 5, since: 1, state: "worked", claimed: true }]), undefined);
-	assert.deepEqual([...askedInstead([{ id: 1, since: 1, state: "unworked", claimed: true }, { id: 2, since: 1, state: "unworked", claimed: true, asked: NOW - 2 * DAY }, { id: 3, since: 1, state: "waiting", claimed: true, asked: NOW - HOUR }, { id: 4, since: 1, state: "unworked" }], NOW)], [1, 3]);
+	assert.deepEqual([...askedInstead([{ id: 1, since: 1, state: "unworked", claimed: true }, { id: 2, since: 1, state: "unworked", claimed: true, asked: NOW - 2 * DAY }, { id: 3, since: 1, state: "waiting", claimed: true, asked: NOW - HOUR }, { id: 4, since: 1, state: "unworked" }], NOW)], [3]);
 });
 
 test("a child, a car and a claim are matched by every ticket a todo names, and by whole ticket numbers", () => {

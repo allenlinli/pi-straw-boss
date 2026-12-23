@@ -6,7 +6,7 @@ import type { AskRowV1 } from "./asktypes.ts";
 import { capDir, type MainCap, readCaps, readSent } from "./capacity.ts";
 import { queueDir, readTickets } from "./capqueue.ts";
 import type { CarRowV1 } from "./carline.ts";
-import { readCarry } from "./carry.ts";
+import { CARRY_MS, readCarry } from "./carry.ts";
 import { type AskItem, claimHistory, type ClaimRow, CLAIMS, DAY, type History, HOUR, inLine, judge, type Kid, type LinkFact, question, ranFor, type Span, STILL_MIN, type Taken, type Track, type World } from "./claims.ts";
 import { execFileExe } from "./exe.mjs";
 import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
@@ -82,8 +82,8 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 	pi.on("session_shutdown", () => { try { mark(cfg.now()); } catch { /* the session is gone */ } });
 	pi.events?.on(CHANGED_EVENT, () => { due = 0; });
 
-	/** The session hands its work over, took one over that is not settled, or ends: nothing is asked. */
-	const handing = () => Boolean(s.closing || s.stopped || s.rotating || s.handing || s.fence || s.saved.wrapped || s.saved.successor || s.saved.handoverFrom || s.saved.pendingTransfer || s.saved.pendingRotation || s.saved.rotation || readCarry(guiDir, me()));
+	/** The session hands its work over, waits for the list of the one it took over from, or ends: nothing is asked. The stale reminder still names its todos. */
+	const handing = () => Boolean(s.closing || s.stopped || s.rotating || s.handing || s.fence || s.saved.wrapped || s.saved.successor || s.saved.pendingTransfer || s.saved.pendingRotation || s.saved.rotation || cfg.now() - (readCarry(guiDir, me())?.at ?? -Infinity) <= CARRY_MS);
 	/** The running monitors and armed loops among what the todos wait on; undefined when a file did not read, or a runner may only have slept with the computer. */
 	const armed = (h: History, now: number): Set<string> | undefined => {
 		const out = new Set<string>(), named = new Set([...h.tracks.values()].flatMap((t) => (t.closed === undefined ? (t.wait?.match(/(?<!\S)(?:loop|monitor):[\da-f-]{36}(?!\S)/g) ?? []) : [])));

@@ -68,11 +68,11 @@ test("the head page's row reads 領了，沒在做，N 天, the fold counts them
 	assert.match(chips()[0]![0] as string, /up to 7 d · in progress, no change for 4 d/);
 });
 
-test("the stale reminder leaves a claimed todo to the question while it is due or asked within the day; the others it still names", () => {
+test("the stale reminder leaves out a claimed todo its main was asked about within the day; one that is only due it still names, for that main may be one that cannot be asked", () => {
 	const todos = [1, 2, 3].map((id) => ({ id, subject: `MP-${id}` })), m = { state: "idle", fileMtime: NOW - 5 * HOUR, entryUpdated: NOW - 5 * HOUR };
 	const of = (claims?: ClaimRow[]) => { const f = staleFacts(m, { open: 3, todos, ...(claims && { claims }) }, true, NOW); return f.stale ? f.todos!.map((t) => t.id) : f.hold; };
 	assert.deepEqual(of(), [1, 2, 3], "an older session's file");
-	assert.deepEqual(of([row(1, "unworked", NOW - 2 * DAY), row(2, "worked", NOW - 5 * HOUR), row(3, "unworked", NOW - 9 * DAY, { asked: NOW - 2 * DAY })]), [2, 3], "due; not due; asked two days ago");
+	assert.deepEqual(of([row(1, "unworked", NOW - 2 * DAY), row(2, "worked", NOW - 5 * HOUR), row(3, "unworked", NOW - 9 * DAY, { asked: NOW - 2 * DAY })]), [1, 2, 3], "due; not due; asked two days ago");
 	assert.equal(of([1, 2, 3].map((id) => row(id, "unworked", NOW - 2 * DAY, { asked: NOW - HOUR }))), "deferred", "asked an hour ago, all of them");
 	assert.deepEqual(of([1, 2, 3].map((id) => ({ id, since: NOW - 2 * DAY, state: "unworked" as const }))), [1, 2, 3], "a todo that names no ticket is never asked about, so it stays the reminder's");
 });

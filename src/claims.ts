@@ -331,5 +331,5 @@ export function sumClaims(rows: readonly ClaimRow[]): ClaimSum | undefined {
 const count = (n: number) => (n === 1 ? "" : `${n} `), age = (n: number, since: number, now: number) => `${n === 1 ? "" : "up to "}${days(now - since)} d`;
 /** The same as text, for `/boss board` and `board_read`; the page has its own words (gui/board.ts). */
 export const claimsText = (c: ClaimSum, now: number): string => [c.todos && `${count(c.todos)}claimed, not worked, ${age(c.todos, c.since!, now)}`, c.other && `${count(c.other)}in progress, no change for ${age(c.other, c.otherSince!, now)}`, c.unknown && (c.todos || c.other) ? `${c.unknown} more claimed, not known` : (c.unknown || c.older) && "claimed work: not known"].filter(Boolean).join(" · ");
-/** The todos the stale reminder leaves to the question: one about to be asked about, or asked about within the day. */
-export const askedInstead = (rows: readonly ClaimRow[] | undefined, now: number): ReadonlySet<number> => new Set((rows ?? []).filter((r) => r.claimed && (r.asked !== undefined ? now - r.asked < DAY : r.state === "unworked")).map((r) => r.id));
+/** The todos the stale reminder leaves out: those its main was asked about within the day. One that is only due stays in: its main may be one that cannot be asked now. */
+export const askedInstead = (rows: readonly ClaimRow[] | undefined, now: number): ReadonlySet<number> => new Set((rows ?? []).filter((r) => r.claimed && r.asked !== undefined && now - r.asked < DAY).map((r) => r.id));

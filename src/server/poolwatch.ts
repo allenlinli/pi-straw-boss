@@ -101,7 +101,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		const { facts, file, copy } = holderOf(it, now), verdict = leaseVerdict(facts, now);
 		if ((facts.kind === "live" || facts.kind === "handed") && it.claim!.deadSince !== undefined) updateItem(d.stateDir, key, it.id, n, (x) => (({ deadSince: _d, ...c }) => ({ ...x, claim: c }))(x.claim!)); // seen live again: a later death gets its own 30 minutes (review F006)
 		if (facts.kind === "dead" && it.claim!.deadSince === undefined) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, deadSince: now } }));
-		const gone = facts.kind === "dead" || facts.kind === "closed" || facts.kind === "closedout", cars = gone ? (copy ? ridingLinks(copy) : carried) : [];
+		const gone = facts.kind === "dead" || facts.kind === "closed" || facts.kind === "closedout", cars = !gone ? [] : copy && copy.status !== "deleted" ? ridingLinks(copy) : carried;
 		if (cars.length) {
 			// Its holder is gone: the item is done with the last landing, and open again when a car came back. One that only died may be on its way back to its todo.
 			const fate = fateOf(cars);

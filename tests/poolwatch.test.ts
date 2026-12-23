@@ -266,6 +266,19 @@ test("a live holder whose copy is gone: the item is done half an hour after the 
 	assert.deepEqual(await look(2 * MIN), ["done", "claimed"]);
 });
 
+for (const end of ["landed", "back"] as const) test(`a holder that deleted the handed-over copy and then died: the item ends with its car, ${end}`, async () => {
+	const w = world(), it = postItem(w.dir, { project: w.r.sb, task: { subject: "rides" }, by: "boss", now: w.now() });
+	claimItem(w.dir, w.key, it.id, { by: "gone-8", now: w.now() });
+	updateItem(w.dir, w.key, it.id, 1, (x) => ({ ...x, claim: { ...x.claim!, imported: w.now(), cars: [`car:${"a".repeat(40)}`] } }));
+	journal(w, "gone-8", { id: 1, subject: "rides", status: "deleted", handedOver: { to: `car:${"a".repeat(40)}`, receipt: "r", line: "l", at: "2026-12-24T00:00:00Z" }, metadata: { pool: { key: w.key, item: it.id, claim: 1 } } });
+	w.deps.fate = () => (end === "landed" ? "landed" : { back: "returned: gate red" });
+	const watch = createPoolWatch(w.deps);
+	for (const ms of [MIN, 31 * MIN]) { w.step(ms); await watch.tick(w.facts, w.caps); }
+	const now = readItem(w.dir, w.key, it.id)!;
+	assert.equal(now.state, end === "landed" ? "done" : "open");
+	if (end === "back") assert.match(now.history.at(-1)!.why!, /its car came back after its holder closed: returned: gate red/);
+});
+
 test("a holder that only reloads when its car comes back keeps its item: the todo is its own again; one that stays away 30 minutes gives it back with what the next one needs", async () => {
 	const w = world(), head = "a".repeat(40), it = postItem(w.dir, { project: w.r.sb, task: { subject: "rides", description: "Port it." }, by: "boss", now: w.now() });
 	claimItem(w.dir, w.key, it.id, { by: "away-1", now: w.now() });

@@ -244,6 +244,7 @@ export class CarBook {
 	}
 	remoteOf(checkout: string | undefined) { return this.landing.remoteOf(checkout); }
 	appRemotesOf(checkout: string | undefined) { return this.landing.appRemotesOf(checkout); }
+	routesOf(urls: readonly (string | null | undefined)[]) { return this.landing.routesOf(urls); }
 	appNamesOf(checkout: string | undefined) { return this.landing.appNamesOf(checkout); }
 	noteTrain(t: Omit<TrainRecord, "at">, replaces?: string): void { this.landing.noteTrain(t, replaces); }
 	trainOf(project: string, code: string) { return this.landing.trainOf(project, code); }

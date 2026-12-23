@@ -1,5 +1,6 @@
 import type { Opened, OpenRequest } from "../opener.ts";
 import { type CarBook, openingFacts } from "./carbook.ts";
+import type { SshRoutes } from "./carcontext.ts";
 import { openHeads } from "../train/takeback.ts";
 import { appFromRequest } from "../trainrole.ts";
 
@@ -9,7 +10,7 @@ import { appFromRequest } from "../trainrole.ts";
 
 type Open = (input: OpenRequest) => Promise<Opened>;
 export interface TrainNoteDeps {
-	cars: (Pick<CarBook, "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "deploymentReceipts">>) | undefined;
+	cars: (Pick<CarBook, "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "deploymentReceipts" | "routesOf">>) | undefined;
 	/** The tower workspace's checkout folder, or undefined when it has none. */
 	checkout(): Promise<string | undefined>;
 	error(what: string, message: string): void;
@@ -21,19 +22,19 @@ export interface TrainNoteDeps {
  */
 export function noteTrains(open: Open, d: TrainNoteDeps): Open {
 	return async (input) => {
-		let before: { facts: ReturnType<typeof openingFacts>; url: string | undefined; appUrls: Record<string, string | null>; apps: string[] } | undefined;
+		let before: { facts: ReturnType<typeof openingFacts>; url: string | undefined; appUrls: Record<string, string | null>; apps: string[]; routes: SshRoutes } | undefined;
 		if (input.role === "train" && d.cars && !input.retry) {
-			try { const checkout = await d.checkout(); before = { facts: openingFacts(input.request), url: await d.cars.remoteOf(checkout), appUrls: await d.cars.appRemotesOf(checkout), apps: await d.cars.appNamesOf(checkout) }; } catch (cause) { d.error("cars", (cause as Error).message); }
+			try { const checkout = await d.checkout(), url = await d.cars.remoteOf(checkout), appUrls = await d.cars.appRemotesOf(checkout); before = { facts: openingFacts(input.request), url, appUrls, apps: await d.cars.appNamesOf(checkout), routes: (await d.cars.routesOf?.([url, ...Object.values(appUrls)])) ?? {} }; } catch (cause) { d.error("cars", (cause as Error).message); }
 		}
 		// The remotes read before the open go into its ledger row (opener.ts `Opened.kept`): what a train taken back or ended after a restart is checked against (trainrestart-F002). No caller sees them.
-		const remote = before ? { ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps } : undefined;
+		const remote = before ? { ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps, ...(Object.keys(before.routes).length ? { routes: before.routes } : {}) } : undefined;
 		const { kept, ...opened } = await open(input.role === "train" ? { ...input, receipts: d.cars?.deploymentReceipts?.bind(d.cars), remote } : input);
 		if (opened.train && (before || (input.retry && kept))) {
-			const fresh = before && { ...before.facts, ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps };
-			const went = input.retry ? kept! : !opened.repeated ? fresh! : kept && Array.isArray(kept.heads) ? kept : before!.facts as NonNullable<typeof fresh>, { base, url, appUrls, apps } = went, app = appFromRequest(input.request);
+			const fresh = before && { ...before.facts, ...remote! };
+			const went = input.retry ? kept! : !opened.repeated ? fresh! : kept && Array.isArray(kept.heads) ? kept : before!.facts as NonNullable<typeof fresh>, { base, url, appUrls, apps, routes } = went, app = appFromRequest(input.request);
 			// A repeated open is noted with the cars that joined the train after its first open (carjoin.ts), which its ledger row keeps beside the manifest's.
 			const heads = openHeads(went), deployment = kept?.deployment;
-			try { d.cars?.noteTrain({ project: opened.train.project, code: opened.train.code, session: opened.main, pane: opened.pane, integrator: opened.sender, ...(deployment ? { deployment, app: deployment.app } : app ? { app } : {}), ...(base ? { base } : {}), heads, ...(url ? { url } : {}), ...(appUrls ? { appUrls } : {}), ...(apps ? { apps } : {}) }, input.retry?.session); } catch (cause) { d.error("cars", (cause as Error).message); }
+			try { d.cars?.noteTrain({ project: opened.train.project, code: opened.train.code, session: opened.main, pane: opened.pane, integrator: opened.sender, ...(deployment ? { deployment, app: deployment.app } : app ? { app } : {}), ...(base ? { base } : {}), heads, ...(url ? { url } : {}), ...(appUrls ? { appUrls } : {}), ...(apps ? { apps } : {}), ...(routes ? { routes } : {}) }, input.retry?.session); } catch (cause) { d.error("cars", (cause as Error).message); }
 		}
 		return opened;
 	};

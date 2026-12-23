@@ -7,9 +7,10 @@ import { type CarState, endOf, landedWord, type Setter, type StateEntry } from "
 import { isObject } from "../train/spec.ts";
 import { TRAIN_KEEP_MS } from "./carkeep.ts";
 import { holderOf, type ReceiptLife } from "./carretake.ts";
-import { type BookDeps, type Look, type PaneFacts, type TrainRecord, refusal } from "./carcontext.ts";
+import { type BookDeps, type Look, type PaneFacts, type SshRoute, type SshRoutes, type TrainRecord, refusal } from "./carcontext.ts";
 import { blankUser, firstLine, withBase } from "./carmirror.ts";
 import { iso } from "./phrase.ts";
+import { bareHost, routeTo, sshRoute } from "./sshroute.ts";
 import { relativeSubmoduleUrl, submoduleUrls } from "./submoduleurls.ts";
 
 const BASE_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
@@ -63,6 +64,8 @@ export class CarLanding {
 	private readonly remotes = new Map<string, string>();
 	/** The first kind of each app (`<project>/<app>`) at the first open of this server's life that listed it, with the remote read then (R0802-F001, R0802D-F001): own repository (with its remote or null) or the project's. An app that changes kind later is not trusted for `landed`: its remote has no first value to differ from. An app no open listed yet holds none. */
 	private readonly kinds = new Map<string, { own: boolean; url: string | null }>();
+	/** Where ssh went for each remote at the first open of this server's life that read it: a later open whose ssh configuration sends the same URL elsewhere is a remote that moved. */
+	private readonly routes = new Map<string, string>();
 	/** When each failed `landed` check of a car (project/train/head) happened, within the window. */
 	private readonly failures = new Map<string, number[]>();
 
@@ -78,7 +81,30 @@ export class CarLanding {
 	/** The remote of the project whose checkout is `checkout`, read the way `landed` will fetch it; undefined when there is none or it is no safe URL. Read at the open, before the train exists. */
 	async remoteOf(checkout: string | undefined): Promise<string | undefined> {
 		if (!checkout || !isAbsolute(checkout)) return undefined;
-		try { return safeUrl((await this.d.git(checkout, ["config", "--get", "remote.origin.url"])).trim()); } catch { return undefined; }
+		try { return await this.usable((await this.d.git(checkout, ["config", "--get", "remote.origin.url"])).trim()); } catch { return undefined; }
+	}
+	/**
+	 * The remote when the server may fetch from it: a `safeUrl`, or an scp-like `host:path` with no user whose host the user's ssh configuration sends to another name, or which has a dot (issue #29; any other `x:y` stays no remote). Neither when ssh would go to this
+	 * computer for it: an alias of `localhost` is `localhost`.
+	 */
+	private async usable(url: string): Promise<string | undefined> {
+		const safe = safeUrl(url), bare = safe === undefined ? bareHost(url) : undefined;
+		if (safe === undefined && (bare === undefined || localHost(bare))) return undefined;
+		const route = await sshRoute(url, this.d.ssh);
+		if (route && localHost(route.hostName)) return undefined;
+		return safe ?? (route && (route.hostName !== bare || bare.includes(".")) ? url : undefined);
+	}
+	/** Where the user's ssh configuration sends each of these remotes now; a URL that is not ssh, or that ssh says nothing usable of, has no entry. Read at the open with the remotes, before the train exists. */
+	async routesOf(urls: readonly (string | null | undefined)[]): Promise<SshRoutes> {
+		const out: [string, SshRoute][] = [];
+		for (const url of new Set(urls)) { const route = url ? await sshRoute(url, this.d.ssh) : undefined; if (url && route) out.push([url, route]); }
+		return Object.fromEntries(out);
+	}
+	/** The route an open read for a remote; refused when it leads to this computer (the configuration changed between the two reads of one open). */
+	private routeOf(routes: SshRoutes | undefined, url: string): { route?: SshRoute } {
+		const route = routes && Object.hasOwn(routes, url) ? routes[url] : undefined;
+		if (route && localHost(route.hostName)) throw refusal(`sb: ssh goes to this computer (${route.hostName}) for the remote ${blankUser(url).slice(0, 120)}, and a repository here is no remote`);
+		return route ? { route } : {};
 	}
 	/** Undefined: the app shares the project's repository. Null: the app has its own repository but no safe remote. Only apps at the same open share a cache. */
 	private async appRemote(checkout: string, name: string, cache: AppRemoteCache = {}): Promise<string | null | undefined> {
@@ -89,9 +115,9 @@ export class CarLanding {
 		cache.modules ??= await submoduleUrls(root, this.d.git);
 		const named = path && cache.modules.get(path);
 		if (!named) return null;
-		if (!named.startsWith("./") && !named.startsWith("../")) return safeUrl(named) ?? null;
+		if (!named.startsWith("./") && !named.startsWith("../")) return (await this.usable(named)) ?? null;
 		cache.project ??= this.remoteOf(root);
-		return safeUrl(relativeSubmoduleUrl(await cache.project, named) ?? "") ?? null;
+		return (await this.usable(relativeSubmoduleUrl(await cache.project, named) ?? "")) ?? null;
 	}
 	/**
 	 * Whether the project's own git says `app` is a submodule though no checkout of it is found (R0802-F002: `git submodule deinit`, a clone without `--recurse-submodules`): the app's `dir`, or a folder above it below the root, is a gitlink in the index of `checkout` (mode 160000) or a
@@ -138,6 +164,7 @@ export class CarLanding {
 		if (original) { if (replaces === original.session && original.integrator === t.integrator) Object.assign(original, { session: t.session, pane: t.pane }); return; }
 		this.trains.set(key, { ...t, heads: [...new Set(t.heads)].slice(0, 64), at: iso(this.d.now()) });
 		if (t.url && !this.remotes.has(t.project)) this.remotes.set(t.project, t.url);
+		for (const [url, route] of Object.entries(t.routes ?? {})) if (!this.routes.has(url)) this.routes.set(url, routeTo(route));
 		for (const app of new Set([...(t.apps ?? []), ...Object.keys(t.appUrls ?? {})])) {
 			const k = `${t.project}/${app}`;
 			if (!this.kinds.has(k)) this.kinds.set(k, t.appUrls && Object.hasOwn(t.appUrls, app) ? { own: true, url: t.appUrls[app] ?? null } : { own: false, url: null });
@@ -164,7 +191,7 @@ export class CarLanding {
 		if (open.sender !== integrator && !path.includes(open.sender)) throw none(`was for integrator ${open.sender}, not ${integrator}`);
 		if (![...kept.heads, ...(kept.joined ?? [])].includes(head)) throw none(`names no car with head ${head.slice(0, 12)}`);
 		if (!kept.url && !(kept.appUrls && Object.hasOwn(kept.appUrls, app) && kept.appUrls[app])) throw none("keeps no remote it was read from");
-		await this.landed(project, { project, code, session: open.main, pane: open.pane ?? "", integrator: open.sender, ...(kept.base ? { base: kept.base } : {}), heads: kept.heads, ...(kept.url ? { url: kept.url } : {}), ...(kept.appUrls ? { appUrls: kept.appUrls } : {}), ...(kept.apps ? { apps: kept.apps } : {}), at: iso(this.d.now()) }, head, commit, label, app);
+		await this.landed(project, { project, code, session: open.main, pane: open.pane ?? "", integrator: open.sender, ...(kept.base ? { base: kept.base } : {}), heads: kept.heads, ...(kept.url ? { url: kept.url } : {}), ...(kept.appUrls ? { appUrls: kept.appUrls } : {}), ...(kept.apps ? { apps: kept.apps } : {}), ...(kept.routes ? { routes: kept.routes } : {}), at: iso(this.d.now()) }, head, commit, label, app);
 	}
 	/**
 	 * Whether `head` is on the base of train `code` on the remote (stacked trains §3 check 1), answered with the base checked: that train's open record (its base, and its remote or its app's), else its open's `kept` row in the opener
@@ -181,7 +208,7 @@ export class CarLanding {
 		if (app && urls && Object.hasOwn(urls, app) && !own) throw refusal(`sb: app ${app.slice(0, 64)} is a repository of its own with no safe remote read at the open of train ${code}, so its base cannot be checked`);
 		const url = own ?? (record ? record.url : kept?.url);
 		if (!url) throw refusal(`sb: the open of train ${code} keeps no remote it was read from, so its base cannot be checked`);
-		return withBase(this.d, { project, url, base, key: code, state: "landed", remote: remoteWord(own ? app : undefined) }, async (git, tip) => {
+		return withBase(this.d, { project, url, base, key: code, state: "landed", remote: remoteWord(own ? app : undefined), ...this.routeOf((record ?? kept)?.routes, url) }, async (git, tip) => {
 			try { await git("merge-base", "--is-ancestor", head, tip); return { on: true, base }; } catch { return { on: false, base }; }
 		});
 	}
@@ -260,7 +287,7 @@ export class CarLanding {
 		// The app was a repository of its own when the train opened: its remote is the one read then, and the project's remote is never asked in its place.
 		const own = record.appUrls && Object.hasOwn(record.appUrls, app) ? record.appUrls[app] : undefined, mine = own !== undefined, of = mine ? `app ${app.slice(0, 64)} of project ${project}` : `project ${project}`;
 		const url = mine ? own ?? undefined : record.url, remote = remoteWord(mine ? app : undefined);
-		if (!url) throw refusal(`sb: the remote of ${of} was not read when train ${code} opened (the open names none or none that is safe to fetch from, or this server learned of the train after a restart), so ${label}'s commit cannot be checked`);
+		if (!url) throw refusal(`sb: the remote of ${of} was not read when train ${code} opened (the open names none or none that is safe to fetch from, as an ssh alias that leads to this computer is not, or this server learned of the train after a restart), so ${label}'s commit cannot be checked`);
 		// R0802-F001: the app was the project's at the first open of this server's life and is a repository of its own now, or the other way round: neither remote has a first value of its kind to differ from, so the change itself is the refusal.
 		const then = this.kinds.get(`${project}/${app}`);
 		if (then && then.own !== mine) {
@@ -269,7 +296,9 @@ export class CarLanding {
 		}
 		const first = this.remotes.get(mine ? `${project}/${app}` : project);
 		if (first !== undefined && first !== url) throw refusal(`sb: the remote of ${of} changed between two opens of this server (${blankUser(first).slice(0, 120)}, then ${blankUser(url).slice(0, 120)}); landed is not checked against a remote that moved`);
-		const contains = await withBase(this.d, { project, url, base, key: code, state: "landed", remote }, async (git, tip) => {
+		const via = this.routeOf(record.routes, url), firstTo = this.routes.get(url);
+		if (via.route && firstTo !== undefined && firstTo !== routeTo(via.route)) throw refusal(`sb: the ssh configuration sent the remote of ${of} to another place at two opens of this server (${firstTo.slice(0, 120)}, then ${routeTo(via.route).slice(0, 120)}); landed is not checked against a remote that moved`);
+		const contains = await withBase(this.d, { project, url, base, key: code, state: "landed", remote, ...via }, async (git, tip) => {
 			try { await git("merge-base", "--is-ancestor", commit, tip); } catch { throw refusal(`sb: landed.commit ${commit.slice(0, 12)} is not on ${base} of ${remote}: a car has landed only when its commit is on the base's branch there`); }
 			try { await git("merge-base", "--is-ancestor", head, commit); return true; } catch { return false; }
 		});
@@ -296,7 +325,7 @@ export class CarLanding {
 		const { url, base } = where;
 		let on: boolean;
 		try {
-			on = await withBase(this.d, { project, url, base, key: "receipt", state: "received", remote }, async (git, tip) => {
+			on = await withBase(this.d, { project, url, base, key: "receipt", state: "received", remote, ...this.routeOf(await this.routesOf([url]), url) }, async (git, tip) => {
 				if (tip === head) return true;
 				try { await git("cat-file", "-e", `${head}^{commit}`); } catch { return false; }
 				try { await git("merge-base", "--is-ancestor", head, tip); return true; } catch (error) {

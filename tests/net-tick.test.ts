@@ -120,6 +120,7 @@ test("a relay update does not reread child activity, but a steer changes the nex
 	const folder = join(stateDir, "artifacts", "main-1"), activity = join(folder, "subagent-activity", "child.json"), steer = join(folder, "subagent-steers", "child.json");
 	for (const file of [activity, steer]) mkdirSync(dirname(file), { recursive: true });
 	writeFileSync(activity, JSON.stringify({ phase: "done" }));
+	utimesSync(activity, new Date(NOW), new Date(NOW));
 	writeFileSync(steer, JSON.stringify({ at: NOW }));
 	const counts = contentReads(t);
 	const child = async () => (await source.read()).bases[0]!.tabs[0]!.units[0]!.subs[0]!;

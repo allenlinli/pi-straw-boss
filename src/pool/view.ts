@@ -15,10 +15,10 @@ export function poolRows(stateDir: string, reader?: PoolReader): PoolRow[] {
 	// Reuse the records that supplied the rows, even for a prerequisite outside the display cut.
 	// A pending push may name a different project; projectLinks still looks that one up itself.
 	const snapshots = new Map<string, PoolSnapshot>();
-	const items = (reader?.projects() ?? readPools(stateDir)).flatMap(({ key, project }) => {
+	const items = (reader?.projects() ?? readPools(stateDir)).flatMap(({ key }) => {
 		if (!reader) return readItems(stateDir, key);
 		const snapshot = reader.read(key);
-		snapshots.set(project, snapshot);
+		if (snapshot.project !== undefined) snapshots.set(snapshot.project, snapshot);
 		return snapshot.items;
 	}).filter(it => it.state === 'open' || it.state === 'claimed');
 	const status = poolStatus(projectLinks(project => snapshots.get(project)?.links()));

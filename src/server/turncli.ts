@@ -132,10 +132,10 @@ const broken = (io: TurnIo, line: string, error: unknown) => (io.err(`sb: the li
 
 /** Repeats a change of the line while another process is in its step, which lasts a few file calls; undefined after `ms`, or once this process is told to end. */
 async function settle<T>(change: () => T | undefined, ms: number, stop?: Stop): Promise<T | undefined> {
-	for (const end = Date.now() + ms; ;) {
+	for (const end = performance.now() + ms; ;) {
 		const done = change();
 		if (done !== undefined) return done;
-		if (stop?.came() || Date.now() >= end) return undefined;
+		if (stop?.came() || performance.now() >= end) return undefined;
 		await realSleep(15 + Math.random() * 35);
 	}
 }

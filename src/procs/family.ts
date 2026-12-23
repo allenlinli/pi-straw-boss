@@ -32,7 +32,7 @@ export interface FamilyDeps {
 	/** Whether this process still has it as a child that has not ended: the pid is the program's then, whatever its start time reads. */ held(): boolean;
 	/** Every process of the computer; undefined, or a throw, when the table cannot be read. */ read?(): Promise<readonly Proc[] | undefined>;
 	/** Sends a signal to the group `-target`. */ send?(target: number, signal: FamilySignal): void; /** Whether a group answers signal 0. */ answers?(pgid: number): boolean;
-	now?(): number; sleep?(ms: number): Promise<void>;
+	/** A clock that never steps back, for the waits and the age of a look. */ now?(): number; sleep?(ms: number): Promise<void>;
 	/** Runs after each look that read the table. */ looked?(): void;
 }
 export type Family = ReturnType<typeof openFamily>;
@@ -78,7 +78,7 @@ const groupAnswers = (pgid: number) => { try { process.kill(-pgid, 0); return tr
 const GAP_MS = 60_000, LOOK_MS = 250;
 
 export function openFamily(d: FamilyDeps) {
-	const now = d.now ?? Date.now, sleep = d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))), read = d.read ?? readAll, answers = d.answers ?? groupAnswers, send = d.send ?? sendSignal;
+	const now = d.now ?? (() => performance.now()), sleep = d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))), read = d.read ?? readAll, answers = d.answers ?? groupAnswers, send = d.send ?? sendSignal;
 	let known = new Map<number, string>(d.started ? [[d.pid, d.started]] : []), groups = new Map<number, string | undefined>([[d.pid, d.started]]), doubt = new Set<number>(), at = now(), last: Promise<unknown> = Promise.resolve();
 	let rows: Proc[] = [], me = { pid: process.pid, pgid: -1 }; /** The groups in a session of their own. */ let apart = new Set<number>(); /** What this end has stopped. */ const stopped = new Set<number>();
 

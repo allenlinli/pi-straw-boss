@@ -153,3 +153,12 @@ test("a zombie nobody reaps does not run, and a program whose start time could n
 	w.rows = [row(100, 50, 100, { zombie: true })];
 	assert.equal(await w.family.gone(300), true);
 });
+
+test("a wait is measured by a clock that never steps back: the computer's clock set back an hour does not lengthen it (review 3, F004)", async (t) => {
+	const w = world([row(100, 50, 100), row(110, 100, 110)]), slept: number[] = [];
+	let hour = 0;
+	t.mock.method(Date, "now", () => 1e12 - hour++ * 3600_000);
+	const family = openFamily({ pid: 100, started: "start 100", held: () => true, read: async () => [...w.rows], answers: () => true, sleep: async (ms) => { assert.ok(slept.push(ms) < 100, "it still waits"); await new Promise((done) => setTimeout(done, ms)); } });
+	assert.equal(await family.quiet(200), false);
+	assert.ok(slept.length >= 2);
+});

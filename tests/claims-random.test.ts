@@ -42,8 +42,8 @@ function month(seed: number, turns = false) {
 		T0 -= by;
 	}
 
-	/** The newest stamp of the clock before its turn whose time has come: it counts from then, once more. */
-	const come = (r: Real) => Math.max(0, ...[r.stamp, ...cars.flatMap((c) => (c.ticket === r.ticket ? [c.stamp] : [])), ...claims.flatMap((c) => (c.ticket === r.ticket ? [c.at] : [])), ...(r.waits?.link ? [links.get(r.waits.link)?.stamp] : [])].flatMap((at) => (turns && at !== undefined && at <= now + HOUR ? [at] : [])));
+	/** The newest stamp of the clock before its turn whose time has come: it counts from then, once more. The claim's own is the ticket's alone. */
+	const come = (r: Real, ticket = false) => Math.max(0, ...[r.stamp, ...cars.flatMap((c) => (c.ticket === r.ticket ? [c.stamp] : [])), ...claims.flatMap((c) => (ticket && c.ticket === r.ticket ? [c.at] : [])), ...(r.waits?.link ? [links.get(r.waits.link)?.stamp] : [])].flatMap((at) => (turns && at !== undefined && at <= now + HOUR ? [at] : [])));
 
 	/** Whether something stands behind the todo by the rules of the spec, as far as anybody can know it. */
 	function stands(r: Real, from: readonly Real[] = []): boolean {
@@ -114,7 +114,7 @@ function month(seed: number, turns = false) {
 			assert.ok(now - lastAsk >= DAY, at("a second question in a day"));
 			(questions++, lastAsk = now);
 			for (const key of Object.keys(q.details.asked)) {
-				const x = reals.find((e) => key.endsWith(e.uid)), began = x ? Math.max(x.began, come(x)) : key.startsWith("link:") ? Math.max(words.at, (words.stamp ?? Infinity) <= now + HOUR ? words.stamp! : 0) : Math.max(...reals.map((e) => (key === `ticket:${e.ticket.toLowerCase()}` ? Math.max(e.began, landed(e.ticket), come(e)) : 0)));
+				const x = reals.find((e) => key.endsWith(e.uid)), began = x ? Math.max(x.began, come(x)) : key.startsWith("link:") ? Math.max(words.at, (words.stamp ?? Infinity) <= now + HOUR ? words.stamp! : 0) : Math.max(...reals.map((e) => (key === `ticket:${e.ticket.toLowerCase()}` ? Math.max(e.began, landed(e.ticket), come(e, true)) : 0)));
 				assert.ok(!(lately.get(key)! >= began), at(`${key} is asked about twice in one stretch`)); lately.set(key, now); named++;
 				if (x && key === x.uid && !anyDark) assert.ok(!stands(x), at(`#${x.id} is named, and something stands behind it: ${JSON.stringify({ ...x, row: x.row.metadata })}`));
 				if (x) x.owed = 0;

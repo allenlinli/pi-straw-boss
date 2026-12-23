@@ -132,9 +132,9 @@ test("one ordinary coordinator takes the open todos, claims, offers, replies, pe
 test("a later seat supersedes the old receiver", async () => {
 	const { lead, main } = await w.pair();
 	await duty(lead, { to: main.id });
-	await assert.rejects(peer(main), /no lead.*main.*call_tower/);
+	await assert.rejects(peer(main), /no lead\. main took the remaining work\. Use call_tower/);
 	writeFileSync(join(w.stateDir, "leads", "acme", "seat.json"), JSON.stringify({ at: w.now + 1 }));
-	await assert.rejects(peer(main), e => /no lead/.test(String(e)) && !/no lead.*main/.test(String(e)));
+	await assert.rejects(peer(main), /no lead\. Use call_tower/);
 });
 for (const accepted of [false, true]) test(`take refuses ${accepted ? "a duplicate receipt" : "a non-lead"}`, async () => {
 	const { lead, main } = await w.pair();

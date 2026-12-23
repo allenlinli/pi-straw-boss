@@ -12,6 +12,7 @@ import { holdSections } from "./hold.ts";
 import { commanding, sessionMark, subagentsOfAll } from "./netdata.ts";
 import type { Pane, Session } from "./herdr.ts";
 import { leadSessions } from "./lead.ts";
+import type { LineReading } from "./lineboard.ts";
 import { inside } from "./link/routing.ts";
 import type { Link } from "./link/runtime.ts";
 import { netMembers, nameOf } from "./reach.ts";
@@ -33,6 +34,7 @@ export interface BoardReadInput {
 	scope: "local" | "remote" | "all"; device?: string; selectors?: "rows" | "repos";
 	/** The open link waits of the reader's workspace, or of its senders' teams (src/server/linkwaits.ts): section `waits`, under the same note. */ waits?: (device?: string, wait?: string) => Promise<unknown[] | undefined>;
 	/** B5: `waits` returns the note and section `waits` alone, `wait` (L<n>) that one wait (it implies `only`), so a link_wait wake costs one small read. */ only?: "waits"; wait?: string;
+	/** The resource lines (lineboard.ts), for section `lines`: this computer's own, never in a remote turn. */ lines?(): LineReading[];
 	/** The reader's workspace and its Herdr slot's folder (record.ts `Slot.dir`; default the state folder, the default Herdr's): section `logbook`, the milestones and heads-ups sb recorded for its tower (server/logbook.ts), never in a remote turn. */ workspace?: string; slotDir?: string;
 }
 

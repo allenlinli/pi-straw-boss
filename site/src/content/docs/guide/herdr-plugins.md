@@ -38,6 +38,7 @@ On Windows the action is `wayne930242.straw-boss.net-windows`.
 
 pi-straw-boss writes the sort key (`sb_order`), a role label (`sb_mark`), and, on subagents, a tree branch (`sb_indent`) and the subagent's name (`sb_name`), which your own sidebar rows can use too.
 `sb_mark` is one glyph per [kind](/pi-straw-boss/docs/guide/concepts/#kinds), so the sidebar tells them apart; the integrator's is a code-fork and the standing main's a lighthouse. A project lead has a star after the lighthouse.
+`sb_line` says where a session stands in the line for a shared machine or database, such as `box2: no. 2` or `using box2`.
 See [Sidebar net view](/pi-straw-boss/docs/reference/how-it-works/sidebar-net-view/) for the tokens and a rows snippet.
 
 ## Leftover worktree panes

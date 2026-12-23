@@ -21,6 +21,7 @@ import { openThen } from "./terminalthen.ts";
 import { kindsFromUrl } from "./demo-kinds.ts";
 import { asksFromUrl } from "./demo-asks.ts";
 import { trainsFromUrl } from "./demo-trains.ts";
+import { linesFromUrl } from "./demo-lines.ts";
 import { installAutoDemo } from "./demo-auto.ts";
 import { RUN_STATES, runsFromUrl, runsHeadless } from "./demo-runs.ts";
 
@@ -160,6 +161,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	if (headNow && waitDemo === "cards" && net.head?.service) Object.assign(net.head.service, { memory: { rev: 1, standing: 0, decisions: 0, waits: 1, bossWaits: [headCardWait(Date.now())], proposals: [] } }); // `?waits=cards&head=<state>`: the head tower's own card, in the head's words (Q3)
 	boardFromUrl(net, Date.now(), (change) => ((net = structuredClone(net)), change(net), current?.send("message", net))); // `?board` (demo-board.ts)
 	trainsFromUrl(net, Date.now()); // `?trains=<state>` (demo-trains.ts)
+	linesFromUrl(net, Date.now(), (change) => ((net = structuredClone(net)), change(net), current?.send("message", net))); // `?lines=<state>` (demo-lines.ts)
 	kindsFromUrl(net); // `?kinds`: one unit of every kind (demo-kinds.ts)
 	asksFromUrl(net, Date.now()); // `?asks`: the open questions to the boss (demo-asks.ts)
 	const allyParam = new URLSearchParams(location.search).get("ally"), allyScenes = (allyParam ?? "").split(","); allyDemo(net.link!, allyParam, Date.now(), (ms, change) => void setTimeout(() => ((net = structuredClone(net)), change(net.link!), (net.link!.units[0]!.at = Date.now() - 5_000), current?.send("message", net)), ms)); // `?ally=idle|crashed|trust|held|closing|rerun|stale|long|gone|mate|units|teams`, a comma list (`ask,teams`): the states of the ci-box ally base's unit card (demo-ally.ts)

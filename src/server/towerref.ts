@@ -1,3 +1,4 @@
+import { briefLines } from "../lineboard.ts";
 import type { Live } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
 import { join } from "node:path";
@@ -99,7 +100,7 @@ export function createTowerRef(core: TowersCore) {
 			const built = briefOf({
 				label: l.record.label, workspace: ws, head: headState(), woken: `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`, counts, identity: l.record.id,
 				...(autoLine() ? { auto: autoLine()! } : {}), ...(refresh ? { refreshed: true as const } : {}), ...(talk ? { conversation: talk.line, since: talk.since } : {}),
-				topicWrites: recentLines(writes, ws, l.record.id, now()), memory: section.text, mains: mains.rows, dead: deadWatch.rows(ws).map((r) => rowLine(r, now())), obligations: [...mains.opened, ...(core.o.asks?.openOf(ws) ?? []).map((a) => `an ask for the main ${a.forName} is open (sent ${ageOf(now() - a.at)} ago): its answer goes to that main, not to you`), ...readExpects(slot, ws, now()).map((e) => `waiting for a reply from ${e.name} (asked ${ageOf(now() - e.at)} ago): ${e.first}`), ...(timer && timer.at <= now() ? ["your wakeAfter follow-up is due"] : [])], digest: lines.map((x) => x.line), book: book.map((e) => entryLine(e, now())),
+				lines: briefLines(core.lines(), now()), topicWrites: recentLines(writes, ws, l.record.id, now()), memory: section.text, mains: mains.rows, dead: deadWatch.rows(ws).map((r) => rowLine(r, now())), obligations: [...mains.opened, ...(core.o.asks?.openOf(ws) ?? []).map((a) => `an ask for the main ${a.forName} is open (sent ${ageOf(now() - a.at)} ago): its answer goes to that main, not to you`), ...readExpects(slot, ws, now()).map((e) => `waiting for a reply from ${e.name} (asked ${ageOf(now() - e.at)} ago): ${e.first}`), ...(timer && timer.at <= now() ? ["your wakeAfter follow-up is due"] : [])], digest: lines.map((x) => x.line), book: book.map((e) => entryLine(e, now())),
 				...(note ? { note: { text: note.note, age: ageOf(now() - Date.parse(note.at)) } } : {}),
 				flags: [
 					...returnFlags(events),

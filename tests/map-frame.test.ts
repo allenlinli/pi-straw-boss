@@ -47,7 +47,7 @@ test("Settings and Teams select Settings alone; More keeps the navigation reacha
 	assert.equal(prefs.getAttribute("aria-current"), "page");
 	assert.ok(!tab.hasAttribute("aria-current") && nav.contains(head) && el("hud").contains(prefs));
 	assert.ok(el("map-key").contains(el("stats")));
-	head.hidden = el("auto-sw").hidden = el("dismiss-all").hidden = true;
+	head.hidden = el("auto-sw").hidden = el("dismiss-all").hidden = el("roster-open").hidden = true;
 	tab.focus();
 	place("settings", true);
 	assert.equal(page.activeElement, el("hud").querySelector(".brand"), "the brand is the phone's Map link");
@@ -71,6 +71,10 @@ test("Settings and Teams select Settings alone; More keeps the navigation reacha
 	head.hidden = false;
 	place("session", false);
 	assert.ok(!el("bar-more").hidden, "a new reading can enable More on the same route");
+	head.hidden = true;
+	el("roster-open").hidden = false;
+	place("session", false);
+	assert.ok(!el("bar-more").hidden, "the roster alone keeps More reachable");
 });
 
 test("Home heading counts the same bases and sessions as the reading, not allied devices", async () => {

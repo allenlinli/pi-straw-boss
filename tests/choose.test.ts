@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { El, page } from "./fake-dom.ts";
 import { until } from "./fakes.ts";
 
-// `choose` (gui/quit.ts), the page's confirm with more than one yes: a Cancel and one button per choice, in order. The remote Stop's sheet is its one user, with Stop and Interrupt and stop. The DOM is the fake one,
+// `choose` (gui/quit.ts), the page's confirm with more than one yes: a Cancel and one button per choice, in order. The remote Stop's sheet uses it with Stop and Interrupt and stop. The DOM is the fake one,
 // with a dialog that has `showModal` (it takes no focus of its own: what the sheet asks for is what the test sees) and `close` (which queues the `close` event, as a browser does).
 
 class Dialog extends El {
@@ -48,6 +48,41 @@ test("a choice resolves its value, and the danger choice is drawn heavier than t
 	const plain = choose("Stop docs?", CHOICES);
 	buttons()[1]!.click();
 	assert.equal(await plain, "quit");
+});
+
+/** A press as the browser tells of it: `detail` counts a pointer's clicks and is 0 for a key; `after`: ms since the sheet opened. */
+const press = (el: El, opened: number, after: number, detail = 1) => (el.onclick as unknown as (e: object) => void)({ detail, timeStamp: opened + after });
+
+test("a pointer's press within half a second of the sheet opening takes no danger choice: it was meant for what stood there before; a key's does, and so does any other choice", async () => {
+	for (const [at, after, detail, want] of [[2, 499, 2, undefined], [2, 501, 1, "interrupt"], [2, 20, 0, "interrupt"], [1, 20, 1, "quit"], [0, 20, 1, undefined]] as const) {
+		page.body.replaceChildren();
+		const opened = performance.now(), answer = choose("Stop docs?", CHOICES);
+		press(buttons()[at]!, opened, after, detail);
+		assert.equal(sheet().open, at === 2 && want === undefined, `${at} after ${after}`);
+		if (sheet().open) buttons()[0]!.click();
+		assert.equal(await answer, want);
+	}
+});
+
+test("a double press on Take it off in the roster sends nothing: the second question waits for a press of its own", async () => {
+	page.body.replaceChildren();
+	Object.assign(globalThis, { window: globalThis, location: { hash: "", href: "http://x/", origin: "http://x" } });
+	const { mountRoster } = await import("../gui/roster.ts"), { demoLines } = await import("../gui/demo-lines.ts"), posts: string[] = [];
+	const roster = mountRoster({ choose, post: async (path) => (posts.push(path), { ok: true, status: 200, body: {} }), every: () => 0, stop() {} }), el = roster.el as unknown as El, tick = () => new Promise<void>((done) => setTimeout(done, 5));
+	page.body.append(el);
+	roster.net({ bases: [], lines: demoLines("one", Date.now()) } as never);
+	roster.show(true);
+	el.find((x) => (x.dataset.mark ?? "").startsWith("adjust"))[1]!.click();
+	const opened = performance.now();
+	assert.deepEqual(buttons().map((b) => [b.textContent, b.classes.has("sheet-yes")]), [[m.cancel(), false], [m.roster_first(), false], [m.roster_later(), false], [m.roster_drop(), true]], "only the take-off looks like one that costs something");
+	press(buttons().at(-1)!, opened, 900);
+	await tick();
+	press(buttons().at(-1)!, performance.now(), 150, 2);
+	await tick();
+	assert.deepEqual([posts, sheet().open], [[], true]);
+	press(buttons().at(-1)!, performance.now(), 900);
+	await tick();
+	assert.deepEqual(posts, ["line/drop"]);
 });
 
 test("Escape (the dialog closing by itself) resolves undefined", async () => {

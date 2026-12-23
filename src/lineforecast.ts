@@ -1,0 +1,68 @@
+import type { After, Est, Pause } from "./lines.ts";
+
+// What follows from the state of a resource line (lines.ts) and the clock: when each turn comes, where a session stands, and whether a turn waits for somebody. Pure and free of Node, so the page works it out itself (gui/roster.ts) from
+// facts that stay the same between two changes of the line, and the server sends nothing just because time passes.
+
+/** How long a joined entry has to start its turn, and a holder to answer at its cap. */
+export const ANSWER_MS = 5 * 60_000;
+export interface ForecastEntry { id: string; est: Est; cap: number; startedAt?: number; passBy?: number; after?: After }
+/** `kept`, `unmet`, `carried`: why others pass a waiter (lines.ts `Waiter`). */
+interface Passed { kept?: true; /** It left, and holds back nobody. */ parted?: true; unmet?: true; carried?: true }
+export interface ForecastLine<E extends ForecastEntry = ForecastEntry> { width: number; pause?: Partial<Pause>; holders: readonly { entry?: E }[]; waiters: readonly (Passed & { entry: E })[] }
+
+/** When each waiter's turn comes, in ms from now, by the low ends and by the high ends: a forecast, never a promise. Nothing while a pause has no end. `ran`: how long a turn's program has run, nothing before it started. */
+export function forecast<E extends ForecastEntry>(l: ForecastLine<E>, now: number, ran: (e: E) => number | undefined): Map<string, Est> {
+	const out = new Map<string, Est>();
+	if (l.pause && l.pause.until === undefined) return out;
+	const from = Math.max(0, (l.pause?.until ?? now) - now), asc = (a: number, b: number) => a - b;
+	const starts = (side: "low" | "high") => {
+		const ends = new Map<string, number>(), start = new Map<string, number>();
+		const left = l.holders.map(({ entry: e }) => {
+			if (!e) return 0;
+			const past = ran(e) ?? 0, rest = e.passBy !== undefined ? (side === "low" ? 0 : Math.max(0, e.passBy - now)) : Math.max(0, (side === "low" ? e.est.low : past <= e.est.high ? e.est.high : e.cap) - past); // past its range it may run to its cap
+			ends.set(e.id, rest);
+			return rest;
+		}).sort(asc);
+		const free = left.length >= l.width ? left.slice(left.length - l.width) : [...Array<number>(l.width - left.length).fill(0), ...left]; // a narrowed line passes on only once enough turns ended
+		const queue = l.waiters.filter((w) => !w.carried && !w.parted && (side === "high" || !w.kept)); // a kept place may come back or not; a carried entry has no turn of its own
+		const ready = ({ entry: { after: a } }: ForecastLine<E>["waiters"][number]) => (!a ? 0 : "at" in a ? a.at - now : ends.get(a.entry) ?? (queue.some((q) => q.entry.id === a.entry) ? Infinity : 0));
+		while (queue.length) {
+			free.sort(asc);
+			const soon = queue.map(ready), next = Math.max(from, free[0]!), able = soon.findIndex((t) => t <= next), first = able >= 0 ? able : soon.indexOf(Math.min(...soon));
+			const at = Math.max(next, Number.isFinite(soon[first]!) ? soon[first]! : 0), [w] = queue.splice(first, 1), end = at + w!.entry.est[side];
+			start.set(w!.entry.id, at);
+			ends.set(w!.entry.id, end);
+			free[0] = end;
+		}
+		return start;
+	};
+	const low = starts("low"), high = starts("high");
+	for (const { entry: { id }, carried } of l.waiters) if (!carried && high.has(id)) {
+		const b = high.get(id)!, a = low.get(id) ?? b;
+		out.set(id, { low: Math.min(a, b), high: Math.max(a, b) });
+	}
+	return out;
+}
+/** How long a turn has run, by the wall clock. */
+export const ranOf = (now: number) => (e: { startedAt?: number }) => (e.startedAt === undefined ? undefined : Math.max(0, now - e.startedAt));
+/** Whether a waiter may take a turn when it is the first. */
+export const able = (w: Passed) => !w.kept && !w.unmet && !w.carried;
+/** A joined turn over its cap whose session did not answer sb's question in 5 minutes, or could not be asked: nobody but a person or the tower ends it. A command is stopped at its cap by itself. */
+export const unanswered = ({ entry: e }: { entry?: { kind: "command" | "join"; state: string; cap: number; startedAt?: number; asked?: number } }, now: number): boolean =>
+	e?.kind === "join" && e.state === "held" && e.startedAt !== undefined && now - e.startedAt >= e.cap && now - (e.asked ?? e.startedAt + e.cap) >= ANSWER_MS;
+
+/** Where a session stands in a line: it has the turn, its turn is offered to it, or its place among those who can take one; no `place` for an entry that others pass (it waits for a time or another entry, its place is kept, or another run carries it). */
+export interface Place { line: string; at: "using" | "offered" | "waiting"; place?: number }
+interface PlaceLine { line: string; holders: readonly { entry?: { session: string; state: string } }[]; waiters: readonly (Passed & { entry: { session: string } })[] }
+/** The places of every session that is in a line, by its id: the turns it has first, then the nearest place. */
+export function placesOf(lines: readonly PlaceLine[]): Map<string, Place[]> {
+	const by = new Map<string, Place[]>(), rank = (p: Place) => (p.at === "using" ? -2 : p.at === "offered" ? -1 : p.place ?? Infinity);
+	for (const l of lines) {
+		const seen = new Set<string>(), add = (session: string, p: Omit<Place, "line">) => { if (!seen.has(session)) (seen.add(session), by.set(session, [...(by.get(session) ?? []), { line: l.line, ...p }])); };
+		for (const { entry: e } of l.holders) if (e) add(e.session, { at: e.state === "offered" ? "offered" : "using" });
+		l.waiters.filter(able).forEach((w, i) => add(w.entry.session, { at: "waiting", place: i + 1 }));
+		for (const w of l.waiters) if (!w.parted) add(w.entry.session, { at: "waiting" });
+	}
+	for (const list of by.values()) list.sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)));
+	return by;
+}

@@ -358,7 +358,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 	/** Runs a command through the shell in a group of its own; ends when it exits, when a signal came, when `deadline` (a time of the clock) passed, or when a beat could not be written (the group is then killed first). */
 	async function runChild(command: string, stdout: number, stderr: number, beat: () => void, deadline?: number): Promise<Ended> {
 		const file = "/bin/sh"; // a literal absolute path: the gate runs where there are process groups, which is where this is
-		const child = spawn(file, ["-c", command], { cwd, detached: true, stdio: ["ignore", stdout, stderr], env: slot ? { ...d.env, ...capEnv, SB_HEAVY_HELD: String(slot.k) } : d.env }); // a heavy command inside takes no second slot (review F007)
+		const child = spawn(file, ["-c", command], { cwd, detached: true, stdio: ["ignore", stdout, stderr], env: slot ? { ...d.env, ...capEnv, SB_HEAVY_HELD: String(slot.k), SB_HEAVY_ID: slot.id } : d.env }); // a heavy command inside takes no second slot (review F007), and a `turn run` inside names the slot it leaves idle while it waits (turncli.ts)
 		const exited = new Promise<Ended>((done) => {
 			child.once("exit", (code, signal) => done({ code, signal }));
 			child.once("error", (error) => done({ code: null, signal: null, error }));

@@ -7,12 +7,12 @@ export const mapTotals = (bases: number, sessions: number) => bases
 /** Move the existing controls, never copies: their routes, state, news dots and handlers travel with them. */
 export function mapFrame(el: (id: string) => HTMLElement) {
 	const hud = el("hud"), pop = el("bar-pop"), head = el("head-btn"), prefs = el("prefs"), more = el("bar-more");
-	const tab = el("map-tab"), acts = pop.querySelector<HTMLElement>(".bar-acts")!, dismiss = el("dismiss-all"), auto = el("auto-sw");
+	const tab = el("map-tab"), acts = pop.querySelector<HTMLElement>(".bar-acts")!, dismiss = el("dismiss-all"), auto = el("auto-sw"), roster = el("roster-open");
 	let previous: "map" | "settings" | "detail" | undefined, compact = false;
 	return (route: Route["view"], phone: boolean) => {
 		const view = route === "settings" || route === "map" ? route : "detail", tabs = view !== "detail";
 		const focused = document.activeElement, changed = previous !== view || compact !== phone;
-		more.hidden = !tabs && dismiss.hidden && head.hidden && auto.hidden;
+		more.hidden = !tabs && dismiss.hidden && head.hidden && auto.hidden && roster.hidden;
 		if ((changed || more.hidden) && pop.matches(":popover-open")) pop.hidePopover();
 		if (!changed) return;
 		if (previous !== view) {

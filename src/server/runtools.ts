@@ -23,6 +23,9 @@ import type { TakeResult } from "./allows.ts";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { checkRepos, topicsDir, type TopicInput } from "../topic.ts";
+import type { LineReading } from "../lineboard.ts";
+import { lineNames, lineOf } from "../lines.ts";
+import { type TowerLineArgs, towerLine } from "../linetool.ts";
 import { towerTopic, type TowerTopicArgs } from "../topictower.ts";
 import { findItem, markUnplaceable, poolEnabled, poolKey } from "../pool/store.ts";
 import { ASK_KEEP_MS, type AskEntry } from "./asks.ts";
@@ -72,7 +75,7 @@ export interface ToolHost {
 	/** A request to the link holder as this tower's identity. */
 	link(body: Record<string, unknown>): Promise<Answer>;
 	/** The work board's folder, and the folder of the server's Herdr slot (its logbook, server/logbook.ts). */
-	boardDir: string; slotDir?: string;
+	boardDir: string; slotDir?: string; /** The resource lines (lineboard.ts). */ lines?(): LineReading[];
 	/** Tower dispatch (TD-F005): the logbook entry of an offer the run makes, and the server log's line. */
 	book?: RunSide["book"]; log?(event: string, facts: Record<string, string | number | boolean>): void;
 	now(): number;
@@ -197,7 +200,7 @@ async function refuseClose(host: ToolHost, query: string): Promise<string> {
 
 /** The tools an ally run may call at all; `call_tower`, `boss_server`, and `link_request` are refused by its kind. */
 const ALLY = new Set(["boss_status", "tower_list", "board_read", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "ally_escalate"]);
-export const TOOLS = ["main-open-facts", "boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate", "tower_topic", "pool_unplaceable"] as const;
+export const TOOLS = ["main-open-facts", "boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate", "tower_topic", "tower_line", "pool_unplaceable"] as const;
 /** The tools an ally run's gate lets through without a confirm below `dispatch`: reading, writing to its sender (checked below), and `ally_escalate`, which writes no peer text into any session. */
 const FREE = new Set(["boss_status", "tower_list", "board_read", "ally_escalate"]);
 
@@ -580,7 +583,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 					return answer.boards as AllyBoard[];
 				},
 			};
-			return boardResult({ dir: host.boardDir, now: host.now(), net: await reach.read(), link, scope, reader: host.identity, readerTower: true /* a run is a tower: it sees dispatched items (the boss, A1: 「維持現在的範圍」) */, towerLog:args.only==='logbook', workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) }, args, { towers: () => reach.status() });
+			return boardResult({ dir: host.boardDir, now: host.now(), ...(host.lines ? { lines: host.lines } : {}), net: await reach.read(), link, scope, reader: host.identity, readerTower: true /* a run is a tower: it sees dispatched items (the boss, A1: 「維持現在的範圍」) */, towerLog:args.only==='logbook', workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) }, args, { towers: () => reach.status() });
 		}
 		case "call_tower": {
 			if ("worker" in args) throw new Error("Use pool post with for (a main) or device (a teammate's box).");
@@ -723,6 +726,10 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 		case "tower_topic": {
 			const event = host.took?.(extra.turn);
 			return { ...towerTopic({ dir: topicsDir(dirname(host.boardDir)), net: await host.reach.read(), workspace: host.who.workspace, tower: host.identity, now: host.now(), ...(event ? { event } : {}) }, args as unknown as TowerTopicArgs), settles: turnAct(host, extra) };
+		}
+		case "tower_line": {
+			const stateDir = dirname(host.boardDir);
+			return { ...(await towerLine({ open: (line) => lineOf(stateDir, line, process.env, host.now), names: () => lineNames(stateDir), now: host.now, workspace: host.who.workspace }, args as unknown as TowerLineArgs)), settles: turnAct(host, extra) };
 		}
 		case "pool_unplaceable": {
 			// A tower of the project (its workspace's panes are in it) marks it, as `pool {action: "unplaceable"}` in a pi tower; the server's pool look tells the head tower once.

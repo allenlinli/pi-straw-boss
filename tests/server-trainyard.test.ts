@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { get } from "node:http";
 import { afterEach, test } from "node:test";
 import { type Board, type BoardStep, boardPath, type CarRow, carsDir, type Writer, writeBoard, writeYard, yardPath } from "../src/train/board.ts";
 import { addState, carFileName, emptyCar, type NoticeRecord } from "../src/train/cars.ts";
@@ -10,7 +9,8 @@ import type { NetLoad, ProjectYard, YardJoin } from "../src/train/yardview.ts";
 import { readYards, reasonKind, trainyardSeam } from "../src/server/trainyard.ts";
 import type { Net } from "../src/net.ts";
 import { bundle, noLink, noTailscale } from "./gui-fakes.ts";
-import { type ServerWorld, until } from "./server-world.ts";
+import { firstSnapshot } from "./gui-snapshot.ts";
+import { until } from "./server-world.ts";
 import { TowerWorld } from "./tower-world.ts";
 import { SHA_A, SHA_B, SHA_C } from "./train-fixtures.ts";
 
@@ -440,19 +440,6 @@ test("TY-F008: a project folder that cannot be listed is told with <state> in pl
 
 // ---- the server world: the GUI of a running sb server
 
-/** The first snapshot the server's GUI streams, as a page gets it. */
-const snapshot = (w: ServerWorld) => new Promise<Net>((resolve, reject) => {
-	const { port, token } = w.record()!.gui!;
-	const req = get(`http://127.0.0.1:${port}/${token}/events`, (res) => {
-		let buffer = "";
-		res.setEncoding("utf8").on("data", (chunk: string) => {
-			buffer += chunk;
-			const data = buffer.split("\n\n").slice(0, -1).filter((x) => !/^event: (?!net$)/m.test(x)).map((x) => /^data: (.*)$/m.exec(x)?.[1]).find(Boolean);
-			if (data) (req.destroy(), resolve(JSON.parse(data) as Net));
-		});
-	});
-	req.on("error", reject);
-});
 const served = async (env: NodeJS.ProcessEnv, plant: (stateDir: string) => void) => {
 	const w = new TowerWorld();
 	Object.assign(w.env, env);
@@ -465,14 +452,14 @@ const served = async (env: NodeJS.ProcessEnv, plant: (stateDir: string) => void)
 test("the sb server's GUI streams the trains of the state folder with the load, and nothing when the merge train is off", async () => {
 	const on = await served({}, (dir) => { writeBoard(dir, board("acme", M, { steps: [step(1, "full-check", "in_progress", { load: { max: 4 } })] })); });
 	try {
-		const net = await snapshot(on);
+		const net = await firstSnapshot(on);
 		assert.deepEqual(net.yards!.projects.map((p) => [p.project, p.trains.map((t) => [t.code, t.state, t.steps[0]!.waits])]), [["acme", [[M, "live", [{ load: { max: 4, now: 7 } }]]]]]);
 		assert.deepEqual(net.load, { now: 7, cores: 8 });
 	} finally { await on.close(); }
 	for (const env of [{ STRAW_BOSS_INTEGRATION: "off" }, { STRAW_BOSS_DESK: "1" }]) {
 		const off = await served(env, (dir) => { writeBoard(dir, board("acme", M)); });
 		try {
-			const net = await snapshot(off);
+			const net = await firstSnapshot(off);
 			assert.ok(!("yards" in net) && !("load" in net), JSON.stringify(env));
 		} finally { await off.close(); }
 	}

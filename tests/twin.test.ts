@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { brokenBold, sourceInHistory, sourceOf, twinDrift, twinProblems } from "../site/scripts/twin.mjs";
+import { brokenBold, englishOf, sourceInHistory, sourceOf, twinDrift, twinProblems } from "../site/scripts/twin.mjs";
 
 // The zh-TW twin of docs/how-it-works.md (AGENTS.md, Docs): the checks that fail `npm --prefix site run check`, and so block the Pages build, run
-// here too, so a twin that no longer matches line for line fails `npm test` before a push rather than only in the Pages workflow. Translation drift
-// (English commits not yet translated) is a warning there and is not checked here.
+// here too, before a push. The twin is held to the English of the commit it names, so English may move ahead between releases; `npm run check:release`
+// (SB_RELEASE=1) holds it to the English file as it is, since a release carries the whole translation (boss, 2026-12-23).
 
 test('both manuals and references explain the risk contract',()=>{
  for (const file of ['docs/how-it-works.md','docs/how-it-works.zh-TW.md',...['','zh-tw/'].flatMap(lang=>['commands','configuration'].map(page=>`site/src/content/docs/${lang}reference/${page}.md`))]) assert.match(readFileSync(join(REPO,file),'utf8'),/`risk:`/,file);
@@ -51,8 +53,30 @@ test("the topic guide and tower_topic reference explain origin aliases and absol
 	}
 });
 
-test("the zh-TW twin matches docs/how-it-works.md line for line, in its headings, and in bold the pages can show", () => {
+test("the zh-TW twin matches the English of its source commit line for line, in its headings, and in bold the pages can show", () => {
 	assert.deepEqual(twinProblems(REPO), []);
+});
+
+test("a release carries the whole translation: the twin matches docs/how-it-works.md as it is", { skip: process.env.SB_RELEASE !== "1" && "npm run check:release" }, () => {
+	assert.deepEqual(twinProblems(REPO, { release: true }), []);
+});
+
+test("English may move ahead of the twin between releases, and a release refuses that", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "twin-")), docs = join(dir, "docs");
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" }).trim();
+	mkdirSync(docs, { recursive: true });
+	mkdirSync(join(dir, "site/src/content/docs/zh-tw"), { recursive: true });
+	writeFileSync(join(docs, "how-it-works.md"), "# How\n\nText `a`\n");
+	git("init", "-q"), git("add", "docs"), git("commit", "-qm", "one");
+	const sha = git("rev-parse", "HEAD"), twin = (body: string) => `# 說明 <!-- source: docs/how-it-works.md @ ${sha} -->\n\n${body}\n`;
+	writeFileSync(join(docs, "how-it-works.md"), "# How\n\nText `a`\n\n## New\n");
+	writeFileSync(join(docs, "how-it-works.zh-TW.md"), twin("文字 `a`"));
+	assert.equal(englishOf(dir, twin("")), "# How\n\nText `a`\n");
+	assert.deepEqual(twinProblems(dir), [], "held to its own source commit");
+	assert.ok(twinProblems(dir, { release: true }).some((line) => /headings: 2 in English, 1 in zh-TW/.test(line)), "a release needs the new section");
+	writeFileSync(join(docs, "how-it-works.zh-TW.md"), twin("文字"));
+	assert.match(twinProblems(dir).join("\n"), /^line for line: 1 lines .* first at 3$/, "a token lost against its own source still fails");
 });
 
 // The Pages build failed from 0.107.0 to 0.113.0 on `git log 238e2abf..HEAD`, then `b24a9ae5..HEAD`: each time the twin was marked on a branch that was then rebased, so it named a commit from before the rebase (b24a9ae5 is c2841f22 on main), which main never had.

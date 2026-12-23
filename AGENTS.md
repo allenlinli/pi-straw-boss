@@ -1,12 +1,12 @@
 # Agent notes
 
-`README.md` describes the extension, `docs/how-it-works.md` its behavior, and `docs/specs/` the design records. Include `npm run check:fast` in every worker anchor alongside the tests for the change. It type-checks both projects and checks import cycles, source and tool budgets, and documentation twins without rebuilding the GUI. In a fresh worktree, run `npm ci` and `npm run gui:i18n` first; rerun the latter after changing GUI messages. At integration, run `npm run check` and `npm test` for the full gate, including the built GUI.
+`README.md` describes the extension, `docs/how-it-works.md` its behavior, and `docs/specs/` the design records. Include `npm run check:fast` in every worker anchor alongside the tests for the change. It type-checks both projects and checks import cycles, the 1,100-line limit per file, tool budgets, and documentation twins without rebuilding the GUI. In a fresh worktree, run `npm ci` and `npm run gui:i18n` first; rerun the latter after changing GUI messages. At integration, run `npm run check` and `npm test` for the full gate, including the built GUI.
 
 ## Docs
 
 - `README.md` and `README.zh-TW.md` stay short: the pitch, install, quick start, and the common commands. Every tool and `/boss` command goes in `site/src/content/docs/reference/commands.md` and its twin under `site/src/content/docs/zh-tw/`; a user-facing feature gets its guide page there in both languages.
 - `site/` is the Starlight documentation site, served at https://wayne930242.github.io/pi-straw-boss/docs/ under the GUI demo by `.github/workflows/pages.yml`. `site/scripts/sync.mjs` generates its how-it-works, unattended-device, and release pages from `docs/`, so `docs/` stays the one source; keep `docs/how-it-works.md` anchors stable, since `src/` and the release notes link to them. `cd site && npm ci && npm run build` validates every internal link and anchor.
-- `docs/how-it-works.zh-TW.md` mirrors `docs/how-it-works.md` line for line, and its first line names the English commit it matches. A change to the English file changes the same lines of the twin and moves that commit, or leaves the drift for a batch pass; `npm --prefix site run check` lists the English commits not yet translated and fails when the headings no longer match; `npm test` (tests/twin.test.ts) fails on the same line-for-line, heading, and bold checks before a push.
+- `docs/how-it-works.zh-TW.md` mirrors `docs/how-it-works.md` line for line, and its first line names the English commit it matches. A change edits the English file only. The twin is translated in one pass before each release: bring in the English commits since the named one, then move that commit. `npm --prefix site run check` lists those commits. `npm test` (tests/twin.test.ts) holds the twin to the English of the commit it names; `npm run check:release`, which the Publish workflow runs, holds it to the English file as it is.
 
 ## Tests
 

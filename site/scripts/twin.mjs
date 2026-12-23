@@ -101,13 +101,29 @@ const mdFiles = (dir) => readdirSync(dir).flatMap((f) => {
 	return statSync(path).isDirectory() ? mdFiles(path) : /\.mdx?$/.test(f) ? [path] : [];
 });
 
-/** Every failure of the twin and bold checks, one line each (none: the twin passes). `repo` is the checkout's root. */
-export function twinProblems(repo) {
+/**
+ * The English text the twin translates: docs/how-it-works.md at the commit the twin names, so English may move ahead between releases. Undefined where git cannot show it (a shallow clone, a rewritten commit).
+ * @param {string} repo @param {string} zhText @returns {string | undefined}
+ */
+export function englishOf(repo, zhText) {
+	const sha = sourceOf(zhText);
+	const shown = sha && spawnSync("git", ["show", `${sha}:docs/how-it-works.md`], { cwd: repo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+	return shown && shown.status === 0 ? shown.stdout : undefined;
+}
+
+/**
+ * Every failure of the twin and bold checks, one line each (none: the twin passes). `repo` is the checkout's root. The twin is held to the English of its own source commit; with `release`, to the English file as it is,
+ * so a release carries a whole translation.
+ * @param {string} repo @param {{ release?: boolean }} [options]
+ */
+export function twinProblems(repo, { release = false } = {}) {
 	const docs = join(repo, "docs"), zhSite = join(repo, "site/src/content/docs/zh-tw");
 	const read = (path) => { try { return readFileSync(path, "utf8"); } catch { return undefined; } };
-	const en = read(join(docs, "how-it-works.md")), zh = read(join(docs, "how-it-works.zh-TW.md"));
+	const zh = read(join(docs, "how-it-works.zh-TW.md"));
 	const out = [];
 	if (!zh) return ["docs/how-it-works.zh-TW.md: missing"];
+	// Without the source commit's text there is nothing to hold the twin to but itself: only the release check and the bold check say something then.
+	const en = release ? read(join(docs, "how-it-works.md")) : englishOf(repo, zh) ?? zh;
 	const a = headingLines(en.split("\n")), b = headingLines(zh.split("\n"));
 	if (a.length !== b.length) out.push(`headings: ${a.length} in English, ${b.length} in zh-TW`);
 	a.forEach((h, n) => {

@@ -1,8 +1,8 @@
 // Generates the site's reference pages from the repository's own Markdown, so docs/ stays the one source:
 // docs/how-it-works.md (and its zh-TW twin) split by H2, docs/unattended-device*.md, docs/releases/*.md, and the images.
 // Links are rewritten to absolute site paths (the links validator checks them) or to GitHub for files the site does not publish.
-// `--check` reports whether docs/how-it-works.zh-TW.md still matches the English file: line for line (same line count, same kind of line,
-// every backticked token of an English line on the same zh-TW line; error), heading structure (error), and drift since the source commit (warning),
+// `--check` reports whether docs/how-it-works.zh-TW.md matches the English file of the commit it names: line for line (same line count, same kind of line,
+// every backticked token of an English line on the same zh-TW line; error), heading structure (error), and drift since that commit (warning; an error only in `npm run check:release`),
 // and every `**` that CommonMark would not turn into bold (CJK punctuation beside it), in the site's own zh pages and in docs/*.zh-TW.md (error).
 // The errors are twin.mjs's, which tests/twin.test.ts also runs in `npm test` (a source commit outside the branch's history among them); only the drift warning is here.
 import { execFileSync } from "node:child_process";
@@ -10,7 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { dirname, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import GithubSlugger from "github-slugger";
-import { GENERATED, headingLines, sourceInHistory, sourceOf, twinProblems } from "./twin.mjs";
+import { GENERATED, englishOf, headingLines, sourceInHistory, sourceOf, twinProblems } from "./twin.mjs";
 
 const SITE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO = resolve(SITE, "..");
@@ -160,7 +160,8 @@ function sync() {
 	const enText = read(join(DOCS, "how-it-works.md"));
 	const zhText = read(join(DOCS, "how-it-works.zh-TW.md"));
 	const plans = { en: hiwPlan(enText, enText) };
-	if (zhText) plans.zh = hiwPlan(enText, zhText);
+	// The twin's headings pair with those of the English it translates, which may be older than the file between two releases.
+	if (zhText) plans.zh = hiwPlan(englishOf(REPO, zhText) ?? enText, zhText);
 	// The zh-TW setup page's headings, by the English slug of the heading in the same place, for links written against the English page.
 	const ud = ["", ".zh-TW"].map((s) => headings((read(join(DOCS, `unattended-device${s}.md`)) ?? "").split("\n")));
 	const unattended = new Map(ud[0].length === ud[1].length ? ud[0].map((h, n) => [h.slug, ud[1][n].slug]) : []);

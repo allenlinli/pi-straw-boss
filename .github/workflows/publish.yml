@@ -39,7 +39,7 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
       - run: npm ci
-      - run: npm run check
+      - run: npm run check:release
       - name: Build the browser view
         run: npm run gui:build
       - name: Tag matches package version

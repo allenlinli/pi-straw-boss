@@ -142,7 +142,7 @@ export function createWatches(d: WatchesDeps) {
 		const text = `watch: ${b.held} more watch change${b.held > 1 ? "s" : ""} in the last hour were held (at most ${PER_HOUR} messages an hour); newest: ${[...b.keys].map(([key, state]) => `${plain(key, 60)} ${state}`).join("; ")}. boss_watch with no key lists every watch.`.slice(0, MAX_LINE);
 		const next = bucketOf(session, d.now());
 		next.count++;
-		const summary = [text, ...held.map(([, p]) => p.line), ...held.flatMap(([w]) => w.progress ?? [])].join(' · ').slice(0, 1000);
+		const summary = [text, ...held.map(([, p]) => p.line), ...held.flatMap(([w]) => (w.progress ?? []).map(part => `${plain(w.key, 60)}: ${part}`))].join(' · ').slice(0, 1000);
 		const sent = await d.send({ session, workspace: to.workspace }, summary, { key: "*", state: "summary" }).catch(() => false);
 		if (!sent) (next.count--, d.log?.("watch-undelivered", { session: session.slice(0, 8), key: "*" }));
 		// A change still waiting for its watch's minute was not held and goes out when the minute ends; one replaced while the summary went out is the newer line's to send.
@@ -225,14 +225,18 @@ export function createWatches(d: WatchesDeps) {
 				w.progress = [legacy.line]; w.pending = undefined;
 			}
 			const same = previous === facts && (state === 'changed' || w.restarted && state === w.told?.state);
-			if (!same) w.restarted = false;
+			// The first changed reading restores the baseline; only one repeat of the timed verdict is old.
+			if (!same || state !== 'changed') w.restarted = false;
 			if (same || !actionable(state, before, w.signals)) {
 				if (!same) w.progress = [...(w.progress ?? []), line.slice(line.indexOf(': ') + 2)].slice(-32);
 				save(); return flush(w);
 			}
 		}
 		// A `changed` that carries the facts told last is no change (a state that came and went, or a restarted server's first verdict); after a restart a repeat of the last state is none either.
-		if ((w.everyChange || w.ward) && w.told && w.told.facts === facts && (state === "changed" || (w.restarted && w.told.state === state))) return void ((w.pending = undefined), save());
+		if ((w.everyChange || w.ward) && w.told && w.told.facts === facts && (state === "changed" || (w.restarted && w.told.state === state))) {
+			if (state !== 'changed') w.restarted = false;
+			return void ((w.pending = undefined), save());
+		}
 		w.restarted = false;
 		if (w.pending && !w.everyChange && !w.ward && w.pending.line !== line) {
 			const old = w.pending.line;

@@ -106,7 +106,7 @@ test('remote monitor labels are running, and two ledgers can have the same wait 
 	assert.ok(actionable('changed', one, reading(one.running, one.waits, 'held')));
 });
 
-for (const mark of ['idle', 'working'] as const) test(`a restart does not repeat the timed ${mark} alert`, async () => {
+for (const mark of ['idle', 'working'] as const) for (const changed of [false, true]) test(`restart absorbs one ${mark === 'idle' ? 'idle' : 'stalled'} repeat, not the next spell (changed facts: ${changed})`, async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'watch-spell-')), file = join(dir, 'watches.json'); dirs.push(dir);
 	const net = netOf([unit({ mark })]), w = world({ file, net });
 	await w.add({ everyChange: undefined, ...(mark === 'idle' ? { idleMs: RATE_MS } : { quietMs: RATE_MS }) });
@@ -114,7 +114,12 @@ for (const mark of ['idle', 'working'] as const) test(`a restart does not repeat
 	assert.equal(w.sent.length, 1); w.watches.stopAll();
 	const b = world({ file, net, clock: w.clock }); b.watches.start(); await settle();
 	for (let i = 0; i < 8; i++) await b.beat(net, 10_000);
-	assert.equal(b.sent.length, 0); b.watches.stopAll();
+	assert.equal(b.sent.length, 0, 'a restart alone repeats nothing');
+	// A note moves the quiet clock without changing watch facts. An idle spell ends on work.
+	await b.beat(netOf([unit({ mark: 'working', note: 'moving' })]));
+	const again = netOf([unit({ mark, note: 'moving', ...(changed ? { todo: { done: 1, total: 3 } } : {}) })]);
+	for (let i = 0; i < 10; i++) await b.beat(again, 10_000);
+	assert.deepEqual(b.sent.map(m => m.state), [mark === 'idle' ? 'idle' : 'stalled']); b.watches.stopAll();
 });
 
 test('an old pending wait ending survives upgrade, and a later idle tick preserves a pending failure', async () => {
@@ -130,6 +135,23 @@ test('a different question between readings wakes even when the waiting mark sta
 	const w = world(); await w.add({ everyChange: undefined });
 	for (const callId of ['one', 'two']) await w.beat(netOf([unit({ mark: 'waiting', pending: { callId, tool: 'ask_user_question' } })]), RATE_MS);
 	assert.equal(w.sent.length, 2); w.watches.stopAll();
+});
+
+test('the hour summary labels progress from each held watch', async () => {
+	const w = world({ net: two('working', 'working') });
+	for (const key of ['u1', 'u2']) await w.add({ key, everyChange: undefined });
+	for (let i = 0; i < PER_HOUR / 2; i++) {
+		await w.beat(two('waiting', 'waiting'), RATE_MS + 2000);
+		await w.beat(two('working', 'working'), RATE_MS + 2000);
+	}
+	assert.equal(w.sent.length, PER_HOUR);
+	await w.beat(two('error', 'waiting'), RATE_MS + 2000);
+	await w.beat(two('idle', 'idle')); await w.pass(HOUR_MS);
+	const summary = w.sent.at(-1)!;
+	assert.equal(summary.state, 'summary');
+	assert.match(summary.text, /u1: changed · mark error/);
+	assert.match(summary.text, /u2: changed · mark waiting/);
+	w.watches.stopAll();
 });
 
 test('a default watch retries and the hour summary names the held alert', async () => {

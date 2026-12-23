@@ -163,6 +163,13 @@ test("a second heads-up on the same resource from another main wakes the tower w
 	assert.match(got[0]!, /restoring moldplan_staging from backup until 23:59$/);
 	assert.equal(replies("main-2").length, 0, "the tower answers a clash, not the code");
 	assert.equal(book().find((e) => e.from.id === "main-2")?.woke, true);
+	world.live.delete(world.pis.get(id)!.pid);
+	await until(() => readRun(world.slot, 'wA', id)?.outcome, 'the first run to end');
+	tower().incoming(b, call(b, 'h3', 'checking moldplan_staging for 15 min', 'shared', false));
+	const next = await claimed(s, await runOf(2));
+	assert.equal((await ask(s, { cmd: 'run-done', token: next.token, note: 'too early' })).ok, false);
+	const later = await drain(s, next.token);
+	assert.equal(later.length, 1); assert.match(later[0]!, /Heads-up clash.*checking moldplan_staging/s);
 });
 
 test("a heads-up from the same main again, or after the other one ended, is no clash", async () => {

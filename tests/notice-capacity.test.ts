@@ -3,6 +3,7 @@ import fs, { readFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { towerRows } from '../gui/towerstate.ts';
 import { queueHold } from "../src/server/queuehold.ts";
 import { entryName } from "../src/server/queuejournal.ts";
 import { fileOf, towerId } from "../src/server/record.ts";
@@ -129,6 +130,8 @@ test("a held pool notice backs off for two hours across restarts and the tower s
 	assert.equal(r.send(k), false); assert.equal(attempts(), 1);
 	r.advance(1); assert.equal(r.send(k), false); assert.equal(attempts(), 2);
 	assert.match(r.status()!.notices.map(n => n.text).join(), /2 quarantined events await review/);
+	const row = towerRows(r.status()).find(r => r.id === 'quarantine');
+	assert.deepEqual(row?.actions, []); assert.match(JSON.stringify(row?.text), /2 quarantined events await review/);
 	assert.deepEqual(r.rows(), []);
 });
 

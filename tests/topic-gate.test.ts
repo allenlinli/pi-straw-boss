@@ -11,8 +11,7 @@ import { createTargets, LEDGER_TOPIC_GUARD, TOPIC_GATE_EVENT, type TopicGateQuer
 import { readTopic, topicsDir, writeTopic } from "../src/topic.ts";
 import { GUARD_EVENT, type LedgerChange } from "../src/todoledger.ts";
 
-// The topic gate (docs/specs/2026-11-30-topic-mains.md, The gate): a main's writing subagent, the worktree or branch it creates, and a todo whose anchor or cwd is in a repository outside its topic are refused
-// with the call_tower args that hand the work to the tower; read-only work passes; an override passes only with the boss's own words, and is logged; a tower, a train, an integrator and a member are not gated.
+// A writing call gets routing advice. Only a verified quote gets logged as the boss's words.
 
 let world = new World();
 afterEach(async () => {
@@ -52,6 +51,9 @@ const routeOf = (reason: string) => JSON.parse(/^call_tower (\{.*\})$/m.exec(rea
 
 test("a worker outside the topic runs with the topic, the place, and ready call_tower args (why route, the repository); a bare launch is a writing one", async () => {
 	const { a, r } = await sbMain();
+	const owner = world.agent({ id: 'main-2', name: 'ttt owner', pane: 'wA:p2', tab: 'wA:t2' });
+	owner.cwd = r.ttt; await owner.start(); await owner.promote();
+	writeTopic(topicsDir(world.stateDir), { v: 1, session: owner.id, name: 'ttt', scope: 'ttt', repos: [r.ttt], by: 'tower', at: Date.now() });
 	const cwd = join(r.ttt, 'apps', 'fe2');
 	await a.fireResult('tool_call', { toolName: 'subagent', toolCallId: 's1', input: { cwd } });
 	launch(a, { agent: 'worker', cwd, callId: 's1' });
@@ -61,6 +63,7 @@ test("a worker outside the topic runs with the topic, the place, and ready call_
 	assert.deepEqual(routeOf(refusal), { why: "route", route: join(r.ttt, "apps", "fe2"), reply: false, message: "<the work, with the boss's words verbatim>" });
 	assert.deepEqual(JSON.parse(refusal.split("\ncall_tower ")[2]!.split("\n")[0]!), { why: "blocked", reply: true, message: "widen my topic to take ttt/apps/fe2: <why>" });
 	assert.match(refusal, /sb-tower-wa/);
+	assert.match(refusal, /ttt owner \(main-2\)/);
 	const count = a.sent.length;
 	launch(a, { cwd }); assert.equal(a.sent.length, count);
 	launch(a, { cwd: r.ttt }); assert.match(String(a.sent.at(-1)?.content), /this bare subagent works in ttt/);
@@ -128,7 +131,7 @@ test("an import does not judge completed or deleted todos outside the topic, and
 	}
 });
 
-test("an override passes only with words the boss wrote in this session, and is logged and told; words of its own are refused", async () => {
+test("only an override with words the boss wrote in this session is logged and told as such", async () => {
 	const { a, r, boss } = await sbMain();
 	await boss("這輪 ttt 的 claim race 修正\n就在這裡做，不用轉。");
 	assert.equal(launch(a, { agent: "worker", cwd: r.ttt, override: "ttt 的 claim race 修正 就在這裡做" }), undefined);

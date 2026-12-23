@@ -245,9 +245,8 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	// `?zen=idle&end=<ms>` ends the companion's session that long on, `&lost=<ms>` takes its control: Zen keeps the screen (Z-D20).
 	for (const [name, change] of [["end", (u: Unit) => ((u.ended = true), (u.control = false), (u.mark = "done"))], ["lost", (u: Unit) => (u.control = false)]] as const) { const at = new URLSearchParams(location.search).get(name); if (at !== null) setTimeout(() => linkIo.change((n) => change(units(n).find((x) => x.key === "a1")!)), Number(at)); }
 	if (zen === "idle" || zen === "alone" || zen === "blocking" || zen === "chain" || zen?.startsWith("head") || isLinkState(zen) || runsHeadless(zen, new URLSearchParams(location.search))) quietUntil = Date.now() + ((zen ?? "").startsWith("head") || runsHeadless(zen, new URLSearchParams(location.search)) || zen === "blocking" || zen === "chain" || isLinkState(zen) ? 900_000 : 90_000); // the strip fades over minutes: nothing waits for a quarter of an hour
-	// A visit starts at the breathing circle (Z-D16): `idle` and `palette` start their first visit as if the boss had stepped to billing-main with `]`; a later visit starts at the circle, as the page does.
-	let first = zen === "idle" || zen === "palette";
-	const zenStart = () => (first ? ((first = false), { key: "a1", ws: "w1" }) : undefined);
+	// A loaded page starts at the breathing circle (Z-D16): `idle` and `palette` start as if the boss had stepped to billing-main with `]`.
+	const zenStart = () => (zen === "idle" || zen === "palette" ? { key: "a1", ws: "w1" } : undefined);
 	setInterval(() => ((clock = Date.now()), advance() && current?.send("message", net)), tick);
 	const control: Control = {
 		// The overlay a drop or silence brings up is modal over this toolbar too, so the demo restores itself: a drop a few seconds on, a silence a few seconds after the watchdog has noticed it.

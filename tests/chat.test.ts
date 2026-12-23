@@ -9,6 +9,18 @@ const reply = (id: string, ...calls: string[]): Item => ({ id, kind: "assistant"
 const res = (id: string, callId: string): Item => ({ id, kind: "result", callId, text: "out" });
 const ids = (chat: ReturnType<typeof createChat>) => chat.items.map((i) => i.id);
 
+test("a newest page goes on from the mounted entries when it holds the last of them and agrees up to there: what comes after, and any result; else it does not", () => {
+	const chat = createChat(), ids = (list?: { id: string }[]) => list?.map((i) => i.id);
+	assert.equal(chat.beyond([msg("a")]), undefined, "nothing is mounted");
+	chat.reset({ items: [msg("a"), reply("b", "c1"), msg("c")] });
+	assert.deepEqual(ids(chat.beyond([reply("b", "c1"), res("r1", "c1"), msg("c"), msg("d")])), ["r1", "d"]);
+	assert.deepEqual(ids(chat.beyond([msg("a"), reply("b", "c1"), msg("c")])), [], "nothing new is still the same log");
+	assert.equal(chat.beyond([msg("x"), msg("y")]), undefined, "another session, or a gap");
+	assert.equal(chat.beyond([msg("a"), msg("z")]), undefined, "a branch move took the last one");
+	assert.equal(chat.beyond([msg("a"), msg("z"), msg("c")]), undefined, "or one before it");
+	assert.equal(chat.beyond([msg("0"), msg("a"), reply("b", "c1"), msg("c"), msg("d")]), undefined, "an entry before the first mounted one would come after it");
+});
+
 test("a reset replaces everything, and a repeated entry id is ignored", () => {
 	const chat = createChat();
 	chat.reset({ items: [msg("a"), msg("b")], before: "a" });

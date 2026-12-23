@@ -61,6 +61,13 @@ export function createChat(cap = CAP) {
 			items = take(page.items, new Set());
 			return done({ rebuild: true, added: items });
 		},
+		/** What the newest page adds when it only goes on from the mounted entries: it holds the last of them, and up to there the two agree. Undefined when it does not (another session, a branch move, a gap), or while the end is not mounted. */
+		beyond(page: Item[]): Item[] | undefined {
+			const result = (it: Item) => it.kind === "result" && Boolean(it.callId), shown = page.filter((it) => !result(it)), last = detached ? -1 : shown.findIndex((it) => it.id === items.at(-1)?.id), n = items.length - 1;
+			if (last < 0 || last > n || shown.slice(0, last).some((it, i) => it.id !== items[n - last + i]!.id)) return undefined;
+			const rest = new Set(shown.slice(last + 1));
+			return page.filter((it) => result(it) || rest.has(it));
+		},
 		/** New items at the end. While the end is not mounted (an older page pushed it out) they are ignored; "latest" reloads. */
 		append(list: Item[]): Delta {
 			if (detached) return done({});
@@ -379,12 +386,14 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 			if (liveMode === "quiet" && e.live) pendingQuiet = true;
 			// A headless run's message under way (src/watch.ts `live`): shown after the log's last entry until the session file has the message, which arrives as an entry and takes its place.
 			if (e.live !== undefined || e.reset || e.items?.some((it) => it.kind === "assistant")) writing(e.live !== undefined ? e.live : "");
-			if (e.reset) {
+			// The stream starts over (a mode switch, a reconnection) on a log that is mounted: a page that only goes on from it is added, so a reader stays where he is and a form keeps what was typed in it.
+			const more = !e.reset ? e.items : loaded && !loading ? model.beyond(e.items ?? []) : undefined;
+			if (e.reset && !more) {
 				paint(model.reset({ items: e.items ?? [], before: e.before }));
 				loaded = true;
 				settle();
-			} else if (e.items?.length) {
-				const d = model.append(e.items);
+			} else if (more?.length) {
+				const d = model.append(more);
 				paint(d, replacement?.id);
 				touch(d);
 				if (follow.arrived(d.added.length, selecting()) && !model.detached && !touching()) toBottom();

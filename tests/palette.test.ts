@@ -193,13 +193,13 @@ test("entriesOf lists the page's actions, then the preferences the menu has: lan
 	};
 	const list = entriesOf(a.acts, prefs as never);
 	assert.deepEqual(labels(list), [
-		"Open Harbor's session", "Open Harbor's terminal", "Back to the breath", "Previous companion", "Next companion", "Settings", "Leave Zen (Esc Esc)",
+		"Open Harbor's session", "Open Harbor's terminal", "Back to the breath", "Previous companion", "Next companion", "Settings", "Switch to Dashboard",
 		"Language: English", "Language: 繁體中文",
 		"Sound effects", "Sound effects volume up", "Sound effects volume down", "Background sound", "Background volume up", "Background volume down",
 	]);
 	assert.equal(new Set(list.map((e) => e.id)).size, list.length, "ids are unique");
 	const by = (label: string) => list.find((e) => e.label === label)!;
-	for (const label of ["Open Harbor's session", "Open Harbor's terminal", "Back to the breath", "Previous companion", "Next companion", "Settings", "Leave Zen (Esc Esc)"]) by(label).run();
+	for (const label of ["Open Harbor's session", "Open Harbor's terminal", "Back to the breath", "Previous companion", "Next companion", "Settings", "Switch to Dashboard"]) by(label).run();
 	assert.deepEqual(a.calls, ["session", "terminal", "rest", "prev", "next", "settings", "leave"]);
 	assert.ok(!list.some((e) => e.id.startsWith("view:")), "no theme entry: a theme picked in Zen would show only after leaving");
 	by("Language: 繁體中文").run();
@@ -226,9 +226,9 @@ test("entriesOf lists the page's actions, then the preferences the menu has: lan
 });
 
 test("entriesOf leaves out what the page cannot do now: no companion, no cycle, no settings, and no preferences given", () => {
-	assert.deepEqual(labels(entriesOf({ leave: () => {} }, {})), ["Leave Zen (Esc Esc)"]);
+	assert.deepEqual(labels(entriesOf({ leave: () => {} }, {})), ["Switch to Dashboard"]);
 	const one = entriesOf({ leave: () => {}, settings: () => {} }, {});
-	assert.deepEqual(labels(one), ["Settings", "Leave Zen (Esc Esc)"]);
+	assert.deepEqual(labels(one), ["Settings", "Switch to Dashboard"]);
 });
 
 test("entriesOf lists Music only when a music switch is given", () => {

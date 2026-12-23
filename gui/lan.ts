@@ -115,7 +115,7 @@ export function lanTab(deps: LanDeps) {
 	const ask = h("div", { class: "lan-ask" }, h("label", null, m.lan_number_ask()), h("div", { class: "lan-ask-row" }, field, allow, denyAll), answer);
 	const drawn = new Map<string, { li: HTMLElement; span: HTMLElement; text: string }>();
 	function drawPending(list: Pending[]) {
-		board.hidden = list.length === 0;
+		if ((board.hidden = list.length === 0)) field.value = ""; // the number was for a request that is gone
 		const ids = new Set(list.map((p) => p.id));
 		for (const [id, row] of drawn) if (!ids.has(id)) (row.li.remove(), drawn.delete(id));
 		for (const p of list) {

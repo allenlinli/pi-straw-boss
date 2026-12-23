@@ -130,7 +130,7 @@ function store(seed: Record<string, string> = {}) {
 }
 
 test("the old Sound and Volume are the legacy keys of both classes", () => {
-	assert.deepEqual(LEGACY, { zen: "sb.view", effects: "sb.sound", background: "sb.sound", effectsVolume: "sb.volume", backgroundVolume: "sb.volume" });
+	assert.deepEqual(LEGACY, { mode: "sb.view", effects: "sb.sound", background: "sb.sound", effectsVolume: "sb.volume", backgroundVolume: "sb.volume" });
 	assert.deepEqual([KEYS.effects, KEYS.effectsVolume, KEYS.background, KEYS.backgroundVolume], ["sb.effects", "sb.effects.volume", "sb.background", "sb.background.volume"]);
 	assert.equal("sound" in KEYS || "volume" in KEYS, false, "the single setting is gone from the store's names");
 });
@@ -209,9 +209,9 @@ test("the words exist in both languages and the page's static text knows them; t
 test("Zen's corner menu rows and the theme CSS: the new rows are the menu's 44 px classes, the menu scrolls on a short screen, and the palette starts its sound group at the effects", () => {
 	const zen = readFileSync(join(root, "gui/zen.css"), "utf8");
 	assert.match(zen, /\.zen-row \{[^}]*min-height: 44px/);
-	assert.match(zen, /\.zen-opt, \[data-view="zen"\] \.zen-leave \{ min-width: 44px; min-height: 44px;/);
+	assert.match(zen, /\.zen-opt \{ min-width: 44px; min-height: 44px;/);
 	assert.match(zen, /\.zen-menu input\[type="range"\] \{[^}]*min-height: 44px/);
-	assert.match(zen, /\.zen-menu \{[^}]*max-height: calc\(100dvh - 72px\); overflow-y: auto;/);
+	assert.match(zen, /\.zen-menu \{[^}]*max-height: calc\(100dvh - 96px\); overflow-y: auto;/); // it hangs from the corner, level with the mode switch: 32 + 44 + 12 px at the lowest, and 8 px below it
 	assert.match(zen, /\[data-id="effects"\], \[data-id="music"\]:not\(\[data-id="background-quieter"\] \+ \*\)/);
 	assert.match(zen, /\.zen-music-btn:is\(\[data-state="off"\], \[data-state="muted"\]\)/);
 });

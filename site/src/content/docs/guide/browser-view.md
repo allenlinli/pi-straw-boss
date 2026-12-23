@@ -139,7 +139,7 @@ The same operations are typed commands too: `/boss open`, `/boss close`, `/boss 
 
 ## Views
 
-Each device picks its view on the settings page: Auto, Standard, Geek, Raven Keep, or Storybook. Zen is not a view but a mode you enter from any of them (below).
+Each device picks its view on the settings page: Auto, Standard, Geek, Raven Keep, or Storybook. The view is how **Dashboard**, the whole page, looks; Zen is the page's other mode (below).
 `/boss gui view <name>` sets the default for devices on Auto; no page, paired phones included, can change it.
 
 - **Standard** is the map above.
@@ -161,9 +161,10 @@ Look beside the animal icons to read a unit’s state: pencil for work, envelope
 ## Zen
 
 Zen is for the hours when you are answering the net rather than steering it.
-The **Zen** button in the header, beside the gear, enters it from any view (on a phone it is an ensō; in Geek it reads `[Zen]`).
-This device stays in Zen across reloads until you leave it; another open tab is never switched.
-Leaving shows your own view again: Standard, Geek, Raven Keep, or Storybook. The settings page sets Zen aside while it is open.
+The switch at the start of the header picks the mode, **Dashboard** or **Zen**, and stays in the same place in both (on a phone it shows two icons: a grid and a circle).
+This device stays in Zen across reloads until you switch back; another open tab is never switched.
+Switching keeps what you were doing: the card with your unsent answer, the message to the head tower, the session beside you, and how far you had scrolled in Dashboard.
+**Dashboard** shows your own view again: Standard, Geek, Raven Keep, or Storybook. The settings page sets Zen aside while it is open.
 
 When something waits for you, Zen shows that one thing alone: no map.
 A card never takes the screen by itself: one quiet line says how many wait, and **Enter**, or a tap on the line, takes the next, blocking questions first.
@@ -180,7 +181,7 @@ A companion session shows its live log and composer.
 | --- | --- |
 | Enter | Takes the next card; then presses its main button (Allow, Trust, the first choice, Run), never inside a text field. On a card that waits for you, it picks the first row and moves on to **Send**. |
 | Enter or Space | Ends the breathing pause early |
-| Esc | Answers or skips the card; a second Esc within 600 ms leaves Zen for your view |
+| Esc | Closes a menu, folds an input, or cancels or skips the card. It never leaves Zen |
 | `[` or `]` | Steps to a session to keep you company |
 | H | Opens *Context* on a card: the unit's session log inside the card, read-only, while you can still answer |
 | ⌘K (Ctrl+K off a Mac) | Opens a command palette for the page's actions |
@@ -195,7 +196,7 @@ If the page is hidden or out of focus, **Remind** can send one system notificati
 
 Open **⋯ → Straw Link** to check the status and visit **Teams**.
 Back returns to Zen.
-For the full **Link** list, leave Zen: join requests, relay outages and other notices stay on that list and never interrupt a card.
+For the full **Link** list, switch to Dashboard: join requests, relay outages and other notices stay on that list and never interrupt a card.
 
 ### Headless runs
 With headless tower runs on, a dialog a run waits on is a card on this computer's page only, queued for Enter like any other: Allow or Deny, an option and Send, or a field and Send. An approval card holds off a fast or held Enter for 400 ms.
@@ -206,7 +207,7 @@ See [Headless runs in Zen](/pi-straw-boss/docs/reference/how-it-works/browser-vi
 Sound effects follow the settings page's Sound effects switch (off by default): a singing bowl when an item takes the screen, a wooden fish when one is done.
 Put audio files in `~/.pi/agent/straw-boss-music/` and Zen shows a ♪ in the corner that plays them on a loop, while the Background sound switch is on.
 
-<p align="center"><img src="/pi-straw-boss/docs/img/gui-zen-menu.png" width="49%" alt="The Zen menu shows the Straw Link status and a link to Teams above Leave Zen"> <img src="/pi-straw-boss/docs/img/gui-zen-music.png" width="49%" alt="The Zen view with a music folder: the ♪ switch and the open track list"></p>
+<p align="center"><img src="/pi-straw-boss/docs/img/gui-zen-menu.png" width="49%" alt="The Zen menu shows the Straw Link status and a link to Teams"> <img src="/pi-straw-boss/docs/img/gui-zen-music.png" width="49%" alt="The Zen view with a music folder: the ♪ switch and the open track list"></p>
 
 The head tower lives under Zen's breathing circle; see [The head tower](/pi-straw-boss/docs/guide/head-tower/).
 

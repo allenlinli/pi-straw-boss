@@ -55,7 +55,7 @@ function menuRig(o: { sound?: boolean } = {}) {
 	const m = mountMenu({
 		language: { get: () => lang, names: () => [{ id: "en", name: "English" }, { id: "zh-TW", name: "正體中文" }], set: (id) => ((lang = id), calls.push(`lang:${id}`)) },
 		sound: { effects: { ...sw("effects"), all: () => calls.push("try-all") }, background: sw("background") },
-	}, () => calls.push("leave"));
+	});
 	page.body.replaceChildren(m.el as unknown as El);
 	page.focused = undefined;
 	const host = m.el as unknown as El, btn = m.button as unknown as El;
@@ -66,7 +66,7 @@ function menuRig(o: { sound?: boolean } = {}) {
 	return { c, st, calls, m, host, btn, by, sw$, vol$, key: (key: string, extra: object = {}) => (page.focused ?? host).bubble("keydown", { key, ...extra }), mouse: (type: string) => host.bubble(type, { pointerType: "mouse" }) };
 }
 
-test("the menu never opens by hover, whatever the pointer or the time; a press of its button opens it, a second press, Esc, a press outside, and a choice of language or the way out close it", () => {
+test("the menu never opens by hover, whatever the pointer or the time; a press of its button opens it, a second press, Esc, a press outside, and a choice of language close it", () => {
 	const r = menuRig();
 	assert.equal(r.btn.getAttribute("aria-expanded"), "false");
 	assert.equal(r.host.handlers.pointerenter, undefined, "no hover handler is listening");
@@ -95,11 +95,9 @@ test("the menu never opens by hover, whatever the pointer or the time; a press o
 	r.btn.click();
 	for (const on of page.on.pointerdown ?? []) on({ target: r.host });
 	assert.equal(r.m.isOpen(), false, "so does a press on the veil, which the host draws and takes, so the press never reaches the card under it (ZVL-F002)");
-	for (const label of ["正體中文", "Leave Zen"]) {
-		r.btn.click();
-		(label === "Leave Zen" ? r.host.all((e) => e.getAttribute("class") === "zen-leave")[0]! : r.by(label)).click();
-		assert.equal(r.m.isOpen(), false, `choosing ${label} closes it`);
-	}
+	r.btn.click();
+	r.by("正體中文").click();
+	assert.equal(r.m.isOpen(), false, "choosing a language closes it");
 	r.btn.click();
 	for (const cls of ["effects", "background"] as const) {
 		r.sw$(cls).click();
@@ -126,8 +124,8 @@ test("the menu never opens by hover, whatever the pointer or the time; a press o
 test("an open menu traps Tab inside, and a press outside closes it", () => {
 	const r = menuRig();
 	r.btn.click();
-	const stops = r.host.all((e) => e.tagName === "button" || e.tagName === "input").filter((e) => e !== r.btn);
-	assert.ok(stops.length >= 8, "language, sound effects (switch, Try, volume), background sound (switch, volume), and the way out");
+	const stops = r.host.all((e) => ["button", "input", "a"].includes(e.tagName)).filter((e) => e !== r.btn);
+	assert.ok(stops.length >= 8, "language, sound effects (switch, Try, volume), background sound (switch, volume), and Teams");
 	page.focused = stops.at(-1);
 	r.key("Tab");
 	assert.equal(page.focused, stops[0], "past the last control it wraps to the first");
@@ -137,7 +135,7 @@ test("an open menu traps Tab inside, and a press outside closes it", () => {
 	assert.equal(r.m.isOpen(), false);
 });
 
-test("each row acts through the settings page's own function or store: language, each sound class's switch and volume, and the way out; there is no theme row (O4)", () => {
+test("each row acts through the settings page's own function or store: language, each sound class's switch and volume; there is no theme row (O4) and no way out (the mode switch is on the page)", () => {
 	const r = menuRig();
 	r.btn.click();
 	r.by("正體中文").click();
@@ -150,8 +148,7 @@ test("each row acts through the settings page's own function or store: language,
 	r.vol$("background").oninput?.();
 	(r.vol$("background") as unknown as { onchange?: () => void }).onchange?.();
 	assert.equal(r.host.all((e) => e.tagName === "button" && ["Auto", "Standard", "Geek", "Raven Keep"].includes(text(e))).length, 0, "no theme row");
-	r.by("Leave Zen (Esc Esc)").click();
-	assert.deepEqual(r.calls.filter((c) => !c.endsWith("-try")), ["lang:zh-TW", "effects:true", "effects-volume:35", "background:true", "background-volume:15", "leave"]);
+	assert.deepEqual(r.calls.filter((c) => !c.endsWith("-try")), ["lang:zh-TW", "effects:true", "effects-volume:35", "background:true", "background-volume:15"]);
 	assert.deepEqual(r.calls.filter((c) => c.endsWith("-try")), ["effects-try", "background-try"], "a release of either volume plays its class's sample");
 	assert.deepEqual([r.st.get(KEYS.effects), r.st.get(KEYS.effectsVolume), r.st.get(KEYS.background), r.st.get(KEYS.backgroundVolume)], ["1", "35", "1", "15"], "each class's own keys");
 	const read = createPrefs(r.st);
@@ -325,7 +322,7 @@ test("the Japanese original shows under the source when a line has one, in a lan
 test("the words: the new keys exist in both languages with the boss's copy, and zen_nothing is gone", () => {
 	const read = (f: string) => JSON.parse(readFileSync(new URL(`../gui/messages/${f}.json`, import.meta.url), "utf8")) as Record<string, string>;
 	const zh = read("zh-TW"), en = read("en");
-	const want: Record<string, string> = { zen_back_title: "回到禪", zen_leave_title: "離開禪（Esc Esc）", zen_esc_hint: "再按一次 Esc 離開禪", zen_enter: "禪", zen_enter_title: "進入禪（一次只看一件待辦）", zen_asks: "{name} 想問你", zen_not_now: "晚點再說", zen_open_terminal: "開啟終端機", zen_term_esc_hint: "再按一次 Esc 回到禪", zen_elsewhere: "已經在別處回好了", zen_pause: "吸一口氣", zen_fullscreen: "全螢幕", zen_fullscreen_exit: "離開全螢幕", zen_add_home: "想全螢幕，可以把這頁加入主畫面。" };
+	const want: Record<string, string> = { zen_back_title: "回到禪", mode_zen_title: "禪：一次只看一件待辦", zen_asks: "{name} 想問你", zen_not_now: "晚點再說", zen_open_terminal: "開啟終端機", zen_term_esc_hint: "再按一次 Esc 回到禪", zen_elsewhere: "已經在別處回好了", zen_pause: "吸一口氣", zen_fullscreen: "全螢幕", zen_fullscreen_exit: "離開全螢幕", zen_add_home: "想全螢幕，可以把這頁加入主畫面。" };
 	for (const [k, v] of Object.entries(want)) {
 		assert.equal(zh[k], v, k);
 		assert.ok(en[k] && en[k] !== v, `${k} has its English`);
@@ -336,45 +333,40 @@ test("the words: the new keys exist in both languages with the boss's copy, and 
 	assert.ok(!/[\u4e00-\u9fff]/.test(Object.entries(en).filter(([k]) => k.startsWith("zen_")).map(([, v]) => v).join("")), "the English words are English");
 });
 
-test("Zen's Esc table: the menu first, then a field with text, an item, an empty field, and last the pair that leaves", async () => {
-	const { escStep, ESC_MS } = await import("../gui/zenkeys.ts");
-	assert.equal(ESC_MS, 600);
-	const none = { menu: false, field: "none", item: false, armed: false } as const;
-	assert.equal(escStep({ ...none, menu: true, field: "text", item: true, armed: true }), "menu", "an open menu takes it before anything");
+test("Zen's Esc table: the menu first, then a field with text, an item, an empty field, and nothing after them: Esc never leaves Zen", async () => {
+	const { escStep } = await import("../gui/zenkeys.ts");
+	const none = { menu: false, field: "none", item: false } as const;
+	assert.equal(escStep({ ...none, menu: true, field: "text", item: true }), "menu", "an open menu takes it before anything");
 	assert.equal(escStep({ ...none, field: "text", item: true }), "blur", "text in a field comes before the card");
 	assert.equal(escStep({ ...none, field: "empty", item: true }), "item", "an empty field does not stand in a card's way");
-	assert.equal(escStep({ ...none, item: true, armed: true }), "item", "on a card the pair never forms");
+	assert.equal(escStep({ ...none, item: true }), "item", "a card is Esc's before an empty screen");
 	assert.equal(escStep({ ...none, reply: true, field: "text", item: true }), "reply", "a wait card's open answer box folds first, the draft kept, and the card stays");
 	assert.equal(escStep({ ...none, reply: true, field: "empty", item: true }), "reply");
 	assert.equal(escStep({ ...none, reply: true, menu: true }), "menu", "an open menu is before it");
 	assert.equal(escStep({ ...none, reply: true, history: true }), "history");
 	assert.equal(escStep({ ...none, reply: true, repeat: true }), "none");
 	assert.equal(escStep({ ...none, field: "empty" }), "blur", "on the companion an empty field is let go of");
-	assert.equal(escStep(none), "hint");
-	assert.equal(escStep({ ...none, armed: true }), "leave");
-	assert.equal(escStep({ ...none, armed: true, repeat: true }), "none", "a held key is nothing");
+	assert.equal(escStep(none), "none", "nothing took it: Esc does nothing, however often (the mode switch leaves Zen)");
 	assert.equal(escStep({ ...none, menu: true, repeat: true }), "none");
 });
 
 test("Esc's head row (docs/specs/2026-11-04-head-tower.md): after the menu and the open history, before a field with text or a card; an unfolded input is folded and nothing else happens", async () => {
 	const { escStep } = await import("../gui/zenkeys.ts");
-	const none = { menu: false, field: "none", item: false, armed: false } as const;
+	const none = { menu: false, field: "none", item: false } as const;
 	assert.equal(escStep({ ...none, head: true }), "head", "the input is unfolded: Esc folds it");
 	assert.equal(escStep({ ...none, head: true, field: "text" }), "head", "with a draft in the box too: the draft is kept, the box folds, the focus is not just let go of");
-	assert.equal(escStep({ ...none, head: true, field: "empty", armed: true }), "head", "and the pair that leaves does not form");
+	assert.equal(escStep({ ...none, head: true, field: "empty" }), "head", "with the box empty too");
 	assert.equal(escStep({ ...none, head: true, history: true, field: "text" }), "history", "the history open on the circle is the history row's, which comes first");
 	assert.equal(escStep({ ...none, head: true, menu: true }), "menu", "the menu comes before it");
 	assert.equal(escStep({ ...none, head: true, repeat: true }), "none", "a held key is nothing");
 	assert.equal(escStep({ ...none, head: false, field: "text" }), "blur", "no input unfolded: the rows are as they were");
 });
 
-test("Esc's rest row (docs/specs/2026-11-04-head-tower.md, Resting the strip): after every row that holds something open and an empty field, before the hint and the pair that leaves", async () => {
+test("Esc's rest row (docs/specs/2026-11-04-head-tower.md, Resting the strip): after every row that holds something open and an empty field, and last", async () => {
 	const { escStep } = await import("../gui/zenkeys.ts");
-	const none = { menu: false, field: "none", item: false, armed: false } as const;
+	const none = { menu: false, field: "none", item: false } as const;
 	assert.equal(escStep({ ...none, rest: true }), "rest", "lines are clear under the circle: Esc rests the strip");
-	assert.equal(escStep({ ...none, rest: true, armed: true }), "rest", "and the pair that leaves does not form while there is something to rest");
-	assert.equal(escStep({ ...none, rest: false }), "hint", "a strip already at rest: the rows are as they were");
-	assert.equal(escStep({ ...none, rest: false, armed: true }), "leave");
+	assert.equal(escStep({ ...none, rest: false }), "none", "a strip already at rest: nothing is left for Esc");
 	assert.equal(escStep({ ...none, rest: true, menu: true }), "menu", "the menu comes first");
 	assert.equal(escStep({ ...none, rest: true, history: true }), "history");
 	assert.equal(escStep({ ...none, rest: true, head: true }), "head", "an unfolded input folds before the strip rests");
@@ -388,7 +380,7 @@ test("an open menu redraws each class's switch and volume when another tab chang
 	const told: (() => void)[] = [];
 	let sound = false, volume = 60;
 	const cls = { on: () => sound, volume: () => volume, set: () => {}, setVolume: () => {}, try: () => {}, onChange: (fn: () => void) => void told.push(fn) };
-	const m = mountMenu({ sound: { effects: cls, background: { ...cls, on: () => false, volume: () => 5 } } }, () => {});
+	const m = mountMenu({ sound: { effects: cls, background: { ...cls, on: () => false, volume: () => 5 } } });
 	page.body.replaceChildren(m.el as unknown as El);
 	const host = m.el as unknown as El, on = host.all((e) => e.getAttribute("class") === "zen-opt")[0]!;
 	const vol = host.all((e) => e.tagName === "input")[0]!;

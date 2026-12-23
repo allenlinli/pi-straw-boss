@@ -68,6 +68,7 @@ export function createStack<F>(io: StackIO<F>) {
 			}
 			draw();
 		},
+		enter: () => void (open.length && io.enter(open.at(-1)!.alert)), // the page is shown again after Zen had it: the top dialog takes the focus as it did when it opened
 		/** Draws again with the same models, for what the page knows that the models do not (the stream state). */
 		redraw: draw,
 		/** The user opens a dialog (raised to the top if it is open already). `user` false opens it beneath the top one, without focus. */

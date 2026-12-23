@@ -4,18 +4,18 @@ import { usage } from "./linkusage.ts";
 import { m } from "./sentences.ts";
 import type { Switch } from "./notify.ts";
 
-// Zen's corner menu: one quiet button that opens a small panel of the settings a page in Zen would otherwise have to leave for (language, sound effects, background sound, the way out of Zen). Every row
+// Zen's corner menu: one quiet button that opens a small panel of the settings a page in Zen would otherwise have to leave for (language, sound effects, background sound). Every row
 // calls what the settings page calls, so the two never disagree. The theme is the settings page's alone: one picked here would show only after leaving, which reads as a broken pick (docs/specs/2026-11-26-storybook-theme/spec.md O4).
 // It opens only on a press of its button (a click, a tap, Enter, or Space), never on hover, and takes the focus inside. It closes on Esc,
-// a second press of the button, a press outside, and a choice of language or the way out (the sound switches and volumes stay, so a volume can be set after its switch).
+// a second press of the button, a press outside, and a choice of language (the sound switches and volumes stay, so a volume can be set after its switch).
 
 export interface MenuDeps {
 	language?: { get(): string; names(): { id: string; name: string }[]; set(id: string): void };
 	/** The two sound classes as the settings page has them (notify.ts). `all` is the effects' Try button: Zen's three effects in turn. */
 	sound?: { effects: Switch & { all?(): void }; background: Switch };
 }
-export function mountMenu(deps: MenuDeps, leave: () => void) {
-	const button = h("button", { type: "button", class: "zen-menubtn", "aria-haspopup": "true", "aria-expanded": "false", "aria-label": m.zen_menu(), title: m.zen_menu() }, "…");
+export function mountMenu(deps: MenuDeps) {
+	const button = h("button", { type: "button", class: "zen-menubtn", "aria-haspopup": "true", "aria-expanded": "false", "aria-label": m.zen_menu(), title: m.zen_menu() }, "⋯"); // the page's own menu sign (menu.ts), whose dots stand at the middle of the line, level with the icons beside it
 	const panel = h("div", { class: "zen-menu", role: "group", "aria-label": m.zen_menu(), hidden: "" }), host = h("div", { class: "zen-menuhost" }, button, panel);
 	const redraw: (() => void)[] = [], controls: HTMLElement[] = [];
 	const row = (label: string, ...ctl: HTMLElement[]) => (controls.push(...ctl), h("div", { class: "zen-row" }, h("span", { class: "zen-rowlab" }, label), h("span", { class: "zen-ctl" }, ...ctl)));
@@ -48,10 +48,7 @@ export function mountMenu(deps: MenuDeps, leave: () => void) {
 	teams.onclick = () => { close(); }; // The router suspends Zen for Settings, without changing the saved mode.
 	controls.push(teams);
 	panel.append(teams);
-	const away = h("button", { type: "button", class: "zen-leave" }, m.zen_leave_title());
-	away.onclick = () => (leave(), close());
-	controls.push(away);
-	panel.append(h("div", { class: "zen-row" }, away), h("div", { class: "zen-music", hidden: "" })); // the music rows (on or off, track, the catalogue) take this slot in Z6
+	panel.append(h("div", { class: "zen-music", hidden: "" })); // the music rows (on or off, track, the catalogue) take this slot in Z6
 	let open = false;
 	const show = () => {
 		[open, panel.hidden] = [true, false];

@@ -14,7 +14,7 @@ export const REST_MS = 10 * 60_000, OUTCOME_MS = 1200, HOLD_MS = 30_000, PAUSE_M
 /** The same tool call that had no relayed dialog when the card was taken and has one now (the relay is a step behind Herdr's `blocked`, src/ask.ts): the same question, now answerable, not another one. */
 const gained = (was: Alert, now: Alert) => was.key === now.key && was.pending?.callId !== undefined && was.pending.callId === now.pending?.callId && !was.pending.answer && Boolean(now.pending.answer) && cardSig(was) === cardSig(now);
 /** What changes an item's question: its dialog (and digest), else its tool call; a trust question has its digest in its key, a Link confirm its request. An item that changes it is another question: a rest ends, and a card on the screen is settled, not swapped. */
-const questionOf = (a: Alert) => `${a.key}|${a.pending?.answer ? `${a.pending.answer.dialog}:${a.pending.answer.digest}` : (a.pending?.callId ?? "")}|${cardSig(a)}`;
+export const questionOf = (a: Alert) => `${a.key}|${a.pending?.answer ? `${a.pending.answer.dialog}:${a.pending.answer.digest}` : (a.pending?.callId ?? "")}|${cardSig(a)}`;
 
 /**
  * Whether an item blocks an agent that cannot go on until the boss answers (Z-D18, docs/specs/2026-11-01-zen-view.md, Blocking first): a unit that waits or has a dialog, a trust question, a question a box forwarded, a teammate's confirm. A tower's wait, a pair request, and a memory
@@ -56,7 +56,7 @@ export function createZen({ now, covered, endOf }: ZenDeps) {
 	/** The cards that wait for the boss to take them: the eligible ones but the one on the screen (a card that is shown, even one that has just ended, is not counted behind itself). */
 	const queued = () => eligible().filter((a) => screen.kind !== "item" || a.key !== screen.item.key);
 	const take = (item: Alert) => ((screen = { kind: "item", item }), (quiet = knocked = false), (sound = "bowl"));
-	/** The card the boss's accepted answer is followed by (Z-D22): the next in the order Enter takes among those queued when the answer was accepted (`lined`), never the unit's own next question under the key just answered (it waits for Enter), and none on a page that is hidden, that Zen was left from (`left`: every visit starts at the breath, Z-D16), or that has something opened over the card. */
+	/** The card the boss's accepted answer is followed by (Z-D22): the next in the order Enter takes among those queued when the answer was accepted (`lined`), never the unit's own next question under the key just answered (it waits for Enter), and none on a page that is hidden, that Zen was left from (`left`: he comes back to the breath), or that has something opened over the card. */
 	const after = () => (hidden || left || covered?.() ? undefined : eligible().find((a) => lined.has(a.key) && a.key !== (screen as Extract<Screen, { kind: "item" }>).item.key));
 	const pause = () => ((screen = { kind: "pause" }), (until = now() + PAUSE_MS));
 	/** The card on the screen is settled: it stays (`outcome`), and only the boss's answer, Not now, or Esc takes it away. `answered` runs for 1.2 s, the others until closed (`until` 0: no timer). */
@@ -67,7 +67,7 @@ export function createZen({ now, covered, endOf }: ZenDeps) {
 		for (const [k, r] of rests) if (r.until <= now() || !open.has(k) || questionOf(open.get(k)!) !== r.q) rests.delete(k);
 		if (screen.kind === "item") {
 			const cur = alerts.get(screen.item.key), live = Boolean(cur && rankOf(cur) === 0 && cur.mark !== "error" && (questionOf(cur) === questionOf(screen.item) || gained(screen.item, cur))); // the same question, still asked
-			if (screen.outcome === "answered") { if (back) left = true; // Zen was shown again while the answer's outcome was unsettled: the visit starts at the breath, and the outcome ends in the pause
+			if (screen.outcome === "answered") { if (back) left = true; // Zen was shown again while the answer's outcome was unsettled: he comes back to the breath, and the outcome ends in the pause
 				if (until <= now()) { const n = after(); n ? (take(n), (chain = true)) : pause(); } } // the boss answered: the next card, as if he had pressed Enter for it, or the pause
 			else if (live && screen.outcome !== "error") screen = { kind: "item", item: cur! }; // a held card whose question is listed again (a snapshot that missed it) is live again
 			else if (back) screen = { kind: "companion" }; // the item was on the screen when Zen was left and has ended since (answered in Standard, or closed): no card, no knock, and no line about it

@@ -4,7 +4,7 @@ import type { Net, Unit } from "../src/net.ts";
 import type { Mark } from "../src/netdata.ts";
 import { RULES, rulesOf } from "../gui/faces.ts";
 import { activityOf } from "../gui/zenunits.ts";
-import { type Face, MODES, VIEWS } from "../src/views.ts";
+import { type Face, MODE_FACES, VIEWS } from "../src/views.ts";
 
 // The rules table (gui/faces.ts) is the one place that says what a view does beyond its skin, as typegate.test.ts is for the server's typing rule: each row is written out in full, so a changed cell fails here and nowhere else.
 const STANDARD = { count: true, signal: true, announce: "arrivals", keys: "dialogs", drawer: true, calm: true, chime: true, escape: "stay" } as const;
@@ -36,7 +36,7 @@ test("rulesOf reads the face's row: Zen's while it shows, the theme's otherwise 
 });
 
 test("every face (each theme and the mode Zen) has a row, and no row has a field another lacks", () => {
-	const views: Face[] = [...VIEWS, ...MODES];
+	const views: Face[] = [...VIEWS, ...MODE_FACES];
 	assert.deepEqual(Object.keys(RULES).sort(), [...views].sort());
 	for (const v of views) assert.deepEqual(Object.keys(RULES[v]).sort(), Object.keys(STANDARD).sort(), v);
 });

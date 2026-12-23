@@ -398,6 +398,8 @@ export interface Page { show(net: Net): void; stats(net: Net): void; layout(): v
 // not observed itself: a span changes its height inside that observer's report, which the browser would defer with an error; the links and the
 // overview are drawn again on the next frame instead, after every card's report and every resize of the window.
 const ROW = 2, GAP = 20;
+/** A card takes the rows its height needs. One that is not laid out (Zen, or another route, has the page) reports no height and keeps its rows, so the map has its height back at once and the page can be scrolled where it was. */
+export const span = (card: HTMLElement, height: number) => void (height && (card.style.gridRowEnd = `span ${Math.ceil((height + GAP) / ROW)}`));
 
 export function mountPage(): Page {
 	const [map, bases, links, dots] = [byId("map", HTMLElement), byId("bases", HTMLElement), byId("links", SVGSVGElement), byId("packets", HTMLElement)];
@@ -405,7 +407,7 @@ export function mountPage(): Page {
 	const minimap = mountMinimap(map, bases), layout = () => (minimap(), !map.hidden && wire(map, bases, links, dots, still));
 	let queued = 0;
 	const later = () => (queued ||= requestAnimationFrame(() => ((queued = 0), layout())));
-	const pack = new ResizeObserver((all) => (all.forEach(({ target, borderBoxSize }) => ((target as HTMLElement).style.gridRowEnd = `span ${Math.ceil((borderBoxSize[0]!.blockSize + GAP) / ROW)}`)), later()));
+	const pack = new ResizeObserver((all) => (all.forEach(({ target, borderBoxSize }) => span(target as HTMLElement, borderBoxSize[0]!.blockSize)), later()));
 	setInterval(() => document.querySelectorAll<HTMLElement>(".age[data-since]").forEach((el) => age(el, Number(el.dataset.since))), 15_000); // the cards' clocks
 	addEventListener("resize", later);
 	// The header's height, for what sits under it (the side column, the tiles, the dialogs, the comms' height): it wraps on a narrow window, and a theme's border or padding changes it (the border box is the one watched, as it is the one read).

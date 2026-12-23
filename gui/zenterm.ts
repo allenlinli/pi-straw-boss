@@ -6,7 +6,7 @@ import { m } from "./sentences.ts";
 import { locate } from "./scene.ts";
 import type { StepOpen } from "./terminalthen.ts";
 import { termHold } from "./towerturns.ts";
-import { ESC_MS, termStep } from "./zenkeys.ts";
+import { TERM_ESC_MS, termStep } from "./zenkeys.ts";
 import { type Done, draw, type Layer, type Open } from "./zenhost.ts";
 import type { Term, TermKit } from "./zentypes.ts";
 
@@ -118,7 +118,7 @@ export function mountZenTerm(root: HTMLElement, deps: ZenTermDeps) {
 		escape(e: { preventDefault(): void; repeat?: boolean }) {
 			if (!cur) return false;
 			const at = document.activeElement as HTMLElement | null, sink = Boolean(at && cur.host.contains(at) && (at.getAttribute?.("class") ?? "").split(" ").includes("term-sink")), typing = sink && at?.dataset?.pad !== "off"; // a dead terminal (stale, ended, paused) takes no Esc: it is the layer's
-			const step = termStep({ typing, armed: escAt !== undefined && deps.now() - escAt < ESC_MS, repeat: e.repeat });
+			const step = termStep({ typing, armed: escAt !== undefined && deps.now() - escAt < TERM_ESC_MS, repeat: e.repeat });
 			if (step === "pass") return false;
 			e.preventDefault();
 			if (step === "leave") close();
@@ -128,7 +128,7 @@ export function mountZenTerm(root: HTMLElement, deps: ZenTermDeps) {
 				const { hint } = cur;
 				hint.textContent = m.zen_term_esc_hint();
 				hint.dataset.on = "";
-				const fade = deps.later(() => delete hint.dataset.on, ESC_MS), gone = deps.later(clearEsc, ESC_MS + 400); // the line fades as the window closes (zen.css), and its words go after
+				const fade = deps.later(() => delete hint.dataset.on, TERM_ESC_MS), gone = deps.later(clearEsc, TERM_ESC_MS + 400); // the line fades as the window closes (zen.css), and its words go after
 				stopEsc = () => (fade(), gone());
 			}
 			return true;

@@ -9,6 +9,7 @@ import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontex
 import { isAbsolute, join } from "node:path";
 import { trainRestartRule } from "./carrestartrule.ts";
 import type { TodoLife } from "./cartodos.ts";
+import { type Fate, fateOf } from "./carfate.ts";
 import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
@@ -73,11 +74,10 @@ export class CarBook {
 	onState(fn: () => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 	/** Only confirmed current lives; archived rides and unconfirmed restart history are not board facts. */
 	waitCars(): CarFile[] { return [...this.cars.values()].flatMap(held => [...held].flatMap(([k, h]) => k.includes(PAST) ? [] : [h.file])); }
-	/** Where the car of a `car:` link is, a car the start took back too: still riding, home with the reason, or landed; undefined for one this book does not know (any more). */
-	fate(link: string): "rides" | "landed" | { back: string } | undefined {
+	/** Where the car of a `car:` link is, a car the start took back too: still riding, home with the reason, or landed; undefined for one this book does not know (any more), or whose end a start cut: the files answer then (carfate.ts). */
+	fate(link: string): Fate {
 		const head = link.replace(/^car:/, ""), known = [...this.waitCars().map((file) => ({ file, endedAt: undefined })), ...[...this.unconfirmed.values()].map((u) => ({ file: u.delivery?.file ?? u.file, endedAt: u.endedAt }))].filter(({ file }) => file.car.head.startsWith(head));
-		const ends = known.map(({ file, endedAt }) => endOf(file) ?? (endedAt ? undefined : "rides" as const)), back = ends.find((e): e is StateEntry => typeof e === "object" && e.state !== "landed");
-		return ends.includes("rides") ? "rides" : back ? { back: `${back.state}: ${String(back.reason)}` } : known.length ? "landed" : undefined;
+		return fateOf(known.map(({ file, endedAt }) => ({ file, unread: endedAt !== undefined && !endOf(file) })));
 	}
 	private readonly registration: CarRegistration;
 	private forwards: ForwardRecord[] = [];

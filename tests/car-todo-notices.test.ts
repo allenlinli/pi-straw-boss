@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { poolKey, readItems } from "../src/pool/store.ts";
+import { claimItem, poolKey, postItem, readItems, updateItem } from "../src/pool/store.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import { CarNotices, type Intercom } from "../src/server/carnotices.ts";
-import { postSteps } from "../src/server/carsteps.ts";
+import { postSteps, ridingItem } from "../src/server/carsteps.ts";
 import { CarTodos, type Move } from "../src/server/cartodos.ts";
 import { readBook } from "../src/server/logbook.ts";
 import { slipBlock } from "./train-guard-rig.ts";
@@ -33,7 +33,7 @@ async function world(o: { then?: string[]; todo?: string; successor?: Record<str
 	const start = (book: CarBook) => {
 		w.cars.book = book;
 		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor }));
-		return new CarNotices({ book, todos, successor, now: w.now, intercom: () => intercom, tower: () => "sb-tower-wa", wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, post: async (file, entry) => postSteps(w.stateDir, o.pool === false ? undefined : checkout, file, entry, `session:${file.coordinator}`, w.now()) });
+		return new CarNotices({ book, todos, successor, now: w.now, intercom: () => intercom, tower: () => "sb-tower-wa", wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file), post: async (file, entry) => postSteps(w.stateDir, o.pool === false ? undefined : checkout, file, entry, `session:${file.coordinator}`, w.now()) });
 	};
 	let notices = start(w.book);
 	w.tick(60 * SECOND); // the sessions have had their time to ask since the start
@@ -149,10 +149,15 @@ for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a la
 	assert.deepEqual(full.sent.map((s) => s.to), ["sb-tower-wa"], "no pool: the tower routes the steps");
 	assert.match(full.sent[0]!.text, /check ws01/);
 
-	const back = await gone({});
-	await back.set("returned"); await settle(back);
-	assert.deepEqual(back.sent.map((s) => s.to), ["sb-tower-wa"]);
-	assert.match(back.sent[0]!.text, /gate red/);
+	for (const pooled of [false, true]) {
+		const back = await gone({}), { stateDir } = back.w, it = postItem(stateDir, { project: back.checkout, task: { subject: "the fix" }, by: "boss", now: back.w.now() });
+		claimItem(stateDir, poolKey(back.checkout).key, it.id, { by: COORD, now: back.w.now() });
+		if (pooled) updateItem(stateDir, poolKey(back.checkout).key, it.id, 1, (x) => ({ ...x, claim: { ...x.claim!, cars: [`car:${SHA_A}`] } }));
+		await back.set("returned"); await settle(back);
+		assert.deepEqual(back.sent.map((s) => s.to), ["sb-tower-wa"]);
+		assert.match(back.sent[0]!.text, /gate red/);
+		assert.match(back.sent[0]!.text, pooled ? new RegExp(`${it.id} opens again with the reason: place that one, no second copy`) : /Route rework to the main/, "one place hands the work out again");
+	}
 });
 
 test("a successor that took the list over gets the moves and the words", async () => {

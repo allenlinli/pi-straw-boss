@@ -1,9 +1,10 @@
 import type { Kit } from "../state.ts";
+import { snapshotOfBranch } from "../todo.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "../todoledger.ts";
 import { ridingLinks } from "../todo/handed.ts";
 import { holdsFor } from "./lineage.ts";
 import { type Item, nextDue, staleText } from "./rule.ts";
-import { finishItem, handItem, readItem, returnItem } from "./store.ts";
+import { finishItem, handItem, readItem, returnItem, updateItem } from "./store.ts";
 import { mirrorCopy } from './waitstore.ts';
 import { poolMark, type PoolMark } from './waits.ts';
 import { changedWaitRefusal, moveWaitRefusal } from './waitguard.ts';
@@ -22,6 +23,24 @@ export function current(stateDir: string, it: Item | undefined, m: PoolMark, ses
 	return (it.claims ?? 0) === m.claim && it.last?.outcome === "done" && it.last.by !== undefined && holdsFor(stateDir, it.last.by, session);
 }
 const holder = (it: Item) => it.claim?.by.slice(0, 8);
+/** The item whose claim the copy `t` is, while `session` holds it. */
+function heldBy(stateDir: string, t: unknown, session: string): { m: PoolMark; it: Item } | undefined {
+	const m = poolMark(t), it = m && readItem(stateDir, m.key, m.item);
+	return m && it?.state === "claimed" && it.claim?.n === m.claim && holdsFor(stateDir, it.claim.by, session) ? { m, it } : undefined;
+}
+/** The claim says which cars its work rides in, as its copy does. */
+function noteCars(stateDir: string, { m, it }: { m: PoolMark; it: Item }, cars: string[]): void {
+	if (JSON.stringify(it.claim!.cars ?? []) === JSON.stringify(cars)) return;
+	updateItem(stateDir, m.key, m.item, m.claim, (x) => (({ cars: _c, ...claim }) => ({ ...x, claim: { ...claim, ...(cars.length ? { cars } : {}) } }))(x.claim!));
+}
+/** A closing session's last word on its claims: its list goes with it, and a write that was busy at the hand-over is made now. Throws when one still cannot be written. */
+export function keepCars(stateDir: string, session: string, branch: readonly unknown[]): void {
+	const tasks = (snapshotOfBranch(branch) as { tasks?: unknown } | undefined)?.tasks;
+	for (const t of Array.isArray(tasks) ? tasks : []) {
+		const cars = ridingLinks(t), held = cars.length ? heldBy(stateDir, t, session) : undefined;
+		if (held) noteCars(stateDir, held, cars);
+	}
+}
 
 export function registerPoolFence(kit: Kit, poster: () => string | undefined = () => undefined): void {
 	const { pi, cfg, guiDir, me } = kit;
@@ -52,18 +71,17 @@ export function registerPoolFence(kit: Kit, poster: () => string | undefined = (
 		if (!isObject(data) || !Array.isArray(data.tasks) || !me() || (data.sessionId !== undefined && data.sessionId !== me())) return;
 		const now = cfg.now();
 		for (const t of data.tasks) {
-			const m = poolMark(t);
-			if (!m || !isObject(t)) continue;
-			const it = readItem(guiDir, m.key, m.item);
-			if (!it || it.state !== "claimed" || it.claim?.n !== m.claim || !holdsFor(guiDir, it.claim.by, me())) continue;
+			const held = isObject(t) ? heldBy(guiDir, t, me()) : undefined;
+			if (!held || !isObject(t)) continue;
+			const { m, it } = held, cars = ridingLinks(t);
 			try {
 				if (t.status === "deleted" && isObject(t.moved) && typeof t.moved.to === "string") {
 					const to = t.moved.to;
 					handItem(guiDir, m.key, m.item, m.claim, to, now); // the record's holder moves with the claim (handOp, RV2-F001)
 				} else if (t.status === "deleted") returnItem(guiDir, m.key, m.item, { n: m.claim, now, why: "its holder deleted its copy", copy: t, ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}) });
-				else if (ridingLinks(t).length) continue; // handed over with its car: what waits for the item waits until the landing, and a return opens the copy again
+				else if (cars.length) noteCars(guiDir, held, cars); // handed over with its car: what waits for the item waits until the landing, and a return opens the copy again
 				else if (t.status === "completed") finishItem(guiDir, m.key, m.item, { n: m.claim, now, ...((sha) => (sha ? { sha } : {}))(shaOf(t)), evidence: t.evidence });
-				else mirrorCopy(guiDir, m.key, it, { subject: it.task.subject, metadata: isObject(t.metadata) ? t.metadata : undefined }, now);
+				else noteCars(guiDir, held, []), mirrorCopy(guiDir, m.key, it, { subject: it.task.subject, metadata: isObject(t.metadata) ? t.metadata : undefined }, now);
 			} catch { /* the server's lease look reads the journal */ }
 		}
 	});

@@ -46,6 +46,8 @@ export interface NoticeDeps {
 	after?(): Promise<void>;
 	/** What a sender still does after a landing goes to the pool when no session holds its list any more; false when the pool cannot take it. */
 	post?(file: CarFile, entry: StateEntry): Promise<boolean>;
+	/** The pool item that brings a returned car's work up again, when its sender claimed one for it. */
+	item?(file: CarFile): string | undefined;
 	/** Whether the direct path takes car slips and their notices (`towerRuns.direct`, docs/specs/2026-12-02-tower-direct.md): off, a coordinator that cannot be told goes to the tower as before. */
 	direct?(): boolean;
 }
@@ -220,10 +222,11 @@ export class CarNotices {
 			why = `${why}; its successor ${next} did not take it (${done.attempt.answer ?? done.attempt.outcome})`;
 		}
 		const to = this.d.tower(workspace), by = entry.by;
-		const rework = absent === "gone" && (state === "returned" || state === "dropped") ? ` Head: ${file.car.head}. ${ROUTE_REWORK}` : "";
+		const pooled = absent && state !== "landed" ? this.d.item?.(file) : undefined, route = pooled ? `Its pool item ${pooled} opens again with the reason: place that one, no second copy.` : ROUTE_REWORK;
+		const rework = absent === "gone" && (state === "returned" || state === "dropped") ? ` Head: ${file.car.head}. ${route}` : "";
 		const text = absent === "wrapped"
 			? state === "landed" ? `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head}: ${this.line(item)}. Its coordinator ${file.coordinator} wrapped and the pool did not take these steps: route them.`
-				: `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was ${state}: ${entry.reason}. Its coordinator ${file.coordinator} wrapped. ${ROUTE_REWORK}`
+				: `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was ${state}: ${entry.reason}. Its coordinator ${file.coordinator} wrapped. ${route}`
 			: `car ${file.car.tickets[0] ?? "?"} is ${state} (${project}/${file.app}) and its coordinator ${file.coordinator} could not be told: ${why}.${rework} The notice: ${this.line(item)}`;
 		const message = stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text);
 		let attempt: Attempt;

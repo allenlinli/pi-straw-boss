@@ -11,7 +11,7 @@ import { receiptAcceptance } from "../train/acceptfile.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
 import { waitDelivery } from './waitdelivery.ts';
 import { CarNotices, TICK_MS } from "./carnotices.ts";
-import { postSteps } from "./carsteps.ts";
+import { postSteps, ridingItem } from "./carsteps.ts";
 import { landingWord } from "./landingword.ts";
 import { linkEnds } from "./linkends.ts";
 import { seatMain } from "../seat.ts";
@@ -168,7 +168,7 @@ export function startCars(o: StartCars): Cars {
 		try { return postSteps(o.slot.stateDir, checkout, file, entry, `session:${file.coordinator}`, o.now()); } catch (error) { o.log("cars-steps", { error: (error as Error).message.slice(0, 200) }); return false; }
 	};
 	const releaser = async (project: string) => ((sessions) => sessions && panes(o.run).then((ps) => seatMain(o.slot.stateDir, "releasers", project, "releaser", sessions, ps)?.session.id))(await o.client()?.listSessions());
-	notices = new CarNotices({ book, todos, post, after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
+	notices = new CarNotices({ book, todos, post, item: (file) => ridingItem(o.slot.stateDir, file), after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
 	notices.start();
 	o.stops.push(() => notices?.stop());
 	// The received cars the saved copy brought back are taken back, or returned, once the broker can say who is live (todo #256); the look stops when none is left.

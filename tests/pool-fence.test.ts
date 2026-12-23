@@ -138,11 +138,11 @@ test("a claimed todo handed over with its car keeps its item until the car lands
 	assert.ok(!("refusal" in got));
 	await m.call("todo", { action: "import", path: got.file, append: true });
 	const [copy] = ledger.state.tasks, car = `car:${"a".repeat(40)}`, handedOver = { to: car, receipt: "r", line: "train 1224ha, car MP-1", at: "2026-12-24T00:00:00Z" };
-	const state = () => readItem(world.stateDir, key, it.id)!.state;
+	const state = () => readItem(world.stateDir, key, it.id)!.state, cars = () => readItem(world.stateDir, key, it.id)!.claim!.cars;
 	ledger.commit([{ ...copy!, status: "completed", handedOver } as never]);
-	assert.equal(state(), "claimed");
+	assert.deepEqual([state(), cars()], ["claimed", [car]]);
 	ledger.commit([{ ...copy!, status: "in_progress" }]);
-	assert.equal(state(), "claimed");
+	assert.deepEqual([state(), cars()], ["claimed", undefined]);
 	ledger.commit([{ ...copy!, status: "completed", handedOver } as never]);
 	ledger.commit([{ ...copy!, status: "completed", handedOver, settled: [{ link: car, line: "landed", at: "2026-12-24T01:00:00Z" }] } as never]);
 	assert.equal(state(), "done");

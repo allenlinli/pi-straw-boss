@@ -40,7 +40,20 @@
 	function phase(hours) {
 		return hours >= 6 && hours < 18 ? "day" : "night";
 	}
-	globalThis.sbBoot = { resolve: resolve, face: face, phase: phase };
+	/** The view of gui/router.ts `parseRoute`, as main.ts writes it on the body (the head page is the session view): the header's place follows it (style.css), so the mode switch stands still from the first frame. */
+	function route(rel) {
+		var at = rel.replace(/^\/+|\/+$/g, "").split("/");
+		if (at[0] === "settings") return "settings";
+		if (at[0] === "head" && !at[1]) return "session";
+		return at[0] !== "w" || !at[1] ? "map" : at[2] === "s" && at[3] ? "session" : "workspace";
+	}
+	globalThis.sbBoot = { resolve: resolve, face: face, phase: phase, route: route };
+	try {
+		var slot = route(location.pathname.slice(new URL(d.baseURI).pathname.length));
+		new MutationObserver(function (_, seen) {
+			if (d.body) (seen.disconnect(), (d.body.dataset.route = slot)); // the parser has just made the body: nothing is painted yet
+		}).observe(root, { childList: true });
+	} catch (e) {} // main.ts writes it a little later
 	try {
 		var stored = null, storedMode = null;
 		try {

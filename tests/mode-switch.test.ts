@@ -5,6 +5,7 @@ import { boot } from "./bootrun.ts";
 import { rulesOf } from "./css-rules.ts";
 import { El, page } from "./fake-dom.ts";
 import { mountModes } from "../gui/modeswitch.ts";
+import { formatRoute, parseRoute, type Route } from "../gui/router.ts";
 import { MODES, type ModeName } from "../src/views.ts";
 
 // The mode switch (gui/modeswitch.ts): one control for Dashboard and Zen, the same element in the same place in both (boss, 2026-12-24: 「就當成一般的模式切換」).
@@ -96,6 +97,14 @@ test("Zen keeps the header's box and shows the switch alone in it, so it stays o
 
 test("the first frame lights the right mode, before any script of the page runs", () => {
 	assert.deepEqual([boot("raven", false, null, { zen: "1" }).mode, boot("raven", false, null, { zen: "0" }).mode, boot("zen", false, null).mode, boot("zen", false, null, { zen: "0" }).mode, boot(null, false, null).mode], ["zen", "dashboard", "zen", "dashboard", "dashboard"]);
+});
+
+test("the switch stands where it stays from the first frame: the body has its route before anything is painted, as main.ts writes it later (zen-review-F005)", () => {
+	assert.match(read("main.ts"), /const slot = next\.view === "head" \? "session" : next\.view;[^\n]*\n\tdocument\.body\.dataset\.route = slot;/);
+	const slot = (rel: string) => ((r: Route) => (r.view === "head" ? "session" : r.view))(parseRoute(rel));
+	const paths = ["", ...([{ view: "workspace", ws: "w1" }, { view: "session", ws: "w1", key: "a/1" }, { view: "session", ws: "..", key: "s" }, { view: "head" }, { view: "settings" }, { view: "settings", section: "teams" }] as Route[]).map(formatRoute), "w", "w/", "w/w1/", "w/w1/s", "w/w1/x/y", "head/x", "settings/none", "nowhere"];
+	for (const path of paths) assert.equal(boot(null, false, null, { zen: "1", path }).route, slot(path), `/${path}`);
+	assert.equal(boot(null, false, null, { refuse: true, path: "w/w1" }).route, "workspace", "a refused storage changes nothing here");
 });
 
 test("one list of modes: each has its button, in that order, its lit rule, and its room in the width Zen keeps clear beside the switch (a third mode is one entry and its rule)", () => {

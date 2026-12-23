@@ -232,7 +232,6 @@ export function trainArchiver(d: ArchiverDeps) {
 			for (const code of names(leavingDir(stateDir, project)).filter(isCode)) try { await clear(project, code, ended); } catch (error) { failed(project, code, error); }
 			for (const code of [...ended.keys()]) {
 				if (stopped()) return moved;
-				if (inUse(project, code)) continue;
 				let gone = false;
 				try { gone = await move(project, code, ended); } catch (error) { failed(project, code, error); }
 				if (gone) (moved++, ended.delete(code), told.delete(keyOf(project, code)), await pause());

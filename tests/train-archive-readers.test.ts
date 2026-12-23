@@ -59,6 +59,10 @@ test("the page says there are more trains when finished ones are cut to make roo
 	assert.deepEqual([look().projects[0]!.trains.length, look().truncated], [64, undefined]);
 	plantTrain(dir, "2026-11-20-v", [], { steps: [step(1, "merge", "in_progress")] });
 	assert.deepEqual([look().projects[0]!.trains.length, look().truncated], [64, true]);
+	const all = newState(), of = () => readYards({ stateDir: all, now: () => NOW, alive: () => false }, { trains: [], mains: new Set(), integrators: new Set() })!;
+	for (let i = 0; i < 65; i++) plantTrain(all, code(i), []);
+	assert.equal(await archiver(all).look(), 65);
+	assert.deepEqual([of().projects[0]!.trains.length, of().truncated], [64, true], "with no live train at all");
 });
 
 test("a listing of the trainboards reads the live trains only, and an archived code cannot be used again", async () => {

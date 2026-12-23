@@ -86,6 +86,19 @@ for (const [minutes, places] of [[5, "its list"], [45, "the pool"]] as const) te
 	assert.match(m.msgs.join("\n"), /«use it» can go on: landed/);
 });
 
+test("settle5-F004 the steps are a todo already and the answer that says so was lost: a sender away for longer keeps them there", async () => {
+	const { t, m, id } = await claimed();
+	m.send(A, { todo: `#${id}`, then: "check ws01" });
+	await t.set("received", A); await settleDown(t, [m]);
+	await t.set("landed", A);
+	m.net.lose = 9;
+	await m.look();
+	assert.ok(m.tasks().some((x) => /check ws01/.test(x.description ?? "")));
+	m.record(); t.live.delete(m.id);
+	await away(t, 2 * HOUR);
+	assert.deepEqual(t.items().filter((x) => /check ws01/.test(x.task.description ?? "")), []);
+});
+
 for (const hours of [20, 30]) test(`settle5-F003 a received car nobody takes back, with a server start every ${hours} hours: the tower hears of it once`, async () => {
 	const { t, m, item, id } = await claimed();
 	m.send(A, { todo: `#${id}` });

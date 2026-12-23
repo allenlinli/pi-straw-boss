@@ -46,6 +46,8 @@ export interface NoticeDeps {
 	after?(): Promise<void>;
 	/** What a sender still does after a landing goes to the pool when no session holds its list any more; false when the pool cannot take it. */
 	post?(file: CarFile, entry: StateEntry, steps: Steps): Promise<boolean>;
+	/** Whether the sender's own list has them already. */
+	listed?(file: CarFile, steps: Steps): boolean;
 	/** The pool item that brings a returned car's work up again, when its sender claimed one for it. */
 	item?(file: CarFile): string | undefined;
 	/** Whether the direct path takes car slips and their notices (`towerRuns.direct`, docs/specs/2026-12-02-tower-direct.md): off, a coordinator that cannot be told goes to the tower as before. */
@@ -179,6 +181,7 @@ export class CarNotices {
 	private steps({ file, entry }: Item): Steps | undefined { return entry.state !== "landed" ? undefined : this.d.todos ? this.d.todos.steps(entry) : file.then?.length ? followUp([{ file, end: entry }]) : undefined; }
 	/** A state its sender has nothing to do about: the car is the train's, it is home and nothing is to follow, or a later car has its place. */
 	private needsNobody(item: Item): boolean { return item.entry.state === "received" || (item.entry.state === "landed" && !this.steps(item)) || this.d.todos?.replaced(item.entry)?.life !== undefined; }
+	private isListed(item: Item): boolean { const steps = this.steps(item); return steps !== undefined && this.d.listed?.(item.file, steps) === true; }
 	/** Whether the steps after a landing are a pool item now. */
 	private async toPool(item: Item): Promise<boolean> { const steps = this.steps(item); return steps !== undefined && await this.d.post?.(item.file, item.entry, steps) === true; }
 	/** A coordinator that could not be told: its successor hears it, else a state that needs nobody is recorded, steps after a landing go to the pool, and the rest goes to the tower. */
@@ -189,7 +192,7 @@ export class CarNotices {
 		// A slow reload is not an end: in the pool its steps would be somebody else's when it is back. No train waits meanwhile.
 		const missed = absent && entry.state === "landed" && this.steps(item) ? item.notice?.attempts.find((a) => a.outcome === "not-live") : undefined;
 		if (heir === undefined && missed && this.d.now() - Date.parse(missed.at) < STEPS_MS) return void (item.notice!.waivedAt || this.record(item, false, true));
-		if (heir === undefined && entry.state === "landed" && await this.toPool(item)) { this.d.todos?.close(entry, "posted", true); return this.record(item, true); }
+		if (heir === undefined && entry.state === "landed" && (this.isListed(item) || await this.toPool(item))) { this.d.todos?.close(entry, "posted", true); return this.record(item, true); }
 		await this.escalate(item, why, absent);
 	}
 	/** The live session the coordinator's work went on to; null when the broker cannot be asked. */

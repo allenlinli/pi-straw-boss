@@ -104,7 +104,7 @@ const left = (life: TodoLife): Rest | undefined => {
 	return life.file.then || life.file.todo || since || over?.id === undefined ? undefined : { id: over.id, ...(text ? { text } : {}) };
 };
 const restName = ({ id, text }: Rest) => (text ? `what is left of «${text.split("\n")[0]!.slice(0, 120)}»` : `what todo #${id} still names`);
-export interface Steps { subject: string; lines: string[] }
+export interface Steps { subject: string; lines: string[]; /** The links by which a list knows the todo of these steps, once a session was asked to make it. */ link?: string }
 /** What the sender still does after its cars landed, as a new todo; `rest`: the todo whose text alone says it, given whole, since who reads this may not have that todo's list. */
 export function followUp(cars: readonly Landing[]): Steps {
 	const all = cars.filter(owes), { file, rest } = all[0]!;

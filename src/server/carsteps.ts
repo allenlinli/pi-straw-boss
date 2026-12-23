@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { poolEnabled, postItemOnce, preparePost, readItems, readPools } from "../pool/store.ts";
-import { sameLink } from "../todo/handed.ts";
+import { lineageHead } from "../pool/lineage.ts";
+import { todoSnapshot } from "../peertargets.ts";
+import { readRecords } from "../roles.ts";
+import { idOfFile } from "../stragglerscan.ts";
+import { linksIn, sameLink } from "../todo/handed.ts";
 import type { CarFile, StateEntry } from "../train/cars.ts";
 import type { Slip } from "./carplace.ts";
 import { carLinkOf, type Steps } from "./cartodos.ts";
@@ -17,6 +21,12 @@ export function ridingItem(stateDir: string, file: CarFile, slips: readonly Slip
 	const uid = slips.find((s) => s.life?.file === file)?.todo ?? file.todo;
 	for (const { key } of readPools(stateDir)) for (const it of readItems(stateDir, key)) if (it.state === "claimed" && (it.claim?.cars?.some((l) => sameLink(l, carLinkOf(file))) || (uid !== undefined && it.claim?.uid === uid))) return it.id;
 	return undefined;
+}
+/** Whether the sender's list, or that of the session its work went on to, has these steps already: it made them a todo and was gone before the server heard of it. */
+export function stepsListed(stateDir: string, { coordinator }: CarFile, { link }: Steps): boolean {
+	const head = lineageHead(stateDir, coordinator), file = readRecords(stateDir).find(({ record }) => idOfFile(record.file) === head)?.record.file;
+	const list = link && file ? (todoSnapshot(file) as { tasks: { status?: string; source?: unknown }[] } | undefined) : undefined;
+	return list?.tasks.some((t) => t.status !== "deleted" && linksIn(t.source).join(" ") === link) ?? false;
 }
 /** What a sender whose list is closed still had to do after its car landed (docs/specs/2026-12-23-car-settle.md) becomes one pool item of the project its integrator works in; false when the pool is off or cannot take it. */
 export function postSteps(stateDir: string, checkout: string | undefined, file: CarFile, entry: StateEntry, { subject, lines }: Steps, by: string, now: number): boolean {

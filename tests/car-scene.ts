@@ -10,7 +10,7 @@ import { CarBook } from "../src/server/carbook.ts";
 import { diskFate } from "../src/server/carfate.ts";
 import { CarNotices, type Intercom } from "../src/server/carnotices.ts";
 import { rehydrator } from "../src/server/carrehydrate.ts";
-import { postSteps, ridingItem } from "../src/server/carsteps.ts";
+import { postSteps, ridingItem, stepsListed } from "../src/server/carsteps.ts";
 import { CarTodos } from "../src/server/cartodos.ts";
 import { linkEnds } from "../src/server/linkends.ts";
 import { createPoolWatch } from "../src/server/poolwatch.ts";
@@ -42,7 +42,7 @@ export async function scene(o: { pool?: boolean } = {}) {
 		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor, departures: () => book.departures(), over: linkEnds(w.stateDir, () => book.waitCars(), w.now) }));
 		return {
 			todos, back: rehydrator({ book, now: w.now, sessions: async () => [...live], successor: async (id) => successor(id), integrator: async () => INTEG, checkout: async () => project, check: () => [] }), whole: false,
-			notices: new CarNotices({ book, todos, successor, now: w.now, intercom: () => (net.off ? undefined : intercom), tower: () => TOWER, wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file, book.slips()), post: async (file, entry, steps) => o.pool !== false && postSteps(w.stateDir, project, file, entry, steps, `session:${file.coordinator}`, w.now()) }),
+			notices: new CarNotices({ book, todos, successor, now: w.now, intercom: () => (net.off ? undefined : intercom), tower: () => TOWER, wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(w.stateDir, file, steps), post: async (file, entry, steps) => o.pool !== false && postSteps(w.stateDir, project, file, entry, steps, `session:${file.coordinator}`, w.now()) }),
 			watch: createPoolWatch({ stateDir: w.stateDir, now: w.now, log: () => {}, tell: async (to, text) => live.has(to) && say(to, text), tellTower: async (_w, text) => say(TOWER, text), tellHead: async () => true, cwdOf: () => project, live: () => live, waitCars: () => book.waitCars(), slips: () => book.slips(), fate: (l) => book.fate(l) ?? diskFate(w.stateDir, l), todoFate: (r) => book.todoFate(r), settles: (s) => todos.settles(s), waitDelivery: async () => ({ live, tell: async (to, text) => say(to, text), tower: async (_w, text) => say(TOWER, text) }) }),
 		};
 	};

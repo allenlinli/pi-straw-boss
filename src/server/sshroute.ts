@@ -1,0 +1,45 @@
+import type { BookDeps, SshRoute } from "./carcontext.ts";
+
+// Where the user's ssh configuration sends a remote (issue #29). The fetch of a check reads no ssh_config (`-F /dev/null`, carmirror.ts `sshCommand`), so a `Host` alias or a key an entry names is unknown to it. What the entry says is read
+// with the remote instead, by `ssh -G` (it prints the options and connects to nothing), and given to the fetch as single options: host name, port, user, host key alias, identity files and agent. Nothing else of the configuration is taken: a proxy, a
+// known_hosts file, or a relaxed host key check of the entry stays out.
+
+/** `ssh -G`'s arguments for a remote git reaches by ssh, and which of user and port the URL gives itself; undefined for any other URL. */
+function target(url: string): { args: string[]; host: string; user: boolean; port: boolean } | undefined {
+	const m = /^ssh:\/\/(?:([^\s/@:]+)(?::[^\s/@]*)?@)?([A-Za-z0-9][A-Za-z0-9.-]*)(?::(\d{1,5}))?(?:\/|$)/i.exec(url) ?? (url.includes("://") ? null : /^(?:([A-Za-z0-9][A-Za-z0-9._-]*)@)?([A-Za-z0-9][A-Za-z0-9.-]*)():/.exec(url));
+	if (!m) return undefined;
+	const [, user, host, port] = m;
+	return { args: ["-G", ...(port ? ["-p", port] : []), ...(user ? ["-l", user] : []), "--", host!], host: host!, user: Boolean(user), port: Boolean(port) };
+}
+
+/** The route of a remote, or undefined when the URL is not ssh, ssh cannot say, or it names a host that is no plain name or IPv4 address (the fetch then knows the URL's own host only). */
+export async function sshRoute(url: string, ssh: BookDeps["ssh"]): Promise<SshRoute | undefined> {
+	const to = target(url);
+	if (!to || !ssh) return undefined;
+	let text: string;
+	try { text = await ssh(to.args); } catch { return undefined; }
+	const all = (name: string) => text.split(/\r?\n/).flatMap((l) => (l.startsWith(`${name} `) ? [l.slice(name.length + 1).trim()] : []));
+	const one = (name: string, ok: RegExp) => { const v = all(name)[0]; return v !== undefined && ok.test(v) ? v : undefined; };
+	const hostName = one("hostname", /^[A-Za-z0-9][A-Za-z0-9.-]*$/);
+	if (!hostName) return undefined;
+	const port = to.port ? undefined : one("port", /^\d{1,5}$/), user = to.user ? undefined : one("user", /^[^\s"-][^\s"]*$/);
+	const hostKeyAlias = one("hostkeyalias", /^[A-Za-z0-9[][A-Za-z0-9.:[\]-]*$/), agent = one("identityagent", /^[^"\p{Cc}]{1,1000}$/u);
+	return { hostName, ...(port ? { port } : {}), ...(user ? { user } : {}), ...(hostKeyAlias ? { hostKeyAlias } : {}), identityFiles: all("identityfile").filter((f) => /^[^"\p{Cc}]{1,1000}$/u.test(f)).slice(0, 32), ...(agent ? { identityAgent: agent } : {}) };
+}
+
+/** An scp-like remote without a user (`forge:acme/web.git`), which git reads as ssh: its host, when that is more than one letter (a Windows drive) and the rest is no `://` URL, `::` helper, or option. */
+export const bareHost = (url: string): string | undefined => (url.length > 500 ? undefined : /^([A-Za-z0-9][A-Za-z0-9.-]+):(?!\/\/)[^\s:-]\S*$/.exec(url)?.[1]);
+
+/** The place a route leads to, as one text to compare: the keys may change without the repository being another one. */
+export const routeTo = (r: SshRoute): string => `${r.user ? `${r.user}@` : ""}${r.hostName}${r.port ? `:${r.port}` : ""}${r.hostKeyAlias ? ` (host key of ${r.hostKeyAlias})` : ""}`;
+
+/** The ssh options of a route, `-o` values before any shell quoting. ssh takes the first value it is given of an option, and git puts the URL's own port and user behind these, so a route leaves out what the URL gives. */
+export function routeOptions(r: SshRoute): string[] {
+	const quoted = (v: string) => (/[\s'#\\]/.test(v) ? `"${v.replace(/\\/g, "\\\\")}"` : v);
+	return [
+		`HostName=${r.hostName}`, ...(r.port ? [`Port=${r.port}`] : []), ...(r.user ? [`User=${r.user}`] : []), ...(r.hostKeyAlias ? [`HostKeyAlias=${r.hostKeyAlias}`] : []),
+		...r.identityFiles.map((f) => `IdentityFile=${quoted(f)}`), ...(r.identityAgent ? [`IdentityAgent=${quoted(r.identityAgent)}`] : []),
+		// ssh notes each named key file that is not there; that line must not stand before git's reason (`firstLine`).
+		"LogLevel=ERROR",
+	];
+}

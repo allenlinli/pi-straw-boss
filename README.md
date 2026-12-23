@@ -17,7 +17,7 @@ On a paired device you can read the roster, but you review join requests on the 
 
 <p align="center"><img src="docs/gui-teams.png" width="49%" alt="The read-only team roster and a request to join from an unattended device"> <img src="docs/gui-zen-menu.png" width="49%" alt="The Zen menu shows that Straw Link is running and links to Teams"></p>
 
-<p align="center"><img src="docs/gui-phone-map.png" width="27%" alt="Teams above the map on a phone"> <img src="docs/gui-phone-teams.png" width="27%" alt="The paired phone shows each device’s role, presence and trust level"> <img src="docs/gui-phone-zen-menu.png" width="27%" alt="The phone’s Zen menu with the Teams link above Leave Zen"></p>
+<p align="center"><img src="docs/gui-phone-map.png" width="27%" alt="Teams above the map on a phone"> <img src="docs/gui-phone-teams.png" width="27%" alt="The paired phone shows each device’s role, presence and trust level"> <img src="docs/gui-phone-zen-menu.png" width="27%" alt="The phone’s Zen menu with the Straw Link status and the Teams link"></p>
 
 ![An expanded chat todo list shows points beside the task](docs/gui-todo.png)
 

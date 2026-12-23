@@ -98,7 +98,6 @@
 [data-view="zen"] .zen-opt:hover { background: var(--zen-sunken); }
 [data-view="zen"] .zen-menu input[type="range"] { width: min(185px, 50vw); min-height: 44px; accent-color: var(--zen-paper); }
 [data-view="zen"] .zen-hint { position: fixed; z-index: 3; left: 50%; bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px)); translate: -50% 0; width: max-content; max-width: min(24rem, 90vw); margin: 0; text-align: center; font-size: 0.9rem; color: var(--zen-ash); animation: zen-hint 9s both; pointer-events: none; }
-/* The line after a first Esc that nothing took: quiet, at the foot of the page, gone with the 600 ms window. */
 /* The line while a new build waits for the breath (zen.ts `upgrade`): quiet, at the foot of the page, above the terminal layer, and gone with the reload. While it shows, the page keeps its foot (`--zen-foot`, set by the layer's `data-update`) clear of the card, the head's input, and the terminal layer, so it never lies over anything. It takes no focus and no pointer. */
 [data-view="zen"] #zen[data-update] { --zen-foot: 3rem; padding-bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--zen-foot)); }
 [data-view="zen"] #zen[data-update] .zen-term { padding-bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--zen-foot)); }

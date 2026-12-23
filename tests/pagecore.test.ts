@@ -42,7 +42,7 @@ function world(o: { stored?: Choice | "zen"; away?: boolean; route?: Route; hidd
 	const zen: ZenFace = { key: (hotkey) => { w.calls.push(hotkey === "history" ? "history" : hotkey === "palette" ? "palette" : hotkey === "pause" ? "tap" : `cycle:${hotkey === "next-companion" ? 1 : -1}`); return (hotkey === "history" || hotkey === "pause" ? o.tapTakes : hotkey === "palette" ? o.paletteTakes : o.cycleTakes) ?? false; }, net: (a, n) => w.nets.push([a, n]), pairs: (list) => void w.pairLists.push(list.map((p) => p.id).join(",")), show: () => void w.shows++, hide: () => void w.hides++, refresh: () => void w.refreshes++, escape: () => (w.escapes++, o.zenTakesEscape ?? false), terminal: (t) => void w.calls.push(`zenterm:${JSON.stringify(t)}`), step: (s) => void w.calls.push(`zenstep:${JSON.stringify(s)}`), upgrade: (go) => (w.calls.push("zenupgrade"), void (w.held = go)) };
 	const panels = {
 		hotkey: (key: string) => (w.calls.push(`hotkey:${key}`), o.hotkeyTakes ?? false),
-		stack: { show: (a: Alert) => void w.calls.push(`show:${a.key}`), close: (how?: string) => (w.calls.push(`close:${how ?? ""}`), w.dialogOpen) },
+		stack: { enter: () => void w.calls.push("dialog"), show: (a: Alert) => void w.calls.push(`show:${a.key}`), close: (how?: string) => (w.calls.push(`close:${how ?? ""}`), w.dialogOpen) },
 		step: (s: StepOpen, n?: Net) => void w.calls.push(`step:${JSON.stringify(s)}:${n ? "net" : "-"}`),
 	};
 	const io: PageIo = {
@@ -258,13 +258,13 @@ test("to Dashboard: the switch shows the page as it was, a session opened from Z
 	w.core.snapshot(net(unit("a", "waiting")));
 	assert.equal(w.draws.length, 0, "Standard draws nothing while Zen is shown");
 	w.core.pickMode("dashboard");
-	assert.deepEqual([w.core.zenOn(), w.calls, w.draws.length, w.icons.at(-1)], [false, [], 1, 1], "a plain switch: the page he was on, with the snapshot it kept back, whose new alerts queue as ever");
+	assert.deepEqual([w.core.zenOn(), w.calls, w.draws.length, w.icons.at(-1)], [false, ["dialog"], 1, 1], "a plain switch: the page he was on, its open dialog (the stack knows of one) with the focus, with the snapshot it kept back, whose new alerts queue as ever");
 	const comms = world({ stored: "zen" });
 	comms.core.leaveZen({ route: { view: "session", ws: "w", key: "s" } });
 	assert.deepEqual([comms.core.zenOn(), comms.calls], [false, ['go:{"view":"session","ws":"w","key":"s"}']]);
 	const none = world({ stored: "zen" });
 	none.core.leaveZen({});
-	assert.deepEqual([none.core.zenOn(), none.calls], [false, []], "a pause just returns to the page");
+	assert.deepEqual([none.core.zenOn(), none.calls], [false, ["dialog"]], "a pause just returns to the page");
 });
 
 test("the switch to Zen: the mode goes on and Zen shows; from the settings page the page leaves it first, and to Dashboard the settings page stays", () => {
@@ -292,10 +292,12 @@ test("Dashboard comes back where it was scrolled (zen-review-F002): only on the 
 	assert.deepEqual([map.root.dataset.view, scrolls(map)], ["standard", ["scroll:900"]]);
 	map.core.pickMode("dashboard");
 	assert.equal(scrolls(map).length, 1, "a place is used once");
+	assert.deepEqual(map.calls.slice(0, 2), ["dialog", "scroll:900"], "a dialog that was open has the focus again (zen-review-F004), which must not move the page");
 	const opened = world();
 	opened.y = 900;
 	opened.core.pickMode("zen");
 	opened.core.leaveZen({ route: { view: "session", ws: "w", key: "s" } });
+	assert.ok(!opened.calls.includes("dialog"), "nor does an open dialog take the focus from it");
 	opened.core.route({ view: "map" });
 	opened.core.pickMode("dashboard");
 	assert.deepEqual(scrolls(opened), [], "a session opened from Zen starts as it does from the page, and the old place is gone");

@@ -24,6 +24,7 @@
 	"map_empty": "地圖上還沒有基地",
 	"map_empty_hint": "新增基地後，就能在這裡查看工作階段。",
 	"mode_label": "模式",
+	"mode_now": "模式：{mode}",
 	"mode_dashboard": "儀表板",
 	"mode_dashboard_title": "儀表板：完整畫面",
 	"mode_zen_title": "禪：一次只看一件待辦",

@@ -21,7 +21,7 @@ export interface Esc { key: string; defaultPrevented: boolean; isComposing: bool
 /** The Zen layer, as the page drives it. `escape` says whether it took the key. `key`: a Zen key of the keymap (hotkeys.ts), true when the layer did it. */
 export interface ZenFace { key(hotkey: Hotkey): boolean; net(alerts: Map<string, Alert>, net: Net): void; /** The pair requests the server lists now (lanwait.ts); Zen shows one as a card. */ pairs(list: PairRequest[]): void; show(): void; hide(): void; refresh(): void; escape(e: Esc): boolean; /** A terminal in the layer's own screen (zenterm.ts). */ terminal(t: Term): void; /** A step an answer left, as the layer's terminal card. */ step(s: StepOpen): void; /** The server's build changed: `go` (the page's reload) runs when the layer is on the breathing circle with nothing open, or at once while hidden (zen.ts). */ upgrade(go: () => void): void }
 /** The overlay layer (the dialogs and tiles), as the page drives it. */
-interface PanelsFace { /** A page key for the dialogs (layer.ts); false when it had nothing to do. */ hotkey(key: "next" | "zoom"): boolean; stack: { show(a: Alert): void; close(how?: "go"): boolean }; /** A step an answer left, as the dock's terminal card. */ step(s: StepOpen, net?: Net): void }
+interface PanelsFace { /** A page key for the dialogs (layer.ts); false when it had nothing to do. */ hotkey(key: "next" | "zoom"): boolean; stack: { /** The open dialog, if any, takes the focus. */ enter(): void; show(a: Alert): void; close(how?: "go"): boolean }; /** A step an answer left, as the dock's terminal card. */ step(s: StepOpen, net?: Net): void }
 /** The focus views (the base, the session's comms and dossier). */
 interface FocusFace { terminal(key: string): void }
 export interface PageIo {
@@ -133,14 +133,16 @@ export function createPage(io: PageIo) {
 		if (zenOn()) return io.withZen((z) => (zenOn() ? z.step(s) : openStep(s)));
 		io.withPanels((p) => p.step(s, latest));
 	}
-	/** From Zen to Dashboard: the theme's page first, then the session or page opened from Zen, and the newest snapshot; with none opened and the route the same, the page is scrolled to where it was. */
+	/** From Zen to Dashboard: the theme's page first, then the session or page opened from Zen, and the newest snapshot; with none opened, a dialog that was open has the focus again, and the page is scrolled to where it was while the route is the same. */
 	function leaveZen({ route }: Exit) {
 		const was = place;
 		place = undefined;
 		face.to("dashboard");
 		route && io.go(route);
 		wake();
-		if (was && !route && was.at === formatRoute(current)) io.scroll(was.y);
+		if (route) return;
+		io.panels()?.stack.enter();
+		if (was?.at === formatRoute(current)) io.scroll(was.y);
 	}
 	/** From Dashboard to Zen. The settings page keeps no place of its own: the switch leaves it. */
 	function enterMode(name: ModeName) {

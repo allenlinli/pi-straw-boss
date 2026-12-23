@@ -59,7 +59,7 @@ mountMenus();
 mountPick(document.getElementById("view-pick")!, view, followLabel);
 const page = mountPage(), timeline = mountTimeline(document.getElementById("timeline") as HTMLDetailsElement);
 const el = (id: string) => document.getElementById(id)!;
-const modes = mountModes(el("mode-switch"), { root: document.documentElement, now: mode.now, pick: (name) => core.pickMode(name) });
+const modes = mountModes(el("mode-switch"), { root: document.documentElement, now: mode.now, said: el("mode-said"), pick: (name) => core.pickMode(name) });
 const time = (at?: number) => (at ? new Date(at).toLocaleTimeString([], { hour12: false }) : m.never());
 
 let started = false, hello = "";

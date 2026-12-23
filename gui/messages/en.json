@@ -32,6 +32,7 @@
 	"map_empty": "No bases on the map yet",
 	"map_empty_hint": "Add a base to see its sessions here.",
 	"mode_label": "Mode",
+	"mode_now": "Mode: {mode}",
 	"mode_dashboard": "Dashboard",
 	"mode_dashboard_title": "Dashboard: the whole page",
 	"mode_zen_title": "Zen: one waiting item at a time",

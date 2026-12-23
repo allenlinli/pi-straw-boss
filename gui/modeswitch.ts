@@ -1,4 +1,5 @@
 import type { ModeName } from "../src/views.ts";
+import { m } from "./sentences.ts";
 
 // The page's modes (`MODES`, src/views.ts) as one control (`#mode-switch`, first in the header): Dashboard, the page in the device's theme, and Zen (boss, 2026-12-24: 「就當成一般的模式切換」). A mode is one button of the group with its `data-mode`, so another mode is another
 // button and its glyph. It is the same element in every mode: Zen hides the rest of the header around it (style.css), so it stays on the same pixels.
@@ -9,15 +10,26 @@ export interface ModeDeps {
 	/** The page's mode (mode.ts). */
 	now(): ModeName;
 	pick(name: ModeName): void;
+	/** The live region that tells a reader the new mode (`#mode-said`, outside what Zen hides). */
+	said: Pick<HTMLElement, "textContent">;
 }
 
 export function mountModes(group: HTMLElement, d: ModeDeps) {
 	const buttons = [...group.querySelectorAll<HTMLButtonElement>("button")];
+	let told: ModeName | undefined;
 	const sync = () => {
-		const now = d.now();
+		const now = d.now(), on = buttons.find((b) => b.dataset.mode === now);
 		d.root.dataset.mode = now;
-		for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.mode === now));
+		for (const b of buttons) b.setAttribute("aria-pressed", String(b === on));
+		if (told && told !== now) d.said.textContent = m.mode_now({ mode: on?.textContent.trim() || now }); // the mode a page opens in is no news
+		told = now;
 	};
+	// An Enter held on a button goes on repeating where the focus lands, a card's or a dialog's first button: only a fresh press acts there.
+	let held = false;
+	document.addEventListener("keydown", (e) => {
+		if (!e.repeat) held = e.key === "Enter" && group.contains(e.target as Node | null);
+		else if (held) (e.preventDefault(), e.stopPropagation());
+	}, true);
 	// The button lets go of the focus: Enter and Space are keys of the mode it opened (Zen's next card, the next alert), and would press the button again.
 	for (const b of buttons) b.addEventListener("click", () => (b.blur(), d.pick(b.dataset.mode as ModeName)));
 	sync();

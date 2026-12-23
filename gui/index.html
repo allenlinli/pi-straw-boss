@@ -165,6 +165,7 @@
   </footer>
 </div>
 <!-- The Zen layer (zen.ts, a chunk loaded only on a page whose view is Zen): one waiting item, or the companion session. Outside .shell, which the Zen view hides. -->
+<p class="mode-said" id="mode-said" role="status"></p>
 <section id="zen" hidden aria-label="Zen" data-m-label="view_zen"></section>
 <div class="dock" id="dock" aria-label="Alerts" data-m-label="alerts" role="region" inert></div>
 <!-- The Reload link is the way out of a page whose scripts never ran (a chunk that failed to load): CSS reveals it after 10 s, connect.ts removes it once the page has booted, and being a plain link to the same URL it needs no script and keeps the token path and query. Both languages, since no script has chosen one. -->

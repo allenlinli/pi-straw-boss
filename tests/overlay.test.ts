@@ -31,6 +31,17 @@ test("an alert that arrives while a dialog is open queues behind it: the open di
 	assert.deepEqual([page.shown, page.queued, stack.open[0]!.mark], [["a"], ["b", "c"], "error"], "a unit already open refreshes its dialog instead of queueing");
 });
 
+test("the page shown again gives the focus to the top open dialog, and to none when none is open", () => {
+	const { page, stack } = harness();
+	stack.enter();
+	assert.deepEqual(page.entered, []);
+	stack.show(alert("a", "waiting", 1));
+	stack.show(alert("b", "waiting", 2));
+	page.focus = undefined; // the press on the mode switch took it
+	stack.enter();
+	assert.deepEqual([page.entered, page.focus, page.shown], [["a", "b", "b"], "dialog:b", ["a", "b"]]);
+});
+
 test("questions queue ahead of notices (an error, a finish), oldest first in each", () => {
 	const { page, stack } = harness();
 	stack.arrive(alert("done1", "done", 1));

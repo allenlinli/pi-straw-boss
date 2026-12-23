@@ -20,7 +20,7 @@ const pressed = (g: El) => g.all((el) => el.getAttribute("aria-pressed") === "tr
 test("the switch shows the mode that is on, a press asks for that mode, and a change from elsewhere (the palette, a session opened) shows on the next sync", () => {
 	const g = group(), root = { dataset: {} as Record<string, string> }, asked: ModeName[] = [];
 	let now: ModeName = "dashboard";
-	const modes = mountModes(g as unknown as HTMLElement, { root: root as unknown as HTMLElement, now: () => now, pick: (name) => void asked.push(name) });
+	const modes = mountModes(g as unknown as HTMLElement, { root: root as unknown as HTMLElement, now: () => now, said: { textContent: "" }, pick: (name) => void asked.push(name) });
 	const [dashboard, zenButton] = g.all((el) => el.tagName === "button");
 	assert.deepEqual([dashboard!.dataset.mode, zenButton!.dataset.mode], ["dashboard", "zen"]);
 	assert.deepEqual([pressed(g), root.dataset.mode], [["dashboard"], "dashboard"]);
@@ -33,6 +33,45 @@ test("the switch shows the mode that is on, a press asks for that mode, and a ch
 	assert.deepEqual([pressed(g), root.dataset.mode], [["zen"], "zen"]);
 	dashboard!.click();
 	assert.deepEqual(asked, ["zen", "dashboard"]);
+});
+
+test("a reader hears the new mode, whoever moved it, and nothing on opening; the region is outside what either mode hides (zen-review-F004)", () => {
+	const g = group(), said = { textContent: "" };
+	for (const b of g.all((el) => el.tagName === "button")) (b.querySelector("span")!.textContent = b.dataset.mode === "zen" ? "Zen" : "Dashboard"), b.setAttribute("aria-label", "the button's whole title"); // i18n.ts does this on the page
+	let now: ModeName = "zen";
+	const modes = mountModes(g as unknown as HTMLElement, { root: { dataset: {} }, now: () => now, said, pick: () => {} });
+	modes.sync(); // the face is drawn again for other reasons too
+	assert.equal(said.textContent, "", "the mode the page opens in is no news");
+	now = "dashboard";
+	modes.sync();
+	assert.equal(said.textContent, "Mode: Dashboard");
+	now = "zen";
+	modes.sync();
+	assert.equal(said.textContent, "Mode: Zen");
+	const at = markup.indexOf('id="mode-said"');
+	assert.match(markup.slice(at - 40, at + 40), /<p class="mode-said" id="mode-said" role="status">/);
+	assert.ok(at > markup.indexOf("</main>") && at < markup.indexOf('id="zen"'), "beside the page and Zen, inside neither");
+	const rule = rulesOf(css).find((r) => r.parts.includes(".mode-said"));
+	assert.match(rule?.body ?? "", /clip-path: inset\(50%\)/);
+	assert.ok(!/display: none|visibility/.test(rule!.body));
+});
+
+test("an Enter held on the switch presses nothing where the focus lands: only a fresh press acts there (zen-review-F004)", () => {
+	const g = group(), into = new El("button");
+	page.body.append(into);
+	mountModes(g as unknown as HTMLElement, { root: { dataset: {} }, now: () => "dashboard", said: { textContent: "" }, pick: () => into.focus() });
+	const key = (target: El, name: string, repeat = false) => {
+		const e = { key: name, repeat, target, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+		for (const on of page.on.keydown ?? []) on(e);
+		return [e.defaultPrevented, e.stopped];
+	};
+	const [, zenButton] = g.all((el) => el.tagName === "button");
+	assert.deepEqual(key(zenButton!, "Enter"), [false, false], "the press itself is the button's");
+	zenButton!.click();
+	assert.equal(page.activeElement, into);
+	assert.deepEqual([key(into, "Enter", true), key(into, "Enter", true)], [[true, true], [true, true]], "its repeats go nowhere");
+	assert.deepEqual(key(into, "Enter"), [false, false], "a fresh Enter is the new place's");
+	assert.deepEqual(key(into, "Enter", true), [false, false], "and so are its repeats");
 });
 
 test("one switch, first in the page's header, each mode named in words and told to a reader; the old Zen button is gone", () => {

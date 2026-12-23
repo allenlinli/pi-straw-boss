@@ -108,6 +108,16 @@ test("one list of modes: each has its button, in that order, its lit rule, and i
 	for (const [selector, prop] of [[".zen-company > header", "padding-left"], [".zen-strip", "left"]] as const) assert.ok(rulesOf(zen).some((r) => r.parts.includes(`[data-view="zen"] ${selector}`) && new RegExp(`(^|[ ;])${prop}: calc\\(var\\(--modes-w\\) \\+`).test(r.body)), `${selector}, which stands beside the switch in a short window, reads its width`);
 });
 
+test("Zen's corner stands level with the switch: its 44 px buttons hang from the switch's middle, wherever the header puts it, and stay when a layer hides the switch", () => {
+	const all = rulesOf(zen), corner = all.filter((r) => r.parts.includes('[data-view="zen"] .zen-corner')).map((r) => r.body).join(";");
+	assert.ok(all.some((r) => r.parts.includes('[data-view="zen"] #mode-switch') && /anchor-name: --mode-switch/.test(r.body)), "the switch is the anchor");
+	assert.match(corner, /top: calc\(anchor\(--mode-switch center\) - 22px\)/, "half of a button above the switch's middle");
+	assert.match(corner, /position-visibility: always/, "the menu, the palette and the terminal hide the switch, never the button that closes the menu");
+	assert.match(corner, /top: max\(8px, env\(safe-area-inset-top\)\)/, "a browser without anchor positioning keeps a place at the top");
+	assert.ok(all.some((r) => r.parts.some((p) => p.includes(".zen-menubtn")) && /height: 44px/.test(r.body)));
+	assert.match(read("zenmenu.ts"), /m\.zen_menu\(\) \}, "⋯"\)/, "and its dots are at the middle of the line");
+});
+
 test("the words: the page is Dashboard, Zen is Zen, and nothing tells of Esc Esc but the terminal inside Zen", () => {
 	for (const [file, dashboard, back] of [["en", "Dashboard", "Switch to Dashboard"], ["zh-TW", "儀表板", "切換到儀表板"]] as const) {
 		const words = JSON.parse(read(`messages/${file}.json`)) as Record<string, string>;

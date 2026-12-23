@@ -60,6 +60,8 @@
 /* The corner: one quiet menu button, and full screen beside it. */
 [data-view="zen"] body:has(#zen :is(.zen-term, .palette:not([hidden]), .zen-menu:not([hidden]), .zen-musicpanel:not([hidden]), .target-veil:not([hidden]))) #mode-switch { visibility: hidden; } /* the header's mode switch (style.css) lies over the layer: what covers the page covers it too, for the eye and for Tab */
 [data-view="zen"] .zen-corner { position: fixed; z-index: 3; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); display: flex; gap: 2px; }
+/* Its buttons stand level with the mode switch, whose place is the header's on each route and width (style.css); a browser without anchor positioning keeps them at the top. `always`: a layer over Zen hides the switch, not the corner. */
+@supports (top: anchor(--mode-switch center)) { [data-view="zen"] #mode-switch { anchor-name: --mode-switch; } [data-view="zen"] .zen-corner { top: calc(anchor(--mode-switch center) - 22px); position-visibility: always; } }
 [data-view="zen"] :is(.zen-fs, .zen-menubtn, .zen-music-btn, .zen-musicmore) { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--zen-ash); opacity: 0.6; cursor: pointer; transition: opacity 0.6s var(--zen-ease); font-size: 1.5rem; line-height: 1; }
 [data-view="zen"] :is(.zen-fs, .zen-menubtn, .zen-music-btn, .zen-musicmore):is(:hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; }
 [data-view="zen"] .zen-fs[hidden] { display: none; }
@@ -76,7 +78,7 @@
 [data-view="zen"] .zen-musicpanel .zen-opt { text-align: start; overflow-wrap: anywhere; }
 [data-view="zen"] .zen-opt[aria-checked="true"] { background: var(--zen-warm); border-color: var(--zen-line); }
 [data-view="zen"] .zen-menuhost { position: relative; }
-[data-view="zen"] .zen-menu { position: absolute; right: 0; top: calc(100% + 12px); max-height: calc(100dvh - 72px); overflow-y: auto; width: min(390px, calc(100vw - 24px)); padding: 16px 17px 22px; border: 1px solid var(--zen-rule); border-radius: 19px; background: var(--zen-menu-ground); font-size: 15px; }
+[data-view="zen"] .zen-menu { position: absolute; right: 0; top: calc(100% + 12px); max-height: calc(100dvh - 96px); overflow-y: auto; width: min(390px, calc(100vw - 24px)); padding: 16px 17px 22px; border: 1px solid var(--zen-rule); border-radius: 19px; background: var(--zen-menu-ground); font-size: 15px; }
 [data-view="zen"] .zen-menubtn[aria-expanded="true"] { background: var(--zen-pick); border: 1px solid var(--zen-line); border-radius: 9px; }
 [data-view="zen"] .zen-menu[hidden] { display: none; }
 @media (max-width: 640px) {

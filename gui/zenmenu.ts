@@ -15,7 +15,7 @@ export interface MenuDeps {
 	sound?: { effects: Switch & { all?(): void }; background: Switch };
 }
 export function mountMenu(deps: MenuDeps) {
-	const button = h("button", { type: "button", class: "zen-menubtn", "aria-haspopup": "true", "aria-expanded": "false", "aria-label": m.zen_menu(), title: m.zen_menu() }, "…");
+	const button = h("button", { type: "button", class: "zen-menubtn", "aria-haspopup": "true", "aria-expanded": "false", "aria-label": m.zen_menu(), title: m.zen_menu() }, "⋯"); // the page's own menu sign (menu.ts), whose dots stand at the middle of the line, level with the icons beside it
 	const panel = h("div", { class: "zen-menu", role: "group", "aria-label": m.zen_menu(), hidden: "" }), host = h("div", { class: "zen-menuhost" }, button, panel);
 	const redraw: (() => void)[] = [], controls: HTMLElement[] = [];
 	const row = (label: string, ...ctl: HTMLElement[]) => (controls.push(...ctl), h("div", { class: "zen-row" }, h("span", { class: "zen-rowlab" }, label), h("span", { class: "zen-ctl" }, ...ctl)));

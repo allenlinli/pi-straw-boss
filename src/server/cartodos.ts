@@ -84,15 +84,22 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 	return out;
 }
 /** The todo of a car whose slip was written before a slip had `then:` and `todo:`: nobody was asked what comes after the landing, and only the todo's own text says it. */
-const left = (life: TodoLife): number | undefined => (life.file.then || life.file.todo ? undefined : recordOf(life).done.received?.id);
-/** What the sender still does after a landing, as a new todo; `rest`: the todo whose text alone says it. */
-export function followUp(file: CarFile, end: StateEntry, rest?: number): { subject: string; lines: string[] } {
-	const steps = file.then ?? [], after = rest === undefined ? steps : [`The slip of this car did not say what comes after the landing. Do what todo #${rest} still names, or complete this one if that is nothing.`];
-	return { subject: `After ${file.car.tickets[0] ?? file.car.branch} landed: ${rest === undefined ? steps[0] : `what todo #${rest} still names`}`.slice(0, 200), lines: [`${file.app} ${landedLine(end)}, train ${trainOf(file, end)}`, ...after] };
+interface Rest { id: number; text?: string }
+const left = (life: TodoLife): Rest | undefined => {
+	const { done: { received: over }, text } = recordOf(life);
+	return life.file.then || life.file.todo || over?.id === undefined ? undefined : { id: over.id, ...(text ? { text } : {}) };
+};
+const restName = ({ id, text }: Rest) => (text ? `what is left of «${text.split("\n")[0]!.slice(0, 120)}»` : `what todo #${id} still names`);
+export interface Steps { subject: string; lines: string[] }
+/** What the sender still does after a landing, as a new todo; `rest`: the todo whose text alone says it, given whole, since who reads this may not have that todo's list. */
+export function followUp(file: CarFile, end: StateEntry, rest?: Rest): Steps {
+	const steps = file.then ?? [], after = !rest ? steps : ["The slip of this car did not say what comes after the landing.", rest.text ? `Its todo said this. Do what is left of it, or complete this one if that is nothing:\n${rest.text}` : `Do ${restName(rest)}, or complete this one if that is nothing.`].join(" ").split("\n");
+	return { subject: `After ${file.car.tickets[0] ?? file.car.branch} landed: ${rest ? restName(rest) : steps[0]}`.slice(0, 200), lines: [`${file.app} ${landedLine(end)}, train ${trainOf(file, end)}`, ...after] };
 }
 
-/** What a session says of one move it made. `none`: no todo of its list went with the car. `moved`: the todo is with that session now. `final`: the ledger's word that nothing is left to do. */
-export interface MoveReport { ok?: boolean; id?: number; uid?: string; none?: boolean; moved?: string; final?: string }
+/** What a session says of one move it made. `text`: the todo's own words, when the session had to find it. `none`: no todo of its list went with the car. `moved`: the todo is with that session now. `final`: the ledger's word that nothing is left to do. */
+export interface MoveReport { ok?: boolean; id?: number; uid?: string; none?: boolean; moved?: string; final?: string; text?: string }
+export const MAX_TODO_TEXT = 4000;
 const word = (v: unknown, max = 128) => (typeof v === "string" && /^[\w.:#-]+$/.test(v) ? v.slice(0, max) : undefined);
 
 export interface TodosDeps {
@@ -170,6 +177,7 @@ export class CarTodos {
 			const at = iso(this.d.now()), how = said.none ? "none" : said.ok ? "moved" : (word(said.final, 40) ?? to ?? "ended");
 			this.change(due.lives, (r) => {
 				if (due.move.find) r.uid = said.none || !uid ? "none" : uid;
+				if (due.move.find && typeof said.text === "string" && said.text.trim()) r.text = said.text.trim().slice(0, MAX_TODO_TEXT);
 				r.done[due.step] = { at, how, ...(Number.isSafeInteger(said.id) ? { id: said.id! } : {}) };
 			});
 		}
@@ -183,8 +191,8 @@ export class CarTodos {
 	close(entry: StateEntry, how: string): void {
 		for (const due of this.due()) if (due.lives.some((l) => l.file.states.includes(entry))) this.change(due.lives, (r) => { r.done[due.step] = { at: iso(this.d.now()), how }; });
 	}
-	/** Whether the steps after this landing still have to become a todo. */
-	owes(entry: StateEntry): boolean { return this.due().some((x) => x.step === "then" && x.lives.some((l) => l.file.states.includes(entry))); }
+	/** The steps after this landing that still have to become a todo. */
+	steps(entry: StateEntry): Steps | undefined { return this.due().find((x) => x.step === "then" && x.lives.some((l) => l.file.states.includes(entry)))?.move.fields as Steps | undefined; }
 	/** What is still due of a train's departure, in words (trainsettled.ts). */
 	openTrain(project: string, code: string): string[] { return this.departures().some(({ train }) => train.project === project && train.code === code && this.present(train.integrator)) ? ["its departure todo has not moved"] : []; }
 	/** What is still due of a car's life and can be done now, in words (trainsettled.ts). The move of a session that is away, or cannot make it, waits in the book and holds nobody up. */
@@ -204,7 +212,7 @@ export class CarTodos {
 		switch (entry.state) {
 			case "returned": case "dropped": return { note: false, next: `Rework the car, then send a new car slip.${todo ? ` ${cap(todo)} is open again.` : ""}` };
 			case "landed":
-				if (step === "then") return { note: false, next: todo ? `What you still do is ${todo}.` : `You still do: ${file.then?.join("; ") ?? `what todo #${rest} still names`}` };
+				if (step === "then") return { note: false, next: todo ? `What you still do is ${todo}.` : `You still do: ${rest ? restName(rest) : file.then!.join("; ")}` };
 				return { note: true, next: "Complete a todo of yours that this lands, if one is still open." };
 		}
 	}

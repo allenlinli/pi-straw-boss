@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { poolEnabled, postItemOnce, preparePost, readItems, readPools } from "../pool/store.ts";
 import { sameLink } from "../todo/handed.ts";
 import type { CarFile, StateEntry } from "../train/cars.ts";
-import { carLinkOf, followUp } from "./cartodos.ts";
+import { carLinkOf, type Steps } from "./cartodos.ts";
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 /** One item for one landing, however often it is posted. */
@@ -17,9 +17,8 @@ export function ridingItem(stateDir: string, file: CarFile): string | undefined 
 	return undefined;
 }
 /** What a sender whose list is closed still had to do after its car landed (docs/specs/2026-12-23-car-settle.md) becomes one pool item of the project its integrator works in; false when the pool is off or cannot take it. */
-export function postSteps(stateDir: string, checkout: string | undefined, file: CarFile, entry: StateEntry, by: string, now: number): boolean {
+export function postSteps(stateDir: string, checkout: string | undefined, file: CarFile, entry: StateEntry, { subject, lines }: Steps, by: string, now: number): boolean {
 	if (!checkout || !poolEnabled(stateDir)) return false;
-	const { subject, lines } = followUp(file, entry);
 	postItemOnce(stateDir, preparePost({ project: checkout, by, name: "straw boss", now, task: { subject, description: lines.join("\n"), metadata: { cwd: checkout } } }, stepsItemId(file, entry)));
 	return true;
 }

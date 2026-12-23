@@ -16,7 +16,7 @@ import { postSteps, ridingItem } from "./carsteps.ts";
 import { landingWord } from "./landingword.ts";
 import { linkEnds } from "./linkends.ts";
 import { seatMain } from "../seat.ts";
-import { CarTodos, type MoveReport } from "./cartodos.ts";
+import { CarTodos, type MoveReport, type Steps } from "./cartodos.ts";
 import { roleFiles } from "../roles.ts";
 import { endedByWrap } from "../wraprecord.ts";
 import { rehydrator } from "./carrehydrate.ts";
@@ -164,9 +164,9 @@ export function startCars(o: StartCars): Cars {
 	const ends = linkEnds(o.slot.stateDir, () => book.waitCars(), o.now);
 	todos = new CarTodos({ book, now: o.now, successor, departures: () => book.departures(), over: ends, log: o.log, kick: () => notices?.kick() });
 	// A sender that wrapped or died left its steps after the landing to nobody: they go to the pool of the integrator's project.
-	const post = async (file: CarFile, entry: StateEntry) => {
+	const post = async (file: CarFile, entry: StateEntry, steps: Steps) => {
 		const checkout = (await workspaces(o.run)).find((w) => w.workspace_id === entry.by.workspace)?.worktree?.checkout_path;
-		try { return postSteps(o.slot.stateDir, checkout, file, entry, `session:${file.coordinator}`, o.now()); } catch (error) { o.log("cars-steps", { error: (error as Error).message.slice(0, 200) }); return false; }
+		try { return postSteps(o.slot.stateDir, checkout, file, entry, steps, `session:${file.coordinator}`, o.now()); } catch (error) { o.log("cars-steps", { error: (error as Error).message.slice(0, 200) }); return false; }
 	};
 	const releaser = async (project: string) => ((sessions) => sessions && panes(o.run).then((ps) => seatMain(o.slot.stateDir, "releasers", project, "releaser", sessions, ps)?.session.id))(await o.client()?.listSessions());
 	notices = new CarNotices({ book, todos, post, item: (file) => ridingItem(o.slot.stateDir, file), after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });

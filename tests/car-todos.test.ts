@@ -305,9 +305,9 @@ test("departure: the session hands over its train todo of that train, and says s
 
 test("a slip without a todo: the session finds the one that waited on the car, or says that none did", async () => {
 	const find = { link: `car:${A}`, tickets: ["MP-1"] };
-	const s = session(() => ({ ok: true, changed: true, id: 3, released: [] }), [{ id: 3, uid: T, subject: "MP-1 the fix", status: "in_progress", metadata: { waitsOn: `car:${A.slice(0, 9)}` } }]);
+	const s = session(() => ({ ok: true, changed: true, id: 3, released: [] }), [{ id: 3, uid: T, subject: "MP-1 the fix", description: "then close MP-1", status: "in_progress", metadata: { waitsOn: `car:${A.slice(0, 9)}` } }]);
 	await s.todos.answered({ moves: [move({ item: undefined, find })], landed: [] });
-	assert.deepEqual([s.asked[0]![1].item, s.told[0]!.said], [T, { ok: true, id: 3, uid: T }]);
+	assert.deepEqual([s.asked[0]![1].item, s.told[0]!.said], [T, { ok: true, id: 3, uid: T, text: "MP-1 the fix\nthen close MP-1" }], "with its words: nobody else may be left to read them at the landing");
 	const none = session(() => ({ ok: true }), []);
 	await none.todos.answered({ moves: [move({ item: undefined, find })], landed: [] });
 	assert.deepEqual([none.asked, none.told.map((r) => r.said)], [[], [{ none: true }]]);

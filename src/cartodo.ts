@@ -13,7 +13,7 @@ export const ABSENT_LOOKS = 3, BLOCKED_LOOKS = 8;
 
 type Row = { id: number; uid?: string };
 interface Reply { ok: boolean; changed?: boolean; id?: number; status?: string; released?: Row[]; cleared?: Row[]; code?: string; refusal?: string; movedTo?: string }
-interface Task { id: number; uid?: string; subject: string; status: string; ticket?: string; waitsOn: string[]; /** The links it was handed over to that have not landed. */ rides: string[]; train?: { project: string; code: string } }
+interface Task { id: number; uid?: string; subject: string; description?: string; status: string; ticket?: string; waitsOn: string[]; /** The links it was handed over to that have not landed. */ rides: string[]; train?: { project: string; code: string } }
 interface Due { moves: Move[]; landed: { link: string; line: string; at: string }[] }
 
 export interface CarTodosDeps {
@@ -31,7 +31,7 @@ function tasksOf(snapshot: unknown): Task[] {
 	const tasks = isObject(snapshot) && Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
 	return tasks.flatMap((t): Task[] => (isObject(t) && Number.isSafeInteger(t.id) && typeof t.subject === "string" ? [{
 		id: t.id as number, subject: t.subject, status: String(t.status), ...(typeof t.uid === "string" ? { uid: t.uid } : {}),
-		...(isObject(t.metadata) && typeof t.metadata.ticket === "string" ? { ticket: t.metadata.ticket } : {}), waitsOn: isObject(t.metadata) ? linksIn(t.metadata.waitsOn) : [], rides: ridingLinks(t), ...trainOf(t.metadata),
+		...(typeof t.description === "string" ? { description: t.description } : {}), ...(isObject(t.metadata) && typeof t.metadata.ticket === "string" ? { ticket: t.metadata.ticket } : {}), waitsOn: isObject(t.metadata) ? linksIn(t.metadata.waitsOn) : [], rides: ridingLinks(t), ...trainOf(t.metadata),
 	}] : []));
 }
 /** The train an integrator's `train` todo departs. */
@@ -81,7 +81,7 @@ export function createCarTodos(d: CarTodosDeps) {
 		const tasks = () => tasksOf(d.snapshot()), free = new Map<number, string>(), notes: string[] = [];
 		const released = (rows: readonly Row[] | undefined, line: string, own?: string) => { for (const r of rows ?? []) if (!own || r.uid !== own) free.set(r.id, line); };
 		for (const move of moves) {
-			const { find } = move, list = tasks(), item = !find ? move.item : ("train" in find ? list.find((t) => (isOpen(t) || t.rides.includes(`train:${find.train}`)) && t.train?.project === find.project && t.train.code === find.train) : waitingOn(list, find.link, find.tickets))?.uid;
+			const { find } = move, list = tasks(), found = !find ? undefined : "train" in find ? list.find((t) => (isOpen(t) || t.rides.includes(`train:${find.train}`)) && t.train?.project === find.project && t.train.code === find.train) : waitingOn(list, find.link, find.tickets), item = find ? found?.uid : move.item;
 			const tell = (said: MoveReport) => d.call({ cmd: "cars-moved", session: d.me(), move: move.id, said });
 			if (find && !item) { await tell({ none: true }); continue; }
 			// A successor that has not taken the list over yet cannot say anything of the todo.
@@ -94,7 +94,7 @@ export function createCarTodos(d: CarTodosDeps) {
 				if (move.late && reply.changed && reply.id !== undefined) notes.push(move.event === "todo:hand-over" ? `#${reply.id} is handed over (${line})` : move.event === "todo:reopen" ? `#${reply.id} is open again (${String(move.fields.reason).slice(0, 200)})` : "");
 				// A return older than the present hand-over opens nothing: the notice must not say so.
 				const id = move.event === "todo:reopen" && reply.status === "completed" ? undefined : reply.id;
-				await tell({ ok: true, ...(id !== undefined ? { id } : {}), ...(item ? { uid: item } : {}) });
+				await tell({ ok: true, ...(id !== undefined ? { id } : {}), ...(item ? { uid: item } : {}), ...(found && move.event === "todo:hand-over" ? { text: [found.subject, found.description].filter(Boolean).join("\n") } : {}) });
 				continue;
 			}
 			// The todo is on another list or on none, but others here may wait for the same landing.

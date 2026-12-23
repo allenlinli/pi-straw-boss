@@ -14,6 +14,7 @@ import { SHA_A } from "./train-fixtures.ts";
 
 // The table of docs/specs/2026-12-23-car-settle.md over the real car book, its commands and its notice sender: what the sender of a car hears of each state, and what becomes of its todo.
 
+const OLD_TODO = "T-15 land the fix\nCheck ws01 with the boss's account.\nThen close T-15.";
 const T = "t_k7wrx2jzfq", SECOND = 1000, SUCC = "sess-succ-1";
 const worlds: CarWorld[] = [];
 afterEach(() => worlds.splice(0).forEach((w) => w.done()));
@@ -33,7 +34,7 @@ async function world(o: { then?: string[]; todo?: string; successor?: Record<str
 	const start = (book: CarBook) => {
 		w.cars.book = book;
 		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor }));
-		return new CarNotices({ book, todos, successor, now: w.now, intercom: () => intercom, tower: () => "sb-tower-wa", wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file), post: async (file, entry) => postSteps(w.stateDir, o.pool === false ? undefined : checkout, file, entry, `session:${file.coordinator}`, w.now()) });
+		return new CarNotices({ book, todos, successor, now: w.now, intercom: () => intercom, tower: () => "sb-tower-wa", wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, item: (file) => ridingItem(w.stateDir, file), post: async (file, entry, steps) => postSteps(w.stateDir, o.pool === false ? undefined : checkout, file, entry, steps, `session:${file.coordinator}`, w.now()) });
 	};
 	let notices = start(w.book);
 	w.tick(60 * SECOND); // the sessions have had their time to ask since the start
@@ -41,7 +42,7 @@ async function world(o: { then?: string[]; todo?: string; successor?: Record<str
 	w.cars.book.noteForward({ fwd: "e".repeat(16), from: COORD, to: [INTEG], text });
 	const ask = async (session = COORD) => (await w.call({ cmd: "cars-rows", session, todos: true, links: [] })) as unknown as { ok: boolean; moves: Move[] };
 	/** A session with the new sb: asks, makes each move, and says so. */
-	const work = async (session = COORD, id = 3) => { const { moves } = await ask(session); for (const m of moves) await w.call({ cmd: "cars-moved", session, move: m.id, said: { ok: true, id: m.event === "todo:follow-up" ? 9 : id, uid: T } }); return moves.map((m) => m.event); };
+	const work = async (session = COORD, id = 3) => { const { moves } = await ask(session); for (const m of moves) await w.call({ cmd: "cars-moved", session, move: m.id, said: { ok: true, id: m.event === "todo:follow-up" ? 9 : id, uid: T, ...(m.find && { text: OLD_TODO }) } }); return moves.map((m) => m.event); };
 	const evidence = `${w.root}/red`;
 	w.freeze(evidence);
 	const set = async (state: "received" | "returned" | "dropped" | "landed") => state === "received"
@@ -143,6 +144,17 @@ for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a la
 	assert.match(String(items(steps)[0]!.task.description), /^web landed 1\.68\.0 @ .*\ncheck ws01\nclose T-15$/);
 	steps.live.add(COORD); steps.wrapped.clear();
 	assert.ok(!(await steps.ask()).moves.some((m) => m.event === "todo:follow-up"), "a sender that comes back does not get them too");
+
+	// A slip with neither line: only the todo that was handed over says what is left, and its list is closed (F003).
+	const old = await gone({ todo: "" });
+	await old.set("landed"); await settle(old);
+	assert.deepEqual([old.sent, items(old).map((x) => [x.state, x.task.subject])], [[], [["open", "After T-15 landed: what is left of «T-15 land the fix»"]]]);
+	assert.match(String(items(old)[0]!.task.description), /^web landed 1\.68\.0 @ .*\n.*did not say what comes after the landing.*\nT-15 land the fix\nCheck ws01 with the boss's account\.\nThen close T-15\.$/);
+
+	const lost = await gone({ todo: "", pool: false });
+	await lost.set("landed"); await settle(lost);
+	assert.deepEqual(lost.sent.map((s) => s.to), ["sb-tower-wa"], "no pool: the tower hears what is left");
+	assert.match(lost.sent[0]!.text, /Check ws01 with the boss's account/);
 
 	const full = await gone({ then: ["check ws01"], pool: false });
 	await full.set("landed"); await settle(full);

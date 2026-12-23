@@ -6,7 +6,7 @@ import { ASK_ROWS_EVENT } from "../src/asktypes.ts";
 import { leadSessions } from "../src/lead.ts";
 import { owedOf } from "../src/owed.ts";
 import { newDispatch, pendingOffer, withOffer } from "../src/pool/dispatch.ts";
-import { claimItem, poolKey, postItem, postItemOnce, readItem } from "../src/pool/store.ts";
+import { claimFile, claimItem, poolKey, postItem, postItemOnce, readItem } from "../src/pool/store.ts";
 import { snapshotOfBranch } from "../src/todo.ts";
 import { Factory, duty, entry, ready, text } from "./factory-world.ts";
 import { type Agent, until } from "./fakes.ts";
@@ -61,6 +61,7 @@ test("one ordinary coordinator takes the open todos, claims, offers, replies, pe
 	assert.deepEqual(owedOf(branch(lead), lead.id, w.now), []);
 	assert.deepEqual(owedOf(branch(main), main.id, w.now).map(o => o.id), ["msg"]);
 	assert.equal(readItem(w.stateDir, key, item.id)?.claim?.by, main.id);
+	assert.equal(JSON.parse(readFileSync(claimFile(w.stateDir, key, item.id, 1), "utf8")).to, main.id, "an unimported claim remains importable by its new holder");
 	assert.equal(readItem(w.stateDir, key, post.id)?.for?.session, main.id);
 	assert.equal(readItem(w.stateDir, key, directed.id)?.for?.session, other.id);
 	assert.equal(pendingOffer(readItem(w.stateDir, key, dispatch.id)!.dispatch!)?.to, main.id);

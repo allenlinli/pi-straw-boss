@@ -240,7 +240,18 @@ export function handItem(stateDir: string, key: string, id: string, n: number, t
 	try {
 		p.store.transactSteps(id, "pool", [
 			(r) => (mine(r) && r.local.holder?.kind === "session" ? handOp(r, { ...r.local.holder, session: to }, now) : { refused: true as const, code: "holder" as const, reason: `claim ${n} changed meanwhile` }),
-			(r) => { const side = readSide(p.folder, id)!; writeSide(p.folder, id, { ...side, claim: { ...side.claim!, by: to } }); out = itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir)); return r; },
+			(r) => {
+				const side = readSide(p.folder, id)!;
+				writeSide(p.folder, id, { ...side, claim: { ...side.claim!, by: to } });
+				out = itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir));
+				// A factory exit also hands over claims with no ledger row yet. Keep the move id and the original task so a retry uses the same receipt.
+				if (from && out?.claim && out.claim.imported === undefined) {
+					const file = claimFile(stateDir, key, id, n), move = JSON.parse(readFileSync(file, "utf8"));
+					if (move?.kind !== "todo/move-v1" || move.from !== `pool:${key}` || move.tasks?.[0]?.uid !== out.claim.uid) throw new Error(`Invalid pool claim file ${file}`);
+					put(file, { ...move, to });
+				}
+				return r;
+			},
 		]);
 	} catch (error) { if (error instanceof StepRefused) return undefined; throw busy(id, error); }
 	return out;

@@ -18,7 +18,7 @@ const total = ENDED + OPEN, letters = (n: number) => String.fromCharCode(97 + Ma
 // 30 days of departures, about 27 a day, the newest last; the median train has 15 files and 10 KB.
 const startOf = (i: number) => NOW - 29 * DAY + Math.floor((i / total) * 29 * DAY), codeOf = (i: number) => `${iso(startOf(i)).slice(0, 10)}-${letters(i % 400)}`;
 const put = (file: string, value: unknown) => writeFileSync(file, `${JSON.stringify(value)}\n`);
-const KINDS = ["assemble", "merge", "full-check", "deploy", "acceptance", "land"];
+const KINDS = ["assemble", "merge", "full-check", "deploy", "deploy-verify", "land"];
 for (let i = 0; i < total; i++) {
 	const code = codeOf(i), open = i >= ENDED, updated = iso(open ? NOW - 60_000 : startOf(i) + 3 * 3_600_000), heads = [sha(2 * i + 1), sha(2 * i + 2)], folder = join(root, "trainboard", "acme", code);
 	const rows = heads.map((head, k) => ({ tickets: [`T-${2 * i + k}`], branch: `fix/t-${2 * i + k}`, head, coordinator: `s-coord-${i % 9}`, departs: "next", accept: "/r/accept.json", accepted: ["e2e"] }));

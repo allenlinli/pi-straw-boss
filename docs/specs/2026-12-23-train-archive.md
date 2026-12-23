@@ -23,7 +23,7 @@ Four guards keep an ended train longer. Each is named in the log once (`train-ar
 | `session` | The process that wrote its board still runs. It writes the board again at every todo call, its monitors read the frozen steps, and it can still void its `land`. |
 | `stack` | An open train is stacked on it. That train's guard reads this one's end, head and removed cars at each publish and at its re-cut, and it may run an older sb that knows no archive. A board or `stack.json` of the project that cannot be read holds them too, since it may name any base. |
 | `unreadable` | Its `end.json` or `stack.json` does not read, or its folder holds something that is not a small regular file. Nothing is moved that cannot be moved whole. |
-| `back` | A late `train_car` brought it back in the last 10 minutes (below). |
+| `back` | A late `train_car` brought it back in the last 10 minutes (below), or, past the hour, one of its cars was set in the last 10 minutes and its notice is still on its way. |
 
 A train that has not ended, or whose board does not read, never goes.
 
@@ -63,11 +63,12 @@ The first run takes the newest train first, one at a time with a pause between t
 | The opener's quota (`door.ts`) | each open | live | none |
 | Code used once (`unusedBoard`) | each open | live folder, else whether the archive file exists | that the code was used |
 | Opener ledger rows (`towerstore.ts` `live`) | each ledger read | a row lives 24 h or while its train is live. 577 rows had stayed for ended trains | what the train went on, now `open` in the archive |
-| `train:` waits (`waitresolve.ts`) | each pool round | live, else the index | that it landed or ended. Before, this fact was lost when its cars left the book after 3 days |
+| `train:` waits (`waitresolve.ts`) | each pool round | live, else the index | that it landed or ended |
 | Owner lookup by ticket (`owner/trains.ts`) | on demand | live, and the index | who carried the ticket and how it ended |
 | Reminder of an overdue slip (`endedSlip`) | 15 min per slip | book, live car file, else the index | that the car landed or was dropped |
-| Weight of a car sent again (`carretake.ts`) | each receipt | the car | the tier it rode with. It was looked up in the yard row of the ended train. Now it is written on the car when it is returned or dropped |
-| Receipt for a train (`carjoin.ts`) | each receipt | live, else whether it is archived | that it is past forming |
+| Weight of a car sent again (`carretake.ts`) | each receipt | the car, and the yard | the tier it rode with. It was only in the yard row of the ended train. Now it is also written on the car when it is returned or dropped, so it outlives that row |
+| Receipt for a train (`carjoin.ts`) | each receipt | live; an archived train is brought back first, as below | that it is past forming |
+| Whether a head is on the base of a finished train (`carlanding.ts` `onBase`) | a stacked train asks | the record, else `open` in the archive by code | the base and remote its open read |
 | Late `returned`, `dropped`, `landed` by the integrator (`carbook.ts`, `carlanding.ts`, `carproof.ts`) | a car set after its train left | the train is brought back first, for 10 minutes | end, steps, gates, open row: the whole landing proof, unchanged |
 | A car taken back after a restart (`carrestartrule.ts`) | start, until decided | live, else the archive by code | whether the car landed with it or left it |
 | Settings a train departed with (`departure.ts`) | the integrator edits an old `train` todo | live, else the archive by code | base, accept and sizes at its departure |

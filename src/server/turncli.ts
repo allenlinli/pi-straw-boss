@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 import { resolveExe } from "../exe.mjs";
 import { heavyOf } from "../heavy.ts";
 import type { Holder as SlotHolder } from "../heavyslots.ts";
@@ -83,8 +83,9 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	const asked = parseRun(rest, io.env, now());
 	if (typeof asked === "string") return usage(io, asked);
 	const { program, req } = asked;
-	// A program nobody can start waits for no turn. A path may be made by a turn ahead of this one, so it is looked for at its own.
-	if (!/[\\/]/.test(program[0]!)) try { resolveExe(program[0]!, { env: io.env }); } catch (error) { return (io.err(`${(error as Error).message}\n`), 127); }
+	// A program nobody can start waits for no turn. A path may be made by a turn ahead of this one, so it is looked for at its own; a relative one is meant from here.
+	if (/[\\/]/.test(program[0]!)) program[0] = resolve(io.cwd ?? process.cwd(), program[0]!);
+	else try { resolveExe(program[0]!, { env: io.env }); } catch (error) { return (io.err(`${(error as Error).message}\n`), 127); }
 	const stop = stopOf(io), outer = heldTurns(io.env).find((t) => t.startsWith(`${asked.line}:`))?.slice(asked.line.length + 1);
 	let ticket: Ticket, line: Line;
 	try {

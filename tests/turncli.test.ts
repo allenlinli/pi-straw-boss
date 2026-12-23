@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { heavyOf } from "../src/heavy.ts";
@@ -58,6 +58,9 @@ test("turn run exits with the program's code, 127 for a program that is not foun
 	}
 	assert.deepEqual([w.has("ran"), w.line().look().holders, w.line().look().waiters], [false, [], []]);
 	assert.deepEqual(w.line().past().map((r) => [r.what, r.end]), [["ok", "done"], ["own", "failed"], ["killed", "failed"], ["no path", "failed"]]);
+	mkdirSync(join(w.base, "bin"));
+	for (const file of ["gate.sh", "bin/gate"]) (writeFileSync(join(w.base, file), "#!/bin/sh\nexit 5\n"), chmodSync(join(w.base, file), 0o755));
+	for (const path of ["./gate.sh", "bin/gate"]) assert.equal(await w.turn("relative", "", { program: [path] }).code, 5, `${path} is meant from the folder turn run is in (review F002)`);
 	assert.equal(await runTurn(["join"], { stateDir: w.state, env: w.env, out: () => {}, err: () => {} }), 2);
 });
 

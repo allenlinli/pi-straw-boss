@@ -18,7 +18,7 @@ export interface Program {
 export interface ProgramIo { cwd: string; env: NodeJS.ProcessEnv; platform?: NodeJS.Platform | undefined; err(text: string): void; /** The program waits for `go` (not on Windows, which has no `sh`). */ gate?: boolean }
 
 const SH = "/bin/sh"; // a literal absolute path: both run only where there are process groups
-const GATE = 'read -r go <&3 || exit 143; exec 3<&-; exec "$@"';
+const GATE = 'read -r go <&3 || exit 143; exec 3<&-; [ -e "$1" ] || { echo "$1 was not found" >&2; exit 127; }; exec "$@"'; // the sh of macOS says 126 for a file that is not there
 const GUARD = 'read -r ended && exit 0; kill -s TERM -- "-$1" 2>/dev/null || exit 0; for i in 1 2 3 4 5 6 7 8; do sleep 0.5; kill -s 0 -- "-$1" 2>/dev/null || exit 0; done; kill -s KILL -- "-$1" 2>/dev/null';
 
 /** The exit code a wrapper leaves with for its program's end: its own, or 128 and the signal. */

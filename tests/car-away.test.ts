@@ -61,3 +61,13 @@ test("settle5-F001 the car of a sender that is away comes back: the item is open
 	assert.match(String(t.item(item).task.description), /its car came back: returned: gate red \(branch \S+, head a{12}\)/);
 	assert.equal(second(t, item), "claimed");
 });
+
+test("what waits on the todo of a sender that is away hears of the landing", async () => {
+	const { t, m, id } = await claimed(), { uid } = m.task(id);
+	m.send(A, { todo: `#${id}` });
+	t.live.delete(m.id);
+	await t.set("received", A);
+	assert.equal(t.w.cars.book.todoFate(uid!)?.where?.is, "rides");
+	await t.set("landed", A);
+	assert.equal(t.w.cars.book.todoFate(uid!)?.where?.is, "landed");
+});

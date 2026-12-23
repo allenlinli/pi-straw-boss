@@ -118,7 +118,7 @@ for (const state of ["returned", "dropped"] as const) test(`${state}: the todo i
 test("the book says where the work of a todo is that went with its cars, by its uid and by its session and number; not of one the train never took", async () => {
 	const t = await world(), of = (ref = T) => t.w.cars.book.todoFate(ref);
 	await t.set("received");
-	assert.equal(of(), undefined, "not handed over yet: its list has it");
+	assert.equal(of()!.where?.is, "rides", "its list has not said so yet");
 	await t.work();
 	assert.deepEqual([of()!.where?.is, of()!.holder], ["rides", COORD]);
 	assert.deepEqual(of(`${COORD.slice(0, 8)}#3`), of());

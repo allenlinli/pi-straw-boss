@@ -62,12 +62,12 @@ export function headLanded(head: string, slips: readonly Slip[], uid?: string): 
 }
 /** The ledger's answers to a receipt that leave the car without a todo. */
 export const LOST: readonly string[] = ["none", "unknown", "invalid", "refused"];
-/** Where the work of a todo is that was handed over, by its uid or by `<session>#<number>`, and the session whose list has it; nothing while that list still has the work itself. */
+/** Where the work of a todo is that went with its cars, by its uid or (once it was handed over) by `<session>#<number>`, and the session whose list has it; nothing when the list kept the work itself. */
 export function todoPlace(ref: string, slips: readonly Slip[]): { where: Where | undefined; holder: string } | undefined {
 	const [session, n] = ref.split("#"), holder = ({ notice, file }: TodoLife) => notice?.todo?.holder ?? file.coordinator, went = (l: TodoLife) => l.notice?.todo?.done.received;
 	const uid = n === undefined ? ref : slips.find(({ life }) => life && holder(life).startsWith(session!) && went(life)?.id === Number(n))?.todo, of = uid === undefined ? [] : slips.filter((s) => s.todo === uid);
 	const cars = of.flatMap(({ life }) => life ?? []), now = of.filter((s) => whereOf(s, slips)?.slip === s).flatMap(({ life }) => life ?? []);
-	return !cars.length || now.some((l) => !went(l) || LOST.includes(went(l)!.how)) ? undefined : { where: whereIs(of, slips), holder: holder(cars.at(-1)!) };
+	return !cars.length || now.some((l) => LOST.includes(went(l)?.how ?? "")) ? undefined : { where: whereIs(of, slips), holder: holder(cars.at(-1)!) };
 }
 /** The slips a car file on disk stands for (carfate.ts). */
 export const slipsOfFiles = (files: readonly CarFile[]): Slip[] => slipsOf(files.map((file) => ({ project: file.project, key: "", file })), []);

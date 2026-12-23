@@ -16,6 +16,7 @@ Counted on 2026-12-23 over the sessions written in 24 hours: 510 open todos, 314
 2. **sb moves the todo, in code.** No model has to remember it.
 3. **What comes after the landing travels with the car**, and comes back as new work when it is due, not as a wait.
 4. **Settled means closed everywhere at once**: car, todos, train, board.
+5. **Work that nobody live holds has one place that brings it up again**, and a todo closes only for the car that carries it.
 
 ## The sender's todo
 
@@ -31,7 +32,11 @@ The slip may carry `then:`: what the sender still does after the landing (check 
 
 To settle a todo is to write the landing on it. Until then it holds what depends on it, so sb settles on every landing.
 
-- The todo is the one named on the slip (`todo:`, filled by sb from the todo in progress), else the one whose `waitsOn` names the car. Several cars of one todo: it is handed over when the last one is received.
+- The todo is the one named on the slip (`todo:`, filled by sb), else the one whose `waitsOn` names the car. sb fills in or finds a todo only when it is about the car's tickets and nothing else, or when it names no ticket and no other open todo names the car's. A wrong todo is worse than none: when sb is not sure, no todo goes with the car, the receipt says so, and the landing wakes the sender.
+- Several cars of one todo: it is handed over when the last one is received.
+- A slip sent again with another `todo:` corrects the todo of a car that rides or has landed: the right one goes with it, the wrong one is open again.
+- A newer slip for the same branch takes the place of the older one, by the time it was sent and not by the order of the integrator's answers. The return of a car that has been replaced opens nothing.
+- One head can ride for several apps, and the todo list knows a car by its head alone. The todo is settled, waits end and the `then:` steps of all its apps come back once, after the last landing of that head.
 - When the sender has wrapped, its successor or the pool gets the `then:` todo or the reopened one, by the route a returned car takes today.
 - Work that needs the landed change to begin (`blockedBy`, or `waitsOn: car:`) still waits. That is a real wait. It is a different todo from the one that sent the car. On `landed` sb clears that link itself instead of asking for it.
 
@@ -93,4 +98,37 @@ At the first start sb handles today's waits once: a todo waiting on a landed car
 - **A todo that waits and is not the one that sent the car** is freed by the landing and its main is woken. sb does not close it: only the main knows if the landing was all it waited for.
 - **The landing message waits for the last car of the train**, ten minutes at most after its last landing, so that the releaser gets one message and not one per car.
 - **A train waits only for a todo that a session can move now.** The move of a session that is away stays in the car book for three days, and the train goes without it.
-- **A wrapped sender's `then:` steps** become one pool item of the integrator's project. Only a returned car, or steps the pool cannot take, reach the tower.
+- **A wrapped sender's `then:` steps** become one pool item of the integrator's project. Only a returned car, or steps the pool cannot take, reach the tower. The steps stay due until the pool or the tower has them. For a slip from before `then:`, the pool item carries the old todo's own text, since nobody has that list any more.
+- **A landing that no releaser takes for an hour** is told once to the integrator's tower. The next releaser still gets it, for three days.
+- **A main that a tower opened closes by itself only while the boss has not written to it.** That goes on through a rotation and a handover. An unsent draft in its editor also makes the wrap ask him.
+
+### Work whose holder has left
+
+A main may wrap at `received`, so its list, its role record and its close-out can all be gone before the car has its end. These places bring its work up again:
+
+| Work | What holds it | At the landing | When the car comes back |
+|---|---|---|---|
+| a pool item | its claim, which names the cars the work rides in | done | open again with the reason; the tower is told to place that item, not a copy |
+| a ticket | its local claim, while a car of that main for the ticket rides | after half an hour the tower is asked to close it at the source if it is still in progress | free at once; the tower has the return |
+| what waits on the todo (`waitsOn: todo:`) | the car book | told that it landed | told that it came back, and why |
+| the `then:` steps | the car book | one pool item, or the tower | |
+
+- The claim is asked for its cars before its holder is looked at. A holder that only died keeps the item for the usual half hour, since it may come back to its reopened todo.
+- **A car that nothing here knows is no proof of a landing.** The item opens again and says to look whether it landed.
+- A session may delete a handed-over todo or clear its list. That gives nothing back while the car rides.
+
+## Beside an older sb
+
+An sb server keeps its version until its trains have ended, and a session until it reloads, so both versions run side by side for hours. A rollback puts them side by side the other way round. 0.186.0 refuses a slip and a car record with fields it does not know.
+
+| Side by side | What happens |
+|---|---|
+| a new session, an old server | The session asks the server at each slip whether it takes `then:` and `todo:`. An old one does not say so: the slip goes without the two lines, and sb tells the sender to keep the todo open and do the steps itself. |
+| a new server, an old integrator or train | The slip is forwarded without the two lines, and the server's book keeps them. A receipt or landing that was recorded because it needs nobody reads as told, so the train departs and ends. |
+
+**A rollback** to 0.186.0 loses no car. Car files and the saved book keep each car as 0.186.0 reads it, with the new fields beside it. It does cost this:
+
+- While the old server runs, no todo moves with its car. A handed-over todo stays completed when its car comes back, and what depends on it waits. The sender is told of every state in words, as before.
+- The first time the old server saves its book it drops the `then:` steps of every car that rides. After the next update such a car still has the todo it was received with. Its landing settles that todo and brings one new todo, which asks for what the old one names.
+
+To avoid both, roll back when no car rides: let the open trains end (`cli.mjs train status --state live` lists none), then run `cli.mjs train archive --off`, then install the older version. If that cannot wait, ask each sender to keep its `then:` steps in a todo of its own first.

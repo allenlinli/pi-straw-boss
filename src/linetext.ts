@@ -103,7 +103,7 @@ export function holderText(h: LineLook["holders"][number], ran: (e: Entry) => nu
 const END = { done: "done", failed: "failed", cap: "stopped at its cap", stopped: "stopped", dead: "its turn run died", dropped: "dropped" } as const;
 /** The lines `turn list` prints for one line. */
 export function lineText(l: LineLook, past: readonly Past[], now: number, ran: (e: Entry) => number | undefined): string {
-	const times = forecast(l, now, ran), whose = (e: Entry) => [e.name ?? e.session.slice(0, 8), ...(e.todo ? [`todo ${e.todo}`] : []), e.id].join(", ");
+	const times = forecast(l, now, ran), whose = (e: Entry) => [e.name ?? e.session.slice(0, 8), ...(e.title ? [`todo «${e.title}»`] : e.todo ? [`todo ${e.todo}`] : []), e.id].join(", ");
 	let place = 0;
 	const last = past.slice(-3).reverse();
 	return [

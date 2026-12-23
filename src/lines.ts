@@ -33,7 +33,7 @@ export interface Leader { pid: number; started?: string }
 /** What `turn run` asks for. */
 export interface TurnRequest {
 	what: string; /** Names a repeated job, for its history and its kept place. */ key: string; session: string; name?: string; est: Est; cap: number; after?: After;
-	tier: Tier; /** Why it asks for the front. */ urgent?: string; /** A turn the boss started. */ boss?: true; /** The todo's uid; lines never write to it. */ todo?: string; head: string;
+	tier: Tier; /** Why it asks for the front. */ urgent?: string; /** A turn the boss started. */ boss?: true; /** The todo's uid and title; lines never write to it. */ todo?: string; title?: string; head: string;
 	/** The heavy slot this command itself runs in, idle while it waits here. */ slot?: { k: number; id?: string };
 }
 export interface Entry extends TurnRequest {
@@ -251,7 +251,7 @@ export function openLine(d: LineDeps) {
 		const entered = step(() => {
 			// Only a place whose process is gone: one that merely stood still comes back by itself.
 			const old = scan(dir).waiters.filter(({ entry: e }) => e.session === req.session && e.key === req.key && (e.left !== undefined || !alive(e.pid))).sort((a, b) => a.entry.queuedAt - b.entry.queuedAt)[0]?.entry;
-			const { after: _a, urgent: _u, boss: _b, todo: _t, slot: _s, left: _l, name: _n, ...place } = old ?? ({} as Partial<Entry>);
+			const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, ...place } = old ?? ({} as Partial<Entry>);
 			const entry: Entry = { ...place, v: 1, id: old?.id ?? hex(4), line: d.line, kind: "command", ...req, state: "waiting", pid, queuedAt: old?.queuedAt ?? now() };
 			publish(join(waitDir, `${entry.id}.json`), waitDir, entry.id, entry);
 			return { entry, back: Boolean(old) };

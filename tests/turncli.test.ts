@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { heavyOf } from "../src/heavy.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { type Line, lineOf } from "../src/lines.ts";
-import { TURN_BOSS, turnMark } from "../src/turnmark.ts";
+import { ownTodo, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
 import { run } from "../src/server/cli.ts";
 import { parseRun, runTurn, type TurnIo } from "../src/server/turncli.ts";
 import { sleep, until } from "./server-world.ts";
@@ -14,7 +14,7 @@ import { sleep, until } from "./server-world.ts";
 // `cli.mjs turn run` with real programs (small `sh` scripts) on the real clock; the table's rules are in tests/lines.test.ts.
 
 const SKIP = process.platform === "win32" ? "process groups" : false, fast = (ms: number) => sleep(Math.min(ms, 20));
-const CLEAN = ["SB_HEAVY_HELD", "SB_HEAVY_ID", "SB_HEAVY_SLOT_FILE", "SB_TIER", "SB_TODO", "SB_TURN_HELD", TURN_BOSS, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"];
+const CLEAN = ["SB_HEAVY_HELD", "SB_HEAVY_ID", "SB_HEAVY_SLOT_FILE", "SB_TIER", "SB_TODO", "SB_TURN_HELD", TURN_BOSS, TURN_TODO, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"];
 function world(t: TestContext) {
 	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "turn-")), state = join(base, "state");
 	mkdirSync(state);
@@ -67,15 +67,15 @@ test("turn run exits with the program's code, 127 for a program that is not foun
 test("the next program starts within 5 s of the end of the one before, on the real 2 s looks, and says its place and forecast while it waits", { skip: SKIP }, async (t) => {
 	const w = world(t), a = w.turn("first", "echo > a.began; sleep 1; echo > a.ended", { args: ["--cap", "30m"], io: { sleep } });
 	await until(() => w.has("a.began"), "the first program");
-	const b = w.turn("second", 'echo "$SB_TURN_HELD|$SB_TURN_BOSS" > b.began', { io: { sleep }, env: { [TURN_BOSS]: "1" } });
+	const b = w.turn("second", 'echo "$SB_TURN_HELD|$SB_TURN_BOSS$SB_TURN_TODO" > b.began', { io: { sleep }, env: { [TURN_BOSS]: "1", [TURN_TODO]: JSON.stringify({ title: "MP-2 import", uid: "t_aaaaaaaaaa" }) } });
 	await until(() => b.progress().length > 0, "its progress line");
 	assert.match(b.progress()[0]!, /^waiting for box2: 1st of 1 · now: «first», \d s of 10–20 min, cap 30 min · forecast: in 10–20 min$/);
-	assert.match(await w.list(), /^box2: 1 in line\n {2}now: «first», \d s of 10–20 min, cap 30 min \(s-first, [0-9a-f]{8}\)\n {2}1\. «second» · 10–20 min, cap 30 min · front: a turn the boss started · forecast: in 10–20 min \(s-second, /);
+	assert.match(await w.list(), /^box2: 1 in line\n {2}now: «first», \d s of 10–20 min, cap 30 min \(s-first, [0-9a-f]{8}\)\n {2}1\. «second» · 10–20 min, cap 30 min · front: a turn the boss started · forecast: in 10–20 min \(s-second, todo «MP-2 import», /);
 	assert.deepEqual([await a.code, await b.code], [0, 0]);
 	const gap = w.at("b.began") - w.at("a.ended");
 	assert.ok(gap >= 0 && gap < 5000, `${gap} ms`);
 	assert.equal(b.progress().at(-1), "box2: «second» runs, 10–20 min, cap 30 min", "a monitor shows that its turn came");
-	assert.match(w.text("b.began"), /^box2:[0-9a-f]{8}\|\n$/, "the program knows its turn, and does not carry the boss's mark");
+	assert.match(w.text("b.began"), /^box2:[0-9a-f]{8}\|\n$/, "the program knows its turn, and does not carry the marks of its call");
 	assert.ok(!a.said.some((l) => l.startsWith("OUT")) && !b.said.some((l) => l.startsWith("OUT")), "stdout stays the program's");
 	assert.match(await w.list(), /^box2: free\n {2}last: «second» done, \d s; said 10–20 min\n {2}last: «first» done/);
 	const json = JSON.parse(await w.list("--line", "box2", "--json")) as { lines: { line: string; past: unknown[] }[] };
@@ -249,6 +249,20 @@ test("what an entry says comes from its options and the names in the environment
 	assert.deepEqual(asked.req, { what: "MP-1 gate", key: "MP-1 gate", session: "sub", est: { low: 600_000, high: 1_200_000 }, cap: 1_800_000, tier: "high", head: "npm test", name: "gate-worker", urgent: "ws02 is down", boss: true, todo: "0194-uid", slot: { k: 2, id: "ab12" } });
 	const plain = parseRun(["--line", "box2", "--what", "x", "--est", "1m", "--", "sh", "-c", "make it"], { PI_INTERCOM_SESSION_ID: "main" }, 0);
 	assert.deepEqual(typeof plain === "object" && plain.req, { what: "x", key: "x", session: "main", est: { low: 60_000, high: 60_000 }, cap: 90_000, tier: "normal", head: "make it" });
+});
+
+test("a main's entry takes tier, title and uid from its own todo in progress, passed in the environment while the call runs; a subagent's names the todo of its launch (review F007)", () => {
+	const todo = (id: number, over: object = {}) => ({ id, subject: `todo ${id}`, status: "in_progress", uid: `t_aaaaaaaaa${"abcdefgh"[id]}`, ...over }), snapshot = { nextId: 9, tasks: [todo(1, { status: "completed" }), todo(2, { owner: "worker" }), todo(3, { status: "pending" }), todo(4, { subject: "MP-1 gate", metadata: { priority: "high" } }), todo(5)] };
+	assert.deepEqual([ownTodo(snapshot), ownTodo({ nextId: 9, tasks: snapshot.tasks.slice(0, 3) }), ownTodo(undefined)], [{ uid: "t_aaaaaaaaae", title: "MP-1 gate", tier: "high" }, undefined, undefined]);
+	const handlers = new Map<string, ((event: Record<string, unknown>) => unknown)[]>(), env: NodeJS.ProcessEnv = { PI_INTERCOM_SESSION_ID: "main", [TURN_TODO]: "inherited" };
+	turnMark({ on: (e: string, h: (event: Record<string, unknown>) => unknown) => void handlers.set(e, [...(handlers.get(e) ?? []), h]) } as never, { env, bossTurn: () => false, todo: () => ownTodo(snapshot) });
+	const fire = (e: string, event: Record<string, unknown> = {}) => { for (const h of handlers.get(e) ?? []) h(event); }, argv = ["--line", "box2", "--what", "gate", "--est", "1m", "--", "make"];
+	const asked = (over: NodeJS.ProcessEnv = {}) => { const a = parseRun(argv, { ...env, ...over }, 0); assert.ok(typeof a === "object"); return [a.req.tier, a.req.todo, a.req.title]; };
+	assert.deepEqual([env[TURN_TODO], asked()], [undefined, ["normal", undefined, undefined]]);
+	fire("tool_call", { toolName: "MonitorCreate", toolCallId: "1", input: { command: "node cli.mjs turn run --line box2 -- make" } });
+	assert.deepEqual([env.SB_TIER, asked()], [undefined, ["high", "t_aaaaaaaaae", "MP-1 gate"]], "a heavy command beside it sees no other tier");
+	fire("tool_execution_end", { toolCallId: "1" });
+	assert.deepEqual([env[TURN_TODO], asked({ SB_TIER: "low", SB_TODO: "t_bbbbbbbbbb" })], [undefined, ["low", "t_bbbbbbbbbb", undefined]]);
 });
 
 test("the boss's mark stands in the environment only while a call of his turn that names turn run is open, and the command stays as written", () => {

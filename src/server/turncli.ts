@@ -10,7 +10,7 @@ import { endGroup, groupEnds } from "../procs/group.ts";
 import { forgetOwned } from "../procs/killguard.ts";
 import { codeOf, guardGroup, startProgram } from "../procs/program.ts";
 import { startOf } from "../startof.ts";
-import { TURN_BOSS } from "../turnmark.ts";
+import { TURN_BOSS, TURN_TODO, todoMark } from "../turnmark.ts";
 import { awakeStep, type Stamp } from "./awake.ts";
 import { type HeavyIo, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
 import { LOCK_NAME } from "./trainlock.ts";
@@ -66,12 +66,13 @@ export function parseRun(argv: readonly string[], env: NodeJS.ProcessEnv, now: n
 	const urgent = flags.urgent === undefined ? undefined : oneLine(flags.urgent, 200);
 	if (urgent === "") return "--urgent needs its reason";
 	if (!program.length) return "turn run needs a program after --";
+	const mark = todoMark(env), todo = mark?.uid ?? (mark ? undefined : env.SB_TODO), title = oneLine(mark?.title ?? "", 120); // a main's todo in progress, or the one a subagent was launched for
 	const session = flags.session || env.PI_SUBAGENT_ID || env.PI_INTERCOM_SESSION_ID || env.PI_SESSION_ID || "terminal", name = oneLine(flags.name ?? env.PI_SUBAGENT_NAME ?? "", 80), slot = Number(env.SB_HEAVY_HELD);
 	return {
 		line, program,
 		req: {
-			what, key, session: session.slice(0, 200), est, cap, tier: tierOf(env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(after ? { after } : {}), ...(urgent ? { urgent } : {}),
-			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(env.SB_TODO ? { todo: env.SB_TODO.slice(0, 100) } : {}), ...(Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
+			what, key, session: session.slice(0, 200), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(after ? { after } : {}), ...(urgent ? { urgent } : {}),
+			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
 		},
 	};
 }
@@ -177,7 +178,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 	try {
 		const p = await startProgram(program, {
 			cwd: io.cwd ?? process.cwd(), platform: io.platform, err: io.err, gate: true,
-			env: { ...io.env, ...Object.fromEntries(caps?.set ?? []), ...(turn ? { SB_TURN_HELD: [...heldTurns(io.env).filter((t) => !t.startsWith(`${line}:`)), `${line}:${turn.id}`].join(" ") } : {}), [TURN_BOSS]: undefined, ...(k ? { SB_HEAVY_HELD: String(k.k), SB_HEAVY_ID: k.id } : {}) },
+			env: { ...io.env, ...Object.fromEntries(caps?.set ?? []), ...(turn ? { SB_TURN_HELD: [...heldTurns(io.env).filter((t) => !t.startsWith(`${line}:`)), `${line}:${turn.id}`].join(" ") } : {}), [TURN_BOSS]: undefined, [TURN_TODO]: undefined, ...(k ? { SB_HEAVY_HELD: String(k.k), SB_HEAVY_ID: k.id } : {}) },
 		});
 		if (typeof p === "number") return (held?.release(), await pass("failed"), p);
 		const drop = async () => { p.drop(); await endGroup(p.child, { group: p.group, graceMs, sleep: realSleep }); await Promise.race([p.exited, realSleep(500)]); };

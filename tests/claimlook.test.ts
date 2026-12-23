@@ -132,13 +132,14 @@ test("a running child, a launch that waits, a car on its way and an open questio
 		const r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1, { metadata: md, ...(owner && { owner }) })])] }), said = await r.look();
 		return [r.cap().claims![0]!.state, said.length];
 	};
-	const car = (phase: string) => ({ id: "c", tickets: ["MP-1"], phase, tone: "wait", line: "", since: 0 }) as never;
+	const car = (phase: string, since = t - HOUR) => ({ id: "c", tickets: ["MP-1"], phase, tone: "wait", line: "", since }) as never;
 	const wait = { waitsOn: "the boss" }, ask = (item?: object) => ({ id: "A1", subject: "s", asker: "a", where: "w", kind: "boss", since: 0, mine: true, ...(item && { item }) }) as never;
 	assert.deepEqual(await of({}), ["unworked", 1]);
 	assert.deepEqual(await of({}, {}, () => children({ id: "r1", name: "w-mp1", startTime: t - 3 * DAY })), ["unworked", 1], "a child that has not moved for a day");
 	assert.deepEqual(await of({}, {}, () => children({ id: "r1", name: "w-mp1", startTime: t - 3 * HOUR })), ["worked", 0]);
 	assert.deepEqual(await of({}, {}, () => { host[HOST] = undefined; }, "w-mp1"), ["unknown", 0], "no host to ask of the child it names");
 	assert.deepEqual(await of({ cars: () => [car("riding")] }), ["waiting", 0]);
+	assert.deepEqual(await of({ cars: () => [car("riding", t - 8 * DAY)] }), ["waiting", 1], "one that has not moved for a week is asked about");
 	assert.deepEqual(await of({ cars: () => [car("returned")] }), ["unworked", 1]);
 	assert.deepEqual(await of({ cars: () => undefined }), ["unknown", 0]);
 	const m = machine(), r = await m.load({ entries: [m.list(t - 5 * DAY, [row(1)])] });

@@ -476,3 +476,13 @@ test("F104: a todo that names its tickets in the short form is work on each of t
 	const claims = [{ ticket: "MP-2", at: NOW - 5 * DAY }];
 	for (const subject of ["MP-1/MP-2 rollout", "MP-1／2", "MP-1、2"]) assert.deepEqual(asks(new Branch().list(NOW - 5 * DAY, [row(1, { subject, owner: "w" })]), { claims, kids: [kid("w")] }), [], subject);
 });
+
+test("F109: a car matched by its ticket stands for a week in one stage, as a link does; then it is asked about once", () => {
+	const at = (d: number, more: object = {}) => ({ cars: [{ tickets: ["MP-1"], since: NOW - d * DAY, ...more }] }), b = () => old({}, {}, 20 * DAY), claims = [{ ticket: "MP-1", at: NOW - 20 * DAY }];
+	assert.deepEqual([stateOf(b(), at(6)), asks(b(), at(6))], ["waiting", []]);
+	assert.deepEqual([stateOf(b(), at(8)), asks(b(), at(8)).map((i) => [i.kind, i.text])], ["waiting", [["link", "#1 MP-1 (its car, 8 d)"]]]);
+	assert.deepEqual(asks(b(), { cars: [...at(8).cars, ...at(1).cars] }), [], "a second car of it moved yesterday");
+	assert.deepEqual(hourly(long(), 30, () => ({ cars: [{ tickets: ["MP-1"], since: T0 }] })), [7 * 24]);
+	const shut = () => old({}, { status: "completed" }, 20 * DAY);
+	assert.deepEqual([asks(shut(), { claims, ...at(6) }), asks(shut(), { claims, ...at(8) }).map((i) => i.kind)], [[], ["ticket"]], "its ticket, with no open todo");
+});

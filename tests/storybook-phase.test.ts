@@ -139,7 +139,7 @@ test("view.ts paints Storybook's theme-color and data-phase by the phase, and dr
 	let phase: "day" | "night" = "day";
 	const store = new Map<string, string>([["sb.view", "storybook"]]);
 	const root = { dataset: {} as Record<string, string | undefined> }, meta = { content: "#1a1b26", dataset: {} as Record<string, string | undefined> };
-	const view = mountView({ themes: manifests, root, meta, media: { matches: false, addEventListener() {} }, storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) } }, () => false, () => phase);
+	const view = mountView({ themes: manifests, root, meta, media: { matches: false, addEventListener() {} }, storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) } }, () => undefined, () => phase);
 	assert.deepEqual([root.dataset.view, root.dataset.phase, meta.content], ["storybook", "day", "#fbf5e9"]);
 	phase = "night";
 	view.refresh();

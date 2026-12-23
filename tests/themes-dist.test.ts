@@ -6,7 +6,7 @@ import { parseSync } from "vite";
 import { exclusive, themeMap } from "../scripts/vite-themes.ts";
 import type { ManifestMap } from "../gui/themes/manifest.ts";
 import { manifests } from "./theme-fixture.ts";
-import { MODES, VIEWS } from "../src/views.ts";
+import { MODE_FACES, VIEWS } from "../src/views.ts";
 
 // A page downloads only the files of the view it shows (docs/specs/2026-11-07-raven-view/spec.md §1.2, §6.10). No browser runs here: the built bundle (`npm run gui:build`, which `npm test` runs first) is read as files.
 
@@ -15,7 +15,7 @@ const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).map((f) =>
 const text = (f: string) => readFileSync(join(dir, f), "utf8");
 const html = text("index.html");
 const map = JSON.parse(text("themes.json")) as ManifestMap;
-const themeViews = [...VIEWS.filter((v) => v !== "standard"), ...MODES]; // the mode Zen is built as a theme of its own
+const themeViews = [...VIEWS.filter((v) => v !== "standard"), ...MODE_FACES]; // the mode Zen is built as a theme of its own
 /** What a file names through `src`/`href` attributes (the page's own tags, not the theme map's meta). */
 const tagged = [...html.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]+)"/g)].map((m) => m[1]!.replace(/^\.\//, ""));
 const mentions = (f: string, other: string) => text(f).includes(other.slice(other.lastIndexOf("/") + 1)) && !f.endsWith(".png");
@@ -70,8 +70,8 @@ test("the built page names no theme file: index.html's tags, the entry's static 
 
 test("each theme's files sit in themes/<view>/ and only that view's module (or the entry's import of it) reaches them; the map names them and matches index.html", () => {
 	assert.deepEqual(Object.keys(map).sort(), ["standard", ...themeViews].sort(), "a manifest for every view and mode");
-	assert.deepEqual(Object.keys(map).filter((v) => map[v as keyof ManifestMap].mode).sort(), [...MODES].sort(), "only a mode is marked one, so boot.js takes no mode for a view");
-	for (const view of [...VIEWS, ...MODES]) {
+	assert.deepEqual(Object.keys(map).filter((v) => map[v as keyof ManifestMap].mode).sort(), [...MODE_FACES].sort(), "only a mode is marked one, so boot.js takes no mode for a view");
+	for (const view of [...VIEWS, ...MODE_FACES]) {
 		const built = map[view], original = manifests[view];
 		const check = (url: string, source: string) => {
 			assert.match(url, /-[\w-]{8}\.mp3$/);

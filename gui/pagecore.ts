@@ -1,4 +1,5 @@
 import type { Net } from "../src/contracts/snapshot.ts";
+import type { ModeName } from "../src/views.ts";
 import { type Alert, alertsOf, arrivals, unitOf } from "./alerts.ts";
 import { rulesOf } from "./faces.ts";
 import type { Hotkey } from "./hotkeys.ts";
@@ -10,8 +11,7 @@ import { unitsOf, waitingOf } from "./units.ts";
 import type { PageView } from "./view.ts";
 import type { PageMode } from "./mode.ts";
 import type { PairRequest } from "./pairs.ts";
-import { mountFace } from "./viewface.ts";
-import type { ModeName } from "./modeswitch.ts";
+import { mountFace, ownFace } from "./viewface.ts";
 import type { Exit, Term } from "./zentypes.ts";
 
 // What the page decides, apart from what it draws: the face (Zen or the device's theme), the route, the stream's state and watch, and where each snapshot goes. main.ts builds the parts (DOM, chunks, the stream) and hands them in;
@@ -26,8 +26,8 @@ interface PanelsFace { /** A page key for the dialogs (layer.ts); false when it 
 interface FocusFace { terminal(key: string): void }
 export interface PageIo {
 	view: Pick<PageView, "view" | "refresh" | "onChange">;
-	/** The Zen mode of this device (mode.ts). */
-	mode: Pick<PageMode, "on" | "enter" | "leave">;
+	/** The page's mode on this device (mode.ts). */
+	mode: Pick<PageMode, "now" | "set">;
 	/** The Zen layer's box. */
 	zenEl: Pick<HTMLElement, "hidden">;
 	/** The Zen layer once its chunk is here, or none yet. */
@@ -71,8 +71,8 @@ export interface PageIo {
 export function createPage(io: PageIo) {
 	let current: Route = { view: "map" }, latest: Net | undefined, pending: Net | undefined, shown: Net | undefined, status: Status = CONNECTING;
 	let known: Map<string, Alert> | undefined, heard: Map<string, Alert> | undefined, zenKey: string | null = null, watching: string | null = null, pairList: PairRequest[] = [];
-	// `zenOn()`: the page shows Zen while the mode is on and the route is not the settings page, which Zen never covers (it suspends the mode, ZNR-F004). `rules()`: the face's row (faces.ts).
-	const zenOn = () => io.mode.on() && current.view !== "settings", rules = () => rulesOf(zenOn() ? "zen" : io.view.view());
+	// `own()`: the mode's own look while the page shows it, which is never over the settings page (it sets the mode aside, ZNR-F004). `zenOn()`: that look is Zen. `rules()`: the face's row (faces.ts).
+	const own = () => ownFace({ mode: io.mode.now(), settings: current.view === "settings" }), zenOn = () => own() === "zen", rules = () => rulesOf(own() ?? io.view.view());
 	/** What the stream is asked to watch: the companion's session while Zen shows one, else the route's. */
 	const watch = () => (zenOn() && zenKey) || watchOf(current, latest?.head?.key);
 	function rewatch() {
@@ -92,7 +92,7 @@ export function createPage(io: PageIo) {
 		latest && badge(latest);
 		rewatch();
 	}
-	// Where the page's face moves (viewface.ts): the mode switch enters and leaves the mode, a session opened from Zen leaves it, a theme's pick or follow never touches it, and the settings route suspends it.
+	// Where the page's face moves (viewface.ts): the mode switch goes to a mode, a session opened from Zen to Dashboard, a theme's pick or follow never touches it, and the settings route suspends it.
 	const face = mountFace({ view: io.view, mode: io.mode, settings: () => current.view === "settings", leaveSettings: io.leaveSettings, draw: () => (sync(), io.faced()) });
 	// Reminders and sounds follow every snapshot, a hidden page's above all: `heard` is apart from `known`, which the alert queue advances only while the page is shown, so a page that comes back still queues what arrived while it was hidden.
 	function snapshot(net: Net) {
@@ -130,7 +130,7 @@ export function createPage(io: PageIo) {
 	}
 	/** From Zen to Dashboard: the theme's page first, then the session or page opened from Zen, and the newest snapshot. */
 	function leaveZen({ route }: Exit) {
-		face.leave();
+		face.to("dashboard");
 		route && io.go(route);
 		wake();
 	}
@@ -140,7 +140,7 @@ export function createPage(io: PageIo) {
 		get latest() { return latest },
 		/** The alert a unit raised in the snapshot Standard last drew, by key. */
 		alertOf: (key: string) => known?.get(key),
-		rules, zenOn, watch, face, snapshot, sync,
+		rules, own, zenOn, watch, face, snapshot, sync,
 		/** A card answers only while the stream is live. */
 		online: () => status.state === "live",
 		/** The stream's state changed. */
@@ -174,8 +174,8 @@ export function createPage(io: PageIo) {
 			pairList = list;
 			if (zenOn()) io.withZen((z) => z.pairs(list)); // a Zen that is not on is given the list when it comes on (`sync`)
 		},
-		/** The mode switch (modeswitch.ts): Zen goes on (from the settings page, the page leaves it first), or Dashboard shows the page as it was. */
-		pickMode: (name: ModeName) => (name === "zen" ? face.enter() : leaveZen({})),
+		/** The mode switch (modeswitch.ts): the page goes to that mode (from the settings page, it leaves the page first), and Dashboard shows the page as it was. */
+		pickMode: (name: ModeName) => (name === "dashboard" ? leaveZen({}) : face.to(name)),
 		/** A click on a system notification: Zen tells its one item itself; a trust question or a wait for the boss opens its dialog, any other alert its session. */
 		notified: (a: Alert) => rules().announce === "current" || Boolean(a.card) || (a.trust || a.wait ? openAlert(a) : openSession(a.ws, unitOf(a))), // a card (Zen's) has no dialog or session in Standard: the click only brings the page forward
 		/** The chime for new link notices: Zen makes no sound of its own accord. */

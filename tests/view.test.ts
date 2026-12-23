@@ -263,7 +263,7 @@ test("a page on a following Auto switches to a server default of raven; a page s
 	f.setServer("raven");
 	assert.equal(follow.env.root.dataset.view, "raven");
 	const zen = world(null, false);
-	const z = mountView(zen.env, () => true);
+	const z = mountView(zen.env, () => "zen");
 	z.setServer("raven");
 	assert.deepEqual([zen.env.root.dataset.view, z.face(), z.view(), zen.env.meta?.content], ["zen", "zen", "raven", THEME.zen], "the page showing Zen stays in it; its theme is raven now");
 });
@@ -281,7 +281,7 @@ test("the page's Auto label names the server's default", () => {
 test("the face is Zen while the page shows Zen and the theme otherwise: the theme color follows the face, the device's choice and storage stay", () => {
 	let zen = true;
 	const w = world("raven", false);
-	const view = mountView(w.env, () => zen);
+	const view = mountView(w.env, () => (zen ? "zen" : undefined));
 	assert.deepEqual([w.env.root.dataset.view, w.env.meta?.content, view.face(), view.view()], ["zen", THEME.zen, "zen", "raven"]);
 	zen = false;
 	view.refresh();
@@ -292,7 +292,7 @@ test("the face is Zen while the page shows Zen and the theme otherwise: the them
 	view.refresh();
 	assert.equal(w.env.root.dataset.view, "zen");
 	const std = world(null, false);
-	const s = mountView(std.env, () => zen);
+	const s = mountView(std.env, () => (zen ? "zen" : undefined));
 	zen = false;
 	s.refresh();
 	assert.deepEqual([std.env.root.dataset.view, std.env.meta?.content], ["standard", "#1a1b26"], "Standard's own colour comes back");
@@ -311,7 +311,7 @@ test("a listener that draws the view again meets no second change: the new view 
 test("Z-D20: a change of the server's default never switches a page that is showing Zen out of it; the theme moves underneath and shows when the boss leaves", () => {
 	let zen = true;
 	const w = world(null, false, { server: "standard" });
-	const view = mountView(w.env, () => zen);
+	const view = mountView(w.env, () => (zen ? "zen" : undefined));
 	const seen: string[] = [], servers: string[] = [];
 	view.onChange((v: string) => seen.push(v));
 	view.onServer((s: string) => servers.push(s));
@@ -366,7 +366,7 @@ test("leaving Zen on a Standard device paints Standard's theme-color, not Zen's 
 	assert.equal(boot("standard", false, null, { zen: "0" }).colorStandard, undefined, "Standard's first frame paints nothing and marks nothing");
 	let zen = true;
 	const root = { dataset: { view: first.view } as Record<string, string | undefined> }, meta = { content: first.color, dataset: { standard: first.colorStandard } as Record<string, string | undefined> };
-	const view = mountView({ themes: manifests, root, meta, media: { matches: false, addEventListener() {} }, storage: { getItem: (k) => (k === "sb.view" ? "standard" : null), setItem() {} } }, () => zen);
+	const view = mountView({ themes: manifests, root, meta, media: { matches: false, addEventListener() {} }, storage: { getItem: (k) => (k === "sb.view" ? "standard" : null), setItem() {} } }, () => (zen ? "zen" : undefined));
 	assert.equal(meta.content, THEME.zen);
 	zen = false;
 	view.refresh();

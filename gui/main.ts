@@ -5,6 +5,7 @@ import { mountModes } from "./modeswitch.ts";
 import { KEYS } from "./prefs.ts";
 import { forcePhase, phaseNow } from "./phase.ts";
 import type { Face } from "../src/views.ts";
+import { ownFace } from "./viewface.ts";
 import { createPage } from "./pagecore.ts";
 import { localeNames, setLocale, startI18n } from "./i18n.ts";
 import { followLabel } from "./viewlabel.ts";
@@ -41,24 +42,24 @@ import { pageThemes } from "./themes/manifest.ts";
 import type { mountZen } from "./zen.ts";
 import type { TermKit } from "./zentypes.ts";
 
-// The face goes first, before anything is drawn: `data-view` on <html> picks the palette, so no frame is painted in the other one (view.ts). It is Zen while the mode is on (mode.ts) and the route is not the settings page, and the device's theme otherwise.
+// The face goes first, before anything is drawn: `data-view` on <html> picks the palette, so no frame is painted in the other one (view.ts). It is Zen while that is the mode (mode.ts) and the route is not the settings page, and the device's theme otherwise.
 // The demo's `?zen=<state>` opens it in Zen for this page only (fixture.ts): `sb.zen` is 1 in a store of its own, and nothing is written to the device.
 const zenDemo = __LIVE__ ? null : new URLSearchParams(location.search).get("zen");
 // The demo's `&phase=day|night` shows Storybook in that phase whatever the clock says (phase.ts), for screenshots; a live page has no such override (docs/specs/2026-11-26-storybook-theme/spec.md O9).
 const phaseDemo = __LIVE__ ? null : new URLSearchParams(location.search).get("phase");
 if (phaseDemo === "day" || phaseDemo === "night") forcePhase(phaseDemo);
-const demoStore = new Map<string, string>([[KEYS.zen, "1"]]);
+const demoStore = new Map<string, string>([[KEYS.mode, "1"]]);
 const env = zenDemo ? { ...domEnv(), storage: { getItem: (key: string) => demoStore.get(key) ?? localStorage.getItem(key), setItem: (key: string, value: string) => void demoStore.set(key, value) } } : domEnv();
 const mode = mountMode(env.storage);
-/** Whether the page shows Zen: the mode alone until the core knows the route (pagecore.ts `zenOn`). */
-let zenShown = () => mode.on();
-const view = mountView(env, () => zenShown());
+/** The mode's own look, when the page shows one: the mode alone says until the core knows the route (pagecore.ts `own`). */
+let own = () => ownFace({ mode: mode.now(), settings: false });
+const view = mountView(env, () => own());
 startI18n();
 mountMenus();
 mountPick(document.getElementById("view-pick")!, view, followLabel);
 const page = mountPage(), timeline = mountTimeline(document.getElementById("timeline") as HTMLDetailsElement);
 const el = (id: string) => document.getElementById(id)!;
-const modes = mountModes(el("mode-switch"), { root: document.documentElement, on: mode.on, pick: (name) => core.pickMode(name) });
+const modes = mountModes(el("mode-switch"), { root: document.documentElement, now: mode.now, pick: (name) => core.pickMode(name) });
 const time = (at?: number) => (at ? new Date(at).toLocaleTimeString([], { hour12: false }) : m.never());
 
 let started = false, hello = "";
@@ -198,7 +199,7 @@ const core = createPage({
 	icon, link: (link) => linkBar.net(link), signal: (fresh) => notify.signal(fresh), draw, map: page.show, navigate, layout: () => requestAnimationFrame(page.layout),
 	panels: () => panels, withPanels, withFocus, go: (route) => router.go(route), modal, chime: () => notify.chime(),
 });
-zenShown = core.zenOn;
+own = core.own;
 // A face's theme (stylesheet, sprite, nouns) loads the first time the page shows it; its parts take effect, and the tab takes its icon with the badge in its colours (themes/registry.ts).
 // In Zen the device's theme loads too, once Zen has drawn and the page is idle, so leaving shows it with no flash of Standard; its sounds and motion run only while its face shows (docs/specs/2026-11-26-storybook-theme/spec.md O10).
 const idle = (run: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(() => run()) : setTimeout(run, 200));

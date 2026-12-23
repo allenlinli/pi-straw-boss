@@ -3,11 +3,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { VIEW_ARGUMENTS } from "../src/bossviews.ts";
-import { MODES, VIEWS } from "../src/views.ts";
+import { MODE_FACES, VIEWS } from "../src/views.ts";
 import { mountMode } from "../gui/mode.ts";
 import { manifests, THEME } from "./theme-fixture.ts";
 import { choiceOf, mountView, resolve, type ViewEnv } from "../gui/view.ts";
-import { mountFace, zenShows } from "../gui/viewface.ts";
+import { mountFace, ownFace } from "../gui/viewface.ts";
 import { boot } from "./bootrun.ts";
 import { World } from "./fakes.ts";
 import { startHosted, stopHosted } from "./gui-world.ts";
@@ -28,7 +28,7 @@ function page(d: ReturnType<typeof device>, o: { contrast?: boolean; server?: st
 	const route = { settings: o.settings ?? false, left: 0 }, mode = mountMode(d.storage);
 	const env: ViewEnv = { themes: manifests, root: { dataset: {} }, meta: { content: "#1a1b26" }, ...(o.server !== undefined ? { server: { content: o.server } } : {}), media: { matches: o.contrast ?? false, addEventListener: () => {} }, storage: d.storage };
 	// bootrun's device is at noon; its hydrated page must use the same phase.
-	const view = mountView(env, () => zenShows({ mode: mode.on(), settings: route.settings }), () => "day");
+	const view = mountView(env, () => ownFace({ mode: mode.now(), settings: route.settings }), () => "day");
 	const face = mountFace({ view, mode, settings: () => route.settings, leaveSettings: () => ((route.left += 1), (route.settings = false), face.route(false)), draw: () => {} });
 	return { mode, view, face, route, shows: () => env.root.dataset.view, color: () => env.meta!.content };
 }
@@ -44,20 +44,22 @@ test("A2: the storage table: sb.zen says, a legacy sb.view zen with none means o
 		[null, null, "auto", false],
 		["geek", "0", "geek", false],
 		["1", null, "auto", false], // only zen means on: any other legacy value is off
-		["zen", "zen", "auto", false], // sb.zen is 1 or 0; anything else is off
+		["zen", "zen", "auto", false], // Zen is stored as 1, never by its name; what this build does not know is Dashboard
+		["raven", "ade", "raven", false], // a mode of a newer build
+		["raven", "toString", "raven", false], // and no name of an object's own parts is a mode
 	];
 	for (const [v, z, choice, on] of rows) {
 		const d = device(v, z), p = page(d);
-		assert.deepEqual([p.view.choice(), p.mode.on(), p.shows()], [choice, on, on ? "zen" : resolve(choiceOf(v), false)], `sb.view ${v}, sb.zen ${z}`);
+		assert.deepEqual([p.view.choice(), p.mode.now(), p.shows()], [choice, on ? "zen" : "dashboard", on ? "zen" : resolve(choiceOf(v), false)], `sb.view ${v}, sb.zen ${z}`);
 		assert.deepEqual(d.writes, v === "zen" && z === null ? ["sb.zen=1"] : [], "loading writes nothing, but a legacy Zen device's mode under its own key");
 	}
 	const legacy = device("zen", null), p = page(legacy);
-	p.face.leave();
+	p.face.to("dashboard");
 	assert.deepEqual([legacy.writes, legacy.kept.get("sb.view")], [["sb.zen=1", "sb.zen=0"], "zen"], "leaving writes sb.zen only: an older build on this browser still finds its Zen");
 	const refused = page({ kept: new Map(), writes: [], storage: { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } } });
-	assert.equal(refused.mode.on(), false, "a refused storage reads off");
-	refused.face.enter();
-	assert.deepEqual([refused.mode.on(), refused.shows()], [true, "zen"], "a refused write is dropped: the mode holds until the page closes");
+	assert.equal(refused.mode.now(), "dashboard", "a refused storage reads as Dashboard");
+	refused.face.to("zen");
+	assert.deepEqual([refused.mode.now(), refused.shows()], ["zen", "zen"], "a refused write is dropped: the mode holds until the page closes");
 });
 
 test("A2 (RV-F001): a legacy Zen device that picks a theme before it ever leaves Zen still opens in Zen on its next load", () => {
@@ -71,11 +73,11 @@ test("A2 (RV-F001): a legacy Zen device that picks a theme before it ever leaves
 test("persistence: a page that entered Zen leaves sb.zen on, and the device's next page opens in Zen; leaving turns it off for the next page", () => {
 	const d = device("raven", null), first = page(d);
 	assert.equal(first.shows(), "raven");
-	first.face.enter();
+	first.face.to("zen");
 	assert.deepEqual([first.shows(), first.color(), d.kept.get("sb.zen")], ["zen", THEME.zen, "1"]);
 	const reload = page(d);
 	assert.equal(reload.shows(), "zen", "a reload, a new page of the device, and the build-change reload open in Zen");
-	reload.face.leave();
+	reload.face.to("dashboard");
 	assert.deepEqual([reload.shows(), reload.color(), d.kept.get("sb.zen")], ["raven", THEME.raven, "0"], "leaving shows the device's theme");
 	assert.equal(page(d).shows(), "raven");
 });
@@ -85,11 +87,11 @@ test("no live switch from another tab: the mode is read at load only, with no st
 	g.addEventListener = (type: string) => void heard.push(type);
 	try {
 		const d = device("standard", "0"), here = page(d), there = page(d);
-		there.face.enter();
-		assert.deepEqual([d.kept.get("sb.zen"), here.shows(), here.mode.on()], ["1", "standard", false], "the other tab's entering changes nothing here");
+		there.face.to("zen");
+		assert.deepEqual([d.kept.get("sb.zen"), here.shows(), here.mode.now()], ["1", "standard", "dashboard"], "the other tab's entering changes nothing here");
 		here.view.reread(); // another tab picked a theme: a storage event for sb.view reads the theme again
 		assert.equal(here.shows(), "standard", "a theme's reread never reads the mode");
-		there.face.leave();
+		there.face.to("dashboard");
 		assert.equal(there.shows(), "standard");
 		assert.ok(!heard.includes("storage"), "mountMode and mountView register no storage listener");
 	} finally {
@@ -97,28 +99,28 @@ test("no live switch from another tab: the mode is read at load only, with no st
 		else g.addEventListener = saved;
 	}
 	const main = readFileSync(new URL("../gui/main.ts", import.meta.url), "utf8"), mode = readFileSync(new URL("../gui/mode.ts", import.meta.url), "utf8");
-	assert.ok(!/\.on\("zen"/.test(main + mode) && !/addEventListener\("storage"/.test(main + mode), "nobody listens for sb.zen");
+	assert.ok(!/\.on\("mode"/.test(main + mode) && !/addEventListener\("storage"/.test(main + mode), "nobody listens for sb.zen");
 });
 
 test("enter, leave, and the settings route: Zen shows at once from any theme; the settings page suspends it and shows the theme's page; leaving it shows Zen again", () => {
 	for (const theme of VIEWS) {
 		const p = page(device(theme, null));
-		p.face.enter();
+		p.face.to("zen");
 		assert.equal(p.shows(), "zen", `${theme}: entered`);
 		p.route.settings = true;
 		p.face.route(true);
-		assert.deepEqual([p.shows(), p.mode.on()], [theme, true], `${theme}: the settings page suspends Zen and does not end it`);
+		assert.deepEqual([p.shows(), p.mode.now()], [theme, "zen"], `${theme}: the settings page suspends Zen and does not end it`);
 		p.route.settings = false;
 		p.face.route(false);
 		assert.equal(p.shows(), "zen", `${theme}: leaving the settings page shows Zen again`);
-		p.face.leave();
+		p.face.to("dashboard");
 		assert.equal(p.shows(), theme, `${theme}: leaving Zen shows the theme`);
 	}
 	const onSettings = page(device("geek", "0"), { settings: true });
-	onSettings.face.enter();
+	onSettings.face.to("zen");
 	assert.deepEqual([onSettings.route.left, onSettings.shows()], [1, "zen"], "the Zen button on the settings page leaves the page first");
 	const contrast = page(device(null, "1"), { contrast: true });
-	contrast.face.leave();
+	contrast.face.to("dashboard");
 	assert.equal(contrast.shows(), "geek", "Auto with prefers-contrast: more leaves for Geek");
 });
 
@@ -144,7 +146,7 @@ test("A3: boot.js's first frame is the face mode.ts and view.ts make, for every 
 
 test("the lists: Zen is a mode, not a view; the completions and the build's theme folders follow", () => {
 	assert.ok(!(VIEWS as readonly string[]).includes("zen"));
-	assert.deepEqual([...MODES], ["zen"]);
+	assert.deepEqual([...MODE_FACES], ["zen"]);
 	assert.ok(!("gui view zen" in VIEW_ARGUMENTS), "no completion for gui view zen");
 	assert.deepEqual(Object.keys(VIEW_ARGUMENTS), ["gui view auto", "gui view standard", "gui view geek", "gui view raven", "gui view storybook"]);
 });

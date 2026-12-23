@@ -11,7 +11,7 @@ const refusing = { getItem: () => { throw new Error("refused"); }, setItem: () =
 // name, default, a value to set, what it is stored as
 const TABLE: [Name, unknown, unknown, string][] = [
 	["view", "auto", "raven", "raven"],
-	["zen", false, true, "1"],
+	["mode", "dashboard", "zen", "1"],
 	["locale", null, "zh-TW", "zh-TW"],
 	["effects", false, true, "1"],
 	["effectsVolume", 60, 35, "35"],

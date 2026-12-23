@@ -13,6 +13,7 @@ import type { Route } from "../gui/router.ts";
 import type { Status } from "../gui/stream.ts";
 import { type Choice, mountView, type ViewEnv } from "../gui/view.ts";
 import { mountMode } from "../gui/mode.ts";
+import { ownFace } from "../gui/viewface.ts";
 
 // The page's wiring (gui/pagecore.ts) run with plain fakes for its parts: which presenter a snapshot reaches in each face, the tab icon, the clips, a hidden page, the stream's watch, and the way the face moves (Z3R-F006).
 
@@ -25,8 +26,8 @@ function world(o: { stored?: Choice | "zen"; away?: boolean; route?: Route; hidd
 	const root = { dataset: {} as Record<string, string | undefined> }, kept = new Map([["sb.view", !o.stored || o.stored === "zen" ? "standard" : o.stored], ["sb.zen", o.stored === "zen" && !o.away ? "1" : "0"]]);
 	const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
 	const env: ViewEnv = { root, meta: null, server: null, media: { matches: false, addEventListener: () => {} }, storage }, mode = mountMode(storage);
-	let shows = () => mode.on();
-	const view = mountView(env, () => shows());
+	let own = () => ownFace({ mode: mode.now(), settings: false });
+	const view = mountView(env, () => own());
 	const w = {
 		view, root, hidden: o.hidden ?? false, zenEl: { hidden: true }, held: undefined as (() => void) | undefined, zenLoaded: o.zenLoaded ?? true, waiting: [] as ((z: ZenFace) => void)[],
 		nets: [] as [Map<string, Alert>, Net][], pairLists: [] as string[], shows: 0, hides: 0, refreshes: 0, icons: [] as number[], signals: [] as string[][], draws: [] as { net: Net; fresh: string[]; now: number }[], maps: [] as Net[],
@@ -53,7 +54,7 @@ function world(o: { stored?: Choice | "zen"; away?: boolean; route?: Route; hidd
 		go: (route) => (w.calls.push(`go:${JSON.stringify(route)}`), core.route(route)), modal: () => w.modal, chime: () => void w.chimes++,
 	};
 	const core = createPage(io);
-	shows = core.zenOn;
+	own = core.own;
 	if (o.route) core.route(o.route);
 	return Object.assign(w, { core, mode, kept });
 }
@@ -77,7 +78,7 @@ test("the tab icon counts every waiting unit and every trust question, and is pl
 	const zen = world({ stored: "zen" });
 	zen.core.snapshot(n);
 	assert.deepEqual(zen.icons, [0], "no count in Zen");
-	zen.core.face.leave();
+	zen.core.face.to("dashboard");
 	zen.core.snapshot(n);
 	assert.deepEqual(zen.icons, [0, 3, 3], "a page that left Zen counts again (the move draws the newest snapshot, then the next one)");
 });
@@ -90,7 +91,7 @@ test("Zen: a snapshot goes to the Zen layer alone: no clip, no Standard draw, no
 	assert.deepEqual([...w.nets[1]![0].keys()].sort(), ["a", "b"]);
 	assert.deepEqual([w.signals, w.draws, w.maps, w.icons], [[], [], [], [0, 0]]);
 	assert.equal(w.links, 2, "the link bar follows every face");
-	w.core.face.leave(); // Esc: Standard draws the newest snapshot again
+	w.core.face.to("dashboard"); // Esc: Standard draws the newest snapshot again
 	assert.equal(w.core.zenOn(), false);
 	assert.equal(w.hides, 1);
 	assert.deepEqual(w.icons.at(-1), 2, "and the count comes back with it");
@@ -136,7 +137,7 @@ test("the stream is asked to watch the route's session, and the companion's whil
 	assert.equal(w.restarts, 2);
 	w.core.route({ view: "session", ws: "w", key: "s" });
 	assert.equal(w.core.opened(), "d", "Zen keeps the companion over a route");
-	w.core.face.leave();
+	w.core.face.to("dashboard");
 	assert.deepEqual([w.core.opened(), w.restarts], ["s", 3], "Standard watches the route's session");
 	const std = world({ route: { view: "workspace", ws: "w" } });
 	assert.equal(std.core.opened(), "w:w");
@@ -183,7 +184,7 @@ test("a chunk that arrives after the face moved away does not show Zen", () => {
 	const w = world({ stored: "zen", zenLoaded: false });
 	w.core.snapshot(net(unit("a", "waiting")));
 	w.core.sync();
-	w.core.face.leave();
+	w.core.face.to("dashboard");
 	w.load();
 	assert.equal(w.shows, 0, "the call checks again that Zen is on");
 	assert.equal(w.nets.length, 1, "the snapshot's alerts still reach the layer (it only holds them while hidden)");
@@ -192,12 +193,12 @@ test("a chunk that arrives after the face moved away does not show Zen", () => {
 test("while away, snapshots go to Standard alone; coming back hands Zen the newest of them (a card answered meanwhile is gone)", () => {
 	const w = world({ stored: "zen" });
 	w.core.snapshot(net(unit("a", "waiting")));
-	w.core.face.leave();
+	w.core.face.to("dashboard");
 	const before = w.nets.length;
 	w.core.snapshot(net(unit("a", "idle")));
 	assert.equal(w.nets.length, before, "Zen is not told while the page shows Standard");
 	assert.deepEqual(w.draws.at(-1)!.fresh, [], "and Standard drew the new state");
-	w.core.face.enter();
+	w.core.face.to("zen");
 	assert.deepEqual([w.core.zenOn(), w.faces > 0, w.nets.length, w.nets.at(-1)![0].get("a")?.mark], [true, true, before + 1, "idle"]);
 });
 
@@ -237,7 +238,7 @@ test("in Zen a session's terminal is the Zen layer's and a step's card is its ca
 	const gone = world({ stored: "zen", zenLoaded: false });
 	gone.core.sync();
 	gone.core.openStep(STEP);
-	gone.core.face.leave();
+	gone.core.face.to("dashboard");
 	gone.load();
 	assert.deepEqual(gone.calls, [`step:${JSON.stringify(STEP)}:-`], "Zen left before the chunk arrived: the card opens in the dock");
 });
@@ -268,17 +269,17 @@ test("to Dashboard: the switch shows the page as it was, a session opened from Z
 
 test("the switch to Zen: the mode goes on and Zen shows; from the settings page the page leaves it first, and to Dashboard the settings page stays", () => {
 	const w = world({ stored: "zen" });
-	w.core.face.leave();
+	w.core.face.to("dashboard");
 	assert.equal(w.core.zenOn(), false);
 	w.core.pickMode("zen");
-	assert.deepEqual([w.core.zenOn(), w.mode.on(), w.zenEl.hidden, w.root.dataset.view], [true, true, false, "zen"]);
+	assert.deepEqual([w.core.zenOn(), w.mode.now(), w.zenEl.hidden, w.root.dataset.view], [true, "zen", false, "zen"]);
 	const settings = world({ stored: "zen", route: { view: "settings" } });
 	assert.equal(settings.core.zenOn(), false);
 	settings.core.pickMode("zen");
-	assert.deepEqual([settings.leftSettings, settings.mode.on()], [1, true], "Zen on the settings page leaves the page, as Back would, and the mode is on");
+	assert.deepEqual([settings.leftSettings, settings.mode.now()], [1, "zen"], "Zen on the settings page leaves the page, as Back would, and is the mode");
 	const stay = world({ stored: "zen", route: { view: "settings" } });
 	stay.core.pickMode("dashboard");
-	assert.deepEqual([stay.leftSettings, stay.mode.on()], [0, false]);
+	assert.deepEqual([stay.leftSettings, stay.mode.now()], [0, "dashboard"]);
 });
 
 test("a click on a system notification: Zen changes nothing (it tells its item itself), a trust question opens its dialog, any other alert opens its session", () => {

@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { boot } from "./bootrun.ts";
 import { rulesOf } from "./css-rules.ts";
 import { El, page } from "./fake-dom.ts";
-import { type ModeName, mountModes } from "../gui/modeswitch.ts";
+import { mountModes } from "../gui/modeswitch.ts";
+import { MODES, type ModeName } from "../src/views.ts";
 
 // The mode switch (gui/modeswitch.ts): one control for Dashboard and Zen, the same element in the same place in both (boss, 2026-12-24: 「就當成一般的模式切換」).
 const read = (f: string) => readFileSync(new URL(`../gui/${f}`, import.meta.url), "utf8");
@@ -18,8 +19,8 @@ const pressed = (g: El) => g.all((el) => el.getAttribute("aria-pressed") === "tr
 
 test("the switch shows the mode that is on, a press asks for that mode, and a change from elsewhere (the palette, a session opened) shows on the next sync", () => {
 	const g = group(), root = { dataset: {} as Record<string, string> }, asked: ModeName[] = [];
-	let on = false;
-	const modes = mountModes(g as unknown as HTMLElement, { root: root as unknown as HTMLElement, on: () => on, pick: (name) => void asked.push(name) });
+	let now: ModeName = "dashboard";
+	const modes = mountModes(g as unknown as HTMLElement, { root: root as unknown as HTMLElement, now: () => now, pick: (name) => void asked.push(name) });
 	const [dashboard, zenButton] = g.all((el) => el.tagName === "button");
 	assert.deepEqual([dashboard!.dataset.mode, zenButton!.dataset.mode], ["dashboard", "zen"]);
 	assert.deepEqual([pressed(g), root.dataset.mode], [["dashboard"], "dashboard"]);
@@ -27,7 +28,7 @@ test("the switch shows the mode that is on, a press asks for that mode, and a ch
 	zenButton!.click();
 	assert.deepEqual(asked, ["zen"]);
 	assert.notEqual(page.activeElement, zenButton, "the press lets go of the focus, so Enter and Space are the new mode's keys, not the button's again");
-	on = true;
+	now = "zen";
 	modes.sync();
 	assert.deepEqual([pressed(g), root.dataset.mode], [["zen"], "zen"]);
 	dashboard!.click();
@@ -56,7 +57,16 @@ test("Zen keeps the header's box and shows the switch alone in it, so it stays o
 
 test("the first frame lights the right mode, before any script of the page runs", () => {
 	assert.deepEqual([boot("raven", false, null, { zen: "1" }).mode, boot("raven", false, null, { zen: "0" }).mode, boot("zen", false, null).mode, boot("zen", false, null, { zen: "0" }).mode, boot(null, false, null).mode], ["zen", "dashboard", "zen", "dashboard", "dashboard"]);
-	for (const mode of ["dashboard", "zen"]) assert.ok(rulesOf(css).some((r) => r.parts.includes(`html[data-mode="${mode}"] .mode-switch [data-mode="${mode}"]`)), mode);
+});
+
+test("one list of modes: each has its button, in that order, its lit rule, and its room in the width Zen keeps clear beside the switch (a third mode is one entry and its rule)", () => {
+	const names = Object.keys(MODES), g = group(), body = (selector: string) => rulesOf(css).filter((r) => r.parts.includes(selector)).map((r) => r.body).join(";");
+	assert.deepEqual(g.all((el) => el.tagName === "button").map((b) => b.dataset.mode), names, "a button for each, in the list's order");
+	const lit = rulesOf(css).filter((r) => r.parts.some((p) => p.startsWith("html[data-mode=")));
+	assert.deepEqual(lit.map((r) => r.parts), [names.map((name) => `html[data-mode="${name}"] .mode-switch [data-mode="${name}"]`)], "one lit rule names every mode; forced colours change its colours, not its list");
+	assert.match(body("html"), new RegExp(`--modes: ${names.length};`), "the switch is as wide as its buttons");
+	assert.match(body("html"), /--modes-w: calc\(var\(--modes\) \* 44px \+ 2px\)/);
+	for (const [selector, prop] of [[".zen-company > header", "padding-left"], [".zen-strip", "left"]] as const) assert.ok(rulesOf(zen).some((r) => r.parts.includes(`[data-view="zen"] ${selector}`) && new RegExp(`(^|[ ;])${prop}: calc\\(var\\(--modes-w\\) \\+`).test(r.body)), `${selector}, which stands beside the switch in a short window, reads its width`);
 });
 
 test("the words: the page is Dashboard, Zen is Zen, and nothing tells of Esc Esc but the terminal inside Zen", () => {

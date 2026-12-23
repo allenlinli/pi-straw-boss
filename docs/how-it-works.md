@@ -922,6 +922,7 @@ Put it in `MonitorCreate`: the process waits for its turn, runs the program, pas
 
 **Out of a stop's reach:**
 
+- Work over `ssh`. A stop ends the local `ssh`; the command on the other machine runs on beside the next turn. Use `ssh -tt`, whose remote command gets a hangup when the connection ends, or a `timeout` on the other machine equal to the cap.
 - A process in a group of its own whose starter ended before sb's next look, such as a daemon. Let the command wait for what must not outlast it.
 - A process of another account (`sudo`). The turn stands until it ends.
 - On Windows, which has no process groups, everything but the program itself.

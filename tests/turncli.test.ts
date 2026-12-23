@@ -375,5 +375,6 @@ test("cli.mjs turn reaches both commands and is in its usage", async (t) => {
 	assert.equal(await run(["turn", "list"], deps), 0);
 	assert.equal(out.join(""), "no lines yet: cli.mjs turn run makes one\n");
 	assert.equal(await run(["turn", "run"], deps), 2);
+	assert.match(out.join(""), /a stop ends a local ssh, not what it runs on the other machine: use ssh -tt, or a timeout there equal to the cap/, "review F005");
 	assert.match((await import("../src/server/cliusage.ts")).USAGE, /cli\.mjs turn run --line NAME[^\n]*\n +cli\.mjs turn list/);
 });

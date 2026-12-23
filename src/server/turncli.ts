@@ -30,7 +30,8 @@ const USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est 10-20m [--c
        cli.mjs turn list [--line NAME] [--json]
   --line     the resource: 1 to 32 of a-z, 0-9 and -; the first turn makes the line
   --est      how long the program takes, as a range (10-20m, 90s-5m, 1-2h) or one figure
-  --cap      where the program is stopped, counted from its start (default: 1.5 times the high end)
+  --cap      where the program and all it started are stopped, counted from its start (default: 1.5 times the high end)
+             a stop ends a local ssh, not what it runs on the other machine: use ssh -tt, or a timeout there equal to the cap
   --key      names a repeated job: its actual times are kept under it, and its place for 15 minutes (default: --what)
   --after    not before a time of day or a date and time, or after another entry (its id in turn list); others pass meanwhile
   --urgent   goes to the front, behind the running turn; the reason is shown in turn list

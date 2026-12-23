@@ -28,9 +28,9 @@ function machine(facts: Partial<ClaimDeps> = {}) {
 	children();
 	let now = Date.parse("2026-12-24T00:00:00Z");
 	const caps = () => capDir(join(w.stateDir, "board"));
-	async function load(o: { id?: string; entries?: Agent["entries"]; transcript?: Agent["transcript"]; duty?: string } = {}) {
+	async function load(o: { id?: string; entries?: Agent["entries"]; transcript?: Agent["transcript"]; duty?: string; tab?: number } = {}) {
 		let look: (() => Promise<void>) | undefined;
-		const a = w.agent({ id: o.id ?? "main-1", tab: "wA:t1", pane: "wA:p1", ui: true, entries: o.entries ?? [], deps: {
+		const a = w.agent({ id: o.id ?? "main-1", tab: `wA:t${o.tab ?? 1}`, pane: `wA:p${o.tab ?? 1}`, ui: true, entries: o.entries ?? [], deps: {
 			now: () => now, idleLook: (fn) => (look = fn, () => {}), claims: { cars: () => [], asks: () => [], loopsDir, ...facts },
 			ask: async (r) => { if (r.cmd !== "claim-facts") return r.cmd === "watch-list" ? { ok: true, watches: [], snoozes: true } : { ok: false, error: "unavailable" }; asked.push(r); await server.during?.(); return (server.reply ?? { ok: false, error: "no server" }) as { ok: boolean }; },
 		} });
@@ -206,11 +206,35 @@ test("a todo of another main counts as that main's own file says, and two mains 
 	assert.deepEqual(["worked", "waiting", "unworked", "lead", "unknown"].map((s) => of([cap(b, { claims: claims(s) })])), ["open", "open", "idle", "idle", "unknown"]);
 	assert.equal(of([cap(b, { claims: claims("unworked", "worked") })], "todo:bbbbbbbb#2"), "open", "by its number");
 	assert.deepEqual([of([]), of([cap(b, { waitTodos: [{ id: 1, uid: uid(21) }] })]), of([cap(b, { waitTodos: [{ id: 1, uid: uid(21) }], claims: [] })]), of([cap(b, { closed: [{ id: 1, uid: uid(21) }] })])], [undefined, "unknown", "idle", "ended"], "no file, an older sb, not started, closed");
-	const back = (link: string) => cap(b, { claims: claims("waiting"), waits: [{ id: 1, uid: uid(21), links: [link] }] });
-	assert.deepEqual([of([back(`todo:${uid(1)}`)]), of([back("todo:main-1xx#1")]), of([back(`todo:${uid(5)}`)]), of([back("ticket:MP-1")])], ["idle", "idle", "open", "open"]);
-	const c = cap("cccccccc-1", { claims: [{ id: 1, uid: uid(31), since: 0, state: "waiting" }], waits: [{ id: 1, uid: uid(31), links: [`todo:${uid(1)}`] }] });
-	assert.equal(of([back(`todo:${uid(31)}`), c]), "idle", "a circle of three");
-	assert.equal(of([back(`todo:${uid(31)}`), { ...c, waits: [{ id: 1, uid: uid(31), links: [`todo:${uid(21)}`] }] }]), "idle", "a circle it only leads to");
+	const row1 = (n: number, state: string, on?: string[]) => ({ id: 1, uid: uid(n), since: 0, state, ...(on?.length && { on }) }) as NonNullable<MainCap["claims"]>[number], back = (state: string, ...on: string[]) => cap(b, { claims: [row1(21, state, on)] }), c = (state: string, ...on: string[]) => cap("cccccccc-1", { claims: [row1(31, state, on)] });
+	for (const state of ["waiting", "unknown"]) {
+		assert.deepEqual([of([back(state, `todo:${uid(1)}`)]), of([back(state, "todo:main-1xx#1")])], ["idle", "idle"], `${state}: it waits on this one`);
+		assert.equal(of([back(state, `todo:${uid(31)}`), c(state, `todo:${uid(1)}`)]), "idle", `${state}: a circle of three`);
+		assert.equal(of([back(state, `todo:${uid(31)}`), c(state, `todo:${uid(21)}`)]), "idle", `${state}: a circle it only leads to`);
+		assert.equal(of([back(state, `todo:${uid(1)}`, `todo:${uid(31)}`), c("worked")]), "open", `${state}: one of two is worked on`);
+		assert.equal(of([back(state, `todo:${uid(31)}`), { ...c("worked"), claims: [], closed: [{ id: 1, uid: uid(31) }] }]), "unknown", `${state}: what it waited on has closed; its own main judges that within the hour`);
+	}
+	assert.deepEqual([of([back("waiting", `todo:${uid(5)}`)]), of([back("unknown", `todo:${uid(5)}`)]), of([back("waiting")]), of([back("unknown")])], ["open", "unknown", "open", "unknown"], "a todo no file names, and a wait on something else");
+});
+
+test("two mains whose todos wait on each other, one through a blocker, do not keep each other at not known: both are asked", async () => {
+	const m = machine(), at = m.now() - 5 * DAY, a = await m.load({ id: "main-1", entries: [m.list(at, [row(1, { blockedBy: [2] }), row(2, { metadata: { waitsOn: `todo:${uid(3)}` } })])] }), b = await m.load({ id: "main-2", tab: 2, entries: [m.list(at, [row(3, { metadata: { waitsOn: `todo:${uid(1)}` } })], "main-2")] });
+	const states = () => [...a.cap().claims!, ...b.cap().claims!].map((c) => c.state);
+	assert.deepEqual(await a.look(), [], "main-2 has not judged yet");
+	assert.deepEqual(a.cap().claims!.map((c) => [c.state, c.on]), [["unknown", [`todo:${uid(2)}`]], ["unknown", [`todo:${uid(3)}`]]]);
+	assert.equal((await b.look()).length, 1);
+	m.advance(HOUR);
+	assert.equal((await a.look()).length, 1);
+	assert.deepEqual(states(), ["unworked", "unworked", "unworked"]);
+});
+
+test("git is not asked about a todo whose link is still being looked up, and is once the server knows nothing of it", async () => {
+	let tips = 0;
+	const m = machine({ tip: async () => (tips++, null) }), link = "todo:bbbbbbbb#7", r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1, { metadata: { waitsOn: link, boundBranch: { repo: "/r", ref: "feat/x" } } })])] });
+	m.server.reply = { ok: true, links: { [link]: { state: "open" } }, taken: [] };
+	await r.look(); assert.deepEqual([tips, r.cap().claims![0]!.state], [0, "waiting"]);
+	m.server.reply = { ok: true, links: { [link]: { state: "unknown" } }, taken: [] };
+	m.advance(HOUR); await r.look(); assert.deepEqual([tips, r.cap().claims![0]!.state], [1, "unknown"]);
 });
 
 test("a look that fails says not known and leaves the minute's other looks alone", async () => {

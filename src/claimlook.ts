@@ -55,11 +55,13 @@ export function elsewhere(caps: readonly MainCap[], me: string, start: Pick<Trac
 	if (!c) return undefined;
 	const row = c.claims?.find(is);
 	if (!row) return { state: c.closed?.some(is) ? "ended" : c.claims ? "idle" : "unknown" };
-	if (row.state !== "waiting") return { state: row.state === "worked" ? "open" : row.state === "unknown" ? "unknown" : "idle" };
-	const key = `${c.session}#${row.id}`, on = c.waits?.find(is)?.links ?? [];
+	if (row.state !== "waiting" && row.state !== "unknown") return { state: row.state === "worked" ? "open" : "idle" };
+	const blind = { state: row.state === "waiting" ? "open" : "unknown" } as const, key = `${c.session}#${row.id}`;
+	if (!row.on?.length) return blind;
 	if (seen.has(key)) return { state: "idle" };
-	const self = (l: string) => l === `todo:${start.key}` || l === `todo:${me.slice(0, 8)}#${start.id}`;
-	return { state: on.length && on.every((l) => l.startsWith("todo:") && (self(l) || ["idle", "ended"].includes(elsewhere(caps, me, start, l, new Set([...seen, key]))?.state ?? ""))) ? "idle" : "open" };
+	const self = (l: string) => l === `todo:${start.key}` || l === `todo:${me.slice(0, 8)}#${start.id}`, all = row.on.map((l) => (self(l) ? "idle" : elsewhere(caps, me, start, l, new Set([...seen, key]))?.state));
+	// What it waited on has closed: its own main judges that at its next look.
+	return all.every((x) => x === "idle") ? { state: "idle" } : all.includes("open") ? { state: "open" } : all.includes("ended") ? { state: "unknown" } : blind;
 }
 
 /** A main's look; it answers whether it sent the question. */
@@ -136,6 +138,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 				link: (t, link) => { const f = (link.startsWith("todo:") ? elsewhere(caps, me(), t, link) : undefined) ?? facts.get(link); if (!f) links.add(link); return f ? dated(t, link, f) : { state: "unknown" }; },
 				commit: (t) => {
 					if (!t.bound) return null;
+					if (links.size) return undefined; // git is asked once the links have answered
 					const key = `${t.bound.repo}\n${t.bound.ref}`, had = tips.get(key);
 					if (had && now - had.at < HOUR) return had.tip;
 					if (!silent.has(key)) branches.set(key, t.bound);

@@ -11,7 +11,7 @@ export const HOUR = 3600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
 /** The question as a message of the session, whose `details.keys` are the record of what was asked and when; and the entry that carries what the ledger cannot say (`Mark`). */
 export const CLAIMS = "straw-boss-claims";
 export const STILL_MIN = 5 * 60_000;
-const ROWS = 300, ASKS = new Set(["ask_user_question", "ask_user", "boss_wait_ask"]);
+const ROWS = 300, ON = 20, ASKS = new Set(["ask_user_question", "ask_user", "boss_wait_ask"]);
 /** The stale reminder as it arrives in the main's session (server/worked.ts reads the same line); it names its first three todos. */
 const STALE = /\bkind=capacity_notice\b[^\n]*?\] capacity stale · /;
 
@@ -190,14 +190,14 @@ export interface World {
 }
 export interface Taken { id: string; key: string; side: "holder" | "raiser"; label: string; at: number }
 export type ClaimState = "worked" | "waiting" | "unworked" | "lead" | "unknown";
-/** A row of the capacity file: a todo in progress, or a pending one with a local claim. `claimed`: it names a ticket or came from the pool, so its main is asked; any other only shows its age. `since`: the start of its clock, to the hour. */
-export interface ClaimRow { id: number; uid?: string; name?: string; since: number; state: ClaimState; claimed?: true; asked?: number }
+/** A row of the capacity file: a todo in progress, or a pending one with a local claim. `claimed`: it names a ticket or came from the pool, so its main is asked; any other only shows its age. `since`: the start of its clock, to the hour. `on`: the todos it still stands on (`todo:…`), when it waits, or is not known, for nothing but them: another main follows them, so that todos that wait on each other do not look alive. */
+export interface ClaimRow { id: number; uid?: string; name?: string; since: number; state: ClaimState; claimed?: true; asked?: number; on?: string[] }
 export type ItemKind = "todo" | "pool" | "link" | "ticket" | "holder" | "raiser";
 /** One line of the question. `since` is the start of the stretch it is asked about: a later change starts a new one. */
 export interface AskItem { kind: ItemKind; key: string; since: number; text: string }
 
 const days = (ms: number) => Math.max(1, Math.floor(ms / DAY));
-type Verdict = { state: "worked" | "waiting" | "idle" | "unknown" | "lead"; ended?: number; late?: string };
+type Verdict = { state: "worked" | "waiting" | "idle" | "unknown" | "lead"; ended?: number; late?: string; on?: string[] };
 const IDLE: Verdict = { state: "idle" }, WAITING: Verdict = { state: "waiting" }, WORKED: Verdict = { state: "worked" }, UNKNOWN: Verdict = { state: "unknown" };
 
 /** The rules R1 to R4, R6 and R8 over one session's todos (the spec's table). */
@@ -214,11 +214,16 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		return f.state === "open" ? WAITING : f.state === "unknown" ? UNKNOWN : f.state === "ended" && f.at !== undefined ? { state: "idle", ended: f.at } : IDLE;
 	};
 	const any = (all: Verdict[]): Verdict => all.find((v) => v.state === "waiting") ?? all.find((v) => v.state === "unknown") ?? all.reduce((a, b) => ((b.ended ?? 0) > (a.ended ?? 0) ? b : a), IDLE);
+	/** One verdict over what it waits on; `on` when what still holds it is todos alone. */
+	const upon = (all: [link: string, Verdict][]): Verdict => {
+		const v = any(all.map(([, x]) => x)), holds = all.flatMap(([l, x]) => (x.state === "waiting" || x.state === "unknown" ? [l] : []));
+		return { ...v, on: holds.length && holds.length <= ON && holds.every((l) => l.startsWith("todo:")) ? holds : undefined };
+	};
 	/** R2 and R3: what its wait stands on, then what blocks it. */
 	const waits = (t: Track, seen: ReadonlySet<string>): Verdict => {
 		const links = parseLinks(t.wait), set = t.waitAt ?? t.since;
 		if (links && links !== "invalid") {
-			const v = any(links.links.map((l) => linked(t, l, seen))), outside = links.links.filter((l) => !l.startsWith("todo:"));
+			const v = upon(links.links.map((l) => [l, linked(t, l, seen)])), outside = links.links.filter((l) => !l.startsWith("todo:"));
 			return v.state === "waiting" && outside.length && w.now - set >= WEEK ? { ...v, late: outside.join(" ") } : v;
 		}
 		const own = t.wait?.split(/\s+/).filter((x) => /^(?:loop|monitor):/.test(x)) ?? [];
@@ -228,7 +233,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (t.wait && !w.asks) return UNKNOWN; // it may be a question the boss still has open
 		if (t.until !== undefined && t.rounds <= 2 && w.now < Math.min(t.until, set + WEEK)) return WAITING;
 		if (t.until !== undefined && t.rounds >= 2) return { state: "lead" };
-		return t.wait ? IDLE : any(t.blockedBy.flatMap((id) => ((b) => (b ? [verdict(b, seen)] : []))(byId.get(id))).map((v) => (v.state === "worked" ? WAITING : v.state === "lead" ? IDLE : v)));
+		return t.wait ? IDLE : upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [b.key.startsWith("t_") ? `todo:${b.key}` : `todo:${me}#${b.id}`, ((v) => (v.state === "worked" ? WAITING : v.state === "lead" ? IDLE : v))(verdict(b, seen))]));
 	};
 	const asksFor = (t: Track) => (t.ticket !== undefined || t.pool !== undefined) && (t.status === "in_progress" || (t.ticket !== undefined && held.has(fold(t.ticket)))), shown = (t: Track) => t.status === "in_progress" || asksFor(t);
 	const verdict = (t: Track, from: ReadonlySet<string> = new Set()): Verdict => {
@@ -240,7 +245,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 			if (w.busy || w.kids?.some((k) => named(t, k)) || ran(t.since) < DAY) return WORKED;
 			if (riding(t)) return WAITING;
 			const v = waits(t, new Set([...from, t.key]));
-			if (v.state !== "idle" && v.state !== "lead") return v;
+			if (v.state === "waiting" || (v.state === "unknown" && !v.on)) return v;
 			if (loose || (!w.kids && t.names.length) || (!w.cars && t.ticket)) return UNKNOWN; // a child that names no todo, or a list that did not answer
 			const at = shown(t) ? w.commit(t) : null;
 			if (at === undefined) return UNKNOWN;
@@ -255,7 +260,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		const claimed = asksFor(t), v = verdict(t);
 		if (!shown(t) && (v.state === "idle" || v.state === "lead")) continue; // not started: a row only where something stands behind it, for a main whose todo waits on it
 		const since = Math.max(t.since, commits.get(t.key) ?? 0), asked = h.asked.get(t.key), name = t.ticket ?? t.pool, state = v.state === "idle" ? "unworked" : v.state, label = `#${t.id}${name ? ` ${name}` : ""}`;
-		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(asked !== undefined && asked >= since && { asked }) });
+		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(asked !== undefined && asked >= since && { asked }), ...(v.on && (state === "waiting" || state === "unknown") && { on: v.on }) });
 		if (claimed && state === "unworked") items.push({ kind: t.pool ? "pool" : "todo", key: t.key, since, text: `${label} (${days(ran(since))} d)` });
 		else if (claimed && v.late) items.push({ kind: "link", key: `wait:${t.key}`, since: t.waitAt ?? since, text: `${label} (${v.late}, ${days(w.now - (t.waitAt ?? since))} d)` });
 	}
@@ -306,8 +311,8 @@ const STATES = new Set<string>(["worked", "waiting", "unworked", "lead", "unknow
 export function readClaims(raw: unknown): ClaimRow[] | undefined {
 	if (!Array.isArray(raw)) return undefined;
 	return raw.slice(0, ROWS).flatMap((r: unknown): ClaimRow[] => {
-		const x = obj(r), since = num(x.since), asked = num(x.asked), uid = uidOf(x), name = str(x.name)?.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 40);
-		return Number.isSafeInteger(x.id) && (x.id as number) > 0 && since !== undefined && STATES.has(x.state as string) ? [{ id: x.id as number, ...(uid && { uid }), ...(name && { name }), since, state: x.state as ClaimState, ...(x.claimed === true && { claimed: true as const }), ...(asked !== undefined && { asked }) }] : [];
+		const x = obj(r), since = num(x.since), asked = num(x.asked), uid = uidOf(x), name = str(x.name)?.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 40), on = arr(x.on), todos = on.length > 0 && on.length <= ON && on.every((l) => typeof l === "string" && /^todo:(?:t_[a-z2-7]{10}|[\w-]{8}#\d{1,9})$/.test(l));
+		return Number.isSafeInteger(x.id) && (x.id as number) > 0 && since !== undefined && STATES.has(x.state as string) ? [{ id: x.id as number, ...(uid && { uid }), ...(name && { name }), since, state: x.state as ClaimState, ...(x.claimed === true && { claimed: true as const }), ...(asked !== undefined && { asked }), ...(todos && { on: on as string[] }) }] : [];
 	});
 }
 /** A row's key, as the question and the stale reminder's marks name it. */

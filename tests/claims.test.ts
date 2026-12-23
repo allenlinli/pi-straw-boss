@@ -171,6 +171,18 @@ test("sb cannot tell: a list that did not answer, a child that names no todo, gi
 	assert.equal(looked, 0, "git is asked only about a todo about to be shown");
 });
 
+test("a row names the todos it still stands on, by a link or a blocker, while it waits on nothing else; a second reason not to know hides them", () => {
+	const two = (a: object, more: object = {}) => new Branch().list(NOW - 6 * DAY, [row(1, { metadata: a, ...more }), row(2, { metadata: { waitsOn: "todo:bbbbbbbb#7" } })]), of = (b: Branch, w: Partial<World> = {}) => ((r) => [r?.state, r?.on])(judge(b.history(NOW), world(w)).rows.find((r) => r.id === 1)), link = (f: Record<string, LinkFact["state"]>) => ({ link: (_t: unknown, l: string): LinkFact => ({ state: f[l] ?? "unknown" }) }), far = "todo:bbbbbbbb#7";
+	for (const [state, fact] of [["waiting", "open"], ["unknown", "unknown"]] as const) {
+		assert.deepEqual(of(two({ waitsOn: far }), link({ [far]: fact })), [state, [far]]);
+		assert.deepEqual(of(two({ waitsOn: `${far} train:2026-12-24-gb` }), link({ [far]: fact, "train:2026-12-24-gb": "ended" })), [state, [far]], "a train that has gone is waited for no more");
+		assert.deepEqual(of(two({ waitsOn: `${far} train:2026-12-24-gb` }), link({ [far]: fact, "train:2026-12-24-gb": "open" })), ["waiting", undefined]);
+		assert.deepEqual(of(two({}, { blockedBy: [2] }), link({ [far]: fact })), [state, [`todo:${uid(2)}`]], "a blocker");
+	}
+	assert.deepEqual(of(two({ waitsOn: far }), { ...link({}), kids: [{ ...kid("helper"), since: NOW - HOUR }] }), ["unknown", undefined], "a new child may work on it");
+	assert.deepEqual(of(two({ waitsOn: far }), { ...link({}), commit: () => NOW - HOUR }), ["worked", undefined], "a commit is work, whatever it waits on");
+});
+
 test("the clock stands still while the computer sleeps, in a pause, a hold, a wait for a heavy slot, and an open dialog; each moment once", () => {
 	assert.equal(ranFor([[10, 20], [15, 30], [90, 200]], 0, 100), 70);
 	const b = () => old({}, {}, 30 * HOUR);
@@ -288,7 +300,9 @@ test("the capacity field: read back as written, absent from an older session, ju
 	const rows = judge(old().history(), world()).rows;
 	assert.deepEqual(readClaims(JSON.parse(JSON.stringify(rows))), rows);
 	assert.equal(readClaims(undefined), undefined, "not known, never \"worked\"");
-	assert.deepEqual(readClaims([{ id: 0 }, 5, { id: 1, since: "x", state: "worked" }, { id: 2, since: 1, state: "other" }, { id: 3, since: 1, state: "worked", name: "a\u0007b", claimed: "yes", asked: -1 }]), [{ id: 3, since: 1, state: "worked", name: "ab" }]);
+	assert.deepEqual(readClaims([{ id: 0 }, 5, { id: 1, since: "x", state: "worked" }, { id: 2, since: 1, state: "other" }, { id: 3, since: 1, state: "worked", name: "a\u0007b", claimed: "yes", asked: -1, on: ["todo:x"] }]), [{ id: 3, since: 1, state: "worked", name: "ab" }]);
+	const on = { id: 1, since: 1, state: "waiting" as const, on: [`todo:${uid(2)}`, "todo:bbbbbbbb#7"] };
+	assert.deepEqual(readClaims([on, { ...on, on: ["train:x"] }, { ...on, on: "todo:bbbbbbbb#7" }]), [on, { id: 1, since: 1, state: "waiting" }, { id: 1, since: 1, state: "waiting" }]);
 	assert.deepEqual(sumClaims([{ id: 1, since: 5, state: "unworked", claimed: true }, { id: 2, since: 3, state: "lead", claimed: true }, { id: 3, since: 1, state: "unworked" }, { id: 4, since: 1, state: "unknown", claimed: true }, { id: 5, since: 1, state: "waiting", claimed: true }]), { todos: 2, since: 3, other: 1, otherSince: 1, unknown: 1 });
 	assert.equal(sumClaims([{ id: 5, since: 1, state: "worked", claimed: true }]), undefined);
 	assert.deepEqual([...askedInstead([{ id: 1, since: 1, state: "unworked", claimed: true }, { id: 2, since: 1, state: "unworked", claimed: true, asked: NOW - 2 * DAY }, { id: 3, since: 1, state: "waiting", claimed: true, asked: NOW - HOUR }, { id: 4, since: 1, state: "unworked" }], NOW)], [1, 3]);

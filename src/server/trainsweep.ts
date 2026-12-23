@@ -41,6 +41,29 @@ function indexReferences(value: unknown, project: string, code: string) {
 	return { ledger, board };
 }
 
+export type LedgerIndexes = Map<string, ReturnType<typeof readJsonFile>>;
+/** What the integrator's ledger says of an expired train: `keep` while its index names the train's folder or its own ledger file is young, else the ledger file that goes with it, if any. Throws when that cannot be told. */
+export function ledgerOf(stateDir: string, t: { project: string; app: string; code: string }, now: number, indexes: LedgerIndexes): "keep" | { drop?: string } {
+	const ledgerRoot = join(stateDir, "trains"), project = join(ledgerRoot, t.project);
+	const ledgerDir = join(project, t.app), ledger = join(ledgerDir, `${t.code}.json`);
+	// Never walk a symlink in an ancestor. A present but unreadable ledger path leaves both parts for a later pass.
+	for (const dir of [ledgerRoot, project, ledgerDir]) {
+		const stat = lstatSync(dir, { throwIfNoEntry: false });
+		if (!stat) break;
+		if (!stat.isDirectory()) throw new Error("train ledger path is not a directory");
+	}
+	const st = lstatSync(ledger, { throwIfNoEntry: false });
+	const file = join(project, `${t.app}.json`);
+	const index = indexes.get(file) ?? readJsonFile(file, 8 * 1024 * 1024);
+	indexes.set(file, index);
+	if (!index.ok && index.reason !== "cannot read: ENOENT") throw new Error(`train index: ${index.reason}`);
+	if (index.ok && (!index.value || typeof index.value !== "object" || Array.isArray(index.value))) throw new Error("train index is not an object");
+	const referenced = index.ok ? indexReferences(index.value, t.project, t.code) : undefined;
+	if (referenced?.board) return "keep";
+	if (!st?.isFile() || referenced?.ledger) return {};
+	return now - st.mtimeMs < KEEP_MS ? "keep" : { drop: ledger }; // an integrator may still be writing a new ledger against an old board
+}
+
 /** Ended train folders and unreferenced per-train ledgers go together. A kept board or yard protects its shared car and notice files. */
 export function sweepTrainboards(d: SweepDeps): Sweep {
 	const { stateDir } = d, now = (d.now ?? Date.now)(), alive = d.alive ?? ((writer: Writer) => writerAlive(writer));
@@ -54,7 +77,7 @@ export function sweepTrainboards(d: SweepDeps): Sweep {
 	if (unlisted.length) return out;
 	const carried = new Set<string>(), unsure = new Set<string>(), gone = new Set<typeof trains[number]>();
 	const yards = new Map<string, ReturnType<typeof readYard>>();
-	const indexes = new Map<string, ReturnType<typeof readJsonFile>>();
+	const indexes: LedgerIndexes = new Map();
 	const carKey = (project: string, app: string, head: string) => `${project}/${carFileName(app, head)}`;
 	for (const t of trains) {
 		if (!t.ok) { unsure.add(t.project); continue; }
@@ -68,27 +91,11 @@ export function sweepTrainboards(d: SweepDeps): Sweep {
 			if (yard.ok) for (const row of yard.yard.trains) for (const car of row.cars) carried.add(carKey(t.project, row.app, car.head));
 			const folder = dirname(t.file);
 			if (!isDir(dirname(folder)) || !isDir(folder)) continue;
-			const ledgerRoot = join(stateDir, "trains"), project = join(ledgerRoot, t.project);
-			const ledgerDir = join(project, t.board.app), ledger = join(ledgerDir, `${t.code}.json`);
-			// Never walk a symlink in an ancestor. A present but unreadable ledger path leaves both parts for a later pass.
-			for (const dir of [ledgerRoot, project, ledgerDir]) {
-				const stat = lstatSync(dir, { throwIfNoEntry: false });
-				if (!stat) break;
-				if (!stat.isDirectory()) throw new Error("train ledger path is not a directory");
-			}
-			const st = lstatSync(ledger, { throwIfNoEntry: false });
-			const file = join(project, `${t.board.app}.json`);
-			const index = indexes.get(file) ?? readJsonFile(file, 8 * 1024 * 1024);
-			indexes.set(file, index);
-			if (!index.ok && index.reason !== "cannot read: ENOENT") throw new Error(`train index: ${index.reason}`);
-			if (index.ok && (!index.value || typeof index.value !== "object" || Array.isArray(index.value))) throw new Error("train index is not an object");
-			const referenced = index.ok ? indexReferences(index.value, t.project, t.code) : undefined;
-			if (referenced?.board) continue;
-			const dropLedger = st?.isFile() && !referenced?.ledger;
-			if (dropLedger && st && now - st.mtimeMs < KEEP_MS) continue; // an integrator may still be writing a new ledger against an old board
+			const ledger = ledgerOf(stateDir, { project: t.project, app: t.board.app, code: t.code }, now, indexes);
+			if (ledger === "keep") continue;
 			const departure = departureFile(stateDir, t.project, t.code), kept = lstatSync(departure, { throwIfNoEntry: false })?.isFile() ? 1 : 0, files = countFiles(folder) + kept;
-			if (dropLedger) {
-				if (!d.dryRun) rmSync(ledger);
+			if (ledger.drop) {
+				if (!d.dryRun) rmSync(ledger.drop);
 				out.ledgerFiles++;
 			}
 			if (!d.dryRun) (rmSync(folder, { recursive: true }), kept && rmSync(departure, { force: true })); // the settings it departed with go with the train (train/departure.ts)

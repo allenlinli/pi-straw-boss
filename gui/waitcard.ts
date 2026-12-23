@@ -6,7 +6,7 @@ import { joined, outcome, type WaitActions, waitActions } from "./asks.ts";
 import { actions, choices, LONG_Q, mark, option, say, sendButton, statusLine, wire } from "./askview.ts";
 import { selectText } from "./copy.ts";
 import { h, nodes } from "./dom.ts";
-import { take } from "./kept.ts";
+import { take, used } from "./kept.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
 import { aim, text } from "./render.ts";
@@ -103,6 +103,7 @@ export function waitCard(o: WaitCardOptions) {
 			const r = await (act === "secret" ? o.actions.press(act, extra) : wrap(o.actions.press(act, extra)));
 			inflight = undefined;
 			if (outcome(r) === "accepted") {
+				if (act !== "secret") used(root); // a reply he began and answered another way instead
 				local = (r.body.press as WaitPressView | undefined) ?? { act, at: new Date().toISOString(), ...(extra?.option !== undefined ? { option: extra.option } : {}) };
 				if (o.host === "zen" && act !== "secret") say(note, "ok", m.answered()); // the chosen row stays visible; don't repeat its label in the status line
 				else { [pick, reason.value] = [undefined, ""]; render(); }

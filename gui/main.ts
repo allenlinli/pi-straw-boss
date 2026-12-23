@@ -7,7 +7,7 @@ import { forcePhase, phaseNow } from "./phase.ts";
 import type { Face } from "../src/views.ts";
 import { ownFace } from "./viewface.ts";
 import { createPage } from "./pagecore.ts";
-import { begunIn } from "./kept.ts";
+import { begunOn } from "./kept.ts";
 import { localeNames, setLocale, startI18n } from "./i18n.ts";
 import { followLabel } from "./viewlabel.ts";
 import { m } from "./sentences.ts";
@@ -104,8 +104,8 @@ const openTile = (tile: Tile, take?: boolean) => withPanels((p) => p.tiles.open(
 
 // The Zen layer (zen.ts, with the pure model in zenmodel.ts) is a chunk of its own, fetched the first time the page shows Zen (pagecore.ts says when it does).
 type Zen = ReturnType<typeof mountZen>;
-/** What Dashboard keeps under Zen: the dialogs and the session view. */
-const begun = [begunIn(el("dock")), begunIn(el("session-view"))];
+/** What Dashboard keeps under Zen. */
+const begun = begunOn(el);
 let zen: Zen | undefined, zenLoading: Promise<Zen> | undefined;
 /** Every headless run's dialogs, as the server's last `run-dialogs` event listed them (this computer's page only; docs/specs/2026-11-24-zen-f.md §7.3): Zen's run cards. */
 let runDialogs: RunDialog[] = [];
@@ -117,7 +117,7 @@ const withZen = (call: (z: Zen) => void) => {
 			post: (key) => fixture && ((action, body) => fixture.data(key).post!(action, body)), trust: fixture && fixture.trust,
 			remind: (a) => notify.remind(a), sound: host.sound,
 			menu: { language: { get: getLocale, names: localeNames, set: setLocale }, sound: { effects: { ...notify.sound.effects, try: host.menuSound.try, all: host.menuSound.all }, background: notify.sound.background } }, // the corner menu's rows act through the settings page's own switches
-			music: host.music, newest: core.newest, unsent: () => begun.some((held) => held()), updating: (text) => ((newBuild = text), banner(linkNow)),
+			music: host.music, newest: core.newest, unsent: begun, updating: (text) => ((newBuild = text), banner(linkNow)),
 			leave: core.leaveZen, terminals, watch: core.watchLog, companions: host.companions, activity: host.activity, trains: host.trains, settings: core.openSettings, start: fixture?.start,
 		}), zen.runs(runDialogs), zen);
 	});

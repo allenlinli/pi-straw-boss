@@ -54,7 +54,6 @@ export function mountTarget(io: TargetIo) {
 	function show() {
 		if (open) return;
 		open = true;
-		find.value = "";
 		active = Math.max(0, io.rows().findIndex((r) => r.ws === io.chosen()));
 		draw();
 		const small = phone();
@@ -69,6 +68,7 @@ export function mountTarget(io: TargetIo) {
 		if (!open) return false;
 		open = false;
 		veil.hidden = true;
+		find.value = ""; // a word left in it would count as an answer begun (kept.ts)
 		list.replaceChildren(); // its rows are drawn again from the net when it opens
 		button.setAttribute("aria-expanded", "false");
 		if (back) button.focus();

@@ -1320,7 +1320,7 @@
 	"zen_term_working": "The unit is working again. You can go back to Zen.",
 	"zen_term_gone": "This pane has closed. You can go back to Zen.",
 	"zen_update": "A new version is ready; it loads when you're back at the breath",
-	"zen_update_begun": "A new version is ready; it loads once what you began is sent or cleared",
+	"zen_update_begun": "A new version is ready; it loads once anything unsent is sent or cleared",
   "block_sending": "Sending…",
   "block_command": "A block cannot send a command (a line that starts with ! or /). Type it in the box below.",
   "block_unsure_state": "Whether this was answered could not be read.",

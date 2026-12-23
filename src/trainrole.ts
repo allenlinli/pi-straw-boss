@@ -37,6 +37,13 @@ export const trainLabel = (code: string): string => `train ${shortCode(code)}`;
  */
 export const isRoleLabel = (label: string): boolean => label === TOWER_LABEL || label === HEAD_LABEL || /^train \d{4}[a-z]{1,2}$/.test(label);
 
+/**
+ * A train manifest, the integrator's request to open a train (integrator.md, "one `train:` block"): a `train:` line that opens a block (nothing after it but a `{`), or a `train:` line beside a `project:` or
+ * `code:` key. A `train:` line with words after it and no such key is a train's own heads-up (`train: 2026-11-28-a deploying box-01`), not a manifest.
+ */
+const TRAIN_LINE = /^[ \t>*-]*["']?train["']?[ \t]*:/im, TRAIN_BLOCK = /^[ \t>*-]*["']?train["']?[ \t]*:[ \t]*(?:\{.*)?$/im, MANIFEST_KEY = /^[ \t>*-]*["']?(?:project|code)["']?[ \t]*[:=]/im;
+export const isManifest = (body: string) => TRAIN_BLOCK.test(body) || (TRAIN_LINE.test(body) && MANIFEST_KEY.test(body));
+
 /** The first `project:` and `code:` of the manifest the tower passes verbatim as the open's request (§5.3): `key: value` lines or JSON members, the manifest's own header first. */
 export function trainFromRequest(request: string): TrainId | { refusal: string } {
 	const find = (key: string) => new RegExp(`(?:^|[{,])[ \\t>*-]*["']?${key}["']?[ \\t]*[:=][ \\t]*["']?([^\\s"',}]+)`, "im").exec(request)?.[1];

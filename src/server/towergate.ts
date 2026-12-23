@@ -6,7 +6,8 @@ import { type Fork, forksDir, readFork } from "../fork.ts";
 import { bodyOf, fieldsOf, type Party, ROLE_WORDS, stamp } from "../header.ts";
 import type { Pane, Session } from "../herdr.ts";
 import { startOf } from "../startof.ts";
-import { trainFromRequest, trainLabel } from "../trainrole.ts";
+import { isManifest, trainFromRequest, trainLabel } from "../trainrole.ts";
+export { isManifest };
 import { ABORT, RETRY, retryLine, unusedBoard } from "../train/preflight.ts";
 import type { Incoming, IntercomLike } from "./kit.ts";
 import { addEntry, allEntries, type BookEntry, cutText, fenced, openHeadsUps, resourcesOf, shared, untilOf } from "./logbook.ts";
@@ -32,12 +33,6 @@ import { closeTrain, directTrain, openedTrain, type TrainDeps, trainEnded } from
 
 /** Header fields that make a call part of a flow the tower routes (a wait on a device, the head's asks, a forward, a peer's turn, a handover notice): it is queued as before. */
 const ROUTED = ["waits-on", "ask", "relay", "in-reply-to", "fwd", "origin", "remote", "handed-to"] as const;
-/**
- * A train manifest, the integrator's request to open a train (integrator.md, "one `train:` block"): a `train:` line that opens a block (nothing after it but a `{`), or a `train:` line beside a `project:` or
- * `code:` key. A `train:` line with words after it and no such key is a train's own heads-up (`train: 2026-11-28-a deploying box-01`), not a manifest.
- */
-const TRAIN_LINE = /^[ \t>*-]*["']?train["']?[ \t]*:/im, TRAIN_BLOCK = /^[ \t>*-]*["']?train["']?[ \t]*:[ \t]*(?:\{.*)?$/im, MANIFEST_KEY = /^[ \t>*-]*["']?(?:project|code)["']?[ \t]*[:=]/im;
-export const isManifest = (body: string) => TRAIN_BLOCK.test(body) || (TRAIN_LINE.test(body) && MANIFEST_KEY.test(body));
 /** Match only a landed result's prefix so a slip later on the same line remains visible. */
 const LANDED_CAR = /^[ \t]*Car:(?=[ \t]+[\w.-]+[ \t]+[a-f0-9]{7,40}[ \t]+landed[ \t]+\(train_car\))/gim;
 /**

@@ -98,7 +98,7 @@ export function callerPid(env: NodeJS.ProcessEnv, from: number = process.ppid): 
 	if (process.platform === "win32") return from;
 	for (let pid = from, hops = 0; pid > 1 && hops < 12; hops++) {
 		let row: RegExpExecArray | null;
-		try { row = /^\s*(\d+)\s+(.+?)\s*$/.exec(String(execFileSyncExe("ps", ["-o", "ppid=,comm=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }))); } catch { break; }
+		try { row = /^\s*(\d+)\s+(.+?)\s*$/.exec(String(execFileSyncExe("ps", ["-o", "ppid=,comm=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"] }))); } catch { break; }
 		if (!row) break;
 		if (!SHELL.test(basename(row[2]!))) return pid;
 		pid = Number(row[1]);

@@ -377,6 +377,8 @@ test("not known ends: a link nobody can resolve after a week, everything else af
 	const blocked = new Branch().list(T0, [row(1, { blockedBy: [2] }), row(2, { subject: "tidy", owner: "w" })]);
 	assert.deepEqual(dark(blocked, 10, (at) => ({ asks: undefined, kids: [{ name: "w", since: at }] })).asked, [], "what blocks it is worked on, whatever did not answer");
 	assert.deepEqual(dark(long(), 10, (at) => ({ cars: undefined, commit: () => at - HOUR })).asked, [], "a commit is work, whatever did not answer");
+	const shut = new Branch().list(T0, [row(1, { status: "completed" })]);
+	assert.deepEqual([25, 48].map((h) => judge(shut.history(), world({ now: T0 + h * HOUR, cars: undefined, claims: [{ ticket: "MP-1", at: T0 }], dark: new Map([["look ticket:mp-1", T0 + 24 * HOUR]]) })).items.length), [0, 1], "a ticket with no open todo");
 	const text = question(judge(long({ waitsOn: "todo:bbbbbbbb#7" }).history(), world({ dark: new Map([[`link ${uid(1)}`, NOW - 8 * DAY]]) })).items, long().history(), NOW)!.text;
 	assert.match(text, /^sb: Waiting on a link for over a week: #1 MP-1 \(todo:bbbbbbbb#7, 60 d\)\. Check that it still comes/);
 });

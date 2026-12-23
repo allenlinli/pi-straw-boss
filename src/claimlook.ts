@@ -7,7 +7,7 @@ import { capDir, type MainCap, readCaps, readSent } from "./capacity.ts";
 import { queueDir, readTickets } from "./capqueue.ts";
 import type { CarRowV1 } from "./carline.ts";
 import { CARRY_MS, readCarry } from "./carry.ts";
-import { type AskItem, claimHistory, type ClaimRow, CLAIMS, DAY, type History, HOUR, inLine, judge, type Kid, type LinkFact, question, ranFor, type Span, STILL_MIN, type Taken, type Track, type World } from "./claims.ts";
+import { type AskItem, claimHistory, type ClaimRow, CLAIMS, darkness, DAY, type History, HOUR, inLine, judge, type Kid, type LinkFact, question, ranFor, type Span, STILL_MIN, type Taken, type Track, type World } from "./claims.ts";
 import { execFileExe } from "./exe.mjs";
 import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
 import { readHold } from "./hold.ts";
@@ -166,11 +166,8 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 			const r = await judgeAll(h, now, spans, running, children);
 			[items, stamp, due, judges] = [r.items, seen, now + (r.complete ? HOUR : RETRY), true];
 			d.write(r.rows);
-			// Since when something is not known. What lasts an hour goes into the session, so that a restart does not start its time anew.
-			for (const k of unseen.keys()) if (!r.dark.includes(k)) unseen.delete(k);
-			for (const k of r.dark) if (!unseen.has(k)) unseen.set(k, h.dark.get(k) ?? now);
-			const news = [...[...unseen].filter(([k, at]) => !h.dark.has(k) && now - at >= HOUR), ...[...h.dark.keys()].filter((k) => !r.dark.includes(k)).map((k): [string, number] => [k, 0])];
-			if (news.length) pi.appendEntry(CLAIMS, { dark: Object.fromEntries(news) });
+			const dark = darkness(unseen, h, r.dark, now);
+			if (dark) pi.appendEntry(CLAIMS, { dark });
 		};
 		const judged = seen !== stamp || now >= due;
 		if (judged) await judgeNow();

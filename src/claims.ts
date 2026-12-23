@@ -167,6 +167,13 @@ function empty() {
 	const view = (): History => ((dialog) => ({ tracks, asked, still, from, dark, ...(last !== undefined && { last }), ...(dialog.length && { dialog: Math.min(...dialog) }) }))([...calls.values()].flatMap((c) => (c.slip === undefined ? [c.at] : [])));
 	return { take, view };
 }
+/** Since when each thing `judge` gave back as `dark` has not been known, kept in `seen` from look to look. It answers what the session writes down: what has lasted an hour, so that a restart does not start its time anew, and 0 for what is known again. */
+export function darkness(seen: Map<string, number>, h: Pick<History, "dark">, dark: readonly string[], now: number): Record<string, number> | undefined {
+	for (const k of seen.keys()) if (!dark.includes(k)) seen.delete(k);
+	for (const k of dark) if (!seen.has(k)) seen.set(k, h.dark.get(k) ?? now);
+	const news = [...[...seen].filter(([k, at]) => !h.dark.has(k) && now - at >= HOUR), ...[...h.dark.keys()].filter((k) => !dark.includes(k)).map((k): [string, number] => [k, 0])];
+	return news.length ? Object.fromEntries(news) : undefined;
+}
 /** What the session leaves for the one that takes over its list: each open todo as it stands, and what else was asked about and when. */
 export const keptOf = (h: Pick<History, "tracks" | "asked">): Record<string, Kept> => ({
 	...Object.fromEntries([...h.asked].map(([k, a]) => [k, { asked: a.at, about: a.about }])),
@@ -218,7 +225,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	const carEnd = (tickets: readonly string[]) => Math.max(0, ...(w.ended ?? []).flatMap((c) => (c.tickets.some((x) => tickets.includes(fold(x))) ? [c.at] : [])));
 	const linkOf = (t: Track) => (t.key.startsWith("t_") ? `todo:${t.key}` : `todo:${me}#${t.id}`);
 	const loose = w.kids?.some((k) => !open.some((t) => named(t, k)) && w.now - k.since < DAY), known = new Map<string, Verdict>(), commits = new Map<string, number>();
-	const dark = new Set<string>(), hidden = (t: Track, why: keyof typeof DARK): boolean => { const key = `${why} ${t.key}`; dark.add(key); return ran(w.dark?.get(key) ?? w.now) < DARK[why]; };
+	const dark = new Set<string>(), hidden = (t: { key: string }, why: keyof typeof DARK): boolean => { const key = `${why} ${t.key}`; dark.add(key); return ran(w.dark?.get(key) ?? w.now) < DARK[why]; };
 	let circles = 0;
 	const linked = (t: Track, link: string, seen: ReadonlySet<string>): Verdict => {
 		const ref = link.startsWith("todo:") ? link.slice(5) : undefined, own = ref && (ref.startsWith("t_") ? h.tracks.get(ref) : ref.startsWith(`${me}#`) ? [...h.tracks.values()].find((x) => x.id === Number(ref.slice(9)) && !x.key.startsWith("moved:")) : undefined);
@@ -291,7 +298,8 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 	// R8: a local claim whose todos are all closed. A car on its way is what the ticket waits for.
 	for (const c of w.claims) {
 		const mine = [...h.tracks.values()].filter((t) => t.tickets.includes(fold(c.ticket))), at = Math.max(c.at, carEnd([fold(c.ticket)]), ...mine.map((t) => t.closed ?? 0));
-		if (w.cars && !w.busy && !mine.some((t) => t.closed === undefined) && !w.cars.some((x) => x.tickets.some((k) => fold(k) === fold(c.ticket))) && ran(at) >= DAY) items.push({ kind: "ticket", key: `ticket:${fold(c.ticket)}`, since: at, text: `${c.ticket} (${days(ran(at))} d)` });
+		const key = `ticket:${fold(c.ticket)}`;
+		if (!w.busy && !mine.some((t) => t.closed === undefined) && (w.cars ? !w.cars.some((x) => x.tickets.some((k) => fold(k) === fold(c.ticket))) : !hidden({ key }, "look")) && ran(at) >= DAY) items.push({ kind: "ticket", key, since: at, text: `${c.ticket} (${days(ran(at))} d)` });
 	}
 	for (const l of w.taken ?? []) if (ran(l.at) >= DAY) items.push({ kind: l.side, key: `link:${l.key}`, since: l.at, text: `${l.id} (${l.label}, ${days(w.now - l.at)} d)` });
 	return { rows: rows.slice(0, ROWS), items, dark: [...dark] };

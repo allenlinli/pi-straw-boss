@@ -162,6 +162,40 @@ test("each file is in both boxes as it lands: a send takes the path along, and a
 	assert.deepEqual([posts[0]!.body.text, zen.box.value, kept.get("sb-draft:s")], ["read this /up/a.txt now /up/b.txt ", "", undefined]);
 });
 
+test("a file that lands never replaces the words he has selected: its path comes after them (zen-review-4-F004)", async () => {
+	const dash = composer("dash");
+	dash.typed("please look at the ledger rounding");
+	dash.attach("a.txt", "b.txt");
+	dash.box.focus();
+	[dash.box.selectionStart, dash.box.selectionEnd] = [0, 6];
+	await files[0]!.land();
+	const all = "please /up/a.txt look at the ledger rounding";
+	assert.equal(dash.box.value, all);
+	[dash.box.selectionStart, dash.box.selectionEnd] = [0, all.length];
+	await files[1]!.land();
+	assert.equal(dash.box.value, "please /up/a.txt look at the ledger rounding /up/b.txt ");
+	assert.equal(dash.box.selectionStart, all.length + 11, "the cursor is after the path");
+});
+
+test("an upload is said in every box of its session, one opened meanwhile too, and so is its refusal; its end takes back only its own words (zen-review-4-F005)", async () => {
+	const dash = composer("dash"), early = composer("early"), other = composer("other", "another session");
+	dash.attach("a.txt", "b.txt");
+	const zen = composer("zen"), notes = () => [dash.note(), early.note(), zen.note()];
+	assert.deepEqual([notes(), other.note()], [Array(3).fill(m.uploading()), ""]);
+	await files[0]!.land();
+	await files[1]!.land(500);
+	assert.deepEqual([notes(), other.note()], [Array(3).fill("The disk is full."), ""]);
+	dash.attach("c.txt");
+	zen.typed("go");
+	zen.enter();
+	await posts[0]!.reply(409, { reason: "It waits on a dialog." });
+	await files[2]!.land();
+	assert.deepEqual(notes(), Array(3).fill("It waits on a dialog."), "the send's refusal stays");
+	dash.attach("d.txt");
+	await files[3]!.land();
+	assert.deepEqual(notes(), ["", "", ""]);
+});
+
 test("a file on its way holds a new build and the box it goes to; its end leaves an open confirm as it is", async () => {
 	const dash = composer("dash");
 	dash.attach("a.txt");

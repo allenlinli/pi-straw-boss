@@ -1462,6 +1462,25 @@ test("a tower's key that changes, asleep before or live: the words he typed go w
 	}
 });
 
+test("words brought back to a tower whose answer is still out stay behind the ones on their way: once those are taken, only the new ones are left (zen-review-4-F001)", async () => {
+	for (const status of [200, 409]) {
+		const { r, box, enter, reply } = await atQuarry("tQ1", "deploy it now");
+		const go = async (name: string) => {
+			r.by("target-btn").find((b) => !b.hidden)!.click();
+			r.by("target-row").find((x) => x.textContent?.startsWith(name))!.click();
+			await r.settle();
+		};
+		enter();
+		await go("Knowledge");
+		box().box.value = "use the staging key";
+		box().box.bubble("input");
+		await go("Quarry");
+		await reply(status);
+		assert.deepEqual([box().key, box().box.value], ["tQ1", status === 200 ? "use the staging key" : "deploy it now\nuse the staging key"]);
+		assert.equal(r.calls.posts.length, 1);
+	}
+});
+
 test("he left the box before its answer and the tower woke meanwhile: a refusal's words are in the tower's own box, not under the key it had", async () => {
 	const { r, box, enter, reply } = await atQuarry(undefined, "are you there");
 	enter();

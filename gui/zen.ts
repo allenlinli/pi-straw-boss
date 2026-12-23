@@ -10,7 +10,7 @@ import { answerPost, canAnswer, trustPost } from "./answer.ts";
 import { forwardedAnswer, outcome, waitActions } from "./asks.ts";
 import { type AnswerPost, mountAsk } from "./ask.ts";
 import type { Chat, Data, HistoryEvent, Who } from "./chat.ts";
-import { editDraft, liftDraft, mountComposer, uploading, withPulled } from "./composer.ts";
+import { joinDraft, liftDraft, mountComposer, uploading } from "./composer.ts";
 import { h } from "./dom.ts";
 import { begunIn, placeIn } from "./kept.ts";
 import { type PairRequest, pairLine } from "./pairs.ts";
@@ -381,7 +381,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		}
 	}
 	/** Words that move to the companion's box go in front of a draft it has. */
-	const give = (words: string) => words && company && editDraft(company.key, (now) => withPulled(words, now));
+	const give = (words: string) => words && company && joinDraft(company.key, words);
 	/** An addressed tower as the companion (§5.3): the screen names it (its name, Direct · its base), its log with the live text, and its composer with the target button. A tower with no unit yet has the faint circle, one ash line, and a composer that posts through the head's route with `to`. */
 	function drawAddressed(c: { key: string; ws: string }) {
 		if (company?.ws === c.ws && company.composer?.sending()) c = company; // his words are on their way (the first ones wake it, and a live tower's key can change too): the box that sent them settles first and says how it went

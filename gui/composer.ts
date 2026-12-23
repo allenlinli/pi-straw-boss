@@ -32,7 +32,7 @@ const flights = new Map<string, Flight>();
  * The composers on the page. One session can have two: Dashboard's comms stay mounted under Zen, and Zen's session for company under Dashboard. They are one box to the boss, so they hold one text and wait for the same sends: what one is
  * given the others show at once (`editDraft`), whether or not the storage takes it.
  */
-interface Mounted { key: string; form: HTMLElement; box: HTMLTextAreaElement; show(text: string): void; say(text: string, tone?: string): void; land(f: Flight): unknown; landTake(f: Promise<Answer | undefined>): unknown }
+interface Mounted { key: string; form: HTMLElement; box: HTMLTextAreaElement; note: HTMLElement; show(text: string): void; say(text: string, tone?: string): void; land(f: Flight): unknown; landTake(f: Promise<Answer | undefined>): unknown }
 let mounted: Mounted[] = [];
 const here = (key: string) => (mounted = mounted.filter((c) => c.form.isConnected)).filter((c) => c.key === key);
 /** The tab's storage, which a browser may refuse: then it holds nothing, and `store` is false. */
@@ -54,16 +54,25 @@ const store = (slot: string, text?: string) => {
 const unstored = new Map<string, string>();
 /** A session's draft as it is now: what its composers on the page hold, or with none there the stored one. */
 export const draftOf = (key: string): string => here(key)[0]?.box.value ?? unstored.get(key) ?? stored(`sb-draft:${key}`) ?? "";
-/** The one writer of a draft. Whatever ends later than it began (a send, a take-back, an upload, words that move to another tower's box) edits the draft as it is now through here, and never writes back a text it held: the composer it began in may have left, and he may have typed on or sent. */
-export function editDraft(key: string, edit: (now: string) => string) {
+/** The one writer of a draft, and only this file's: words from elsewhere come in through `joinDraft` and go out through `liftDraft`, which both leave the ones on their way in front. Whatever ends later than it began (a send, a take-back, an upload, words that move to another tower's box) edits the draft as it is now through here, and never writes back a text it held: the composer it began in may have left, and he may have typed on or sent. */
+function editDraft(key: string, edit: (now: string) => string) {
 	const next = edit(draftOf(key));
 	store(`sb-draft:${key}`, next) ? unstored.delete(key) : unstored.set(key, next);
 	for (const c of here(key)) c.show(next);
 }
+/** What of the draft is on its way: it stays in front until its answer, which takes it from there (`settle`). */
+const ahead = (key: string, now: string) => ((sent) => (now.startsWith(sent) ? sent : ""))(flights.get(key)?.sent ?? "");
+/** Puts words into a session's draft, in front of his other ones and behind those on their way. */
+export function joinDraft(key: string, words: string) {
+	editDraft(key, (now) => {
+		const sent = ahead(key, now), joined = withPulled(words, settle(now, sent));
+		return sent ? `${sent}\n${joined}` : joined;
+	});
+}
 /** Takes the words out of a session's draft, to move them to another box. Those on their way stay until their answer. */
 export function liftDraft(key: string): string {
-	const now = draftOf(key), sent = flights.get(key)?.sent ?? "", words = settle(now, sent);
-	if (words) editDraft(key, () => (now.startsWith(sent) ? sent : ""));
+	const now = draftOf(key), sent = ahead(key, now), words = settle(now, sent);
+	if (words) editDraft(key, () => sent);
 	return words;
 }
 /** The note the session's next composer says; none forgets it. */
@@ -140,7 +149,7 @@ export function takeWhy(r: Answer, locale?: "en" | "zh-TW"): string | undefined 
 export function settleTake(key: string, r: Answer) {
 	const { text } = r.body;
 	if (r.ok && typeof text === "string") {
-		editDraft(key, (now) => withPulled(text, now));
+		joinDraft(key, text);
 		if (!here(key).length) leaveNote(key, ["ok", m.edit_taken()]); // the composer that comes back says where the messages went
 	}
 	if (r.ok || r.status === 400 || (r.status === 409 && SETTLED.includes(r.body.error ?? ""))) endTake(key);
@@ -294,12 +303,12 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 			(busy = flights.has(key) || takes.has(key)), draw();
 		}
 	}
-	/** Puts a stored file's path into the draft as a word of its own: where the cursor is in the box he is in now, and after words that are on their way. */
+	/** Puts a stored file's path into the draft as a word of its own: where the cursor is in the box he is in now (after a selection, which it never replaces), and after words that are on their way. */
 	function place(path: string) {
-		const all = here(key), at = (all.find((c) => c.box === document.activeElement) ?? all.find((c) => c.box === box) ?? all[0])?.box, sent = flights.get(key)?.sent ?? "";
+		const all = here(key), at = (all.find((c) => c.box === document.activeElement) ?? all.find((c) => c.box === box) ?? all[0])?.box;
 		let caret = 0;
 		editDraft(key, (now) => {
-			const start = Math.max(now.startsWith(sent) ? sent.length : 0, at?.selectionStart ?? now.length), before = now.slice(0, start), after = now.slice(Math.max(start, at?.selectionEnd ?? start));
+			const start = Math.max(ahead(key, now).length, at?.selectionEnd ?? now.length), before = now.slice(0, start), after = now.slice(start);
 			const word = `${before && !/\s$/.test(before) ? " " : ""}${path}${/^\s/.test(after) ? "" : " "}`;
 			caret = start + word.length;
 			return before + word + after;
@@ -311,11 +320,9 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		if (!files.length || busy) return;
 		const why = blocked(unit);
 		if (why) return say(why, "error");
-		say(m.uploading(), "");
-		const refuse = (text: string) => { // said where he is: this composer may have left
-			const c = form.isConnected ? { say } : here(key)[0];
-			c ? c.say(text, "error") : leaveNote(key, ["error", text]);
-		};
+		const tell = (text: string, tone = "") => here(key).map((c) => c.say(text, tone)).length > 0; // in every box of the session: he may be in another by now
+		const refuse = (text: string) => void (tell(text, "error") || leaveNote(key, ["error", text]));
+		tell(m.uploading());
 		uploads.push(key);
 		try {
 			for (const file of files) {
@@ -327,8 +334,8 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		} finally {
 			uploads.splice(uploads.indexOf(key), 1);
 		}
-		if (asking) return; // an open confirm keeps its line and the focus
-		if (!busy) say("");
+		if (!uploads.includes(key)) for (const c of here(key)) if (c.note.textContent === m.uploading()) c.say(""); // any other line stays: an open confirm, a send's refusal
+		if (asking) return; // an open confirm keeps the focus too
 		const on = document.activeElement;
 		if (!on || on === document.body || form.contains(on)) box.focus(); // not out of another box he went to
 	}
@@ -362,7 +369,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 	const vv = window.visualViewport, fit = () => [["--vvh", vv!.height], ["--vvt", vv!.offsetTop]].forEach(([k, v]) => document.documentElement.style.setProperty(k as string, `${v}px`));
 	if (vv) (vv.addEventListener("resize", fit), vv.addEventListener("scroll", fit), fit());
 	grow();
-	mounted.push({ key, form, box, show, say, land, landTake });
+	mounted.push({ key, form, box, note, show, say, land, landTake });
 	if (flights.has(key)) void land(flights.get(key)!);
 	else if (takes.has(key)) void landTake(takes.get(key)!, true);
 	else {
@@ -370,6 +377,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		leaveNote(key);
 		if (kept) say(kept[1], kept[0]);
 		else if (recallTake(key)) unsure(); // a take-back whose answer never came: its button asks for the messages again
+		else if (uploads.includes(key)) say(m.uploading());
 	}
 	return { box, update: (next: Unit) => ((unit = next), draw()), ready: () => !blocked(unit), /** A send, a take-back or an upload is on its way. */ sending: () => busy || uploads.includes(key), takeQueue, /** Draws again (the target changed). */ redraw: draw };
 }

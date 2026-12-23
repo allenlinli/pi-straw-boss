@@ -63,6 +63,8 @@ export function lineOf(key: string, r: Reply, w?: Pick<WatchAdd, "quietMs" | "id
 	const head = state === "stalled" && w?.quietMs ? `stalled (quiet ${span(w.quietMs)})` : state === "idle" && w?.idleMs ? `idle (for ${span(w.idleMs)})` : state === "gone" && r.successor ? `gone (successor ${plain(r.successor)})` : state;
 	const background = backgroundOf(u.background), queued = background?.kind === "heavy";
 	const parts = queued && state === "changed" ? [] : [head];
+	if (u.asking) parts.push('asking');
+	if (u.finished) parts.push('finished');
 	if (!queued && typeof u.mark === "string") parts.push(`mark ${u.mark}`);
 	if (background && (queued || u.mark === "commanding")) parts.push(backgroundText(background, typeof r.now === "number" ? r.now : undefined));
 	if (typeof u.state === "string") parts.push(`state ${plain(u.state)}`);
@@ -196,6 +198,11 @@ export function createWatches(d: WatchesDeps) {
 			const current = w.signals;
 			const ended = before?.waits.filter(id => !current.waits.includes(id));
 			if (ended?.length) line = w.newest.line = `link wait ended: ${plain(ended.join(', '))} · ${line}`;
+			const legacy = w.restarted && !before && w.pending;
+			if (legacy && ['changed', 'waiting', 'load'].includes(legacy.state)) {
+				// An older server queued every tick. Reclassify it against the first fresh reading.
+				w.progress = [legacy.line]; w.pending = undefined;
+			}
 			const same = previous === facts && (state === 'changed' || w.restarted && state === w.told?.state);
 			w.restarted = false;
 			if (same || !actionable(state, before, w.signals)) {

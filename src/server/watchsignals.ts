@@ -1,7 +1,7 @@
 import type { Reply } from './socket.ts';
 
 interface Reading {
-	mark?: string; state?: string;
+	mark?: string; state?: string; asking?: boolean; finished?: boolean;
 	train?: { status: string; step?: string; failed?: boolean };
 	subs?: { name: string; mark: string }[];
 	mains?: { handle: string; state: string }[];
@@ -19,6 +19,8 @@ export function signals(r: Reply, idleMs?: number): Signals {
 		if (state && needs.has(state) && !(idleMs && state === 'idle')) alerts.push(`${key}:${state}`);
 	}
 	add('unit', u.mark ?? u.state);
+	if (u.asking) alerts.push('asking');
+	if (u.finished) alerts.push('finished');
 	for (const m of u.mains ?? []) add(m.handle, m.state);
 	for (const m of u.units ?? []) add(m.unit, m.state);
 	let children = 0;

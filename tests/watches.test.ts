@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -60,6 +60,18 @@ test('a default watch retains progress across restart and reports it on the next
 	w.watches.stopAll(); const b = world({ file, clock: w.clock, net }); b.watches.start(); await settle();
 	assert.equal(b.sent.length, 0); await b.beat(netOf([unit({ mark: 'waiting' })]));
 	assert.match(b.sent[0]!.text, /waiting.*worker.*todo 1\/3/); b.watches.stopAll();
+});
+
+test('pre-upgrade watches retain progress without waking, then wake on a question and finish', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'legacy-watch-')), file = join(dir, 'watches.json'); dirs.push(dir);
+	const w = world({ file });
+	writeFileSync(file, JSON.stringify({ watches: [{ session: 's1', key: 'u1', workspace: 'w1', deadline: w.clock.now() + HOUR_MS, pending: { state: 'changed', facts: 'old', line: 'watch u1: changed · mark working', id: 'old', at: w.clock.now() } }] }));
+	w.watches.start(); await settle();
+	await w.beat(netOf([unit({ mark: 'commanding' })])); assert.deepEqual(w.sent, []);
+	await w.beat(netOf([unit({ mark: 'commanding', asks: 1 })]));
+	assert.match(w.sent[0]!.text, /asking.*commanding/);
+	await w.beat(netOf([unit({ mark: 'commanding', ended: true })]), RATE_MS);
+	assert.match(w.sent[1]!.text, /finished/); w.watches.stopAll();
 });
 
 test('only edges needing attention wake by default', () => {

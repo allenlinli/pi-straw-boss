@@ -42,7 +42,7 @@ export interface WatchReadDeps {
 }
 export type State = "changed" | "stalled" | "load" | "idle" | "waiting" | "offline" | "unchanged" | "expired" | "gone";
 
-type Holder = Pick<Unit, "mark" | "note" | "todo" | "background" | "monitors" | "ticks"> & { key: string; id?: string; duty?: string; subs?: Unit[] };
+type Holder = Pick<Unit, "asks" | "pending" | "ended" | "mark" | "note" | "todo" | "background" | "monitors" | "ticks"> & { key: string; id?: string; duty?: string; subs?: Unit[] };
 interface Seen { unit: Holder; train?: YardTrainRow }
 /** What a stamp carries besides the instance: the facts' hash, the move the last `stalled` was told for (0: none), the short ids of the monitors whose load was told, the waits' hash, and the idle spell and stale status told (0: none). */
 interface Told { hash: string; stalled: number; load: string[]; waits: string; idle: number; offline: number }
@@ -61,9 +61,9 @@ const waitFact = (w: YardTrainRow["steps"][number]["waits"][number]) => ("load" 
 /** The facts that wake a hold, as one hash. */
 function factsOf({ unit, train }: Seen): string {
 	return short(JSON.stringify([
-		unit.mark, unit.background, (unit.monitors ?? []).map((m) => [m.id, m.status, m.exit ?? null]), unit.todo ? [unit.todo.done, unit.todo.total, unit.todo.now ?? null] : null,
+		unit.mark, unit.asks, unit.pending?.callId, unit.ended, unit.background, (unit.monitors ?? []).map((m) => [m.id, m.status, m.exit ?? null]), unit.todo ? [unit.todo.done, unit.todo.total, unit.todo.now ?? null] : null,
 		train ? [train.state, train.round ?? null, train.steps.map((s) => [s.id, s.status, s.round, s.outcome ?? null, s.status === "in_progress" ? s.waits.map(waitFact) : null])] : null,
-		(unit.subs ?? []).map((s) => [s.key, s.mark]),
+		(unit.subs ?? []).map((s) => [s.key, s.mark, s.asks, s.pending?.callId, s.ended]),
 	]), 16);
 }
 
@@ -72,11 +72,11 @@ function viewOf({ unit, train }: Seen, now: number): Record<string, unknown> {
 	const monitor = (m: Monitor) => ({ id: m.id, status: m.status, ...(m.exit !== undefined ? { exit: m.exit } : {}), ...(m.last !== undefined ? { last: m.last } : {}), ...(m.load ? { load: { max: m.load.max, now: m.load.now } } : {}), ageMs: Math.max(0, now - m.at) });
 	const step = train && stepOf(train);
 	return {
-		mark: unit.mark, ...(unit.background ? { background: unit.background } : {}), ...(unit.note ? { note: unit.note } : {}), ...(unit.duty ? { duty: unit.duty } : {}),
+		mark: unit.mark, ...(unit.pending?.callId || unit.asks ? { asking: true } : {}), ...(unit.ended ? { finished: true } : {}), ...(unit.background ? { background: unit.background } : {}), ...(unit.note ? { note: unit.note } : {}), ...(unit.duty ? { duty: unit.duty } : {}),
 		...(unit.todo ? { todo: { done: unit.todo.done, total: unit.todo.total, ...(unit.todo.now ? { now: unit.todo.now } : {}) } } : {}),
 		...(unit.monitors?.length ? { monitors: unit.monitors.map(monitor) } : {}),
 		...(train ? { train: { status: train.state, ...(step ? { step: `${step.id} ${step.kind} ${step.name} ${step.status}${step.outcome ? ` ${step.outcome}` : ""}` } : {}), ...(step?.status === "in_progress" && step.waits.length ? { waits: waitMessage(step.waits) } : {}) } } : {}),
-		...(unit.subs?.length ? { subs: unit.subs.map((s) => ({ name: s.name, mark: s.mark })) } : {}),
+		...(unit.subs?.length ? { subs: unit.subs.map((s) => ({ name: s.name, mark: s.pending?.callId || s.asks ? 'asking' : s.ended && s.mark !== 'error' ? 'finished' : s.mark })) } : {}),
 	};
 }
 

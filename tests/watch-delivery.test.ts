@@ -84,6 +84,9 @@ test("a main with no watch on the server does not listen; boss_watch registers t
 	const add = asked.find((r) => r.cmd === "watch-add")!;
 	assert.deepEqual([add.session, add.workspace, add.key, add.quietMs, add.untilMs], ["main-1", "wA", "u1", 1_800_000, 7_200_000]);
 	assert.ok(m.regs.get(CONTROL), "registered at the first boss_watch");
+	assert.equal(add.everyChange, undefined);
+	await m.tool('boss_watch', { key: 'u1', everyChange: true });
+	assert.equal(asked.findLast(r => r.cmd === 'watch-add')?.everyChange, true);
 	await assert.rejects(m.tool("boss_watch", { key: "u1", quiet: "30s" }), /quiet is at least 1m/);
 });
 

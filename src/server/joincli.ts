@@ -1,5 +1,5 @@
-import { attach, type Caller, end, extend, join, order, start } from "../lineops.ts";
-import { type Line, lineNames, type Table } from "../lines.ts";
+import { attach, type Caller, changed, end, extend, join, order, start } from "../lineops.ts";
+import { type Line, lineNames } from "../lines.ts";
 import { missText, parseSpan } from "../linetext.ts";
 import { seatOwner } from "../seat.ts";
 import { LOCK_NAME } from "./trainlock.ts";
@@ -9,20 +9,7 @@ import { callerOf, parseTurn, readOptions } from "./turnargs.ts";
 // sb server wakes the session, and with no server running the offer still stands in the table for `turn start`.
 
 export const JOINED = new Set(["join", "start", "end", "extend", "attach", "order"]);
-/** How long a change waits for other processes to leave the line's step, which lasts a few file calls. */
-const STEP_MS = 3000;
-
 export interface JoinIo { stateDir: string; env: NodeJS.ProcessEnv; cwd?: string; out(text: string): void; err(text: string): void; now(): number; open(line: string): Line; usage(why: string): number }
-
-/** Runs one change of a line, once no other process is in its step. */
-export async function changed<T>(line: Line, work: (t: Table) => T, ms = STEP_MS): Promise<T> {
-	for (const till = performance.now() + ms; ;) {
-		const done = line.change(work);
-		if (done) return done.done;
-		if (performance.now() >= till) throw new Error(`the line ${line.name} is busy: try again`);
-		await new Promise<void>((next) => setTimeout(next, 15 + Math.random() * 35));
-	}
-}
 
 export async function runJoined(sub: string, argv: readonly string[], io: JoinIo): Promise<number> {
 	const say = (text: string) => (io.out(`${text}\n`), 0);

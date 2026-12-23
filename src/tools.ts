@@ -40,6 +40,9 @@ import { tabLabel } from "./tablabel.ts";
 import { topicsDir } from "./topic.ts";
 import { topicParameter, type Topics } from "./topicmain.ts";
 import { TOWER_TOPIC_DESCRIPTION, towerTopic } from "./topictower.ts";
+import { readLines } from "./lineboard.ts";
+import { lineNames, lineOf } from "./lines.ts";
+import { OPS, TOWER_LINE_DESCRIPTION, towerLine } from "./linetool.ts";
 export { tabLabel };
 const arg = (description: string) => Type.Optional(Type.String({ description }));
 export const FORWARD_DESCRIPTION = "Tower run only: the ID from [event id: <id>] on an event's first line. A car slip (why=shared) goes to the integrator as it came, stamped with its sender. Other work (tower_reply only: a route call, the boss's message, a head relay, a tower's send, a pool_waits notice, a dispatch_handed notice, a dispatch_returned after a give-back) becomes a pool item offered to to: it claims it as a todo with the sender, the words as they came and the check, or declines it and it comes back to you.";
@@ -69,7 +72,7 @@ export const towerSendParameters = () => Type.Object({
 	forward: Type.Optional(Type.String({ description: FORWARD_DESCRIPTION })),
 });
 /** Every tool sb registers, all of them after the child return (panefull.ts): a role that lists one fails `/boss roles-check` (rolescheck.ts). tests/roles-check.test.ts pins it to the recorded registry. */
-export const PARENT_ONLY: readonly string[] = ["board_read", "boss_auto", "boss_broadcast", "boss_close_main", "boss_close_wrapped", "boss_duty", "boss_fork", "boss_handover", "boss_open_main", "boss_pair", "boss_promote", "boss_rename", "boss_revive_main", "boss_rotate", "boss_server", "boss_snooze", "boss_topic", "boss_wait_ask", "boss_watch", "boss_wrap", "call_peer", "call_tower", "capacity_adjust", "ledger_sweep", "link_request", "pool_unplaceable", "sb_doctor", "sb_ward", "tower_done", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "train_car", "workspace_open"];
+export const PARENT_ONLY: readonly string[] = ["board_read", "boss_auto", "boss_broadcast", "boss_close_main", "boss_close_wrapped", "boss_duty", "boss_fork", "boss_handover", "boss_open_main", "boss_pair", "boss_promote", "boss_rename", "boss_revive_main", "boss_rotate", "boss_server", "boss_snooze", "boss_topic", "boss_wait_ask", "boss_watch", "boss_wrap", "call_peer", "call_tower", "capacity_adjust", "ledger_sweep", "link_request", "pool_unplaceable", "sb_doctor", "sb_ward", "tower_done", "tower_line", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "train_car", "workspace_open"];
 /** `boss_revive_main` (docs/specs/2026-11-23-tower-revive.md §4): its description and parameters, the same for a tower session and a tower run (runmode.ts proxies the latter to the server). */
 export const REVIVE_DESCRIPTION = "List the mains and trains of this workspace that have a role record, with their state (live, dead, quit, restoring, stale, invalid), or revive a dead one: the same pi session comes back in a new tab as the same Straw Boss identity (its role, kind, name, board row, todos, and the waits it held), and it picks up its own subagents. Call it when a main_died notice names one and its work is not done, or when a request names a main that died. Revive a quit one only when a request names it. Refused, with the reason, for chatters, towers, mains opened for a teammate's device, a session a live pane runs, a second try of one death, and a session that died twice in a day after a revive.";
 export const reviveParameters = () => Type.Object({
@@ -115,7 +118,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					level: Type.Optional(Type.Union([Type.Literal("list"), Type.Literal("query"), Type.Literal("detail")])),
 					name: Type.Optional(Type.String()), topic: Type.Optional(Type.String()), repo: Type.Optional(Type.String()),
 					scope: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("remote"), Type.Literal("all")])), device: Type.Optional(Type.String()),
-					only: Type.Optional(Type.String({ description: "waits/towers/capacity/pool/priority (own)" })), wait: Type.Optional(Type.String({ description: "L<n>" })), ticket: Type.Optional(Type.String()),
+					only: Type.Optional(Type.String({ description: "waits/towers/capacity/pool/lines/priority (own)" })), wait: Type.Optional(Type.String({ description: "L<n>" })), ticket: Type.Optional(Type.String()),
 					...(pair ? { thread: Type.Optional(Type.String({ description: "T<n>, or <owner8>/T<n> of another main." })) } : {}), // a tower run has no review threads
 				}),
 				async (params, _signal, ctx) => {
@@ -127,7 +130,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					// In a remote turn the towers section is for the senders, so its labels and names are scrubbed.
 					const remote = link.remoteScope(), towers = () => status(remote ? { project: remote.project } : undefined);
 					if (role() === "member") { const result = device === undefined ? { towers: await towers() } : {}; return { text: JSON.stringify(result, null, 2), details: result }; }
-					return boardResult({ dir: join(guiDir, "board"), now: cfg.now(), net: await read(), link, scope: scope ?? "all", reader:me(), readerTower:role()==='tower', towerLog:role()==='tower' && params.only==='logbook', workspace: s.at.workspaceId, slotDir: slotOf(cfg.stateDir ?? guiDir, cfg.env).dir, ...(device !== undefined ? { device } : {}), waits: boardWaits(op => link.waitOp(op), remote?.teams) }, params, { towers, ...(pair && { threads: () => pair.list() }) });
+					return boardResult({ dir: join(guiDir, "board"), now: cfg.now(), lines: () => readLines(guiDir, cfg.env, cfg.now), net: await read(), link, scope: scope ?? "all", reader:me(), readerTower:role()==='tower', towerLog:role()==='tower' && params.only==='logbook', workspace: s.at.workspaceId, slotDir: slotOf(cfg.stateDir ?? guiDir, cfg.env).dir, ...(device !== undefined ? { device } : {}), waits: boardWaits(op => link.waitOp(op), remote?.teams) }, params, { towers, ...(pair && { threads: () => pair.list() }) });
 				});
 			tool("boss_broadcast", "Send one message to other sessions in scope. all: every Pi on this machine (e.g. a sleep notice). Header is automatic.",
 				Type.Object({
@@ -356,6 +359,12 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 			tool("tower_topic", TOWER_TOPIC_DESCRIPTION,
 				Type.Object({ main: Type.String({ description: "A main of your workspace: name or session id." }), ...topicParameter().properties, repos: Type.Optional(Type.Array(Type.String(), { description: "Full list of repository names or absolute paths; use an absolute path for an app folder." })), removeRepos: Type.Optional(Type.Array(Type.String(), { description: "Old entries intentionally omitted from repos, verbatim or as displayed when unambiguous." })), why: Type.String({ description: "One line: why, e.g. the route it came with." }) }),
 				async (args) => towerTopic({ dir: topicsDir(guiDir), net: await read(), workspace: s.at.workspaceId, tower: me(), now: cfg.now() }, args));
+			tool("tower_line", TOWER_LINE_DESCRIPTION,
+				Type.Object({
+					line: Type.String(), op: Type.Union(OPS.map((op) => Type.Literal(op))), entry: Type.Optional(Type.String({ description: "An entry's id." })), before: Type.Optional(Type.String()), entries: Type.Optional(Type.Array(Type.String())),
+					why: Type.Optional(Type.String()), until: Type.Optional(Type.String({ description: "pause: 45m or 08:00. Without it you are asked again every 30 minutes; name in why what ends it." })), width: Type.Optional(Type.Number({ description: "Turns at once." })), cap: Type.Optional(Type.String({ description: "Such as 45m, from the turn's start." })),
+				}),
+				(args) => towerLine({ open: (line) => lineOf(guiDir, line, cfg.env, cfg.now), names: () => lineNames(guiDir), now: cfg.now, workspace: s.at.workspaceId }, args));
 			tool("boss_close_main", CLOSE_DESCRIPTION, closeParameters(),
 				async ({ main, pane }) => {
 					if (main !== undefined && pane !== undefined) throw new Error("Give main or pane, not both");

@@ -3,6 +3,7 @@ import { safeSession } from "./board.ts";
 import { NOTE, readBoard, type BoardReadInput } from "./boardread.ts";
 import { capDir } from "./capacity.ts";
 import type { AllyBoard } from "./link/holdertypes.ts";
+import { linesSection } from "./lineboard.ts";
 import { ownTickets } from "./ticketindex.ts";
 
 /** Rows reach this projection after the project, team and sharing gates. Only a local reader gets a session or repo to match. */
@@ -13,7 +14,7 @@ export interface BoardEntry extends Record<string, unknown> {
 export interface BoardData extends Record<string, unknown> {
 	local?: BoardEntry[]; capacity?: Record<string, unknown>; remote?: Omit<AllyBoard, "teamId">[]; logbook?: { recent: string[]; elsewhere: string[] }; waits?: unknown[];
 }
-const sections = ["towers", "logbook", "threads", "capacity", "pool", "jobs", "held", "holds"];
+const sections = ["towers", "logbook", "threads", "capacity", "pool", "lines", "jobs", "held", "holds"];
 const json = (details: unknown) => ({ details, text: JSON.stringify(details, null, 2) });
 const folded = (s: string) => s.trim().toLowerCase();
 const term = (args: Record<string, unknown>, key: string) => typeof args[key] === "string" ? folded(args[key]) : "";
@@ -40,6 +41,7 @@ export async function boardResult(input: BoardReadInput, args: Record<string, un
 	const only = args.only, peer = input.device !== undefined || input.scope === "remote";
 	if (only !== undefined && (typeof only !== "string" || !sections.includes(only))) throw new Error(`only: waits or ${sections.join(", ")}`);
 	if (only === "towers") return json({ note: NOTE, ...(!peer && { towers: await extras.towers() }) });
+	if (only === "lines") return json({ note: NOTE, ...(!peer && !input.link.remoteScope() && input.lines && linesSection(input.lines(), input.now)) });
 	const moved = only === 'jobs' ? 'link_job status' : only === 'threads' ? 'board_read {thread:"T<n>"}' : only === 'held' || only === 'holds' ? 'board_read {only:"capacity"}' : only === 'logbook' && !input.towerLog ? 'tower board_read {only:"logbook"} or /boss board log' : undefined;
 	if (moved) return json({moved});
 	const level = args.level ?? "list", name = term(args, "name"), topic = term(args, "topic"), repo = term(args, "repo"), ticket = term(args, "ticket");

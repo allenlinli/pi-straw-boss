@@ -1,4 +1,4 @@
-import { able, type Entry, type LineLook, type Pause, type Table, type TurnRequest } from "./lines.ts";
+import { able, type Entry, type Line, type LineLook, type Pause, type Table, type TurnRequest } from "./lines.ts";
 import { forecast, forecastText, rangeText, spanText } from "./linetext.ts";
 import { ordinal } from "./slotfiles.ts";
 
@@ -17,6 +17,17 @@ const entriesOf = (look: LineLook) => [...look.holders.flatMap((h) => h.entry ??
 export function adopted(e: Entry, by: Omit<Caller, "owns">): Entry {
 	const { left: _l, to: _t, ...rest } = e;
 	return { ...rest, session: by.session, pid: by.pid, ...(by.to ? { to: by.to } : {}), ...(by.name ? { name: by.name } : {}) };
+}
+/** How long a change waits for other processes to leave the line's step, which lasts a few file calls. */
+const STEP_MS = 3000;
+/** Runs one change of a line, once no other process is in its step. */
+export async function changed<T>(line: Line, work: (t: Table) => T, ms = STEP_MS): Promise<T> {
+	for (const till = performance.now() + ms; ;) {
+		const done = line.change(work);
+		if (done) return done.done;
+		if (performance.now() >= till) throw new Error(`the line ${line.name} is busy: try again`);
+		await new Promise<void>((next) => setTimeout(next, 15 + Math.random() * 35));
+	}
 }
 /** Takes over, in one line, the joined entries of `by` whose pi is gone, or that a predecessor entered. */
 export function adopt(t: Table, by: Caller): number {
@@ -69,9 +80,9 @@ export function start(t: Table, line: string, by: Caller, id: string | undefined
 	const { entry: e, k } = own(t, line, by, id);
 	if (k === undefined) return { started: false, text: `it is not your turn on ${line} yet: ${quoted(e)} (${e.id}) is ${placeText(t.look(), e.id, now)}. sb wakes you when it comes` };
 	if (e.state === "held") return { started: true, text: `${quoted(e)} has the turn on ${line} since ${spanText(now - (e.startedAt ?? now))} ago` };
-	const { news: _n, told: _t, unread: _u, misses: _m, offeredAt: _o, ...rest } = e;
+	const { news, told: _t, unread: _u, misses: _m, offeredAt: _o, ...rest } = e;
 	t.put({ ...rest, state: "held", startedAt: now }, k);
-	return { started: true, text: `${quoted(e)} has the turn on ${line}: ${rangeText(e.est)}, cap ${spanText(e.cap)}. Pass it on with cli.mjs turn end ${e.id}` };
+	return { started: true, text: `${quoted(e)} has the turn on ${line}: ${rangeText(e.est)}, cap ${spanText(e.cap)}. Pass it on with cli.mjs turn end ${e.id}${news ? `\n${news}` : ""}` };
 }
 
 /** Passes the turn on; an entry that has not started leaves the line instead. `yielded`: it made way before it was done, and goes back in right behind the next one. */
@@ -118,6 +129,14 @@ export function attach(t: Table, line: string, by: Caller, id: string | undefine
 	t.put({ ...rest, with: to });
 	t.put(add(carrier.entry, `${quoted(e)} of ${e.name ?? e.session} (${e.id}) now counts on your ${quoted(carrier.entry)} (${to}) on ${line}: run its work too. Join again with the same --key to state a range and cap for both.`), carrier.k);
 	return `${quoted(e)} (${e.id}) stands aside for ${quoted(carrier.entry)}, which carries it. You get its result; if it does not end done, ${quoted(e)} is back in its old place. Joining again with the same --key takes it out`;
+}
+
+/** Asks the sessions whose entries still wait although the todo they name was closed whether to drop them, once each. The todo itself is only read. */
+export async function askClosed(lines: Iterable<Line>, uids: ReadonlySet<string>): Promise<void> {
+	const open = (l: LineLook) => l.waiters.map((w) => w.entry).filter((e) => e.todo !== undefined && uids.has(e.todo) && !e.closed);
+	for (const line of lines) if (open(line.look()).length) await changed(line, (t) => {
+		for (const e of open(t.look())) t.put(add({ ...e, closed: true }, `the todo ${e.title ? `«${e.title}» ` : ""}of your ${quoted(e)} (${e.id}) is closed, and the entry still waits on ${line.name}. Not needed any more? ${e.kind === "join" ? `\`cli.mjs turn end ${e.id}\` drops it` : "Stop its monitor, and it leaves the line"}. No answer keeps its place.`));
+	});
 }
 
 // ---- the tower's

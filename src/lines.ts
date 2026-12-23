@@ -59,7 +59,8 @@ export interface Entry extends TurnRequest {
 	/** A joined entry's offer, and how many it missed. */ offeredAt?: number; misses?: number;
 	/** A word for its session, sent by the sb server (server/linewatch.ts): `told` when it went out last, `unread` when it could not be delivered. */ news?: string; told?: number; unread?: true;
 	/** The tower asked the holder to stop at a safe point. */ yield?: { at: number; why: string }; /** How much `turn extend` added. */ extended?: number;
-	/** A joined holder at its cap: when it was asked, and when the tower was told. */ asked?: number; raised?: number; /** The high end of its first forecast, and when the tower was told that it waited twice as long. */ fore?: number; late?: number;
+	/** A joined holder at its cap: when it was asked, and when the tower was told. */ asked?: number; raised?: number; /** When its wait is twice the high end of its first forecast, and when the tower was told so. */ lateAt?: number; late?: number;
+	/** Its session was asked whether to drop it, since its todo is closed. */ closed?: true;
 }
 /** `gone`: its wrapper is dead and the program still runs, or its session is gone and its turn stands for 15 minutes. `lapsed`: an offer nobody took in time, so the turn is the next one's. No `entry`: a lock this version cannot read. */
 export interface Holder { k: number; entry?: Entry; gone?: true; lapsed?: true }
@@ -124,7 +125,7 @@ const prerequisite = (e: Entry) => { const other = condition(e)?.entry; return s
 /** All that keeps a dead wrapper's turn: its program and the groups below it. */
 const programsOf = (e: Entry) => [e.program, ...(Array.isArray(e.groups) ? e.groups : [])].filter((p): p is Leader => object(p) && Number.isSafeInteger(p.pid) && (p.pid as number) > 1);
 /** An entry as it waits: what only a turn has is gone. */
-const waiting = ({ takenAt: _t, program: _p, guard: _g, groups: _gs, startedAt: _s, end: _e, ran: _r, behind: _b, passBy: _pb, offeredAt: _o, told: _to, unread: _u, yield: _y, extended: _x, asked: _a, raised: _ra, news: _n, left: _l, pin: _pi, ...e }: Entry, over: Partial<Entry>): Entry => ({ ...e, state: "waiting", ...over });
+const waiting = ({ takenAt: _t, program: _p, guard: _g, groups: _gs, startedAt: _s, end: _e, ran: _r, behind: _b, passBy: _pb, offeredAt: _o, told: _to, unread: _u, yield: _y, extended: _x, asked: _a, raised: _ra, news, left: _l, pin: _pi, ...e }: Entry, over: Partial<Entry>): Entry => ({ ...e, ...(e.state !== "held" && news !== undefined ? { news } : {}), state: "waiting", ...over }); // a word to a holder was about its turn
 /** The tier an entry stands at: a reason given with `--urgent` and the boss's own turn go to the front as an urgent todo does, by arrival among themselves. */
 export const lineTier = (e: Pick<Entry, "tier" | "urgent" | "boss">): Tier => (e.urgent || e.boss ? "urgent" : e.tier);
 
@@ -293,7 +294,7 @@ export function openLine(d: LineDeps) {
 		for (const { entry: { with: carrier, ...e } } of look.waiters) if (carrier !== undefined && !present(look, carrier)) {
 			const run = past().find((r) => r.id === carrier), name = run ? `«${run.what}»` : `entry ${carrier}`;
 			if (run?.end === "done") out({ ...e, end: "done", news: `${name} ended done on ${d.line}, and its run carried your «${e.what}» too: that has left the line.` });
-			else put({ ...e, news: `The run of ${name}, which carried your «${e.what}» on ${d.line}, did not end done${run ? ` (${run.end})` : ""}: «${e.what}» is back in its old place for a run of its own. \`cli.mjs turn end ${e.id}\` drops it.` });
+			else put({ ...e, news: `${e.news === undefined ? "" : `${e.news}\n`}The run of ${name}, which carried your «${e.what}» on ${d.line}, did not end done${run ? ` (${run.end})` : ""}: «${e.what}» is back in its old place for a run of its own. \`cli.mjs turn end ${e.id}\` drops it.` });
 			log("turn-uncarried", { id: e.id, by: carrier, end: run?.end ?? "gone" });
 		}
 		look = lookOf(scan(dir));
@@ -307,7 +308,7 @@ export function openLine(d: LineDeps) {
 			log("turn-missed", { id: e.id, misses, next: next.entry.id });
 		}
 		look = lookOf(scan(dir));
-		for (const { entry: { told: _t, unread: _u, left: _l, news: _n, ...e } } of look.waiters.filter(able).slice(0, free(look))) if (e.kind === "join" && take({ ...e, state: "offered", takenAt: now(), offeredAt: now() }, look.width) !== undefined) log("turn-offered", { id: e.id });
+		for (const { entry: { told: _t, unread: _u, left: _l, ...e } } of look.waiters.filter(able).slice(0, free(look))) if (e.kind === "join" && take({ ...e, state: "offered", takenAt: now(), offeredAt: now() }, look.width) !== undefined) log("turn-offered", { id: e.id });
 	}
 
 	function hold(k: number, first: Entry, waitedAwake: number): Turn {

@@ -11,6 +11,8 @@ import { serverCli } from "./server/version.ts";
 import type { Kit } from "./state.ts";
 import type { TurnProof } from "./todoledger.ts";
 import { snapshotScan } from "./todo.ts";
+import { askClosed } from "./lineops.ts";
+import { lineNames, lineOf } from "./lines.ts";
 import { ownTodo, turnMark } from "./turnmark.ts";
 
 // The heavy-slot guard (docs/specs/2026-12-05-load-gate.md §4.1, §4.4), in every session sb loads in: at pi's `tool_call`, a heavy `bash` call waits for a slot inside the handler, which pi awaits before
@@ -127,6 +129,6 @@ export const towerRun = (run: RunLike | undefined) => Boolean(run?.active() && r
  * registered, so its `tool_call` refusals come first and a call it refuses never waits for a slot. */
 export function registerHeavy(kit: Kit, proof?: TurnProof, run?: RunLike): void {
 	const bossTurn = () => proof?.(undefined) === "boss-turn", scan = snapshotScan();
-	turnMark(kit.pi, { env: kit.cfg.env, bossTurn, ...(kit.cfg.env.PI_SUBAGENT_ID ? {} : { todo: (ctx) => ownTodo(scan(ctx.sessionManager.getBranch())) }) });
+	turnMark(kit.pi, { env: kit.cfg.env, bossTurn, closed: (uids) => void askClosed(lineNames(kit.guiDir).map((name) => lineOf(kit.guiDir, name, kit.cfg.env)), uids).catch(() => { /* a busy line: the entry waits on unasked */ }), ...(kit.cfg.env.PI_SUBAGENT_ID ? {} : { todo: (ctx) => ownTodo(scan(ctx.sessionManager.getBranch())) }) });
 	heavyGuard(kit.pi, { env: kit.cfg.env, stateDir: kit.guiDir, bossTurn, train: () => Boolean(kit.s.isTrain), tower: () => Boolean(kit.s.isTower || towerRun(run)), warn: (text) => kit.tell(text, "warning") });
 }

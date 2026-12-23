@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { askYield, attach, drop, pause, resume, suggest } from "../src/lineops.ts";
+import { ANSWER_MS, KEEP_MS } from "../src/lines.ts";
+import { createLineWatch, type LiveSession } from "../src/server/linewatch.ts";
+import { HOUR, LINE, MIN, taker, world } from "./line-world.ts";
+
+// What the sb server says about the lines, to whom, and when it says nothing (src/server/linewatch.ts), on the clock of line-world.ts.
+
+function server(over: { unreachable?: Set<string>; noTower?: { on: boolean } } = {}) {
+	const w = world(), said: string[] = [], tower: string[] = [], live = new Map<string, LiveSession>();
+	const make = () => createLineWatch({
+		names: () => [LINE], open: () => w.line, now: w.wall.now, log: () => {}, cli: "node sb.mjs", sessions: async () => [...live.values()], head: (s) => w.heirs.get(s) ?? s, alive: (p) => !w.gone.has(p),
+		tell: async (to, text) => (over.unreachable?.has(to) ? false : (said.push(`${to}: ${text}`), true)),
+		tellTower: async (ws, text) => (over.noTower?.on ? false : (tower.push(`${ws}: ${text}`), true)),
+	});
+	let watch = make();
+	const take = (list: string[]) => list.splice(0);
+	return {
+		...w, live, take: () => take(said), tower: () => take(tower), reading: () => watch.reading(), restart: () => { watch = make(); },
+		here: (name: string) => { const s = w.session(name); live.set(name, { id: name, pid: s.pid, name, workspace: `w-${name}` }); return s; },
+		/** Time as the server and the waiting commands see it: a look every 5 s, or as often as given. */
+		async run(ms: number, looks: (() => unknown)[] = [], every = 5000) { for (let left = ms; left > 0; left -= every) { w.wall.advance(Math.min(left, every)); for (const look of looks) look(); await watch.tick(); } },
+	};
+}
+
+test("the server wakes the session whose turn it is within 5 s, once, and nobody for progress; a restarted server says nothing twice", async () => {
+	const w = server(), a = w.here("A"), b = w.here("B"), run = w.command("gate").ticket.try().turn!, id = a.join("uat");
+	b.join("smoke");
+	await w.run(10 * MIN, [() => run.beat()]);
+	assert.deepEqual([w.take(), w.tower()], [[], []], "waiting is no news");
+	run.end("done", 10 * MIN);
+	await w.run(5000);
+	const [said, ...more] = w.take();
+	assert.deepEqual(more, []);
+	assert.match(said!, new RegExp(`^A: sb: your turn on box2 is here: «uat», 10–20 min, cap 30 min\\. Take it within 5 minutes with \`node sb\\.mjs turn start ${id}\`, and pass it on with \`node sb\\.mjs turn end ${id}\``));
+	w.restart();
+	await w.run(MIN);
+	a.start();
+	await w.run(25 * MIN);
+	assert.deepEqual([w.take(), w.tower()], [[], []]);
+	a.end();
+	await w.run(5000);
+	assert.match(w.take().join("\n"), /^B: sb: your turn on box2 is here: «smoke»/);
+	assert.deepEqual(w.reading()!.map((r) => r.look.holders[0]!.entry!.what), ["smoke"], "one reading for all who show the lines");
+});
+
+test("a missed offer goes on; the second one says so, and the session is told once when the entry left the line", async () => {
+	const w = server(), a = w.here("A");
+	a.join("uat");
+	const looks = ["b", "c", "d"].map((x) => taker(w.command(x).ticket)), see = looks.map((x) => x.look);
+	await w.run(ANSWER_MS + 10_000, see);
+	assert.equal(w.take().length, 1);
+	assert.ok(looks[0]!.got.turn);
+	looks[0]!.got.turn!.end("done");
+	await w.run(5000, see);
+	assert.match(w.take().join("\n"), /this is the second offer, and after another miss the entry leaves the line/);
+	await w.run(ANSWER_MS + 10_000, see);
+	assert.match(w.take().join("\n"), /^A: sb: «uat» left the line box2: its turn came twice and nobody started it\. Join again when the work is ready: `node sb\.mjs turn join --line box2 …`\.$/);
+	await w.run(KEEP_MS, see);
+	assert.deepEqual([w.take(), w.tower()], [[], []]);
+});
+
+test("a session that cannot be reached is tried again, and its miss counts, since the server did try; a server that was down costs nobody a miss", async () => {
+	const unreachable = new Set(["A"]), w = server({ unreachable }), a = w.here("A"), id = a.join("uat");
+	await w.run(20_000);
+	unreachable.clear();
+	await w.run(30_000);
+	assert.equal(w.take().length, 1, "at the next try");
+	unreachable.add("B");
+	a.start(); a.end();
+	const second = w.here("B").join("smoke"), next = taker(w.command("next").ticket);
+	await w.run(ANSWER_MS + 10_000, [next.look]);
+	assert.equal(w.entry(second)!.misses, 1);
+	next.got.turn!.end("done");
+	assert.equal(w.entry(id), undefined);
+	const down = server(), c = down.here("C").join("uat"), other = taker(down.command("other").ticket);
+	down.pass(ANSWER_MS + MIN, other.look);
+	assert.ok(other.got.turn, "the baton passes without a server");
+	assert.equal(down.entry(c)!.misses, undefined);
+});
+
+test("a joined holder is asked at its cap; without end or extend in 5 minutes the tower of its workspace is woken once, with the holder, the time over and who waits; the turn stays", async () => {
+	const w = server(), a = w.here("A"), id = a.join("uat"), next = taker(w.command("next").ticket);
+	a.start();
+	await w.run(30 * MIN + 5000, [next.look]);
+	assert.match(w.take().at(-1)!, new RegExp(`^A: sb: «uat» has had the turn on box2 for 30 min, and its cap is 30 min\\. Pass it on with \`node sb\\.mjs turn end ${id}\`, or take up to 15 min more, once, with \`node sb\\.mjs turn extend ${id} --by <time>\``));
+	assert.deepEqual(w.tower(), []);
+	a.extend(15 * MIN);
+	await w.run(15 * MIN, [next.look]);
+	assert.match(w.take().at(-1)!, /for 45 min, and its cap is 45 min\. Pass it on with `[^`]+`\. Without either/, "asked again at the new cap, with no second extension offered");
+	await w.run(ANSWER_MS + 5000, [next.look]);
+	const told = w.tower().filter((x) => /over its cap/.test(x));
+	assert.equal(told.length, 1);
+	assert.match(told[0]!, new RegExp(`^w-A: Resource line box2: «uat» \\(${id}\\) of A \\(session A\\) has had its turn for 50 min, 5 min over its cap, and did not answer sb's question 5 min ago\\. Waiting: «next»`));
+	await w.run(5 * HOUR, [next.look]);
+	assert.deepEqual([w.take(), w.tower().filter((x) => /over its cap/.test(x)), next.got.turn], [[], [], undefined]);
+});
+
+test("the tower is asked about a pause without an end every 30 minutes, about one with an end never, and stays asleep while no tower takes the word", async () => {
+	const noTower = { on: false }, w = server({ noTower }), a = w.here("A");
+	a.join("uat");
+	w.change((t) => pause(t, LINE, { why: "the disk is full", at: w.wall.now(), by: "w-main" }));
+	await w.run(29 * MIN);
+	assert.deepEqual([w.take(), w.tower()], [[], []]);
+	await w.run(2 * MIN);
+	assert.match(w.tower().join("\n"), /^w-main: Resource line box2 is paused without an end for 30 min: the disk is full\. Waiting: «uat»[^\n]*$/);
+	noTower.on = true;
+	await w.run(31 * MIN);
+	noTower.on = false;
+	await w.run(MIN);
+	assert.equal(w.tower().length, 1, "told once somebody takes it");
+	w.change((t) => pause(t, LINE, { why: "x", at: w.wall.now(), until: w.wall.now() + 3 * HOUR }));
+	await w.run(2 * HOUR);
+	assert.deepEqual([w.take(), w.tower()], [[], []]);
+	w.change((t) => resume(t, LINE));
+	await w.run(5000);
+	assert.equal(w.take().length, 1);
+});
+
+test("the tower is woken once for an entry that waited twice its first forecast; not for a sleep, a pause, or one that is passed over", async () => {
+	const w = server(), hold = taker(w.command("hold").ticket), late = w.command("late"), look = taker(late.ticket), after = taker(w.command("after", { after: { at: w.wall.now() + 20 * HOUR } }).ticket), looks = [hold.look, look.look, after.look];
+	hold.look();
+	hold.got.turn!.starts({ pid: 7 });
+	const c = w.here("C"), carried = c.join("carried");
+	await w.run(MIN, looks);
+	c.attach(carried, late.id);
+	await w.run(37 * MIN, looks);
+	w.take();
+	assert.deepEqual(w.tower(), []);
+	w.wall.advance(9 * HOUR);
+	await w.run(MIN, looks);
+	assert.deepEqual(w.tower(), [], "the computer slept");
+	await w.run(5 * MIN, looks);
+	const told = w.tower();
+	assert.equal(told.length, 1);
+	assert.match(told[0]!, /: Resource line box2: «late» \([0-9a-f]+\) of s-late \(session s-late\) has waited 9 h 4\d min, over twice the forecast\. Now: «hold»/);
+	await w.run(HOUR, looks);
+	assert.deepEqual([w.tower(), w.take()], [[], []]);
+});
+
+test("the tower's asks and the end of a carried run reach the sessions they are about, each once", async () => {
+	const w = server(), a = w.here("A"), b = w.here("B"), hold = w.here("H"), held = hold.join("hold");
+	hold.start();
+	const one = a.join("gate a"), two = b.join("gate b");
+	w.change((t) => suggest(t, LINE, [two, one], "both gate MP-1"));
+	w.change((t) => askYield(t, LINE, undefined, "ws02 is down", w.wall.now()));
+	await w.run(10_000);
+	assert.deepEqual(w.take().map((x) => /^(\w: sb: the tower (?:suggests one run|asks «hold» \([0-9a-f]+\)))/.exec(x)?.[1]).sort(), ["A: sb: the tower suggests one run", "B: sb: the tower suggests one run", `H: sb: the tower asks «hold» (${held})`]);
+	w.change((t) => attach(t, LINE, a.by, one, two));
+	await w.run(5000);
+	assert.match(w.take().join("\n"), /^B: sb: «gate a» of A \([0-9a-f]+\) now counts on your «gate b»[^\n]*$/);
+	hold.end();
+	await w.run(5000);
+	b.start();
+	b.end("failed");
+	await w.run(5000);
+	assert.match(w.take().filter((x) => x.startsWith("A")).join("\n"), /^A: sb: The run of «gate b», which carried your «gate a» on box2, did not end done \(failed\): «gate a» is back in its old place for a run of its own\. `node sb\.mjs turn end [0-9a-f]+` drops it\.\nyour turn on box2 is here: «gate a»/, "one message for both");
+	w.change((t) => drop(t, LINE, one, "not needed", w.wall.now()));
+	await w.run(5000);
+	assert.match(w.take().join("\n"), /^A: sb: the tower took «gate a» \([0-9a-f]+\) off the line box2: not needed\.$/);
+});
+
+test("a waiting turn run hears of its end itself; its session is told only when that process is gone", async () => {
+	const w = server(), hold = taker(w.command("hold").ticket), run = w.command("gate");
+	hold.look();
+	w.change((t) => drop(t, LINE, run.id, "the branch is gone", w.wall.now()));
+	await w.run(10_000, [hold.look]);
+	assert.deepEqual(w.take(), []);
+	assert.match(run.ticket.try().over!.news!, /the branch is gone/);
+	const lost = w.command("smoke");
+	w.change((t) => drop(t, LINE, lost.id, "the branch is gone", w.wall.now()));
+	w.gone.add(lost.pid);
+	await w.run(10_000, [hold.look]);
+	assert.equal(w.take().length, 1);
+});
+
+test("a session that came back in another process, and the successor of one that handed over, have the entries again without a call of theirs; the wake goes to the successor", async () => {
+	const w = server(), hold = taker(w.command("hold").ticket), a = w.here("A"), b = w.here("B"), one = a.join("uat"), two = b.join("smoke");
+	hold.look();
+	w.gone.add(a.pid);
+	w.gone.add(b.pid);
+	await w.run(5 * MIN, [hold.look]);
+	assert.deepEqual(w.seen(), ["held hold", "kept uat", "kept smoke"], "still in the broker's list with the old process");
+	const again = w.session("A"), heir = w.session("B2");
+	w.live.set("A", { id: "A", pid: again.pid, name: "A" });
+	w.live.delete("B");
+	w.live.set("B2", { id: "B2", pid: heir.pid, name: "B two" });
+	w.heirs.set("B", "B2");
+	await w.run(HOUR, [hold.look]);
+	assert.deepEqual(w.seen(), ["held hold", "uat", "smoke"]);
+	assert.deepEqual([w.entry(one)!.pid, w.entry(two)!.session, w.entry(two)!.name], [again.pid, "B2", "B two"]);
+	const early = w.here("C"), third = early.join("third");
+	w.heirs.set("C", "C2"); // handed over, and its pane is still open
+	hold.got.turn!.end("done");
+	for (const s of [again, heir]) { await w.run(5000); s.start(); s.end(); }
+	await w.run(5000);
+	assert.match(w.take().at(-1)!, new RegExp(`^C2: sb: your turn on box2 is here: «third».*turn start ${third}`));
+});

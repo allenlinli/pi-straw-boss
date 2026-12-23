@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { capTasksOf } from "./capacity.ts";
 import { isTier, type Tier } from "./priority.ts";
+import { CHANGED_EVENT } from "./todoledger.ts";
 
 // What `cli.mjs turn run` and `turn join` (server/turncli.ts) learn from the pi process it is called in: that the boss started the turn, which only that process knows (`TurnProof`), and a main's todo in progress. While a
 // `bash` or `MonitorCreate` call that names it runs, this process's environment, which both tools hand their command, carries `SB_TURN_BOSS` and `SB_TURN_TODO`. The command text stays as the agent wrote it,
@@ -32,8 +33,13 @@ export function todoMark(env: NodeJS.ProcessEnv): TodoMark | undefined {
 	}
 }
 
-export interface MarkDeps { env: NodeJS.ProcessEnv; bossTurn(): boolean; /** The session's own todo in progress. None in a subagent, whose entry names the todo of its launch (`SB_TODO`, `SB_TIER`). */ todo?(ctx: ExtensionContext): TodoMark | undefined }
-export function turnMark(pi: Pick<ExtensionAPI, "on">, d: MarkDeps): void {
+/** The uids of the todos of a ledger's event that are closed; one that moved to another session is not. */
+const closedOf = (data: unknown): string[] => {
+	const tasks = (data as { tasks?: unknown } | undefined)?.tasks;
+	return Array.isArray(tasks) ? tasks.flatMap((t: { uid?: unknown; status?: unknown; moved?: unknown } | null) => (typeof t?.uid === "string" && (t.status === "completed" || (t.status === "deleted" && !t.moved)) ? [t.uid] : [])) : [];
+};
+export interface MarkDeps { /** Hears of the todos that were closed: an entry of theirs may still wait (lineops.ts `askClosed`). */ closed?(uids: ReadonlySet<string>): void; env: NodeJS.ProcessEnv; bossTurn(): boolean; /** The session's own todo in progress. None in a subagent, whose entry names the todo of its launch (`SB_TODO`, `SB_TIER`). */ todo?(ctx: ExtensionContext): TodoMark | undefined }
+export function turnMark(pi: Pick<ExtensionAPI, "on"> & Partial<Pick<ExtensionAPI, "events">>, d: MarkDeps): void {
 	const open = new Set<string>(), clear = () => { open.clear(); delete d.env[TURN_BOSS]; delete d.env[TURN_TODO]; };
 	clear(); // a pi started from a marked command
 	d.env[SESSION_PID] = String(process.pid);
@@ -47,6 +53,12 @@ export function turnMark(pi: Pick<ExtensionAPI, "on">, d: MarkDeps): void {
 		if (todo) d.env[TURN_TODO] = JSON.stringify(todo);
 	});
 	pi.on("tool_execution_end", (event) => { if (open.delete(event.toolCallId) && !open.size) clear(); });
+	const known = new Set<string>();
+	if (d.closed) pi.events?.on(CHANGED_EVENT, (data) => {
+		const fresh = closedOf(data).filter((uid) => !known.has(uid));
+		for (const uid of fresh) known.add(uid);
+		if (fresh.length) d.closed!(new Set(fresh));
+	});
 	pi.on("agent_end", clear);
 	pi.on("session_shutdown", clear);
 }

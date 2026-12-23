@@ -1,52 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join as path } from "node:path";
 import { test } from "node:test";
-import { adopt, askYield, attach, type Caller, cap, drop, end, extend, join, order, pairsOf, pause, resume, start, suggest } from "../src/lineops.ts";
-import { ANSWER_MS, type Entry, KEEP_MS, openLine, type Table, type Ticket, type Turn, type TurnRequest } from "../src/lines.ts";
+import { askYield, attach, cap, drop, order, pairsOf, pause, resume, start, suggest } from "../src/lineops.ts";
+import { ANSWER_MS, type Entry, KEEP_MS, type Ticket, type Turn } from "../src/lines.ts";
 import { lineText } from "../src/linetext.ts";
 import { resourcesOf } from "../src/server/logbook.ts";
-import { fakeClock } from "./fake-clock.ts";
+import { HOUR, LINE, MIN, taker, world } from "./line-world.ts";
 
 // Work that is not one command in a line, and what the tower does with a line (docs/specs/2026-12-23-baton.md, stage 2; src/lines.ts, src/lineops.ts): the clock and the pids are this test's own.
-
-const MIN = 60_000, HOUR = 60 * MIN, LINE = "box2";
-const req = (what: string, over: Partial<TurnRequest> = {}): TurnRequest => ({ what, key: what, session: `s-${what}`, est: { low: 10 * MIN, high: 20 * MIN }, cap: 30 * MIN, tier: "normal", head: "", ...over });
-function world() {
-	const root = mkdtempSync(path(process.env.SB_TEST_ROOT!, "lineops-")), wall = fakeClock(Date.UTC(2026, 11, 24, 1)), gone = new Set<number>(), heirs = new Map<string, string>(), programs = new Set<number>();
-	let pid = 100;
-	const owns = (holder: string, session: string) => holder === session || heirs.get(holder) === session;
-	const open = (me = ++pid) => openLine({ root, line: LINE, now: wall.now, mono: wall.now, pid: me, alive: (p) => !gone.has(p), startOf: () => "start", runs: (p) => programs.has(p.pid), heartbeatMs: 2 ** 30, owns });
-	const line = open(1), change = <T>(work: (t: Table) => T) => line.change(work)!.done;
-	return {
-		root, wall, gone, heirs, programs, line, change,
-		/** A session: the pi it lives in, and its commands. */
-		session(name: string, at = ++pid) {
-			const by: Caller = { session: name, pid: at, name, owns: (h) => owns(h, name) };
-			return {
-				by, pid: at,
-				join: (what: string, over: Partial<TurnRequest> = {}) => { wall.advance(1); return change((t) => join(t, LINE, req(what, { session: name, name, ...over }), by, wall.now())).id; },
-				start: (id?: string) => change((t) => start(t, LINE, by, id, wall.now())).started,
-				end: (how: "done" | "failed" | "yielded" = "done", id?: string) => change((t) => end(t, LINE, by, id, how, wall.now())),
-				extend: (ms: number, id?: string) => change((t) => extend(t, LINE, by, id, ms)),
-				attach: (id: string, to: string) => change((t) => attach(t, LINE, by, id, to)),
-				adopt: () => change((t) => adopt(t, by)),
-			};
-		},
-		/** A `turn run` of session `s-<what>`. */
-		command(what: string, over: Partial<TurnRequest> = {}) { wall.advance(1); const me = ++pid, ticket = open(me).enter(req(what, { head: "npm test", ...over }))!; return { pid: me, ticket, id: ticket.entry.id }; },
-		/** The sb server told the session of its offer. */
-		told: (id: string) => change((t) => { const at = t.find(id)!; t.put({ ...at.entry, told: wall.now() }, at.k); }),
-		entry: (id: string) => change((t) => t.find(id)?.entry),
-		/** What the line shows: `offered a`, `held b`, then the waiters in order. */
-		seen: () => { const { look } = line.see(); return [...look.holders.map((h) => `${h.entry!.state} ${h.entry!.what}${h.lapsed ? " lapsed" : ""}`), ...look.waiters.map((x) => `${x.kept ? "kept " : x.unmet ? "unmet " : x.carried ? "carried " : ""}${x.entry.what}`)]; },
-		over: () => line.see().over.map((e) => [e.what, e.end, e.news]),
-		/** Time as it passes for processes that look: every 30 s. */
-		pass(ms: number, ...looks: (() => unknown)[]) { for (let left = ms; left > 0; left -= 30_000) { wall.advance(Math.min(left, 30_000)); line.see(); for (const look of looks) look(); } },
-	};
-}
-/** A waiting command that takes its turn when it comes. */
-const taker = (ticket: Ticket) => { const got: { turn?: Turn; over?: Entry } = {}; return { got, look: () => { if (got.turn) return got.turn.beat(); if (!got.over) { const a = ticket.try(); Object.assign(got, a.turn ? { turn: a.turn } : {}, a.over ? { over: a.over } : {}); } } }; };
 
 test("a joined entry is offered its turn by whoever looks, a waiting command with no server too; nobody runs beside the offer, and start takes it", () => {
 	const w = world(), a = w.session("A"), run = w.command("gate").ticket.try().turn!, id = a.join("uat");
@@ -218,6 +180,20 @@ test("a carrying run that failed, hit its cap or left the line: each carried ent
 	a.join("gate a");
 	assert.deepEqual(w.seen(), ["held hold", "gate a", "gate c"], "joining again takes it out");
 	hold.end("done");
+});
+
+test("a word not sent yet is never lost: it stays with an entry that is offered its turn, and turn start says it", () => {
+	const w = world(), hold = w.command("hold").ticket.try().turn!, b = w.session("B"), id = w.session("A").join("gate a"), carrier = b.join("gate b");
+	w.change((t) => attach(t, LINE, { session: "A", pid: 1, owns: (h) => h === "A" }, id, carrier));
+	hold.end("done");
+	w.change(() => {});
+	assert.deepEqual(w.seen().slice(0, 1), ["offered gate b"]);
+	w.change((t) => pause(t, LINE, { why: "x" })); // the offer is withdrawn
+	assert.match(w.entry(carrier)!.news!, /counts on/);
+	w.change((t) => resume(t, LINE));
+	const said = w.change((t) => start(t, LINE, b.by, carrier, w.wall.now())).text;
+	assert.match(said, /has the turn on box2[^]*«gate a» of A \([0-9a-f]+\) now counts on your «gate b»/);
+	assert.equal(w.entry(carrier)!.news, undefined, "said once");
 });
 
 test("the tower's order: an entry stands directly before another for as long as that one waits, and jumps nobody who runs; a lead only orders its own project's entries", () => {

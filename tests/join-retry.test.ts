@@ -135,7 +135,7 @@ test("a session still unplaced joins when the boss uses it: /boss and a subagent
 	await a.toolCall("subagent"); // the call asks again, then joins and promotes
 	await world.quiet();
 	assert.equal(a.tokens.sb_role, "main");
-	assert.equal(world.broker.registrations.length, 1, "one join");
+	assert.equal(world.broker.registrations.filter((r) => r.namespace !== "straw-boss/factory").length, 1, "one join");
 
 	const b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t2", deps: HELD });
 	down.on = true;
@@ -143,7 +143,7 @@ test("a session still unplaced joins when the boss uses it: /boss and a subagent
 	down.on = false;
 	await b.command(); // /boss joins, then takes the tab as its main
 	await until(() => b.tokens.sb_role === "main", "/boss joins after Herdr answered");
-	assert.equal(world.broker.registrations.filter((r) => r.id === "b").length, 1);
+	assert.equal(world.broker.registrations.filter((r) => r.id === "b" && r.namespace !== "straw-boss/factory").length, 1);
 });
 
 test("a join whose own look at the pane fails, before any channel exists, is retried by a timer: no event would come", async () => {

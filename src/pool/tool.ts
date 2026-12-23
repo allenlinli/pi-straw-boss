@@ -29,7 +29,7 @@ import { branchProblem } from "../workerslip.ts";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release. return/decline. offer held dispatch: item,for. list (all adds taken). promote item to ticket on notice/boss request.";
+export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release. return: release/decline. offer (held): item,for. list: all adds taken. promote item to ticket on notice/boss request.";
 export const poolParameters = () => Type.Object({
 	action: Type.String({ enum: ["post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote"] }),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),

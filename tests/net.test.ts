@@ -271,7 +271,7 @@ test("a session whose join fails on a tab, again on another, and then back on th
 	world.broker.connected = true;
 	await a.toolCall("subagent");
 	await until(() => a.tokens.sb_role === "main", "the join on the first tab again");
-	assert.deepEqual(world.broker.registrations.map((r) => r.namespace), [hex("wA:t1"), hex("wA:t2")], "the first tab's channel was reused (a second registration of it would be refused by intercom)");
+	assert.deepEqual(world.broker.registrations.map((r) => r.namespace), [hex("wA:t1"), hex("wA:t2"), "straw-boss/factory"], "the first tab's channel was reused (a second registration of it would be refused by intercom)");
 	assert.equal(state("wA:t1")?.main, "a");
 });
 

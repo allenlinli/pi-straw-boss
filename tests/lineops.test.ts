@@ -237,7 +237,7 @@ test("a word not sent yet is never lost: it stays with an entry that is offered 
 	hold.end("done");
 	w.change(() => {});
 	assert.deepEqual(w.seen().slice(0, 1), ["offered gate b"]);
-	w.change((t) => pause(t, LINE, { why: "x" })); // the offer is withdrawn
+	w.change((t) => pause(t, LINE, { why: "x", at: 0 })); // the offer is withdrawn
 	assert.match(w.entry(carrier)!.news!, /counts on/);
 	w.change((t) => resume(t, LINE));
 	const said = w.change((t) => start(t, LINE, b.by, carrier, w.wall.now())).text;
@@ -255,13 +255,50 @@ test("the tower's order: an entry stands directly before another for as long as 
 	assert.deepEqual(w.seen(), ["held hold", "a", "u", "c", "b"], "a jump moved back; c stays before a only in its own time");
 	const lead = (e: Entry) => e.project === "web";
 	put(b.id, a.id, lead);
-	assert.deepEqual(w.seen().slice(0, 3), ["held hold", "b", "a"]);
+	assert.deepEqual(w.seen(), ["held hold", "u", "c", "b", "a"], "a goes back, and c of the other project does not");
 	assert.throws(() => put(c.id, a.id, lead), /«c» is of project api: a lead orders its own project's entries/);
 	assert.throws(() => put(hold.id, a.id), /has its turn already/);
-	assert.match(lineText(w.line.look(), [], w.wall.now(), () => 0), /1\. «b» .* put before «a»/);
+	assert.match(lineText(w.line.look(), [], w.wall.now(), () => 0), /4\. «a» .* put behind «b»/);
 	hold.end("done");
-	assert.equal(a.ticket.try().turn, undefined);
-	assert.ok(b.ticket.try().turn);
+	assert.equal(b.ticket.try().turn, undefined);
+	assert.ok(u.ticket.try().turn);
+});
+
+test("a lead gives up its own place, never another project's: the entry it puts back goes right behind, and nobody of another project stands later than before", () => {
+	const w = world(), hold = w.command("hold").ticket.try().turn!, lead = (e: Entry) => e.project === "web", put = (x: string, y: string, may?: (e: Entry) => boolean) => { w.wall.advance(1); return w.change((t) => order(t, LINE, x, y, w.wall.now(), may)); };
+	const one = w.command("web one", { project: "web" }), a = w.session("A"), api = a.join("api one", { project: "api" });
+	w.command("api two", { project: "api" });
+	const two = w.command("web two", { project: "web" });
+	assert.match(put(two.id, one.id, lead), /: «api one», «api two», «web two», «web one»$/);
+	assert.match(put(two.id, one.id, lead), /stands before «web one» on box2 already/);
+	put(one.id, two.id);
+	assert.deepEqual(w.seen(), ["held hold", "api one", "api two", "web one", "web two"], "the tower's word is any place");
+	a.attach(api, one.id);
+	assert.throws(() => put(two.id, one.id, lead), /«api one» is of project api/, "whose work counts on it stands with it");
+	hold.end("done");
+});
+
+test("attach and --after make no circle in which everybody waits for the others: that is refused", () => {
+	const w = world(), hold = w.command("hold").ticket.try().turn!, a = w.session("A"), b = w.session("B"), one = a.join("one"), two = b.join("two", { after: { entry: one } }), three = b.join("three", { after: { entry: two } });
+	assert.throws(() => a.attach(one, two), /«two» waits for «one» itself/);
+	assert.throws(() => a.attach(one, three), /«three» waits for «one» itself/);
+	const four = b.join("four");
+	a.attach(one, four);
+	assert.throws(() => b.join("four", { after: { entry: two } }), /--after [0-9a-f]+ waits for «four» itself/);
+	assert.equal(w.entry(four)!.after, undefined);
+	hold.end("done");
+	w.change(() => {});
+	assert.deepEqual(w.seen()[0], "offered four");
+});
+
+test("attach refuses a run that is under way without this work in it, and an entry that carries others itself", () => {
+	const w = world(), a = w.session("A"), b = w.session("B"), c = w.session("C"), runs = b.join("runs");
+	b.start();
+	const one = a.join("one"), two = b.join("two"), three = c.join("three");
+	assert.throws(() => a.attach(one, runs), /«runs» runs already, without your work in it/);
+	a.attach(one, two);
+	assert.throws(() => b.attach(two, three), new RegExp(`${two} carries others itself`));
+	assert.deepEqual(w.seen(), ["held runs", "two", "carried one", "three"]);
 });
 
 test("a pause withdraws an offer without a miss and stops the next turn, not the running one; resume offers again", () => {

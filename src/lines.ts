@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, unlinkSync } from "node:fs";
+import { mkdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { capDir, readDevice } from "./capacity.ts";
 import { heavyLog, serverLives } from "./heavyslots.ts";
@@ -68,9 +68,15 @@ export interface Holder { k: number; entry?: Entry; gone?: true; lapsed?: true }
 /** `kept`: its process is gone and its place stands. `unmet`: its `after` does not hold yet. `carried`: it stands aside for the entry in `with`. All three let others pass. */
 export interface Waiter { entry: Entry; kept?: true; unmet?: true; carried?: true }
 /** `at`, `by`: when it was set, and the workspace of the tower that did. `told`: when the tower was last asked about a pause without an end. */
-export interface Pause { why: string; until?: number; at?: number; by?: string; told?: number }
+export interface Pause { why: string; until?: number; at: number; by?: string; told?: number }
 /** Whether a waiter may take a turn when it is the first. */
 export const able = (w: Waiter) => !w.kept && !w.unmet && !w.carried;
+/** Whether the entry `id` waits for `other`: by its `after`, behind the run it counts on, or through an entry in between. */
+export function waitsFor(look: LineLook, id: string, other: string): boolean {
+	const by = new Map(look.waiters.map((w) => [w.entry.id, w.entry])), seen = new Set([id]);
+	for (const at of seen) for (const next of ((e) => (e ? [prerequisite(e), e.with] : []))(by.get(at))) if (next !== undefined) seen.add(next); // a set gives what is added while it is read
+	return id !== other && seen.has(other);
+}
 export interface LineLook { line: string; width: number; pause?: Pause; holders: Holder[]; /** In the order of the line. */ waiters: Waiter[] }
 /** One ended run: what was said, and the awake time it took. */
 export interface Past { id: string; key: string; what: string; session: string; est: Est; cap: number; end: End; ms: number; at: number; /** What the program left running when its turn passed on. */ behind?: Left[]; carries?: string[] }
@@ -102,6 +108,7 @@ export interface Table {
 	/** Takes an entry off the line: its word, when it has one, stays for the server to send. */ out(entry: Entry, k?: number): void;
 	/** Enters, or takes the session's own place for this key back. */ place(req: TurnRequest, kind: Entry["kind"], by: Pick<Entry, "pid" | "started">): { entry: Entry; back: boolean };
 	/** Keeps the time a turn took. */ keep(entry: Entry, end: End, ms: number): void; configure(over: { width?: number; pause?: Pause | undefined }): void;
+	/** Removes the line's files; false when somebody is in it. */ remove(): boolean;
 }
 export type Line = ReturnType<typeof openLine>;
 
@@ -212,7 +219,7 @@ export function openLine(d: LineDeps) {
 		const c = parse(read(join(dir, "line.json"))), p = object(c) && object(c.pause) ? c.pause : undefined;
 		const width = object(c) && Number.isSafeInteger(c.width) && (c.width as number) >= 1 && (c.width as number) <= 64 ? (c.width as number) : 1;
 		const until = typeof p?.until === "string" ? Date.parse(p.until) : p?.until, ends = num(until) ? until : undefined;
-		return { width, ...(p && !(ends !== undefined && ends <= now()) ? { pause: { why: str(p.why) ? p.why : "", ...(ends !== undefined ? { until: ends } : {}), ...(num(p.at) ? { at: p.at } : {}), ...(str(p.by) ? { by: p.by } : {}), ...(num(p.told) ? { told: p.told } : {}) } } : {}) };
+		return { width, ...(p && !(ends !== undefined && ends <= now()) ? { pause: { why: str(p.why) ? p.why : "", ...(ends !== undefined ? { until: ends } : {}), at: num(p.at) ? p.at : now(), ...(str(p.by) ? { by: p.by } : {}), ...(num(p.told) ? { told: p.told } : {}) } } : {}) };
 	}
 	/** The waiters in the line's order, with who is passed over. A prerequisite takes the place of what waits on it (`orderKey`'s inheritance), and so does an entry that carries others. */
 	function ordered(waiters: Waiter[]): Waiter[] {
@@ -384,6 +391,7 @@ export function openLine(d: LineDeps) {
 	function place(req: TurnRequest, kind: Entry["kind"], by: Pick<Entry, "pid" | "started">): { entry: Entry; back: boolean } {
 		unstarted(scan(dir).dead);
 		const old = scan(dir).waiters.filter(({ entry: e }) => (d.owns ?? ((a, b) => a === b))(e.session, req.session) && e.key === req.key && (e.left !== undefined || !alive(e.pid) || (kind === "join" && e.kind === "join"))).sort((a, b) => a.entry.queuedAt - b.entry.queuedAt)[0]?.entry;
+		if (old && req.after && "entry" in req.after && waitsFor(lookOf(scan(dir)), req.after.entry, old.id)) throw new Error(`--after ${req.after.entry} waits for «${old.what}» itself`);
 		const { after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, with: _w, carries: _c, started: _st, ...kept } = old ?? ({} as Partial<Entry>);
 		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...req, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), queuedAt: old?.queuedAt ?? now() };
 		put(entry);
@@ -422,6 +430,7 @@ export function openLine(d: LineDeps) {
 		};
 	}
 
+	let removed = false;
 	const table: Table = {
 		past, put, back, out, place, keep, look: () => lookOf(scan(dir)),
 		find(id) { const s = scan(dir), h = s.holders.find((x) => x.entry?.id === id), entry = h?.entry ?? s.waiters.find((w) => w.entry.id === id)?.entry; return entry && { entry, ...(h ? { k: h.k } : {}) }; },
@@ -429,6 +438,12 @@ export function openLine(d: LineDeps) {
 			const c = parse(read(join(dir, "line.json"))), next = { v: 1, ...(object(c) ? c : {}), ...over };
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 			publish(join(dir, "line.json"), dir, "line", next);
+		},
+		remove() {
+			const s = scan(dir);
+			if (s.holders.length || s.dead.length || list(waitDir).length) return false;
+			for (const name of ["history.json", "line.json", "wake"]) remove(join(dir, name));
+			return (removed = true);
 		},
 	};
 	return {
@@ -440,7 +455,10 @@ export function openLine(d: LineDeps) {
 		see() { const wake = (seen ??= lookWatch(wakes, "server")).waking(stamp(), d.rowAt?.()), s = scan(dir, wake), look = lookOf(s); return { look, over: s.over, due: !wake && due(s, look) }; },
 		/** Changes the line, what is due in it done before and after; undefined while another process is in its step. */
 		change<T>(work: (t: Table) => T): { done: T } | undefined {
-			return step(() => { if (!waking()) tend(); const done = work(table); if (!waking()) tend(); return done; });
+			const done = step(() => { if (!waking()) tend(); const done = work(table); if (!waking()) tend(); return done; });
+			if (removed) for (const folder of [waitDir, dir]) try { rmdirSync(folder); } catch { /* somebody joined meanwhile, and the line is theirs */ }
+			removed = false;
+			return done;
 		},
 	};
 }

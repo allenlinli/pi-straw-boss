@@ -318,8 +318,8 @@ test("the forecast sums what is ahead, low and high, and names no time while a p
 	f = forecast(look(), w.wall.now(), ran);
 	assert.deepEqual(f.get(b.ticket.entry.id), { low: 0, high: 8 * MIN });
 	assert.match(lineText(look(), [], w.wall.now(), ran), /^box2: 2 in line\n {2}now: «a», 22 min of 10–20 min, past its range, cap 30 min \(s-a, [0-9a-f]{8}\)\n {2}1\. «b» · 5–10 min, cap 30 min · forecast: in 0 s – 8 min \(/);
-	assert.equal(forecast({ ...look(), pause: { why: "x" } }, w.wall.now(), ran).size, 0);
-	assert.equal(forecast({ ...look(), pause: { why: "x", until: w.wall.now() + 60 * MIN } }, w.wall.now(), ran).get(b.ticket.entry.id)?.low, 60 * MIN);
+	assert.equal(forecast({ ...look(), pause: { why: "x", at: 0 } }, w.wall.now(), ran).size, 0);
+	assert.equal(forecast({ ...look(), pause: { why: "x", at: 0, until: w.wall.now() + 60 * MIN } }, w.wall.now(), ran).get(b.ticket.entry.id)?.low, 60 * MIN);
 });
 
 test("times as a person writes them", () => {

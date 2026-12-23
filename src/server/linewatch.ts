@@ -105,8 +105,7 @@ export function createLineWatch(d: LineWatchDeps) {
 		const p = l.pause;
 		if (p && p.until === undefined) {
 			const since = p.told ?? p.at, told = () => changed(line, (t) => { const at = t.look().pause; if (at && at.until === undefined) t.configure({ pause: { ...at, told: now } }); });
-			if (since === undefined) await told();
-			else if (now - since >= PAUSE_MS && (await tower(`line-pause:${line.name}:${since}`, async () => p.by, `Resource line ${line.name} is paused without an end${p.at === undefined ? "" : ` for ${spanText(now - p.at)}`}: ${p.why || "no reason given"}. ${waitingText(l)} Resume it, or pause it again with an until (tower_line).`))) await told();
+			if (now - since >= PAUSE_MS && (await tower(`line-pause:${line.name}:${since}`, async () => p.by, `Resource line ${line.name} is paused without an end for ${spanText(now - p.at)}: ${p.why || "no reason given"}. ${waitingText(l)} Resume it, or pause it again with an until (tower_line).`))) await told();
 		}
 
 		// An entry's first forecast says when it has waited twice as long. A pause does not count: the entry is measured by a new forecast after it.

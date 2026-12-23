@@ -1,4 +1,4 @@
-import { able, type Entry, type Line, type LineLook, type Pause, type Table, type TurnRequest } from "./lines.ts";
+import { able, type Entry, type Line, type LineLook, type Pause, type Table, type TurnRequest, waitsFor } from "./lines.ts";
 import { forecast, forecastText, rangeText, spanText } from "./linetext.ts";
 import { ordinal } from "./slotfiles.ts";
 
@@ -131,6 +131,7 @@ export function attach(t: Table, line: string, by: Caller, id: string | undefine
 	if (!carrier) throw new Error(`no entry ${to} waits on ${line}`);
 	if (carrier.entry.id === e.id || carrier.entry.with !== undefined) throw new Error(`${to} cannot carry it: it ${carrier.entry.id === e.id ? "is the same entry" : `stands aside for ${carrier.entry.with} itself`}`);
 	if (carrier.entry.state === "held") throw new Error(`${to} ${quoted(carrier.entry)} runs already, without your work in it`);
+	if (waitsFor(t.look(), to, e.id)) throw new Error(`${to} ${quoted(carrier.entry)} waits for ${quoted(e)} itself, so its run cannot come first`);
 	if (t.look().waiters.some((w) => w.entry.with === e.id)) throw new Error(`${e.id} carries others itself`);
 	const { pin: _p, ...rest } = e;
 	t.put({ ...rest, with: to, ...(e.kind === "command" ? { left: now } : {}) });
@@ -155,12 +156,14 @@ const waiterOf = (t: Table, line: string, id: string): Entry => {
 	if (found.k !== undefined) throw new Error(`${id} ${quoted(found.entry)} has its turn already, so it has no place in line`);
 	return found.entry;
 };
-/** Puts one waiting entry directly before another. It stops nobody. */
+/** Puts one waiting entry directly before another. It stops nobody. A lead (`may`: its own project's entries) puts the other one directly behind instead, so the project gives up its own place and no other project's entry stands later. */
 export function order(t: Table, line: string, id: string, before: string, now: number, may?: (e: Entry) => boolean): string {
 	const e = waiterOf(t, line, id), other = waiterOf(t, line, before);
 	if (e.id === other.id) throw new Error("an entry cannot go before itself");
-	for (const x of [e, other]) if (may && !may(x)) throw new Error(`${x.id} ${quoted(x)} is of ${x.project ? `project ${x.project}` : "no project sb knows"}: a lead orders its own project's entries, and across projects only the tower decides (call_tower why shared, first line "line: ${line}")`);
-	t.put({ ...e, pin: { at: now, before: other.id } });
+	const stood = t.look().waiters.map((w) => w.entry), at = (x: Entry) => stood.findIndex((y) => y.id === x.id);
+	for (const x of [e, other, ...stood.filter((y) => y.with === other.id)]) if (may && !may(x)) throw new Error(`${x.id} ${quoted(x)} is of ${x.project ? `project ${x.project}` : "no project sb knows"}: a lead orders its own project's entries, and across projects only the tower decides (call_tower why shared, first line "line: ${line}")`);
+	if (may && at(e) < at(other)) return `${quoted(e)} stands before ${quoted(other)} on ${line} already`;
+	if (may) t.put({ ...other, pin: { at: now, behind: e.id } }); else t.put({ ...e, pin: { at: now, before: other.id } });
 	return `${quoted(e)} goes before ${quoted(other)} on ${line}: ${t.look().waiters.map((w) => quoted(w.entry)).join(", ")}`;
 }
 export function pause(t: Table, line: string, p: Pause): string {
@@ -175,6 +178,12 @@ export function resume(t: Table, line: string): string {
 export function width(t: Table, line: string, n: number): string {
 	t.configure({ width: n });
 	return `${n} turn${n === 1 ? "" : "s"} at once on ${line}`;
+}
+/** Removes a line nobody is in, its times too. */
+export function remove(t: Table, line: string): string {
+	const used = entriesOf(t.look());
+	if (used.length || !t.remove()) throw new Error(`${used.length ? used.map((e) => `${quoted(e)} (${e.id})`).join(", ") : "a turn or a word for a session"} is on ${line}: a line goes when nobody is in it`);
+	return `The line ${line} is gone; the next turn on it makes it anew`;
 }
 /** Another cap, for a waiting entry or a running turn: a running `turn run` reads it within a second. */
 export function cap(t: Table, line: string, id: string, ms: number): string {

@@ -98,7 +98,7 @@ At the first start sb handles today's waits once: a todo waiting on a landed car
 - **A todo that waits and is not the one that sent the car** is freed by the landing and its main is woken. sb does not close it: only the main knows if the landing was all it waited for.
 - **The landing message waits for the last car of the train**, ten minutes at most after its last landing, so that the releaser gets one message and not one per car.
 - **A train waits only for a todo that a session can move now.** The move of a session that is away stays in the car book for three days, and the train goes without it.
-- **A wrapped sender's `then:` steps** become one pool item of the integrator's project. Only a returned car, or steps the pool cannot take, reach the tower. The steps stay due until the pool or the tower has them. For a slip from before `then:`, the pool item carries the old todo's own text, since nobody has that list any more.
+- **A wrapped sender's `then:` steps** become one pool item of the integrator's project. Only a returned car, or steps the pool cannot take, reach the tower. The steps stay due until the pool or the tower has them. A sender that only went away, as for a slow reload, keeps them for ten minutes before the pool gets them. For a slip from before `then:`, the pool item carries the old todo's own text, since nobody has that list any more.
 - **A landing that no releaser takes for an hour** is told once to the integrator's tower. The next releaser still gets it, for three days.
 - **A main that a tower opened closes by itself only while the boss has not written to it.** That goes on through a rotation and a handover. An unsent draft in its editor also makes the wrap ask him.
 

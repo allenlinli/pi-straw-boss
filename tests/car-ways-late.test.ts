@@ -92,3 +92,19 @@ test("a slip nobody answers for a day holds its todo no longer, with nothing els
 	await settleDown(t, [m]);
 	assert.deepEqual(status(m), ["#1 completed"]);
 });
+
+test("a sender away for some minutes finds its steps in its own list; one away for longer leaves them to the pool", async () => {
+	for (const long of [false, true]) {
+		const { t, m } = await world("T-15 the fix");
+		m.send(A, { todo: "#1", then: "check ws01" });
+		await t.set("received", A); await settleDown(t, [m]);
+		t.live.delete(m.id);
+		await t.set("landed", A);
+		for (let i = 0; i < (long ? 80 : 12); i++) await t.tick(15 * SEC);
+		assert.equal(t.items().length, long ? 1 : 0);
+		t.live.add(m.id);
+		await settleDown(t, [m]);
+		assert.equal(m.tasks().some((x) => /check ws01/.test(x.description ?? "")), !long, "in one place");
+		if (!long) assert.match(t.sent.filter((s) => s.to === m.id).at(-1)!.text, /What you still do is todo #2/);
+	}
+});

@@ -16,6 +16,8 @@ export const TICK_MS = 5000;
 const KEEP_MS = 24 * 3600_000, TOWER_RETRY_MS = 30_000, TOWER_WINDOW = 10, SEND_TRIES = 1 + RETRY_MS.length;
 /** A coordinator found not live is looked for again after 30 s, then at twice the wait each time, up to every 10 min (CR-F005). */
 const AWAY_MS = 30_000, MAX_AWAY_MS = 600_000;
+/** How long the steps after a landing wait for a sender that only went away, before the pool gets them. */
+const STEPS_MS = 600_000;
 /** The answer an attempt at a coordinator's successor is written under: one per state. */
 const SUCCESSOR = "successor ";
 const ROUTE_REWORK = "Route rework to the main covering the topic, or open one.";
@@ -173,6 +175,9 @@ export class CarNotices {
 		const { file, entry } = item, heir = await this.heir(file.coordinator);
 		if (heir === null) return;
 		if (heir === undefined && this.needsNobody(item)) return this.record(item, true, true);
+		// A slow reload is not an end: in the pool its steps would be somebody else's when it is back. No train waits meanwhile.
+		const missed = absent && entry.state === "landed" && this.steps(item) ? item.notice?.attempts.find((a) => a.outcome === "not-live") : undefined;
+		if (heir === undefined && missed && this.d.now() - Date.parse(missed.at) < STEPS_MS) return void (item.notice!.waivedAt || this.record(item, false, true));
 		if (heir === undefined && entry.state === "landed" && await this.toPool(item)) { this.d.todos?.close(entry, "posted"); return this.record(item, true); }
 		await this.escalate(item, why, absent);
 	}

@@ -159,7 +159,7 @@ for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a la
 		if (end === "wrapped") t.wrapped.add(COORD);
 		return t;
 	};
-	const settle = async (t: Awaited<ReturnType<typeof gone>>) => { for (let i = 0; i < 4; i++) await t.tick(60 * SECOND); };
+	const settle = async (t: Awaited<ReturnType<typeof gone>>) => { for (let i = 0; i < 20; i++) await t.tick(60 * SECOND); };
 	const items = (t: Awaited<ReturnType<typeof gone>>) => readItems(t.w.stateDir, poolKey(t.checkout).key);
 
 	const none = await gone({ then: [] });
@@ -267,7 +267,7 @@ for (const [end, restart] of [["wrapped", false], ["died", false], ["died", true
 	const book = restart ? await start() : w.cars.book, [u] = book.heldCars(), file = u?.file ?? api.file;
 	assert.equal(u !== undefined && book.adopt(u, { file, notice: u.told!, slip: u.slip! }), restart);
 	file.states.push({ state: "returned", at: new Date(w.now()).toISOString(), by: file.states[0]!.by, reason: "gate red" });
-	for (let i = 0; i < 4; i++) await tick(60 * SECOND);
+	for (let i = 0; i < 20; i++) await tick(60 * SECOND);
 	assert.equal(items().length, 1);
 	assert.match(items()[0]!, /check ws01$/);
 });

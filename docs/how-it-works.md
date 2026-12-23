@@ -1761,7 +1761,7 @@ A car has one owner at a time ([spec](specs/2026-12-23-car-settle.md)): until `r
 
 **Work that waits for the landing.** Another todo that needs the landed change waits with `waitsOn: car:<sha>`, or with `blockedBy` on the todo that was handed over. When the car lands, sb clears that wait itself and wakes the session once for everything that can go on.
 
-**Who writes it.** The server says what is due from its car book (`src/server/cartodos.ts`). The session that holds the todo writes it into its own list (`src/cartodo.ts`), in the question about its cars that it sends every 15 seconds anyway. Every step can be repeated, so a restart or a lost answer changes nothing. After a handover the successor does it; the steps of a sender that wrapped go to the pool. This needs a pi-todo-ledger with "Hand a todo over"; with an older one sb says so once, and every state is told with a wake, as before.
+**Who writes it.** The server says what is due from its car book (`src/server/cartodos.ts`). The session that holds the todo writes it into its own list (`src/cartodo.ts`), in the question about its cars that it sends every 15 seconds anyway. Every step can be repeated, so a restart or a lost answer changes nothing. After a handover the successor does it; the steps of a sender that wrapped go to the pool. This needs a pi-todo-ledger with "Hand a todo over"; with an older one sb says so once at the session, and every state is told with a wake, as before.
 
 **When you update.** The first start moves the waits of that day once and lists them in one message per main. Run `cli.mjs train waits` first to see what will move. A car sent before slips had these lines brings back one todo at its landing, which asks for what the old todo still names.
 

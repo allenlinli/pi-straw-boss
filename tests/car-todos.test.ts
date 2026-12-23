@@ -190,7 +190,7 @@ function session(answer: (event: string, request: Record<string, unknown>) => An
 		me: () => ME, snapshot: () => ({ v: 1, tasks }), say: (t) => void said.push(t),
 		call: async (request) => (told.push(request), order.push("told"), { ok: true }),
 		pi: {
-			events: { on: () => () => {}, emit: (event: string, request: unknown) => { const r = request as Record<string, unknown>, a = answer(event, r); asked.push([event, { ...r }]); order.push("ledger"); if (a) r.out = Promise.resolve(a); } },
+			events: { on: () => () => {}, emit: (event: string, request: unknown) => { const r = request as Record<string, unknown>, a = answer(event, r); if (r.link === undefined && r.to === undefined) return void (a && (r.out = Promise.resolve({ ok: false, code: "invalid" }))); asked.push([event, { ...r }]); order.push("ledger"); if (a) r.out = Promise.resolve(a); } },
 			sendMessage: (message: unknown, options: unknown) => { order.push("message"); sent.push({ message: message as Record<string, unknown>, options }); },
 		} as never,
 	});
@@ -266,15 +266,17 @@ test("a ledger that cannot write is asked a bounded number of times, the reason 
 
 test("no ledger answers: a few looks later the session is told as before, which is said once; a ledger that was only starting loses nothing", async () => {
 	let up = false;
-	const slow = session(() => (up ? { ok: true, changed: true, id: 3 } : undefined));
-	await slow.todos.answered({ moves: [move(), settle()], landed: [] });
-	assert.equal(slow.asked.length, 1, "one look asks once");
+	const slow = session(() => (up ? { ok: true, changed: true, id: 3 } : undefined)), cars = [{}];
+	for (let i = 1; i < ABSENT_LOOKS; i++) { assert.deepEqual(slow.todos.question(), {}, "it does not offer to move todos"); await slow.todos.answered({ cars }); }
 	up = true;
-	await slow.todos.answered({ moves: [move()], landed: [] });
-	assert.deepEqual([slow.told.length, slow.said, slow.todos.question().todos], [1, [], true]);
+	assert.deepEqual([slow.todos.question().todos, slow.said], [true, []]);
+	await slow.todos.answered({ cars, moves: [move()], landed: [] });
+	assert.deepEqual([slow.told.length, slow.said], [1, []]);
 	const old = session(() => undefined);
-	for (let i = 0; i < ABSENT_LOOKS + 3; i++) await old.todos.answered({ moves: [move()], landed: [] });
-	assert.deepEqual([old.asked.length, old.said.length, old.todos.question(), old.sent], [ABSENT_LOOKS, 1, {}, []]);
+	for (let i = 0; i < ABSENT_LOOKS + 3; i++) { assert.deepEqual(old.todos.question(), {}); await old.todos.answered({ cars: [] }); }
+	assert.deepEqual(old.said, [], "nothing is said to a session without a car");
+	for (let i = 0; i < 3; i++) { old.todos.question(); await old.todos.answered({ cars }); }
+	assert.deepEqual([old.asked, old.said.length, old.sent], [[], 1, []]);
 });
 
 test("a successor whose list has not come yet waits for it; a move after its notice was told is listed once as a note", async () => {

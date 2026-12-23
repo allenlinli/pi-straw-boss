@@ -8,7 +8,7 @@ import { linksIn, ridingLinks, sameLink } from "./todo/handed.ts";
 // told back. The ledger is always asked before sb writes a line of its own to the session: only an untouched file shows the ledger that another pi has taken the session over. Everything here can be repeated.
 
 export const CAR_TODOS = "straw-boss-car-todos";
-/** Looks (15 s apart) without a ledger that answers before the session is taken for one that cannot do this, and looks a move is asked for while the ledger cannot write. */
+/** Looks (15 s apart) without a ledger that can do this before the person at the session is told, and looks a move is asked for while the ledger cannot write. */
 export const ABSENT_LOOKS = 3, BLOCKED_LOOKS = 8;
 
 type Row = { id: number; uid?: string };
@@ -50,22 +50,25 @@ export function waitingOn(tasks: readonly Task[], link: string, tickets: readonl
 }
 
 export function createCarTodos(d: CarTodosDeps) {
-	let absent = 0, old = false, blockedSaid = false;
+	let absent = 0, oldSaid = false, blockedSaid = false;
 	const blocked = new Map<string, number>();
 	const emit = async (event: string, fields: Record<string, unknown>): Promise<Reply | undefined> => {
 		const request: Record<string, unknown> = { v: 1, sessionId: d.me(), ...fields };
 		d.pi.events.emit(event, request);
 		return request.out === undefined ? undefined : await (request.out as Promise<Reply>);
 	};
+	/** Whether a ledger that can do this is here: it refuses a request without a link as malformed, which writes nothing, and an older one does not answer. Until one does, the session does not offer to move its todos and is told of its cars as before. */
+	const able = (): boolean => {
+		const request: Record<string, unknown> = { v: 1, sessionId: d.me() };
+		d.pi.events.emit("todo:settle", request);
+		absent = request.out === undefined ? absent + 1 : 0;
+		return absent === 0;
+	};
 	/** One write asked of the ledger. `undefined` when none answers, or when it cannot write now: the same is asked at a later look, a bounded number of times until the session starts again. */
 	async function ask(key: string, event: string, fields: Record<string, unknown>): Promise<Reply | undefined> {
 		if ((blocked.get(key) ?? 0) >= BLOCKED_LOOKS) return undefined;
 		const reply = await emit(event, fields);
-		if (!reply) {
-			if (++absent >= ABSENT_LOOKS && !old) (old = true, d.say("sb: this session's todo list does not follow its cars (that needs a newer pi-todo-ledger): close a car's todo yourself, as before."));
-			return undefined;
-		}
-		absent = 0;
+		if (!reply) return undefined;
 		if (reply.code !== "blocked") { blocked.delete(key); return reply; }
 		const n = (blocked.get(key) ?? 0) + 1;
 		blocked.set(key, n);
@@ -78,14 +81,13 @@ export function createCarTodos(d: CarTodosDeps) {
 		const tasks = () => tasksOf(d.snapshot()), free = new Map<number, string>(), notes: string[] = [];
 		const released = (rows: readonly Row[] | undefined, line: string, own?: string) => { for (const r of rows ?? []) if (!own || r.uid !== own) free.set(r.id, line); };
 		for (const move of moves) {
-			if (old) break;
 			const { find } = move, list = tasks(), item = !find ? move.item : ("train" in find ? list.find((t) => isOpen(t) && t.train?.project === find.project && t.train.code === find.train) : waitingOn(list, find.link, find.tickets))?.uid;
 			const tell = (said: MoveReport) => d.call({ cmd: "cars-moved", session: d.me(), move: move.id, said });
 			if (find && !item) { await tell({ none: true }); continue; }
 			// A successor that has not taken the list over yet cannot say anything of the todo.
 			if (item && !move.own && !list.some((t) => t.uid === item)) continue;
 			const reply = await ask(move.id, move.event, { ...move.fields, ...(item ? { item } : {}) });
-			if (!reply) { if (absent) break; continue; }
+			if (!reply) continue;
 			const line = String(move.fields.line ?? "");
 			if (reply.ok) {
 				released(reply.released, line, item);
@@ -100,10 +102,8 @@ export function createCarTodos(d: CarTodosDeps) {
 			await tell(reply.code === "moved" && reply.movedTo ? { moved: reply.movedTo } : { final: reply.code ?? "refused" });
 		}
 		for (const { link, line, at } of landed) {
-			if (old) break;
 			if (!tasks().some((t) => linksOf(t).some((l) => sameLink(l, link)))) continue; // a move above has cleared it
 			const reply = await ask(`${link} ${at}`, "todo:settle", { link, line, at });
-			if (!reply && absent) break;
 			if (reply?.ok) released(reply.released, link.startsWith("car:") ? `${link.slice(0, 13)} ${line}` : line);
 		}
 		say(free, notes.filter(Boolean), tasks());
@@ -118,15 +118,15 @@ export function createCarTodos(d: CarTodosDeps) {
 	return {
 		/** What the session's question for its cars carries: that it moves its own todos, and the cars and trains they wait on or went with. */
 		question(): Record<string, unknown> {
-			if (old) return {};
-			return { todos: true, links: [...new Set(tasksOf(d.snapshot()).flatMap((t) => linksOf(t).filter((l) => /^(?:car|train):/.test(l))))].slice(0, 200) };
+			return able() ? { todos: true, links: [...new Set(tasksOf(d.snapshot()).flatMap((t) => linksOf(t).filter((l) => /^(?:car|train):/.test(l))))].slice(0, 200) } : {};
 		},
 		async answered(reply: Record<string, unknown>): Promise<void> {
 			const moves = Array.isArray(reply.moves) ? (reply.moves as Move[]) : [], landed = Array.isArray(reply.landed) ? (reply.landed as Due["landed"]) : [];
+			if (absent >= ABSENT_LOOKS && !oldSaid && Array.isArray(reply.cars) && reply.cars.length) (oldSaid = true, d.say("sb: this session's todo list does not follow its cars (that needs a newer pi-todo-ledger): close a car's todo yourself, as before."));
 			if (moves.length || landed.length) await run({ moves, landed });
 		},
 		/** A new start of the session: what was given up is tried again. */
-		restarted(): void { absent = 0; old = false; blockedSaid = false; blocked.clear(); },
+		restarted(): void { absent = 0; oldSaid = false; blockedSaid = false; blocked.clear(); },
 	};
 }
 export type SessionCarTodos = ReturnType<typeof createCarTodos>;

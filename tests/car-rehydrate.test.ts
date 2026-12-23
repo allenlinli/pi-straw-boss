@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { carMoves } from "../src/server/cartodos.ts";
@@ -12,8 +12,8 @@ import { readYards } from "../src/server/trainyard.ts";
 import { carRows } from "../src/carline.ts";
 import type { SavedBook } from "../src/server/carstore.ts";
 import { AWAY_MS, rehydrator } from "../src/server/carrehydrate.ts";
-import { boardPath, writeBoard, writeEnd } from "../src/train/board.ts";
-import type { CarView } from "../src/train/cars.ts";
+import { boardPath, carsDir, writeBoard, writeEnd } from "../src/train/board.ts";
+import { carFileName, type CarView } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { carWorld, type CarWorld, COORD, INTEG, PUBLIC_URL, repo, TRAIN } from "./train-car-rig.ts";
 import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
@@ -422,6 +422,10 @@ test("what a restart keeps of the senders' todos: the moves that are done, and t
 	await again.restored;
 	assert.equal(await back(w, again, [COORD, COORD2, INTEG]).tick(), true);
 	assert.deepEqual(due(again), [["T-15", "todo:reopen", uid]], "T-16 is not handed over twice, and T-15's return is still to be written");
+	const left = join(carsDir(w.stateDir, "acme"), carFileName("web", SHA_B)), late = again.todoRead().lives.find((l) => l.file.car.head === SHA_B)!;
+	rmSync(left);
+	again.updateTodo(late.project, late.key, late.file.states[0]!, (r) => { r.holder = NEXT; });
+	assert.equal(existsSync(left), false, "a word about the todo brings no car file back that left with its train");
 });
 
 test("a missing coordinator needs neither a wrap nor a live successor to keep its receipt", async () => {

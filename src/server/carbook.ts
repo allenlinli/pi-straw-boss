@@ -387,7 +387,7 @@ export class CarBook {
 		const [at, held] = life, notice: NoticeRecord = held.notice ?? { v: 1, states: {} };
 		change((notice.todo ??= { done: {} }));
 		held.notice = notice;
-		this.writeCar(project, at ?? carFileName(held.file.app, held.file.car.head), held, at === undefined);
+		this.writeCar(project, at ?? carFileName(held.file.app, held.file.car.head), held, true); // the car's own file does not change, and one that left with its train stays gone
 		this.dirty();
 	}
 

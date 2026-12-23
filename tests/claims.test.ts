@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedInstead, CLAIMS, type ClaimState, claimHistory, DAY, type History, HOUR, inLine, judge, keptOf, type LinkFact, question, ranFor, readClaims, sumClaims, ticketOf, type Track, type World } from "../src/claims.ts";
+import { askedInstead, CLAIMS, type ClaimState, claimHistory, DAY, type History, HOUR, inLine, judge, keptOf, type LinkFact, question, ranFor, readClaims, recordOf, sumClaims, ticketOf, type Track, type World } from "../src/claims.ts";
 import { ledgerOfBranch } from "../src/todo/replay.ts";
 
 // src/claims.ts (docs/specs/2026-12-24-claims.md): the table R1 to R4, R6, R8 and R9 over a session's own history, the clock that stands still, the causes the audit of 2026-12-24 found, and the one message of a day. No clock and no file: every history is made here.
@@ -360,4 +360,40 @@ test("a time beside a link holds while the link does not, and ends the wait at t
 	assert.equal(stateOf(old({ waitsOn: "Molly", until: new Date(NOW + DAY).toISOString() }), { asks: undefined }), "waiting", "nobody has to be asked what the time says");
 	const twice = old(md(-60)).delta(NOW - 2 * DAY, row(1, { metadata: md(-1) }));
 	assert.equal(stateOf(twice, links("idle")), "lead", "a second time that ran out beside an idle link");
+});
+
+/** As `hourly`, with what the look keeps between two judgings: since when each thing has been not known. */
+function dark(b: Branch, days: number, facts: (at: number) => Partial<World>) {
+	const since = new Map<string, number>(), states: string[] = [];
+	const asked = hourly(b, days, (at) => {
+		const w: Partial<World> = { ...facts(at), dark: since }, out = judge(b.history(at), world({ now: at, ...w }));
+		for (const k of [...since.keys()]) if (!out.dark.includes(k)) since.delete(k);
+		for (const k of out.dark) if (!since.has(k)) since.set(k, at);
+		states.push(out.rows[0]!.state);
+		return w;
+	});
+	return { asked, states };
+}
+
+test("not known ends: a link nobody can resolve after a week, everything else after a day; then its main is asked once", () => {
+	const lost = dark(long({ waitsOn: "todo:bbbbbbbb#7" }), 30, () => links("unknown"));
+	assert.deepEqual([lost.asked, lost.states[8 * 24 - 2], lost.states[8 * 24 - 1]], [[8 * 24], "unknown", "unworked"], "a day by its clock, and a week in the dark");
+	const cases: [string, Branch, Partial<World>][] = [
+		["the children", long({}), { kids: undefined }], ["the cars", long(), { cars: undefined }], ["the questions", long({ waitsOn: "the boss" }), { asks: undefined }], ["git", long(), { commit: () => undefined }],
+		["the loops", long({ waitsOn: "loop:0f8fad5b-d9cb-469f-a165-70867728950e" }), { armed: undefined }], ["a question that names no todo, beside a todo that names no wait", long(), { asks: [{}] }],
+	];
+	cases[0]![1] = new Branch().list(T0, [row(1, { owner: "w" })]);
+	for (const [what, b, w] of cases) assert.deepEqual([dark(b, 10, () => w).asked, stateOf(b, { ...w, now: T0 + 25 * HOUR })], [[48], "unknown"], what);
+	assert.deepEqual(dark(long({ waitsOn: "todo:bbbbbbbb#7" }), 30, (at) => (Math.floor((at - T0) / DAY) % 5 ? links("unknown") : links("open"))).asked, [], "a link that answers in between is a wait");
+	const blocked = new Branch().list(T0, [row(1, { blockedBy: [2] }), row(2, { subject: "tidy", owner: "w" })]);
+	assert.deepEqual(dark(blocked, 10, (at) => ({ asks: undefined, kids: [{ name: "w", since: at }] })).asked, [], "what blocks it is worked on, whatever did not answer");
+	assert.deepEqual(dark(long(), 10, (at) => ({ cars: undefined, commit: () => at - HOUR })).asked, [], "a commit is work, whatever did not answer");
+	const text = question(judge(long({ waitsOn: "todo:bbbbbbbb#7" }).history(), world({ dark: new Map([[`link ${uid(1)}`, NOW - 8 * DAY]]) })).items, long().history(), NOW)!.text;
+	assert.match(text, /^sb: Waiting on a link for over a week: #1 MP-1 \(todo:bbbbbbbb#7, 60 d\)\. Check that it still comes/);
+});
+
+test("what is not known, and since when, comes along in a rotation and ends with the first answer", () => {
+	const key = `link ${uid(1)}`, h = new Branch().add(NOW - 5 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { [key]: NOW - 6 * DAY, "look x": NOW } } }).add(NOW - 4 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { "look x": 0 } } }).history();
+	assert.deepEqual([...h.dark], [[key, NOW - 6 * DAY]]);
+	assert.deepEqual([...new Branch().add(NOW, { type: "custom", customType: CLAIMS, data: { carried: { from: "old", ...recordOf(h) } } }).history().dark], [[key, NOW - 6 * DAY]]);
 });

@@ -53,9 +53,9 @@ export interface Track {
 export interface Kept { since?: number; waitAt?: number; freed?: number; rounds?: number; asked?: number; about?: number }
 /** What was asked: when, and the start of the stretch it was about. A stretch that began later is asked about anew, by one comparison for every kind of key. */
 export interface Asked { at: number; about: number }
-/** The entry of this feature: a span the clock stood still, or what a predecessor kept. */
-export interface Mark { still?: Span; carried?: { from: string; last?: number; still?: Span[]; rows: Record<string, Kept> } }
-export interface History { tracks: ReadonlyMap<string, Track>; asked: ReadonlyMap<string, Asked>; /** When the last question went out. */ last?: number; still: readonly Span[]; /** Since when a question to the boss is open in this session. */ dialog?: number; /** The sessions whose record this one took over. */ from: ReadonlySet<string> }
+/** The entry of this feature: a span the clock stood still, since when something has not been known (`World.dark`; 0 when it is known again), or what a predecessor kept. */
+export interface Mark { still?: Span; dark?: Record<string, number>; carried?: { from: string; last?: number; still?: Span[]; dark?: Record<string, number>; rows: Record<string, Kept> } }
+export interface History { tracks: ReadonlyMap<string, Track>; asked: ReadonlyMap<string, Asked>; /** When the last question went out. */ last?: number; still: readonly Span[]; dark: ReadonlyMap<string, number>; /** Since when a question to the boss is open in this session. */ dialog?: number; /** The sessions whose record this one took over. */ from: ReadonlySet<string> }
 
 /** Whether its wait is one that counts: a link, a time, a loop or a monitor. Words alone hold nothing. */
 const holds = (t: Pick<Track, "wait" | "until">) => t.until !== undefined || isObject(parseLinks(t.wait)) || /(?<!\S)(?:loop|monitor):/.test(t.wait ?? "");
@@ -85,7 +85,7 @@ export function claimHistory() {
 	};
 }
 function empty() {
-	const step = ledgerSteps(), tracks = new Map<string, Track>(), raw = new Map<string, { row: unknown; sig: string }>(), asked = new Map<string, Asked>(), still: Span[] = [], calls = new Map<string, { at: number; slip?: string }>(), from = new Set<string>();
+	const step = ledgerSteps(), tracks = new Map<string, Track>(), raw = new Map<string, { row: unknown; sig: string }>(), asked = new Map<string, Asked>(), still: Span[] = [], calls = new Map<string, { at: number; slip?: string }>(), from = new Set<string>(), dark = new Map<string, number>();
 	let kept: Record<string, Kept> = {}, last: number | undefined;
 	const change = (t: Track, at: number) => { if (at >= t.since) Object.assign(t, { since: at, touched: true, rounds: t.until !== undefined ? 1 : 0 }); };
 	/** A todo first seen by an import is as old as the predecessor knew it. A claim from the pool is a new owner's: its clock is its own. */
@@ -160,6 +160,7 @@ function empty() {
 		} else if (entry.customType === CLAIMS) {
 			const mark = d as Mark, carried = isObject(mark.carried) ? mark.carried : undefined;
 			still.push(...spansOf([mark.still]), ...spansOf(carried?.still));
+			for (const [k, since] of Object.entries({ ...obj(mark.dark), ...obj(carried?.dark) })) if (num(since)) dark.set(k, since as number); else dark.delete(k);
 			if (!carried) return;
 			for (const [k, raw] of Object.entries(obj(carried.rows))) { const v = obj(raw), row: Kept = Object.fromEntries((["since", "waitAt", "freed", "rounds", "asked", "about"] as const).flatMap((f) => (num(v[f]) !== undefined ? [[f, v[f]]] : []))); kept[k] = row; }
 			from.add(carried.from);
@@ -168,7 +169,7 @@ function empty() {
 			for (const t of tracks.values()) inherit(t);
 		}
 	}
-	const view = (): History => ((dialog) => ({ tracks, asked, still, from, ...(last !== undefined && { last }), ...(dialog.length && { dialog: Math.min(...dialog) }) }))([...calls.values()].flatMap((c) => (c.slip === undefined ? [c.at] : [])));
+	const view = (): History => ((dialog) => ({ tracks, asked, still, from, dark, ...(last !== undefined && { last }), ...(dialog.length && { dialog: Math.min(...dialog) }) }))([...calls.values()].flatMap((c) => (c.slip === undefined ? [c.at] : [])));
 	return { take, view };
 }
 /** What the session leaves for the one that takes over its list: each open todo as it stands, and what else was asked about and when. */
@@ -178,7 +179,7 @@ export const keptOf = (h: Pick<History, "tracks" | "asked">): Record<string, Kep
 });
 
 /** The record as the successor's session takes it, in its `carried` mark. */
-export const recordOf = (h: History): Omit<NonNullable<Mark["carried"]>, "from"> => ({ ...(h.last !== undefined && { last: h.last }), ...(h.still.length && { still: h.still.slice(-100) as Span[] }), rows: keptOf(h) });
+export const recordOf = (h: History): Omit<NonNullable<Mark["carried"]>, "from"> => ({ ...(h.last !== undefined && { last: h.last }), ...(h.still.length && { still: h.still.slice(-100) as Span[] }), ...(h.dark.size && { dark: Object.fromEntries(h.dark) }), rows: keptOf(h) });
 
 /** What stands behind a link: `idle`, a todo of another main that nobody works on; `unknown`, sb cannot tell. */
 export interface LinkFact { state: "open" | "ended" | "idle" | "unknown"; at?: number }
@@ -197,6 +198,7 @@ export interface World {
 	/** The newest commit of the todo's branch (epoch ms), null without one, undefined when git did not say. Asked only for a todo about to be shown. */ commit(t: Track): number | null | undefined;
 	/** The tickets this main holds a local claim on, and since when. */ claims: readonly { ticket: string; at: number }[];
 	/** The link waits taken for over a day with no answer and no note (R9), on either side. */ taken?: readonly Taken[];
+	/** Since when each thing has not been known, by the keys `judge` gives back: "not known" ends. */ dark?: ReadonlyMap<string, number>;
 }
 export interface Taken { id: string; key: string; side: "holder" | "raiser"; label: string; at: number }
 export type ClaimState = "worked" | "waiting" | "unworked" | "lead" | "unknown";
@@ -207,21 +209,24 @@ export type ItemKind = "todo" | "pool" | "link" | "ticket" | "holder" | "raiser"
 export interface AskItem { kind: ItemKind; key: string; since: number; text: string }
 
 const days = (ms: number) => Math.max(1, Math.floor(ms / DAY));
+/** What sb cannot tell: where a link leads, or anything it looks at itself (the children, the cars, the questions, the loops, git). Each may silence a todo for so long; after that it counts as nothing. */
+const DARK = { link: WEEK, look: DAY };
 type Verdict = { state: "worked" | "waiting" | "idle" | "unknown" | "lead"; ended?: number; late?: string; on?: string[] };
-const IDLE: Verdict = { state: "idle" }, WAITING: Verdict = { state: "waiting" }, WORKED: Verdict = { state: "worked" }, UNKNOWN: Verdict = { state: "unknown" };
+const IDLE: Verdict = { state: "idle" }, WAITING: Verdict = { state: "waiting" }, WORKED: Verdict = { state: "worked" }, FAR: Verdict = { state: "unknown" }, BLIND: Verdict = { state: "unknown" };
 
-/** The rules R1 to R4, R6 and R8 over one session's todos (the spec's table). */
-export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[] } {
+/** The rules R1 to R4, R6 and R8 over one session's todos (the spec's table). `dark`: what is not known in this look, for the next one's `World.dark`. */
+export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[]; dark: string[] } {
 	const open = [...h.tracks.values()].filter((t) => t.closed === undefined && (t.status === "in_progress" || t.status === "pending")), byId = new Map(open.map((t) => [t.id, t])), spans = [...w.spans, ...h.still], ran = (from: number) => ranFor(spans, from, w.now);
 	const held = new Map(w.claims.map((c) => [fold(c.ticket), c])), me = w.session.slice(0, 8), named = (t: Track, k: Kid) => (k.uid !== undefined ? k.uid === t.key : k.todo === t.id) || (k.id !== undefined && t.runs.includes(k.id)) || t.names.includes(fold(k.name)) || t.tickets.some((x) => carries(fold(k.name), x));
 	const riding = (t: Track) => w.cars?.some((c) => c.item === t.key || c.item === `${me}#${t.id}` || c.tickets.some((x) => t.tickets.includes(fold(x))));
 	const loose = w.kids?.some((k) => !open.some((t) => named(t, k)) && w.now - k.since < DAY), known = new Map<string, Verdict>(), commits = new Map<string, number>();
+	const dark = new Set<string>(), hidden = (t: Track, why: keyof typeof DARK): boolean => { const key = `${why} ${t.key}`; dark.add(key); return ran(w.dark?.get(key) ?? w.now) < DARK[why]; };
 	let circles = 0;
 	const linked = (t: Track, link: string, seen: ReadonlySet<string>): Verdict => {
 		const ref = link.startsWith("todo:") ? link.slice(5) : undefined, own = ref && (ref.startsWith("t_") ? h.tracks.get(ref) : ref.startsWith(`${me}#`) ? [...h.tracks.values()].find((x) => x.id === Number(ref.slice(9)) && !x.key.startsWith("moved:")) : undefined);
-		if (own) return own.closed !== undefined ? { state: "idle", ended: own.closed } : ((v) => (v.state === "worked" || v.state === "waiting" ? WAITING : v.state === "unknown" ? UNKNOWN : IDLE))(verdict(own, seen));
+		if (own) return own.closed !== undefined ? { state: "idle", ended: own.closed } : ((v) => (v.state === "worked" || v.state === "waiting" ? WAITING : v.state === "unknown" ? FAR : IDLE))(verdict(own, seen));
 		const f = w.link(t, link);
-		return f.state === "open" ? WAITING : f.state === "unknown" ? UNKNOWN : f.state === "ended" && f.at !== undefined ? { state: "idle", ended: f.at } : IDLE;
+		return f.state === "open" ? WAITING : f.state === "unknown" ? FAR : f.state === "ended" && f.at !== undefined ? { state: "idle", ended: f.at } : IDLE;
 	};
 	const any = (all: Verdict[]): Verdict => all.find((v) => v.state === "waiting") ?? all.find((v) => v.state === "unknown") ?? all.reduce((a, b) => ((b.ended ?? 0) > (a.ended ?? 0) ? b : a), IDLE);
 	/** One verdict over what it waits on; `on` when what still holds it is todos alone. */
@@ -236,16 +241,18 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 			const v = upon(links.links.map((l) => [l, linked(t, l, seen)])), outside = links.links.filter((l) => !l.startsWith("todo:"));
 			if (v.state !== "waiting" && timed) return WAITING;
 			if (v.state === "idle" && v.ended === undefined && over) return over;
-			return v.state === "waiting" && outside.length && w.now - set >= WEEK ? { ...v, late: outside.join(" ") } : v;
+			return v.state === "waiting" && outside.length && w.now - set >= WEEK ? { ...v, late: outside.join(" ") } : v.state === "unknown" ? { ...v, late: links.links.join(" ") } : v;
 		}
 		if (timed) return WAITING;
 		const own = t.wait?.split(/\s+/).filter((x) => /^(?:loop|monitor):/.test(x)) ?? [];
-		if (own.length && !w.armed) return UNKNOWN;
-		if (own.some((x) => w.armed!.has(x) && (x.startsWith("monitor:") || t.fired === undefined)) && w.now - set < WEEK) return WAITING;
-		if (w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id) || (a.id === undefined && a.uid === undefined && t.wait !== undefined))) return WAITING;
-		if (t.wait && !w.asks) return UNKNOWN; // it may be a question the boss still has open
+		if (own.length && !w.armed && hidden(t, "look")) return BLIND;
+		if (own.some((x) => w.armed?.has(x) && (x.startsWith("monitor:") || t.fired === undefined)) && w.now - set < WEEK) return WAITING;
+		if (!w.asks && hidden(t, "look")) return BLIND; // it may be a question the boss still has open
+		const nameless = w.asks?.some((a) => a.id === undefined && a.uid === undefined);
+		if (w.asks?.some((a) => (a.uid !== undefined ? a.uid === t.key : a.id === t.id)) || (nameless && t.wait)) return WAITING;
+		if (nameless && hidden(t, "look")) return BLIND; // it names no todo and this one names no wait
 		if (over) return over;
-		return t.wait ? IDLE : upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [b.key.startsWith("t_") ? `todo:${b.key}` : `todo:${me}#${b.id}`, ((v) => (v.state === "worked" ? WAITING : v.state === "lead" ? IDLE : v))(verdict(b, seen))]));
+		return t.wait ? IDLE : upon(t.blockedBy.flatMap((id) => byId.get(id) ?? []).map((b) => [b.key.startsWith("t_") ? `todo:${b.key}` : `todo:${me}#${b.id}`, ((v) => (v.state === "worked" ? WAITING : v.state === "unknown" ? FAR : v.state === "lead" ? IDLE : v))(verdict(b, seen))]));
 	};
 	const asksFor = (t: Track) => (t.ticket !== undefined || t.pool !== undefined) && (t.status === "in_progress" || t.tickets.some((x) => held.has(x))), shown = (t: Track) => t.status === "in_progress" || asksFor(t);
 	const verdict = (t: Track, from: ReadonlySet<string> = new Set()): Verdict => {
@@ -257,11 +264,14 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 			if (w.busy || w.kids?.some((k) => named(t, k)) || ran(t.since) < DAY) return WORKED;
 			if (riding(t)) return WAITING;
 			const v = waits(t, new Set([...from, t.key]));
-			if (v.state === "waiting" || (v.state === "unknown" && !v.on)) return v;
-			if (loose || (!w.kids && t.names.length) || (!w.cars && t.ticket)) return UNKNOWN; // a child that names no todo, or a list that did not answer
+			if (v.state === "waiting") return v;
+			const far = v.state === "unknown" && (v === BLIND || hidden(t, "link"));
+			if (far && !v.on) return v;
+			if ((loose || (!w.kids && t.names.length) || (!w.cars && t.ticket)) && hidden(t, "look")) return BLIND; // a child that names no todo, or a list that did not answer
 			const at = shown(t) ? w.commit(t) : null;
-			if (at === undefined) return UNKNOWN;
-			if (at !== null && at > t.since) { commits.set(t.key, at); if (ran(at) < DAY) return WORKED; }
+			if (at === undefined && hidden(t, "look")) return BLIND;
+			if (at && at > t.since) { commits.set(t.key, at); if (ran(at) < DAY) return WORKED; }
+			if (v.state === "unknown") return far ? v : { state: "idle", late: v.late }; // nobody knew for a week
 			const ended = Math.max(v.ended ?? 0, holds(t) ? 0 : t.freed ?? 0);
 			return ended && ran(ended) < DAY ? WORKED : v;
 		})();
@@ -274,8 +284,8 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (!shown(t) && (v.state === "idle" || v.state === "lead")) continue; // not started: a row only where something stands behind it, for a main whose todo waits on it
 		const since = Math.max(t.since, commits.get(t.key) ?? 0), from = Math.max(since, (holds(t) ? t.waitAt : t.freed) ?? 0), asked = h.asked.get(t.key), name = t.ticket ?? t.pool, state = v.state === "idle" ? "unworked" : v.state, label = `#${t.id}${name ? ` ${name}` : ""}`;
 		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(asked && asked.about >= from && { asked: asked.at }), ...(v.on && (state === "waiting" || state === "unknown") && { on: v.on }) });
-		if (claimed && state === "unworked") items.push({ kind: t.pool ? "pool" : "todo", key: t.key, since: from, text: `${label} (${days(ran(since))} d)` });
-		else if (claimed && v.late) items.push({ kind: "link", key: `wait:${t.key}`, since: t.waitAt ?? since, text: `${label} (${v.late}, ${days(w.now - (t.waitAt ?? since))} d)` });
+		if (claimed && v.late && state !== "unknown") items.push({ kind: "link", key: `wait:${t.key}`, since: t.waitAt ?? since, text: `${label} (${v.late}, ${days(w.now - (t.waitAt ?? since))} d)` });
+		else if (claimed && state === "unworked") items.push({ kind: t.pool ? "pool" : "todo", key: t.key, since: from, text: `${label} (${days(ran(since))} d)` });
 	}
 	// R8: a local claim whose todos are all closed. A car on its way is what the ticket waits for.
 	for (const c of w.claims) {
@@ -283,7 +293,7 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		if (w.cars && !w.busy && !mine.some((t) => t.closed === undefined) && !w.cars.some((x) => x.tickets.some((k) => fold(k) === fold(c.ticket))) && ran(at) >= DAY) items.push({ kind: "ticket", key: `ticket:${fold(c.ticket)}`, since: at, text: `${c.ticket} (${days(ran(at))} d)` });
 	}
 	for (const l of w.taken ?? []) if (ran(l.at) >= DAY) items.push({ kind: l.side, key: `link:${l.key}`, since: l.at, text: `${l.id} (${l.label}, ${days(w.now - l.at)} d)` });
-	return { rows: rows.slice(0, ROWS), items };
+	return { rows: rows.slice(0, ROWS), items, dark: [...dark] };
 }
 
 const HEAD: Record<ItemKind, string> = {

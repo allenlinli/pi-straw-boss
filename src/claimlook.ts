@@ -68,8 +68,8 @@ export function elsewhere(caps: readonly MainCap[], me: string, start: Pick<Trac
 export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) => Promise<boolean> {
 	const { pi, cfg, s, me, role, guiDir } = kit, dir = capDir(join(guiDir, "board")), loops = d.loopsDir ?? join(homedir(), ".pi", "loops"), tip = d.tip ?? branchTip;
 	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[] } | undefined, judges = false;
-	const tips = new Map<string, { at: number; tip: number | null }>(), firstEnd = new Map<string, number>(), stale = new Map<string, { mtime: number; at: number }>();
-	const reset = () => { [history, stamp, due, items, dialogs, dialogAt, still, sent, taken] = [claimHistory(), undefined, 0, [], 0, undefined, undefined, undefined, undefined]; };
+	const unseen = new Map<string, number>(), tips = new Map<string, { at: number; tip: number | null }>(), firstEnd = new Map<string, number>(), stale = new Map<string, { mtime: number; at: number }>();
+	const reset = () => { unseen.clear(); [history, stamp, due, items, dialogs, dialogAt, still, sent, taken] = [claimHistory(), undefined, 0, [], 0, undefined, undefined, undefined, undefined]; };
 	const mark = (to: number) => { if (still !== undefined && to - still >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [still, to] }); still = undefined; };
 	/** A predecessor's record comes with its list, before the first turn that could import it. */
 	const inherit = () => { const c = me() ? readCarry(guiDir, me()) : undefined; if (c?.claims && !history(s.branch(), cfg.now()).from.has(c.from)) pi.appendEntry(CLAIMS, { carried: { from: c.from, ...c.claims } }); };
@@ -112,7 +112,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 
 	/** Judges every todo anew, reading only what the rules ask for: first the links, then the branches of the todos about to be shown. */
 	async function judgeAll(h: History, now: number, spans: readonly Span[], running: boolean, children: Kid[] | undefined) {
-		const caps = readCaps(dir, now, true), wakes = readSent(join(guiDir, "pool")), facts = new Map<string, LinkFact>(), silent = new Set<string>(), asks = d.asks(), cars = d.cars(), on = armed(h, now), sessions = [me(), ...h.from].slice(0, 16);
+		const dark = new Map([...unseen, ...h.dark]), caps = readCaps(dir, now, true), wakes = readSent(join(guiDir, "pool")), facts = new Map<string, LinkFact>(), silent = new Set<string>(), asks = d.asks(), cars = d.cars(), on = armed(h, now), sessions = [me(), ...h.from].slice(0, 16);
 		const claims = (await Promise.all(readPools(guiDir).map(({ key }) => ticketClaims(guiDir, key, () => {})))).flat().filter((c) => c.session === me()).map(({ ticket, at }) => ({ ticket, at }));
 		let complete = Boolean(asks && cars && children && on);
 		const server = async (links: string[]) => {
@@ -132,7 +132,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		for (let pass = 0; ; pass++) {
 			const links = new Set<string>(), branches = new Map<string, { repo: string; ref: string }>();
 			const world: World = {
-				now, session: me(), spans, busy: running, claims, ...(children && { kids: children }), ...(on && { armed: on }), ...(taken && { taken: taken.list }),
+				now, session: me(), spans, busy: running, claims, dark, ...(children && { kids: children }), ...(on && { armed: on }), ...(taken && { taken: taken.list }),
 				...(asks && { asks: asks.filter((a) => a.mine).map((a) => (a.item?.session === me() ? { id: a.item.id, ...(a.item.uid && { uid: a.item.uid }) } : {})) }),
 				...(cars && { cars: cars.filter((c) => ON_ITS_WAY.has(c.phase)).map((c) => ({ tickets: c.tickets, ...(c.item && { item: c.item }) })) }),
 				link: (t, link) => { const f = (link.startsWith("todo:") ? elsewhere(caps, me(), t, link) : undefined) ?? facts.get(link); if (!f) links.add(link); return f ? dated(t, link, f) : { state: "unknown" }; },
@@ -166,6 +166,11 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 			const r = await judgeAll(h, now, spans, running, children);
 			[items, stamp, due, judges] = [r.items, seen, now + (r.complete ? HOUR : RETRY), true];
 			d.write(r.rows);
+			// Since when something is not known. What lasts an hour goes into the session, so that a restart does not start its time anew.
+			for (const k of unseen.keys()) if (!r.dark.includes(k)) unseen.delete(k);
+			for (const k of r.dark) if (!unseen.has(k)) unseen.set(k, h.dark.get(k) ?? now);
+			const news = [...[...unseen].filter(([k, at]) => !h.dark.has(k) && now - at >= HOUR), ...[...h.dark.keys()].filter((k) => !r.dark.includes(k)).map((k): [string, number] => [k, 0])];
+			if (news.length) pi.appendEntry(CLAIMS, { dark: Object.fromEntries(news) });
 		};
 		const judged = seen !== stamp || now >= due;
 		if (judged) await judgeNow();

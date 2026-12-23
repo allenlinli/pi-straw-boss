@@ -212,7 +212,7 @@ test("a rotation keeps a pool claim: no claim is rewritten, the successor's impo
 });
 
 test("what a main was asked about its claimed work, and each todo's age, go to the session that takes over: into a rotation's own entries, beside a handover's list", async () => {
-	const at = Date.now() - 3600_000, asked = (m: Agent) => { const uid = (m.entries.filter((e) => e.customType === "todo/v1").at(-1)!.data as { tasks: { uid?: string }[] }).tasks[0]!.uid ?? "#1"; m.transcript.push({ type: "custom_message", customType: CLAIMS, details: { keys: [uid] }, timestamp: new Date(at).toISOString() } as never); return uid; };
+	const at = Date.now() - 3600_000, asked = (m: Agent) => { const uid = (m.entries.filter((e) => e.customType === "todo/v1").at(-1)!.data as { tasks: { uid?: string }[] }).tasks[0]!.uid ?? "#1"; m.transcript.push({ type: "custom_message", customType: CLAIMS, details: { asked: { [uid]: 1 } }, timestamp: new Date(at).toISOString() } as never); return uid; };
 	let uid = "";
 	const { n } = await rotated({ before: async (m) => void (uid = asked(m)) });
 	const { carried } = n.entries.find((e) => e.customType === CLAIMS)!.data as Mark;

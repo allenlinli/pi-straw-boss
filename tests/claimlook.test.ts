@@ -269,3 +269,17 @@ test("a main that took over and never told the old one is asked all the same, an
 	assert.deepEqual(await q.look(), [], "the list may still come");
 	n.advance(31 * MIN); assert.equal((await q.look()).length, 1, "the carry has lapsed");
 });
+
+test("a server that never answers silences a main for a day by its clock, over a reload too; one short silence writes nothing", async () => {
+	const m = machine(), entries = [m.list(m.now() - 5 * DAY, [row(1, { metadata: { waitsOn: "the boss" } })])], none = { asks: () => undefined }, marks = (a: Agent) => a.entries.filter((e) => e.customType === CLAIMS && (e.data as { dark?: unknown }).dark).length;
+	const n = machine(none), first = await n.load({ entries });
+	for (let h = 0; h < 12; h++) { assert.deepEqual(await first.look(), []); n.advance(HOUR); }
+	assert.equal(marks(first.a), 1);
+	const again = await n.load({ entries: [...first.a.entries] });
+	for (let h = 0; h < 12; h++) { assert.deepEqual(await again.look(), [], `${h}`); n.advance(HOUR); }
+	assert.equal((await again.look()).length, 1);
+	let up = false;
+	const o = machine({ asks: () => (up ? [] : undefined) }), r = await o.load({ entries: [o.list(o.now() - 5 * DAY, [row(1)])] });
+	assert.deepEqual(await r.look(), []); up = true; o.advance(2 * MIN);
+	assert.deepEqual([(await r.look()).length, marks(r.a)], [1, 0]);
+});

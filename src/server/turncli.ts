@@ -234,7 +234,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 				if (exit.signal && KILLED.has(exit.signal)) return !family || (await family.gone(300)) ? "ended" : "killed";
 				held?.release(); // as `heavy run` does: what a program leaves running keeps no slot
 				own.passBy = now() + rest();
-				if (family) await waitForLeft();
+				if (family && turn) await waitForLeft(); // inside an outer turn there is none to pass on: that one waits
 				return "ended";
 			})();
 			/** Waits for what the program left running, but for what is in a session of its own, until LEFT_MS passed or the cap came. */
@@ -272,7 +272,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 				await pass(how, ran, behind);
 				if (stay.length && turn) io.err(`sb: ${line} passed on; still running, and not stopped: ${leftText(stay)}\n`);
 			}
-			else (turn && (await change(() => turn.leave(how, ran))), io.err(`sb: part of «${req.what}» does not end; ${line} passes on once it does\n`)); // the guard tries again when this process ends
+			else (turn && (await change(() => turn.leave(how, ran))), io.err(`sb: part of «${req.what}» does not end${turn ? `; ${line} passes on once it does` : ""}\n`)); // the guard tries again when this process ends
 			return done?.code ?? (first === "cap" ? CAPPED : STOPPED);
 		} finally {
 			over = true;

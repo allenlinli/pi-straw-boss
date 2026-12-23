@@ -21,11 +21,12 @@ const CLEAN = ["SB_HEAVY_HELD", "SB_HEAVY_ID", "SB_HEAVY_SLOT_FILE", "SB_TIER", 
 function world(t: TestContext) {
 	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "turn-")), state = join(base, "state");
 	mkdirSync(state);
-	t.after(() => rmSync(base, { recursive: true, force: true }));
+	const ends: (() => void)[] = []; // before the folder goes: it names what still runs
+	t.after(() => { for (const end of ends) end(); rmSync(base, { recursive: true, force: true }); });
 	const env: NodeJS.ProcessEnv = { ...process.env, ...Object.fromEntries(CLEAN.map((k) => [k, undefined])) };
 	const table = openTable({ dir: join(base, "heavy"), slots: () => ({ total: 1, inForce: slotsInForce(1, "green"), level: "green", rowAt: Date.now() }) }); // the heavy slots of this test: one
 	return {
-		base, table, env, line: (name = "box2"): Line => lineOf(state, name, env),
+		base, ends, table, env, line: (name = "box2"): Line => lineOf(state, name, env),
 		text: (name: string) => readFileSync(join(base, name), "utf8"), has: (name: string) => existsSync(join(base, name)), at: (name: string) => statSync(join(base, name)).mtimeMs,
 		/** `turn run` in this process: its exit code, what it said, and `stop`, a SIGTERM to it. */
 		turn(what: string, script: string, o: { est?: string; args?: string[]; env?: NodeJS.ProcessEnv; io?: Partial<TurnIo>; program?: string[] } = {}) {
@@ -101,12 +102,12 @@ test("at its cap a program's whole group is ended, one that ignores SIGTERM too;
 });
 
 /** Ends what a test left running on purpose. */
-const reaps = (t: TestContext, w: ReturnType<typeof world>) => t.after(() => { for (const pid of w.has("pids") ? pids(w.text("pids")) : []) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
+const reaps = (w: ReturnType<typeof world>) => w.ends.push(() => { for (const pid of w.has("pids") ? pids(w.text("pids")) : []) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
 
 test("a program that ended by itself: what it left running holds the turn for a while and is not stopped, the heavy slot goes back at once, and its own code and time count (review 2, F001, F003)", { skip: SKIP }, async (t) => {
 	for (const [code, end] of [[0, "done"], [3, "failed"]] as const) {
 		const w = world(t);
-		reaps(t, w);
+		reaps(w);
 		const job = heavyJob(w, "a", `sleep 60 & echo $! > pids; exit ${code}\n`), a = w.turn("server", "", { ...job, io: { leftMs: 3000 } });
 		await until(() => a.said.some((l) => l.startsWith("sb: the program ended")), "its word");
 		const [pid] = pids(w.text("pids"));
@@ -130,7 +131,7 @@ test("a program that ended by itself: what it left running holds the turn for a 
 
 test("a server the program left in a session of its own does not hold the turn and is not stopped (review 2, F003)", { skip: SKIP }, async (t) => {
 	const w = world(t);
-	reaps(t, w);
+	reaps(w);
 	const a = w.turn("daemon", "perl -MPOSIX -e 'setsid(); exec @ARGV' sleep 60 & echo $! > pids; sleep 1; exit 0");
 	assert.equal(await a.code, 0);
 	const [pid] = pids(w.text("pids"));
@@ -142,7 +143,7 @@ test("a server the program left in a session of its own does not hold the turn a
 
 test("a cap reached while the turn waits for what was left passes the turn on: nothing is stopped, and the result is the program's own (review 2, F003)", { skip: SKIP }, async (t) => {
 	const w = world(t);
-	reaps(t, w);
+	reaps(w);
 	const a = w.turn("build", "sleep 60 & echo $! > pids; exit 0", { est: "1s", args: ["--cap", "2s"] });
 	assert.equal(await a.code, 0);
 	assert.ok(alive(pids(w.text("pids"))[0]!) && !a.said.join("").includes("reached its cap"));
@@ -347,6 +348,10 @@ test("a turn run inside a turn on the same line runs at once, and only while tha
 	assert.match(held, /^db1:00000001 box2:[0-9a-f]{8}$/);
 	assert.equal(await w.turn("inner", 'echo "$SB_TURN_HELD" > inner; exit 4', { env: { SB_TURN_HELD: held } }).code, 4);
 	assert.deepEqual([w.text("inner").trim(), w.line().past().length], [held, 0]);
+	reaps(w);
+	const leaves = w.turn("leaves", "sleep 60 & echo $! > pids; exit 0", { env: { SB_TURN_HELD: held } });
+	assert.equal(await leaves.code, 0);
+	assert.deepEqual([alive(pids(w.text("pids"))[0]!), leaves.said.filter((l) => /left running|passe[sd] on/.test(l)), w.line().look().holders[0]?.entry?.what], [true, [], "outer"], "it has no turn to pass, so it waits for nothing and claims no passing (review 3, F005)");
 	writeFileSync(join(w.base, "go1"), "");
 	assert.equal(await outer.code, 0);
 	const other = w.turn("other", waits("go2"));

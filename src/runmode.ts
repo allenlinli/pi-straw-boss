@@ -20,6 +20,7 @@ import { HERE_ONLY } from "./link/request.ts";
 import { ALLY_ESCALATE_DESCRIPTION, allyEscalateParameters } from "./link/waitcall.ts";
 import { POOL_UNPLACEABLE_DESCRIPTION, poolUnplaceableParameters } from "./pool/tool.ts";
 import type { ServerLook } from "./server-look.ts";
+import { OPEN_CALL_MS } from "./trust/wait.ts";
 import { towerRunsEnabled } from "./server/towerruns.ts";
 import { systemLoadPerCore, underLoad } from "./server/load.ts";
 import { markRun } from "./runmark.ts";
@@ -107,7 +108,7 @@ export function eventText(e: Pick<Event, "id" | "kind" | "text" | "flag" | "from
 	return `[intercom from ${sender}]${tail}`;
 }
 
-export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunSideDeps = {}, link?: Link) {
+export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefined, deps: RunSideDeps = {}, link?: Link) {
 	const { pi, cfg, s, guiDir, tell } = kit;
 	const { env } = cfg;
 	const { pollMs = POLL_MS, claimWaitMs = CLAIM_WAIT_MS, lostMs = LOST_MS, startMs = TURN_START_MS, glyphWaitMs = GLYPH_WAIT_MS, startOf = processStart, loadPerCore = systemLoadPerCore } = deps;
@@ -139,7 +140,9 @@ export function createRunMode(kit: Kit, look: ServerLook | undefined, deps: RunS
 	const ask = deps.ask ?? (async (request: Record<string, unknown>, deadline?: number): Promise<Answer> => {
 		if (!look) throw new Error("this session has no look at the sb server");
 		// A ledger sweep, and a headless run's approval (the boss has the gate's ten minutes), take longer than the look's 30 s.
-		return look.ask(request, { start: "never", deadline, ...((claim?.kind === "head" && request.cmd === "run-tool" && request.tool === "ledger_sweep") || request.cmd === "run-approve" ? { timeoutMs: 11 * 60_000 } : {}) });
+		const tool = request.cmd === "run-tool" ? request.tool : undefined;
+		const timeoutMs = tool === "boss_open_main" ? OPEN_CALL_MS : (claim?.kind === "head" && tool === "ledger_sweep") || request.cmd === "run-approve" ? 11 * 60_000 : undefined;
+		return look.ask(request, { start: "never", deadline, timeoutMs });
 	});
 	const sleep = (ms: number) => cfg.sleep(ms);
 

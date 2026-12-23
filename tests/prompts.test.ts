@@ -77,6 +77,7 @@ test("towers hand work as pool items by scope and never widen a topic to fit wor
 		assert.doesNotMatch(read(file), /widen a topic when routing new work/);
 		assert.match(read(file), /chatters take (none|no dispatched work)/);
 		assert.match(read(file), /scope, not only its repos, fits/);
+		assert.match(read(file), /Usually prefer the clear owner; for unclear or split work, the project lead if present/);
 	}
 	assert.match(read("tower-run.md"), /never to fit work to it/);
 	assert.match(read("tower-run.md"), /answer a `dispatch_returned` notice with the boss_open_main call it gives/);

@@ -13,6 +13,7 @@ import { registerChildKind } from "./childkind.ts";
 import { createCapFill } from "./capfill.ts";
 import { createBriefing } from "./briefing.ts";
 import { createBossWatch } from "./bosswatch.ts";
+import { leadTool } from "./leadtool.ts";
 import { createWard } from "./wardtool.ts";
 import { createBossAsk } from "./bossask.ts";
 import { askRowsOf } from "./askrows.ts";
@@ -147,7 +148,7 @@ export function createStrawBoss({ rotation, run: given, world: reading, api = he
 		registerTicketClaims(kit, () => Boolean(s.remoteOrigin || link.remoteScope() || runMode.active()));
 		registerCarry(kit); // the guard sb-carry: a rotation's or a handover's successor imports its predecessor's todos before it creates any (carry.ts)
 		const forks = createForks(kit, { holds: holdsTopic, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), callTower: (...a) => reach.callTower(...a), read: () => reach.read(), post: (...a) => reach.post(...a), refresh: () => capFill.refresh() });
-		const pool = createPool(kit, { ask: cfg.ask ?? look?.ask, pull:async(item,device,approve)=>String((await link.waitOp({op:'pool-pull',item,device,approve})).text), priorityProof, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), topic: (cwd) => topics.current(cwd), attended: () => link.attended(), push: async (item) => String((await link.waitOp({ op: "pool-push", item })).text) }); // the work pool (docs/specs/2026-12-02-todo-pool.md)
+		const pool = createPool(kit, { read: reach.read, ask: cfg.ask ?? look?.ask, pull:async(item,device,approve)=>String((await link.waitOp({op:'pool-pull',item,device,approve})).text), priorityProof, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), topic: (cwd) => topics.current(cwd), attended: () => link.attended(), push: async (item) => String((await link.waitOp({ op: "pool-push", item })).text) }); // the work pool (docs/specs/2026-12-02-todo-pool.md)
 		auto.running(() => runMode.active());
 		runKind = () => runMode.kind;
 		mainDuty.promptsOff(() => briefing.off());
@@ -181,6 +182,7 @@ export function createStrawBoss({ rotation, run: given, world: reading, api = he
 		const rotate = createMainRotation(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks, parkingBusy: () => parking?.busy() ?? false }, cfg.ask ?? look?.ask); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
 		const watch = createBossWatch(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
 		const ward = createWard(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()) }); // sb_ward (wardtool.ts)
+		leadTool(kit, { owned: ward.owned, read: reach.read, remote: () => Boolean(link.remoteScope()) });
 		registerChatterPromotion(kit, { promote: membership.promote, runActive: () => runMode.active(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), migrate: () => mainDuty.migrate(pi.getSessionName()), kind: () => mainDuty.now() }); // a chatter's first todo makes it the tab's main (chatter.ts), before the plan hint reads that result
 		registerSession(kit, { mainDuty, attended: () => link.attended(), bossTurn: () => priorityProof(undefined) === "boss-turn" /* with no ticket only the boss's own turn proves */, integration: createIntegrationWatch(kit), runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, startTower: createTower(kit, { membership, presence, tools: { ...tools, addNetTools: netTools }, control, digest, roles, reach }) });
 		trainGuard = registerTrainGuard(kit, cars.client, mainDuty);

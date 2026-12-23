@@ -94,6 +94,7 @@ export interface TowersOptions {
 export interface Ensured { id: string; workspace: string; label: string; tab?: string; pane?: string; opened: boolean; resident?: true; live: boolean }
 export interface TowerRow { workspace: string; label: string; id: string; state: "waiting" | "registering" | "live"; queue: number; service?: ServiceStatus }
 export interface Towers {
+	leadOpen(workspace: string, session: string, args: unknown): Promise<Record<string, unknown>>;
 	/** The end of auto mode for the towers and the head (autotower.ts `showParked`, A1): every parked card loses the flag and a card that still waits is open for the boss again, listed; the rows of those, for the return list. */
 	showParked(): ParkedRow[];
 	/** Starts the service when the flag is on: converts resident-tower records, adopts every `service.json`, registers the identities, and watches Herdr. Idempotent. */

@@ -80,6 +80,19 @@ const NOT_IN_RUN = /is not available in a tower run/;
 /** A pi that kept the shell and the editors besides the run's tools (an extension turned them back on): only the run mode's own check stands between the model and them. */
 const WIDE = [...LOCAL_RUN_TOOLS, "bash", "write", "edit", "subagent", "subagent_resume", "intercom"];
 
+test("a tower's open request outlasts trust and join; ordinary tool calls keep the default timeout", async () => {
+	const srv = server(), waits = new Map<unknown, number | undefined>();
+	const r = await makeRig(root, (q, options) => {
+		if (q.cmd === "run-tool") waits.set(q.tool, options.timeoutMs);
+		return srv.ask(q);
+	}, sessions, { now: fakeClock().now, startOf: () => "START" });
+	r.faux.setResponses([call("boss_open_main", { request: "parser", sender: "main-1" }), call("tower_list", {}), fauxAssistantMessage("finished")]);
+	await r.session.prompt("go");
+	assert.ok(waits.has("boss_open_main") && waits.has("tower_list"));
+	assert.ok((waits.get("boss_open_main") ?? 30_000) > 11 * 60_000, "allow ten minutes for trust, one for join, and time for the reply");
+	assert.equal(waits.get("tower_list"), undefined);
+});
+
 test("tool checks require a ready run before prompting the model", async () => {
 	await assert.rejects(rig(server({ ok: false, error: "fixture refusal" }), { startOf: () => "START" }), /fixture refusal/);
 });

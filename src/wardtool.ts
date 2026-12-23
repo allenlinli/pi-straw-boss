@@ -18,11 +18,12 @@ export function createWard({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?: Ask
 	// The car book's client over this session's way to the server; its secret is kept where train_car's is, per session and process.
 	const client: CarClient = d.client ?? createCarClient({ call: async (request) => (d.ask ? d.ask(request, { start: "auto" }).catch(() => undefined) : undefined) as never, session: () => me() || undefined, pane: () => s.at?.paneId });
 	/** A request with the secret; a server that started again knows none, so it is asked once more after registering again. */
-	const owned = async (request: Record<string, unknown>) => {
+	const owned = async (request: Record<string, unknown>, timeoutMs?: number) => {
 		if (!d.ask) throw new Error("No sb server answers this session");
 		for (let attempt = 0; ; attempt++) {
 			const secret = await client.ensure(); // one registration per process, shared with train_car's client (traincar.ts)
-			const reply = await d.ask({ ...request, secret }, { start: "auto" });
+			const options = { start: "auto" as const, ...(timeoutMs && { timeoutMs }) };
+			const reply = await d.ask({ ...request, secret }, options);
 			if (reply.ok) return reply;
 			if (attempt === 0 && /not from a registered session/.test(String(reply.error))) { client.forget(secret); continue; }
 			throw new Error(String(reply.error ?? "the sb server refused"));

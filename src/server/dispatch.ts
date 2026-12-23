@@ -9,12 +9,10 @@ import { netMembers } from "../reach.ts";
 import type { WorkEvent } from "./runevents.ts";
 import { routeMatch, towerSender } from "./topicroute.ts";
 import { lineageHead, lineageOf } from "../pool/lineage.ts";
-import { clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
+import { TAKES, clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
 import { type Item, WAITS_EVERY_MS, withHistory } from "../pool/rule.ts";
 import { findItem, newUid, poolEnabled, poolKey, postItemOnce, readItem, readItems, readPools, updateItem } from "../pool/store.ts";
-import { projectLinks } from '../pool/waitstore.ts';
-import { itemWaits, waitStates } from '../pool/waits.ts';
-import { timeBlocked } from '../pool/timeblock.ts';
+import { dispatchWaiting } from "../pool/waitstore.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { checkRepos, readTopic, type Topic, topicCovers, topicsDir, targetName } from "../topic.ts";
@@ -42,7 +40,6 @@ export type OfferResult = { status: "sent" | "unknown"; item: Dispatched; until:
 export const lineageFn = (stateDir: string) => { const memo = {}; return (s: string) => lineageOf(stateDir, s, memo); };
 /** The delivery id of an offer: from the item's event and its target, so a repeat keeps one copy at the main (§4 step 2). */
 export const offerDlv = (it: Dispatched, to: string) => deliveryId(it.dispatch.event, `dispatch\n${to}`);
-const waiting = (it: Dispatched, now: number) => timeBlocked(it.until, now) || (itemWaits(it).length > 0 && waitStates(it, projectLinks()(it.project)).some(w => w.state !== 'landed'));
 
 /**
  * Posts the item (create-if-absent) and offers it to `to` (§4 steps 2 and 3): the item's own refusals are checked under its lock, the offer written before the send and marked failed when the delivery failed
@@ -55,7 +52,7 @@ export async function offerDispatch(h: OfferHost, made: Dispatched, to: { id: st
 	let refusal: string | undefined;
 	const offered = updateItem(h.stateDir, key, stand.id, undefined, (x) => {
 		if (!isDispatched(x)) return void (refusal = "not a dispatched item");
-		if (waiting(x, now)) return void (refusal = `pool item ${x.id} is still waiting`);
+		if (dispatchWaiting(x, now)) return void (refusal = `pool item ${x.id} is still waiting`);
 		const p = pendingOffer(x.dispatch);
 		if (p && p.dlv === dlv) return x; // the same offer again: resent, not a second one
 		refusal = mayOffer(x, to.id, h.identity, lineageFn(h.stateDir), now);
@@ -127,11 +124,23 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 			return void book(it, "withdrawn", p?.to ?? d.withdrawn.by);
 		}
 		// An offer's outcome: accepted by its lineage's claim, declined (pool return on the open item), closed by the holder facts, or 15 minutes with no answer.
-		if (p?.queued && now - p.at < OFFER_MS && !closedLineage(h, p.to)) { // a pi tower's directed post (§4, the resident tower): the offer goes now, as kind=dispatch under the server's name, unless 15 min passed since the post or its main closed (TD-F004)
-			if (waiting(it, now)) return;
+		if (p?.queued && it.state === "open" && now - p.at < OFFER_MS && !closedLineage(h, p.to)) { // a pi tower's directed post (§4, the resident tower): the offer goes now, as kind=dispatch under the server's name, unless 15 min passed since the post or its main closed (TD-F004)
+			if (dispatchWaiting(it, now)) return;
 			const send = (to: string, text: string) => (h.offer ? h.offer(to, text, it.id) : (h.tell ?? h.note)(to, text));
-			const sent = await send(p.to, offerNotice(it, readTopic(topicsDir(h.stateDir), p.to), now + OFFER_MS, typeof it.task.metadata?.cwd === "string" ? targetName(it.task.metadata.cwd) : it.project)).catch(() => false);
-			if (sent) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...x, for: { session: p.to, until: now + OFFER_MS }, dispatch: { ...x.dispatch, offers: x.dispatch.offers.map((o) => (o.dlv === p.dlv && o.round === p.round ? (({ queued: _q, ...r }) => ({ ...r, at: now }))(o) : o)) } } : undefined));
+			const receiver = lineageHead(h.stateDir, p.to);
+			const sent = await send(receiver, offerNotice(it, readTopic(topicsDir(h.stateDir), receiver), now + OFFER_MS, typeof it.task.metadata?.cwd === "string" ? targetName(it.task.metadata.cwd) : it.project)).catch(() => false);
+			// Another holder may already have passed it on while the send was in flight.
+			const next = updateItem(h.stateDir, key, it.id, undefined, x => {
+				if (!isDispatched(x) || x.state !== "open" || x.dispatch.round !== p.round || pendingOffer(x.dispatch)?.dlv !== p.dlv) return;
+				if (!sent) return p.from ? withOutcome(x, "failed", now, "offer delivery failed") : undefined;
+				const { queued: _queued, ...delivered } = p;
+				return { ...x, for: { session: p.to, until: now + OFFER_MS }, dispatch: { ...x.dispatch, offers: x.dispatch.offers.map(o => o.dlv === p.dlv && o.round === p.round ? { ...delivered, at: now } : o) } };
+			});
+			if (next && isDispatched(next) && p.from) {
+				book(next, sent ? "offered on" : "delivery failed", receiver);
+				if (sent && d.requester.tower) h.expect?.(d.requester.id, receiver);
+				if (!sent) await returned(next, key, "failed");
+			}
 			return;
 		}
 		if (p) {
@@ -145,7 +154,7 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 				else if (now - p.at >= OFFER_MS) outcome = "timeout";
 			}
 			if (!outcome) return;
-			const next = updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && pendingOffer(x.dispatch)?.dlv === p.dlv ? withOutcome(x, outcome!, now, why) : undefined)) as Dispatched | undefined;
+			const next = updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.state === it.state && x.dispatch.round === p.round && pendingOffer(x.dispatch)?.dlv === p.dlv ? withOutcome(x, outcome!, now, why) : undefined)) as Dispatched | undefined;
 			if (!next) return;
 			h.log("dispatch", { item: it.id, outcome, to: p.to });
 			book(next, outcome, p.to);
@@ -176,12 +185,12 @@ export async function dispatchLook(h: LookHost): Promise<void> {
 		const r = it.dispatch.requester;
 		if (r.tower) h.expect?.(r.id, by);
 		else await h.note(r.id, takenLine(it, { id: by, name: name(by) })).catch(() => false);
-		updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...x, dispatch: { ...x.dispatch, noted: { ...x.dispatch.noted, outcome: now } } } : undefined));
+		updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.round === it.dispatch.round && x.claim?.by === by ? { ...x, dispatch: { ...x.dispatch, noted: { ...x.dispatch.noted, outcome: now } } } : undefined));
 	}
 	async function returned(it: Dispatched, key: string, outcome: string): Promise<void> {
 		const d = it.dispatch, at = d.returned?.at ?? now;
 		const ok = await toTower(it, (pi) => returnedNotice(it, pi), `dispatch:${it.id}#${d.round}:${outcome}:${at}${outcome === "again" ? `:${now}` : ""}`);
-		if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.returned ? { ...x, dispatch: { ...x.dispatch, returned: { ...x.dispatch.returned, told: now } } } : undefined));
+		if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.round === d.round && x.dispatch.returned?.at === at ? { ...x, dispatch: { ...x.dispatch, returned: { ...x.dispatch.returned, told: now } } } : undefined));
 		if (outcome === "held" || outcome === "returned") book(it, outcome, it.claim?.by ?? d.offers.at(-1)?.to ?? d.tower);
 	}
 }
@@ -207,8 +216,7 @@ export interface RunSide {
 	note?(session: string, text: string): Promise<unknown>;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 }
-/** Kinds of main that take dispatched work: a coordinator or standing main (§4 step 1, RV-F017). */
-const TAKES = new Set<string | undefined | null>([undefined, null, "coordinator", "standing"]);
+export const openEvent = (sender: string, request: string) => `open:${createHash("sha256").update(`${sender}\n${request}`).digest("hex").slice(0, 16)}`;
 const towerRequester = (h: RunSide): Requester => ({ id: h.identity, name: `tower of ${h.label}`, tower: true, workspace: h.label });
 /** The requester of a work event (§3): its sender when that is a session, else the forwarding tower. */
 export function requesterOf(h: RunSide, ev: WorkEvent): Requester {
@@ -312,7 +320,7 @@ export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: st
 	if (o.ev) return post(itemOfEvent(h, o.ev, cwd));
 	const sender = net.sessions.find((s) => s.id === o.sender || s.name === o.sender);
 	const requester: Requester = sender && !towerSender(sender.id) ? { id: sender.id, ...(sender.name ? { name: sender.name } : {}) } : towerRequester(h);
-	const event = `open:${createHash("sha256").update(`${requester.id}\n${o.request ?? ""}`).digest("hex").slice(0, 16)}`;
+	const event = openEvent(requester.id, o.request!);
 	return post(newDispatch({ event, requester, tower: h.identity, body: o.request!, cwd, project: poolKey(cwd).project, now: h.now(), uid: newUid() }));
 
 	function validateTarget(item: Item) {
@@ -328,17 +336,20 @@ export async function dispatchForOpen(h: RunSide, o: { ev?: WorkEvent; pool?: st
 	}
 	function post(fresh: Dispatched): Dispatched {
 		validateTarget(fresh);
-		// The event id survives retries, even across pools. Never post a second copy under another project.
-		const previous = findItem(h.stateDir, fresh.id)?.item;
-		if (previous && (previous.project !== fresh.project || dispatchFolder(previous.project, previous.task.metadata?.cwd, false, previous.project) !== dispatchFolder(fresh.project, fresh.task.metadata?.cwd, false, fresh.project)))
-			throw new Error(`Pool item ${fresh.id} already targets ${previous.task.metadata?.cwd ?? previous.project}; a retry cannot change its project`);
-		const stand = postItemOnce(h.stateDir, fresh).item;
-		if (!isDispatched(stand)) throw new Error(`Pool item ${fresh.id} is not dispatched`);
-		return checked(stand);
+		return checked(postForOpen(h.stateDir, fresh));
 	}
 }
+/** The event id survives retries across pools and openers. Never post a second copy under another project. */
+export function postForOpen(stateDir: string, fresh: Dispatched): Dispatched {
+	const previous = findItem(stateDir, fresh.id)?.item;
+	if (previous && (previous.project !== fresh.project || dispatchFolder(previous.project, previous.task.metadata?.cwd, false, previous.project) !== dispatchFolder(fresh.project, fresh.task.metadata?.cwd, false, fresh.project)))
+		throw new Error(`Pool item ${fresh.id} already targets ${previous.task.metadata?.cwd ?? previous.project}; a retry cannot change its project`);
+	const stand = postItemOnce(stateDir, fresh).item;
+	if (!isDispatched(stand)) throw new Error(`Pool item ${fresh.id} is not dispatched`);
+	return stand;
+}
 /** The hand-over to the workspace that holds the item's repository (M11): `dispatch.tower` and `handed` set; the minute look sends that tower `dispatch_handed`. */
-export function handOver(h: RunSide, it: Dispatched, workspace: string, launch?: MainLaunch): Dispatched {
+export function handOver(h: Pick<RunSide, "stateDir" | "towerIdOf" | "now" | "log">, it: Dispatched, workspace: string, launch?: MainLaunch): Dispatched {
 	const to = h.towerIdOf?.(workspace) ?? workspace, key = poolKey(it.project).key;
 	const next = updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...withHanded(x, to, h.now(), launch), history: withHistory(x, { at: h.now(), what: "handed", by: to }) } : undefined)) as Dispatched | undefined;
 	if (!next) throw new Error(`pool item ${it.id} is busy; try again`);

@@ -956,6 +956,9 @@ Both `item:<id>` and `ticket:<id>` still wait for completion. Creating a ticket 
 <details>
 <summary>Details</summary>
 
+**The minute check.** Between projects the sb server lets waiting requests run.
+Within a round it reuses unchanged records and sidecars, checking the files again before offers so that a claim made during a notice counts.
+
 **Offers.** Once a minute the sb server offers each claimable item to one idle main (its pane not working, no points in use, no ready todo, nothing running, not paused) whose topic covers the item's own targets: its task's `metadata.cwd` and the paths its anchor names. A main with no topic is matched by its folder against them, and an item a teammate pushed has its project as its target. The longest idle gets it, at most one offer per main per look. At an attended device's `red` the server offers only an item whose `urgent` tier the pool verified at post, and the items it holds back raise no `pool_waits` meanwhile. A main is offered an item once per round (a claim starts a new one): the item waits 30 minutes for that main's claim or its `pool {action: "return", item, why}`, then goes to the next covering main; a decline moves it on at once. While an item is reserved for a main, only that main gets an offer. The poster and its successors can get an offer for their own item only if `until` blocked it and that time has passed.
 The end of a `for` reservation alone does not qualify.
 The poster can still claim a returned item by ID.
@@ -3718,6 +3721,9 @@ A pi with `PI_SUBAGENT_ID` set (including a worker launched by Straw Boss) sends
 
 <details>
 <summary>Details</summary>
+
+To check which processes it must protect, the server asks Herdr for the shell and foreground processes of up to eight panes at a time over its socket API.
+It waits for every request to finish and keeps the answers in pane order, skipping panes that no longer answer.
 
 If the server turns a hello down, the worker says so once and what it starts is not reaped; with no server running the hello is tried again at the next beat. The server refuses a hello for a pid that is the Herdr server, a pane's shell, a shell, a server or the broker, or that has Herdr or a pane's shell below it. The folder, session file and notify function of the session are read when it starts, never after an await, so a reload in flight cannot raise on a stale context.
 

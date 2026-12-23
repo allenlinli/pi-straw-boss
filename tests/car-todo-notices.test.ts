@@ -113,6 +113,27 @@ for (const state of ["returned", "dropped"] as const) test(`${state}: the todo i
 	assert.deepEqual((await slow.ask()).moves.map((m) => [m.event, m.late]), [["todo:reopen", true]], "and the todo still moves when the session can");
 });
 
+test("the book says where the work of a todo is that went with its cars, by its uid and by its session and number; not of one the train never took", async () => {
+	const t = await world(), of = (ref = T) => t.w.cars.book.todoFate(ref);
+	await t.set("received");
+	assert.equal(of(), undefined, "not handed over yet: its list has it");
+	await t.work();
+	assert.deepEqual(of(), { fate: "rides", holder: COORD });
+	assert.deepEqual(of(`${COORD.slice(0, 8)}#3`), of());
+	assert.equal(of(`${COORD.slice(0, 8)}#4`), undefined);
+	await t.set("landed");
+	assert.equal(of()!.fate, "landed");
+	const back = await world();
+	await back.set("received"); await back.work(); await back.set("returned");
+	assert.match((back.w.cars.book.todoFate(T)!.fate as { back: string }).back, /returned: gate red/);
+	const lost = await world();
+	await lost.set("received");
+	const [move] = (await lost.ask()).moves;
+	await lost.w.call({ cmd: "cars-moved", session: COORD, move: move!.id, said: { final: "unknown" } });
+	await lost.set("landed");
+	assert.equal(lost.w.cars.book.todoFate(T), undefined, "its todo stayed where it was");
+});
+
 test("a session without the new sb is told as before, each state with a wake, its steps in the words", async () => {
 	const t = await world({ then: ["check ws01"] });
 	await t.set("received"); await t.tick();

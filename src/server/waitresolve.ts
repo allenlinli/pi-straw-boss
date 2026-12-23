@@ -13,9 +13,11 @@ import { endOf as trainEnd, MAX_BOARD_BYTES, MAX_END_BYTES, trainboardDir, valid
 import { archiveIndex } from '../train/archive.ts';
 import { endOf, type CarFile, type StateEntry } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
+import type { CarBook } from './carbook.ts';
 
 type State = 'open' | 'landed' | 'dropped' | 'returned' | 'ambiguous';
 export interface Fact { state: State; detail?: string; unknown?: true; knownOpen?: true; owners?: string[] }
+export type TodoFate = CarBook['todoFate'];
 const OPEN: Fact = { state: 'open' }, LANDED: Fact = { state: 'landed' };
 /** Read only regular bounded files, without holding the car setter or the server event loop on a filesystem read. */
 async function json(file: string, limit: number) {
@@ -49,7 +51,7 @@ export function ticketProgress(cars: readonly CarFile[]) {
 	return byTicket;
 }
 
-export function waitResolver(stateDir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], round?: PoolRound) {
+export function waitResolver(stateDir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], round?: PoolRound, todoFate?: TodoFate) {
 	const root = trainboardDir(stateDir); let projects: Promise<string[]> | undefined;
 	const yards = new Map<string, Promise<Yard | undefined>>();
 	const train = async (code: string): Promise<Fact> => {
@@ -85,6 +87,12 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 	const scoped = projectLinks(round?.links);
 	// Only a move verified against the source ledger owns its UID. A returned copy can still be in a cap's closed list.
 	const moved = new Map<string, Item>();
+	// A todo handed over with its cars ends at the landing, when the session that had it may be long gone and its list with it. While that list lives, it says what came back (it opens the todo again).
+	const handed = (ref: string): Fact => {
+		const at = todoFate?.(ref), fate = at?.fate;
+		if (fate === 'landed') return LANDED;
+		return typeof fate === 'object' && !caps.some(c => c.session === at!.holder) ? { state: 'returned', detail: `: ${clean(fate.back)}` } : OPEN;
+	};
 	for (const item of items) if (item.movedUid) moved.set(item.movedUid, item);
 	return async (link: string, project?: string): Promise<Fact> => {
 		// A store record can predate the tool's validator. Never interpret an invalid token as a path.
@@ -113,11 +121,11 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 				if (ref.startsWith('t_')) {
 					const item = moved.get(ref);
 					if (item) return item.state === 'done' ? LANDED : { state: 'open', knownOpen: true };
-					return caps.some(c => c.closed?.some(t => t.uid === ref)) ? LANDED : OPEN;
+					return caps.some(c => c.closed?.some(t => t.uid === ref)) ? LANDED : handed(ref);
 				}
 				const [s, id] = ref.split('#'), matches = caps.filter(c => c.session.slice(0, 8) === s);
 				if (matches.length > 1) return ambiguous('more than one session has this prefix; use todo:<uid>');
-				return matches[0]?.closed?.some(t => t.id === Number(id)) ? LANDED : OPEN;
+				return matches[0]?.closed?.some(t => t.id === Number(id)) ? LANDED : handed(ref);
 			}
 			case 'release': return await releaseReached(stateDir,link) ? LANDED : OPEN;
 			// Only a record bound to the ticket (its `remote`, phase 4) or its tomb reaches it; an item that merely carries the ticket does not (RV-F010). Otherwise the tracker seam's.

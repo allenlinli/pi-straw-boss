@@ -28,6 +28,8 @@ export interface WaitDeps {
 	settles?(session: string): boolean;
 	/** Where the car of a `car:` link is (carbook.ts). */
 	fate?(link: string): ReturnType<CarBook['fate']>;
+	/** Where the work of a todo handed over with its cars is, and whose list has it. */
+	todoFate?(ref: string): ReturnType<CarBook['todoFate']>;
 }
 const WEEK = 7 * 24 * 3_600_000;
 const taskKey = (w: { id: number; uid?: string }) => w.uid ?? `#${w.id}`;
@@ -64,7 +66,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		const waiters = await resolveWaiters(d.stateDir, snapshot, pool, cars, now, async (a, b) => {
 			const memo = await routes();
 			return lineageOf(d.stateDir, a, memo).at(-1) === lineageOf(d.stateDir, b, memo).at(-1);
-		}, round);
+		}, round, d.todoFate);
 		const progress = ticketProgress(cars);
 		// Train books use the checkout's configured project name, not its path. Never read apps.json on a car kick.
 		if (periodic) {

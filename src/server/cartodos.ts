@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { type CarFile, type CarState, type CarTodo, endOf, type NoticeRecord, noticeStatus, type StateEntry } from "../train/cars.ts";
 import { isCode, shortCode } from "../train/spec.ts";
 import type { CarBook, ForwardRecord } from "./carbook.ts";
-import { cameBack, headLanded, headRides, replacedBy, sentAt, slipWaits, uidOf } from "./carplace.ts";
+import { cameBack, headLanded, headRides, LOST, replacedBy, sentAt, slipWaits, uidOf } from "./carplace.ts";
 import { iso } from "./phrase.ts";
 import { landedLine, type LinkEnd } from "./linkends.ts";
 
@@ -123,8 +123,6 @@ export interface TodosDeps {
 	kick?(): void;
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 }
-/** The ledger's answers to a receipt that leave the car without a todo. */
-const LOST: readonly string[] = ["none", "unknown", "invalid", "refused"];
 /** What went with a car: its todo; nothing, as the sender said (`none`); nothing that sb knows of, though a todo of the sender may still be open for it (`lost`); or not asked yet. */
 function cargo(life: TodoLife | undefined): "todo" | "none" | "lost" | undefined {
 	const uid = life && uidOf(life), how = life && recordOf(life).done.received?.how;

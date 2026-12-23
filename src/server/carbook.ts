@@ -10,7 +10,7 @@ import { isAbsolute, join } from "node:path";
 import { trainRestartRule } from "./carrestartrule.ts";
 import type { TodoLife } from "./cartodos.ts";
 import { type Fate, fateOf } from "./carfate.ts";
-import { cameBack, replacedBy } from "./carplace.ts";
+import { cameBack, carsOfTodo, replacedBy } from "./carplace.ts";
 import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
@@ -81,6 +81,11 @@ export class CarBook {
 		// A car that came back after a later slip took its place is where that slip is.
 		const { lives, forwards } = this.todoRead(), now = known.map(({ file, endedAt }) => { const life = lives.find((l) => l.file === file), by = life && cameBack(life) && replacedBy(life, lives, forwards); return { file: by?.car?.file ?? file, waits: by && !by.car, unread: endedAt !== undefined && !endOf(file) }; });
 		return now.some((c) => c.waits) ? "rides" : fateOf(now);
+	}
+	/** The same for the work of a todo that went with its cars, and the session whose list has that todo (carplace.ts): that list may be gone by the landing, and nothing else says then what became of it. */
+	todoFate(ref: string): { fate: Fate; holder: string } | undefined {
+		const { lives, forwards } = this.todoRead(), of = carsOfTodo(ref, lives, forwards);
+		return of && { fate: of.waits ? "rides" : fateOf(of.cars), holder: of.holder };
 	}
 	private readonly registration: CarRegistration;
 	private forwards: ForwardRecord[] = [];

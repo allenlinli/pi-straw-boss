@@ -62,6 +62,16 @@ test('car settle: a session that clears its waits on landed cars itself is not t
 	await createPoolWatch(w.deps).tick([], [w.cap]);
 	assert.match(w.told.at(-1)!.text, /car:817d7ebf1.*landed/, 'and is told when it stops doing so');
 });
+test('car settle: a todo whose list is gone with it handed over tells what waits on it by its cars; one whose list still lives by that list', async () => {
+	const uid = 't_zyxwvutsrq', back = { back: 'returned: gate red (branch b, head 817d7ebf1)' };
+	for (const [fate, live, said] of [['rides', false, undefined], ['landed', false, /#38 waits on todo:t_zyxwvutsrq: landed/], [back, false, /#38 waits on todo:t_zyxwvutsrq: returned: gate red \(branch b/], [back, true, undefined], ['landed', true, /: landed/]] as const) {
+		const w = rig(), watch = createPoolWatch({ ...w.deps, todoFate: ref => ref === uid ? { fate, holder: other } : undefined });
+		const caps = [{ ...w.cap, waits: [{ ...w.cap.waits[0]!, links: [`todo:${uid}`] }] }, ...(live ? [{ ...w.cap, session: other, waits: [] }] : [])];
+		await watch.tick([], caps); await watch.tick([], caps);
+		assert.equal(w.told.length, said ? 1 : 0, JSON.stringify([fate, live]));
+		if (said) assert.match(w.told[0]!.text, said);
+	}
+});
 test('train end, pool state, closed todo by id and uid are proofs; ticket, release and missing todos stay open', async () => {
 	const w = rig(), watch = createPoolWatch(w.deps), code = '2026-12-09-a';
 	writeEnd(w.dir, 'mp', code, { v: 1, outcome: 'none', reason: 'no cars', evidence: 'yard', at: '2026-12-10T12:00:00Z', by: other });

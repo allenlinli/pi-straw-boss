@@ -12,6 +12,7 @@ import { plain } from "./operatesanitize.ts";
 
 // `cli.mjs train waits` (docs/specs/2026-12-23-car-settle.md, "Moving over"): what the first start of this version does with the todos that wait on a car or a train today. It runs the same two halves as a server and its sessions do
 // (cartodos.ts, cartodo.ts) on the cars on disk and a copy of each main's list, with a list that only notes what it is asked. Nothing is written.
+// It serves one move only: the first release that carries it is the one after 0.186.0, and the release after that takes it out, with its command in traincmds.ts and cliusage.ts and its cases in tests/car-waits-move.test.ts.
 
 export interface Moved { event: string; todo: number; subject: string; line: string }
 export interface WaitsPlan { mains: { session: string; moves: Moved[] }[]; unread: string[] }

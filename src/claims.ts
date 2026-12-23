@@ -12,8 +12,6 @@ export const HOUR = 3600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
 export const CLAIMS = "straw-boss-claims";
 export const STILL_MIN = 5 * 60_000;
 const ROWS = 300, ON = 20, ASKS = new Set(["ask_user_question", "ask_user", "boss_wait_ask"]);
-/** The stale reminder as it arrives in the main's session (server/worked.ts reads the same line); it names its first three todos. */
-const STALE = /\bkind=capacity_notice\b[^\n]*?\] capacity stale · /;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -43,11 +41,11 @@ const ticketsOf = (t: { subject: string; metadata?: unknown }) => { const own = 
 /** Whether a child's name carries the ticket: `w-mp-12-api` is MP-12's, never MP-1's. */
 const carries = (name: string, ticket: string) => /\d$/.test(ticket) && new RegExp(`(?<![a-z0-9])${ticket.split(/[^a-z0-9]+/).join("[^a-z0-9]*")}(?!\\d)`).test(name);
 
-/** One todo as its history knows it. `since`: its last change. `waitAt`: when its wait was set. `rounds`: how many times it got a new `until` since the last change (R6). `freed`: when a wait that counts was taken off it. `fired`: its loop fired, or its monitor ended, after the wait was set. `told`: when the stale reminder last named it. */
+/** One todo as its history knows it. `since`: its last change. `waitAt`: when its wait was set. `rounds`: how many times it got a new `until` since the last change (R6). `freed`: when a wait that counts was taken off it. `fired`: its loop fired, or its monitor ended, after the wait was set. */
 export interface Track {
 	key: string; id: number; status: string; ticket?: string; tickets: string[]; pool?: string; claim?: number; names: string[]; runs: string[]; blockedBy: number[]; commands: string[];
 	wait?: string; until?: number; bound?: { repo: string; ref: string };
-	since: number; touched: boolean; waitAt?: number; freed?: number; rounds: number; fired?: number; told?: number; closed?: number;
+	since: number; touched: boolean; waitAt?: number; freed?: number; rounds: number; fired?: number; closed?: number;
 }
 /** What a session keeps of a todo for the one that takes over from it: the import that restores a list dates nothing. */
 export interface Kept { since?: number; waitAt?: number; freed?: number; rounds?: number; asked?: number; about?: number; /** Its pool item and the number of the claim. */ pool?: string }
@@ -102,8 +100,8 @@ function empty() {
 			tracks.set(key, first);
 			return inherit(first);
 		}
-		const { since, touched, waitAt, freed, fired, told, closed: was } = had, rewaited = f.wait !== had.wait || f.until !== had.until, anew = f.until !== undefined && f.until !== had.until;
-		const next: Track = { ...f, key, since, touched, rounds: had.rounds, ...(freed !== undefined && { freed }), ...(told !== undefined && { told }), ...(closed && { closed: was ?? at }), ...(!rewaited && { ...(waitAt !== undefined && { waitAt }), ...(fired !== undefined && { fired }) }) };
+		const { since, touched, waitAt, freed, fired, closed: was } = had, rewaited = f.wait !== had.wait || f.until !== had.until, anew = f.until !== undefined && f.until !== had.until;
+		const next: Track = { ...f, key, since, touched, rounds: had.rounds, ...(freed !== undefined && { freed }), ...(closed && { closed: was ?? at }), ...(!rewaited && { ...(waitAt !== undefined && { waitAt }), ...(fired !== undefined && { fired }) }) };
 		if (sig !== seen!.sig) Object.assign(next, { since: at, touched: true, rounds: !anew && f.until !== undefined ? 1 : 0 });
 		if (rewaited && (f.wait || f.until !== undefined)) {
 			// A time put right within the hour is the same wait.
@@ -140,10 +138,6 @@ function empty() {
 			if (entry.customType === CLAIMS) for (const [k, about] of (last = at, Object.entries(obj(d.asked)))) if (num(about) !== undefined) asked.set(k, { at, about: about as number });
 			// A child's end or question; a list that never named the run gives nothing.
 			if (entry.customType === "subagent_result" || entry.customType === "subagent_ping") for (const t of tracks.values()) if (t.closed === undefined && (t.key === d.item || t.runs.includes(String(d.id)))) change(t, at);
-			if (entry.customType === "intercom_message") {
-				const body = str(obj(obj(d.message).content).text) ?? str(d.bodyText) ?? "";
-				if (STALE.test(body)) { const named = new Set([...body.matchAll(/#(\d+) "/g)].map((x) => Number(x[1]))), more = /, \+\d+ more/.test(body); for (const t of tracks.values()) if (t.closed === undefined && (named.has(t.id) || (more && at - t.since < DAY && (t.until === undefined ? !t.wait : t.until <= at)))) t.told = at; }
-			}
 			if (entry.customType === "pi-loop-monitor") for (const w of arr(d.todoWaits).map(obj)) { const t = tracks.get(String(w.uid)); if (t?.waitAt !== undefined && at >= t.waitAt) t.fired ??= at; }
 			return;
 		}
@@ -320,11 +314,11 @@ const HEAD: Record<ItemKind, string> = {
 	raiser: `Ask there, or withdraw it: call_tower why: milestone, waitsOn: {device, cancel: true, wait: "L<n>"}.`,
 };
 /**
- * The one message of a day: all that has not been asked about since its stretch began. A todo the stale reminder named within the day is left out: a main gets one of the two for it in a day.
+ * The one message of a day: all that has not been asked about since its stretch began.
  */
-export function question(items: readonly AskItem[], h: Pick<History, "asked" | "last" | "tracks">, now: number): { text: string; details: { asked: Record<string, number> } } | undefined {
+export function question(items: readonly AskItem[], h: Pick<History, "asked" | "last">, now: number): { text: string; details: { asked: Record<string, number> } } | undefined {
 	if (h.last !== undefined && now - h.last < DAY) return undefined;
-	const list = items.filter((i) => now - (h.tracks.get(i.key)?.told ?? -Infinity) >= DAY && (h.asked.get(i.key)?.about ?? -1) < i.since);
+	const list = items.filter((i) => (h.asked.get(i.key)?.about ?? -1) < i.since);
 	if (!list.length) return undefined;
 	const parts = (Object.keys(HEAD) as ItemKind[]).flatMap((kind) => ((of) => (of.length ? [`${HEAD[kind]}${of.map((i) => i.text).join(", ")}. ${DO[kind]}`] : []))(list.filter((i) => i.kind === kind)));
 	return { text: [`sb: ${parts[0]}`, ...parts.slice(1), "A change is the answer: work that runs, a commit on the todo's branch, evidence or a new status (todo update), or such a wait. No reply is needed; sb asks again only after one."].join("\n"), details: { asked: Object.fromEntries(list.map((i) => [i.key, i.since])) } };
@@ -348,14 +342,13 @@ export function readClaims(raw: unknown): ClaimRow[] | undefined {
 }
 /** A row's key, as the question and the stale reminder's marks name it. */
 export const keyOf = (r: Pick<ClaimRow, "id" | "uid">) => r.uid ?? `#${r.id}`;
-/** What a main's board row says: the claimed todos nobody works on and since when the oldest, the other todos in progress that stand still, and `unknown` when sb cannot tell (`older`: a session of an older sb, which judges none). */
-export interface ClaimSum { todos?: number; since?: number; other?: number; otherSince?: number; unknown?: number; older?: true }
+/** What a main's board row says: the claimed todos nobody works on and since when the oldest, and `unknown` when sb cannot tell (`older`: a session of an older sb, which judges none). */
+export interface ClaimSum { todos?: number; since?: number; unknown?: number; older?: true }
 export function sumClaims(rows: readonly ClaimRow[]): ClaimSum | undefined {
-	const still = rows.filter((r) => r.state === "unworked" || r.state === "lead"), mine = still.filter((r) => r.claimed), other = still.filter((r) => !r.claimed), unknown = rows.filter((r) => r.claimed && r.state === "unknown").length, oldest = (l: ClaimRow[]) => Math.min(...l.map((r) => r.since));
-	return mine.length || other.length || unknown ? { ...(mine.length && { todos: mine.length, since: oldest(mine) }), ...(other.length && { other: other.length, otherSince: oldest(other) }), ...(unknown && { unknown }) } : undefined;
+	const mine = stillOf(rows), unknown = rows.filter((r) => r.claimed && r.state === "unknown").length;
+	return mine.length || unknown ? { ...(mine.length && { todos: mine.length, since: Math.min(...mine.map((r) => r.since)) }), ...(unknown && { unknown }) } : undefined;
 }
-const count = (n: number) => (n === 1 ? "" : `${n} `), age = (n: number, since: number, now: number) => `${n === 1 ? "" : "up to "}${days(now - since)} d`;
 /** The same as text, for `/boss board` and `board_read`; the page has its own words (gui/board.ts). */
-export const claimsText = (c: ClaimSum, now: number): string => [c.todos && `${count(c.todos)}claimed, not worked, ${age(c.todos, c.since!, now)}`, c.other && `${count(c.other)}in progress, no change for ${age(c.other, c.otherSince!, now)}`, c.unknown && (c.todos || c.other) ? `${c.unknown} more claimed, not known` : (c.unknown || c.older) && "claimed work: not known"].filter(Boolean).join(" · ");
+export const claimsText = (c: ClaimSum, now: number): string => [c.todos && `${c.todos === 1 ? "" : `${c.todos} `}claimed, not worked, ${c.todos === 1 ? "" : "up to "}${days(now - c.since!)} d`, c.unknown && c.todos ? `${c.unknown} more claimed, not known` : (c.unknown || c.older) && "claimed work: not known"].filter(Boolean).join(" · ");
 /** The todos the stale reminder leaves out: those its main was asked about within the day. One that is only due stays in: its main may be one that cannot be asked now. */
 export const askedInstead = (rows: readonly ClaimRow[] | undefined, now: number): ReadonlySet<number> => new Set((rows ?? []).filter((r) => r.claimed && r.asked !== undefined && now - r.asked < DAY).map((r) => r.id));

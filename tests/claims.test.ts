@@ -258,17 +258,6 @@ test("a todo that moves to another main starts there with its own clock and is n
 	assert.deepEqual(judge(new Branch().list(NOW - HOUR, [row(7, { uid: uid(1), origin: { session: "s", id: 1 } })]).history(), world()).items, []);
 });
 
-test("a todo the stale reminder named within the day is not asked about yet; one it did not name is", () => {
-	const list = () => new Branch().list(NOW - 26 * HOUR, [1, 2, 3, 4, 5, 6].map((n) => row(n, n === 5 ? { metadata: { waitsOn: "the boss" } } : {})));
-	const told = (b: Branch, at: number, text: string) => b.add(at, { type: "custom_message", customType: "intercom_message", content: "x", details: { from: { id: "srv" }, message: { content: { text } } } });
-	const asked = (b: Branch) => { const h = b.history(); const q = question(judge(h, world()).items, h, NOW); return q && Object.keys(q.details.asked); };
-	const head = "[straw net from=sb kind=capacity_notice] capacity stale · main \"x\" · ";
-	assert.deepEqual(asked(told(list(), NOW - 3 * HOUR, `${head}1 open todo unanswered: #1 "MP-1 work" · idle`)), [2, 3, 4, 5, 6].map(uid));
-	assert.deepEqual(asked(told(list(), NOW - 3 * HOUR, `${head}5 open todos unanswered: #1 "a", #2 "b", #3 "c", +2 more · idle`)), [uid(5)], "the rest it counted too, but not the one that waited");
-	assert.equal(asked(told(list(), NOW - 25 * HOUR, `${head}1 open todo unanswered: #1 "a"`))?.length, 6, "a day later it is");
-	assert.equal(asked(told(list(), NOW - 3 * HOUR, `quoted: capacity stale · main "x" · #1 "a"`))?.length, 6, "a text that only quotes it");
-});
-
 test("a question to the boss that ended with its process stands open no longer", () => {
 	const b = old().call(NOW - 5 * DAY, "c1", "ask_user_question");
 	assert.equal(b.history().dialog, NOW - 5 * DAY);
@@ -303,7 +292,7 @@ test("the capacity field: read back as written, absent from an older session, ju
 	assert.deepEqual(readClaims([{ id: 0 }, 5, { id: 1, since: "x", state: "worked" }, { id: 2, since: 1, state: "other" }, { id: 3, since: 1, state: "worked", name: "a\u0007b", claimed: "yes", asked: -1, on: ["todo:x"] }]), [{ id: 3, since: 1, state: "worked", name: "ab" }]);
 	const on = { id: 1, since: 1, state: "waiting" as const, on: [`todo:${uid(2)}`, "todo:bbbbbbbb#7"] };
 	assert.deepEqual(readClaims([on, { ...on, on: ["train:x"] }, { ...on, on: "todo:bbbbbbbb#7" }]), [on, { id: 1, since: 1, state: "waiting" }, { id: 1, since: 1, state: "waiting" }]);
-	assert.deepEqual(sumClaims([{ id: 1, since: 5, state: "unworked", claimed: true }, { id: 2, since: 3, state: "lead", claimed: true }, { id: 3, since: 1, state: "unworked" }, { id: 4, since: 1, state: "unknown", claimed: true }, { id: 5, since: 1, state: "waiting", claimed: true }]), { todos: 2, since: 3, other: 1, otherSince: 1, unknown: 1 });
+	assert.deepEqual(sumClaims([{ id: 1, since: 5, state: "unworked", claimed: true }, { id: 2, since: 3, state: "lead", claimed: true }, { id: 3, since: 1, state: "unworked" }, { id: 4, since: 1, state: "unknown", claimed: true }, { id: 5, since: 1, state: "waiting", claimed: true }]), { todos: 2, since: 3, unknown: 1 });
 	assert.equal(sumClaims([{ id: 5, since: 1, state: "worked", claimed: true }]), undefined);
 	assert.deepEqual([...askedInstead([{ id: 1, since: 1, state: "unworked", claimed: true }, { id: 2, since: 1, state: "unworked", claimed: true, asked: NOW - 2 * DAY }, { id: 3, since: 1, state: "waiting", claimed: true, asked: NOW - HOUR }, { id: 4, since: 1, state: "unworked" }], NOW)], [3]);
 });

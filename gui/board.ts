@@ -68,8 +68,7 @@ const DAY = 86_400_000, days = (since: number, now: number) => String(Math.max(1
 /** A row's claimed todos nobody works on (docs/specs/2026-12-24-claims.md): `claimed, not worked, 6 d`; the days are counted here, so the snapshot does not move with them. */
 export const claimText = (c: ClaimSum, now: number, o?: Opts): string => [
 	...(c.todos ? [c.todos === 1 ? m.board_claim_one({ days: days(c.since!, now) }, o) : m.board_claim_many({ count: c.todos, days: days(c.since!, now) }, o)] : []),
-	...(c.other ? [c.other === 1 ? m.board_still_one({ days: days(c.otherSince!, now) }, o) : m.board_still_many({ count: c.other, days: days(c.otherSince!, now) }, o)] : []),
-	...(c.unknown && (c.todos || c.other) ? [m.board_claim_more({ count: c.unknown }, o)] : c.unknown || c.older ? [m.board_claim_unknown({}, o)] : [])].join(m.board_cap_sep({}, o));
+	...(c.unknown && c.todos ? [m.board_claim_more({ count: c.unknown }, o)] : c.unknown || c.older ? [m.board_claim_unknown({}, o)] : [])].join(m.board_cap_sep({}, o));
 const claimFacts = new WeakMap<HTMLElement, ClaimSum>();
 function claimChip(c: ClaimSum, now: number) { const el = h("span", { class: "board-claim", ...(c.todos ? { "data-late": "" } : {}) }, claimText(c, now)); claimFacts.set(el, c); return el; }
 // Keep the wait and its clock separate from the main's own board line; refresh the words in place like the line's age below.

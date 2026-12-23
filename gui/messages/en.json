@@ -1600,8 +1600,6 @@
 	"board_part_claimed": "{count} claimed, not worked",
 	"board_claim_one": "claimed, not worked, {days} d",
 	"board_claim_many": "{count} claimed, not worked, up to {days} d",
-	"board_still_one": "in progress, no change for {days} d",
-	"board_still_many": "{count} in progress, no change for up to {days} d",
 	"board_claim_unknown": "claimed work: not known",
 	"board_claim_more": "{count} more claimed, not known",
 	"board_snoozed": "snoozed until {time}: {why}",

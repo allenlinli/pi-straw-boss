@@ -296,8 +296,11 @@ test("departure: the session hands over its train todo of that train, and says s
 	assert.deepEqual([s.asked[0]![1].item, s.sent], [T, []]);
 	s.tasks[1] = { id: 7, uid: T, subject: "depart", status: "completed", metadata: { sb }, handedOver: { to: "train:2026-12-24-ha", receipt: "r", line: "l", at: at(5) } };
 	assert.deepEqual(s.todos.question(), { todos: true, links: ["train:2026-12-24-ha"] }, "it asks for the end of the train it went to");
-	await s.todos.answered({ moves: [move({ id: "again", item: undefined, find, fields })], landed: [{ link: "train:2026-12-24-ha", line: "train 1224ha ended", at: at(90) }] });
-	assert.deepEqual([s.asked.length, s.asked[1]![0], s.told.at(-1)!.said], [2, "todo:settle", { none: true }]);
+	await s.todos.answered({ moves: [move({ id: "again", item: undefined, find, fields: { ...fields, receipt: "opened as session y", at: at(20) } })], landed: [] });
+	assert.deepEqual([s.asked[1]![1].item, s.asked[1]![1].receipt], [T, "opened as session y"], "a train opened again before assembly has a session of its own, which the yard reads from here");
+	s.tasks.pop();
+	await s.todos.answered({ moves: [move({ id: "none", item: undefined, find, fields })], landed: [] });
+	assert.deepEqual([s.asked.length, s.told.at(-1)!.said], [2, { none: true }]);
 });
 
 test("a slip without a todo: the session finds the one that waited on the car, or says that none did", async () => {

@@ -81,7 +81,7 @@ export function createCarTodos(d: CarTodosDeps) {
 		const tasks = () => tasksOf(d.snapshot()), free = new Map<number, string>(), notes: string[] = [];
 		const released = (rows: readonly Row[] | undefined, line: string, own?: string) => { for (const r of rows ?? []) if (!own || r.uid !== own) free.set(r.id, line); };
 		for (const move of moves) {
-			const { find } = move, list = tasks(), item = !find ? move.item : ("train" in find ? list.find((t) => isOpen(t) && t.train?.project === find.project && t.train.code === find.train) : waitingOn(list, find.link, find.tickets))?.uid;
+			const { find } = move, list = tasks(), item = !find ? move.item : ("train" in find ? list.find((t) => (isOpen(t) || t.rides.includes(`train:${find.train}`)) && t.train?.project === find.project && t.train.code === find.train) : waitingOn(list, find.link, find.tickets))?.uid;
 			const tell = (said: MoveReport) => d.call({ cmd: "cars-moved", session: d.me(), move: move.id, said });
 			if (find && !item) { await tell({ none: true }); continue; }
 			// A successor that has not taken the list over yet cannot say anything of the todo.

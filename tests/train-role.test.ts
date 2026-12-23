@@ -85,6 +85,8 @@ const READERS: Record<string, () => Promise<void>> = {
 		assert.equal(row!.train!.id, train.id);
 		assert.match(row!.train!.now!, /assembling 1106m$/);
 		assert.match(g.opened[0]!, /^train train 1106m \(tab .*\) was opened for integ-acme; close it after its milestone report$/);
+		const own = await gatherMains({ run: world.herdr.runFor("wA:p7"), now: Date.now, sessions, boardDir: join(world.stateDir, "board"), workspace: { workspace_id: "wA", label: "Alpha" } as never, ledger: ledger.map((e) => ({ ...e, opened: { ...e.opened, train: undefined } })) as never });
+		assert.match(own.opened[0]!, /was opened for integ-acme; the work is its own, and it closes itself when it wraps$/, "a tower waits for no done report (docs/specs/2026-12-23-car-settle.md)");
 		const brief = buildBrief({ label: "Alpha", workspace: "wA", head: "Alpha", woken: "10:00", counts: { intercom: 1 }, identity: "tower", mains: g.rows, obligations: g.opened, digest: [], flags: [], tools: ["- x"] });
 		assert.match(brief, /train 1106m: train train 1106m \(/);
 		assert.match(brief, /; now: [^;]*assembling 1106m/);

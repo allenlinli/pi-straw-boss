@@ -54,7 +54,7 @@ export async function waitsPlan(stateDir: string, now: () => number): Promise<Wa
 		const session = fileId(record.file), list = todoSnapshot(record.file) as { tasks: Task[] } | undefined, moves: Moved[] = [];
 		if (!list) continue; // no todo list yet
 		const events = { emit: copyOf(list, moves), on: () => () => {} };
-		const mine = createCarTodos({ pi: { events, sendMessage: () => {} } as never, me: () => session, snapshot: () => list, call: async () => ({ ok: true }), say: () => {} });
+		const mine = createCarTodos({ pi: { events, sendMessage: () => {} } as never, me: () => session, importing: () => false, snapshot: () => list, call: async () => ({ ok: true }), say: () => {} });
 		await mine.answered(await todos.ask(session, mine.question().links));
 		if (moves.length) out.mains.push({ session, moves });
 	}

@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { writeCarry } from "../src/carry.ts";
+import { HOUR, type Main, main, MIN, scene, type Scene, SEC, settleDown, TOWER } from "./car-scene.ts";
+import { slipBlock } from "./train-guard-rig.ts";
+
+// docs/specs/2026-12-23-car-settle.md: what a car's sender still gets when it was away, slow, asleep or replaced at the wrong moment.
+
+const A = "a".repeat(40), B = "b".repeat(40), DAY = 24 * HOUR, open: Scene[] = [];
+afterEach(() => open.splice(0).forEach((t) => t.w.done()));
+async function world(...subjects: string[]) {
+	const t = await scene(), m = (open.push(t), await main(t));
+	for (const subject of subjects) await m.call({ action: "create", subject });
+	if (subjects.length) await m.call({ action: "update", id: 1, status: "in_progress" });
+	return { t, m };
+}
+/** A rotation up to the new session's first look, which comes before its import. */
+async function rotated(t: Scene, old: Main, id: string) {
+	old.record({ handedOver: { at: t.w.now(), to: id, rotated: true } });
+	writeCarry(t.w.stateDir, id, { from: old.id, fromFile: old.file, at: t.w.now() });
+	t.heirs[old.id] = id; t.live.delete(old.id);
+	return main(t, id);
+}
+const status = (m: Main) => m.tasks().map((x) => `#${x.id} ${x.status}`), toTower = (t: Scene) => t.sent.filter((s) => s.to === TOWER);
+
+test("R4-F004 a landing around a rotation: the steps wait for the import, which finds the list still empty", async () => {
+	const { t, m } = await world("T-15 the fix", "something else");
+	m.send(A, { todo: "#1", then: "check ws01" });
+	await t.set("received", A); await settleDown(t, [m]);
+	await t.set("landed", A);
+	const next = await rotated(t, m, "sess-next-1");
+	await next.look();
+	assert.deepEqual(next.tasks(), []);
+	await next.call({ action: "import", session: m.file });
+	next.record();
+	await settleDown(t, [next]);
+	assert.deepEqual(status(next), ["#1 completed", "#2 pending", "#3 pending"]);
+	assert.match(next.task(3).description!, /check ws01/);
+	assert.match(t.sent.filter((s) => s.to === next.id).at(-1)!.text, /What you still do is todo #3/);
+});
+test("R4-F004 a predecessor's list that never comes holds the steps up for half an hour, not for ever", async () => {
+	const { t, m } = await world("T-15 the fix");
+	m.send(A, { todo: "#1", then: "check ws01" });
+	await t.set("received", A); await settleDown(t, [m]);
+	await t.set("landed", A);
+	const next = await rotated(t, m, "sess-next-1");
+	await next.look(); t.w.tick(31 * MIN); await next.look();
+	assert.match(next.tasks()[0]!.description!, /check ws01/);
+});

@@ -22,6 +22,8 @@ export interface CarTodosDeps {
 	/** The latest todo snapshot of this session's branch. */
 	snapshot(): unknown;
 	call: ServerCall;
+	/** Whether the list this session takes over is still to be imported (carry.ts). */
+	importing(): boolean;
 	/** Tells the person at the session, without a line in its file. */
 	say(text: string): void;
 }
@@ -83,6 +85,8 @@ export function createCarTodos(d: CarTodosDeps) {
 		for (const move of moves) {
 			const { find } = move, list = tasks(), found = !find ? undefined : "train" in find ? list.find((t) => (isOpen(t) || t.rides.includes(`train:${find.train}`)) && t.train?.project === find.project && t.train.code === find.train) : waitingOn(list, find.link, find.tickets), item = find ? found?.uid : move.item;
 			const tell = (said: MoveReport) => d.call({ cmd: "cars-moved", session: d.me(), move: move.id, said });
+			// A todo made before the import would be in its way: the ledger imports only into an empty list, and asks no guard for these writes.
+			if (move.event === "todo:follow-up" && d.importing()) continue;
 			if (find && !item) { await tell({ none: true }); continue; }
 			// A successor that has not taken the list over yet cannot say anything of the todo.
 			if (item && !move.own && !list.some((t) => t.uid === item)) continue;

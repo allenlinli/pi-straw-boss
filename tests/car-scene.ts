@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { capTasksOf } from "../src/capacity.ts";
+import { endCarry, owesCarry } from "../src/carry.ts";
 import { createCarTodos } from "../src/cartodo.ts";
 import { keepCars, registerPoolFence } from "../src/pool/fence.ts";
 import { claimItem, poolKey, postItem, readItem, readItems } from "../src/pool/store.ts";
@@ -74,9 +75,9 @@ export async function main(t: Scene, id = COORD) {
 	registerPoolFence({ pi: { events }, cfg: { now: w.now, cwd: () => t.project }, guiDir: w.stateDir, me: () => id } as never);
 	const file = join(w.root, "journals", `2026-11-07T00-00-00-000Z_${id}.jsonl`), scan = snapshotScan(), snapshot = () => scan(entries as never), msgs: string[] = [];
 	mkdirSync(dirname(file), { recursive: true });
-	const call = async (params: object): Promise<void> => { const r = await tools.get("todo").execute("c", params, undefined, undefined, { cwd: t.project }); if (r.isError) throw new Error(r.content[0].text); };
+	const call = async (params: object): Promise<void> => { const r = await tools.get("todo").execute("c", params, undefined, undefined, { cwd: t.project }); if (r.isError) throw new Error(r.content[0].text); if ("session" in params) endCarry(w.stateDir, id); };
 	const net = { lose: 0 };
-	const todos = createCarTodos({ me: () => id, snapshot, say: () => {}, call: (r) => (r.cmd === "cars-moved" && net.lose-- > 0 ? Promise.resolve(undefined) : w.call(r)) as never, pi: { events, sendMessage: (m: { content: string }) => void msgs.push(m.content) } as never });
+	const todos = createCarTodos({ me: () => id, snapshot, importing: () => owesCarry(w.stateDir, id, w.now()), say: () => {}, call: (r) => (r.cmd === "cars-moved" && net.lose-- > 0 ? Promise.resolve(undefined) : w.call(r)) as never, pi: { events, sendMessage: (m: { content: string }) => void msgs.push(m.content) } as never });
 	const tasks = () => ((snapshot() as { tasks?: Task[] } | undefined)?.tasks ?? []), task = (n: number) => tasks().find((x) => x.id === n)!;
 	/** Its file and its role record, as a session that is there, or ended without a wrap, has them. */
 	const record = (over: object = {}) => {

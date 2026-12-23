@@ -56,6 +56,8 @@ export function handedTasks(state: string, c: LedgerChange, adopted: (file: stri
 		return isSnapshotV1(snapshot) ? snapshot.tasks : [];
 	} catch { return []; }
 }
+/** Whether `to` still has a list to import: until then its own is empty, and must stay so. */
+export const owesCarry = (guiDir: string, to: string, now: number): boolean => ((c) => c !== undefined && now - c.at <= CARRY_MS)(readCarry(guiDir, to));
 export const endCarry = (guiDir: string, to: string) => void (safe(to) && rmSync(fileOf(carryDir(guiDir), to), { force: true }));
 /** The heir mark of a handover under way: `to` is the lineage head of `from` until `handedOver` is written or the open fails (§5 G5). */
 export function writeHeir(guiDir: string, from: string, to: string, at: number): void {

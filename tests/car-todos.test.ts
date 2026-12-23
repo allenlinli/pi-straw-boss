@@ -290,7 +290,7 @@ type Answer = Record<string, unknown> | undefined;
 function session(answer: (event: string, request: Record<string, unknown>) => Answer, tasks: Record<string, unknown>[] = [{ id: 3, uid: T, subject: "the fix", status: "in_progress" }, { id: 5, uid: T2, subject: "use the fix", status: "pending" }]) {
 	const asked: [string, Record<string, unknown>][] = [], told: Record<string, unknown>[] = [], sent: { message: Record<string, unknown>; options: unknown }[] = [], said: string[] = [], order: string[] = [];
 	const todos = createCarTodos({
-		me: () => ME, snapshot: () => ({ v: 1, tasks }), say: (t) => void said.push(t),
+		me: () => ME, importing: () => false, snapshot: () => ({ v: 1, tasks }), say: (t) => void said.push(t),
 		call: async (request) => (told.push(request), order.push("told"), { ok: true }),
 		pi: {
 			events: { on: () => () => {}, emit: (event: string, request: unknown) => { const r = request as Record<string, unknown>, a = answer(event, r); if (r.link === undefined && r.to === undefined) return void (a && (r.out = Promise.resolve({ ok: false, code: "invalid" }))); asked.push([event, { ...r }]); order.push("ledger"); if (a) r.out = Promise.resolve(a); } },

@@ -51,6 +51,15 @@ async function setup(o: { store?: boolean; successor?: (id: string) => string; d
 	const status = () => noticeStatus(w.book.read("acme")[0]!.notice, "received");
 	return { w, ic, sender, status };
 }
+/** A car that came back, its receipt told: a state somebody must act on, so it reaches the tower when nobody else can be told. */
+async function returned(o: Parameters<typeof setup>[0] = {}) {
+	const t = await setup(o), { sessions } = t.ic;
+	await t.sender.tick();
+	await t.w.train.set({ car: { head: SHA_A }, state: "returned", fields: { reason: "gate red" } });
+	t.ic.sent = [];
+	t.ic.sessions = sessions;
+	return { ...t, status: () => noticeStatus(t.w.book.read("acme")[0]!.notice, "returned") };
+}
 const SECOND = 1000;
 
 test("the first notice for an old open receipt still reaches its coordinator", async () => {
@@ -86,7 +95,7 @@ for (const state of ["returned", "dropped", "landed"] as const) test(`after wrap
 	assert.deepEqual(noticeSatisfied(w.book.read("acme"), ["T-15"], state), [], "the train's notice gate passes");
 });
 
-for (const state of ["returned", "dropped", "landed"] as const) test(`restart without wrap: only ${state} reaches the tower, once`, async () => {
+for (const state of ["returned", "dropped", "landed"] as const) test(`restart without wrap: ${state} reaches the tower once if somebody must act on it, else the logbook`, async () => {
 	const { w, ic, sender, status } = await setup({ store: true });
 	await sender.tick();
 	assert.equal(status().kind, "delivered");
@@ -118,11 +127,14 @@ for (const state of ["returned", "dropped", "landed"] as const) test(`restart wi
 	await notices.tick();
 	w.tick(2 * AWAY_MS);
 	await notices.tick();
+	assert.deepEqual(noticeSatisfied(book.read("acme"), ["T-15"], state), []);
+	if (state === "landed") {
+		assert.deepEqual([ic.sent, readBook(w.dir, w.now()).entries.map(r => r.kind)], [[], ["milestone"]], "a landing without steps of its sender wakes nobody (car settle, 2026-12-23)");
+		return;
+	}
 	assert.deepEqual(ic.sent.map(s => [s.to, fieldsOf(s.text)?.why]), [["sb-tower-wa", "blocked"]]);
 	const text = ic.sent[0]!.text;
-	assert.ok(text.includes(state) && text.includes("T-15"), text);
-	if (state !== "landed") for (const word of [SHA_A, "rework needed", "Route rework to the main covering the topic, or open one."]) assert.ok(text.includes(word), text);
-	assert.deepEqual(noticeSatisfied(book.read("acme"), ["T-15"], state), []);
+	for (const word of [state, "T-15", SHA_A, "rework needed", "Route rework to the main covering the topic, or open one."]) assert.ok(text.includes(word), text);
 });
 
 async function ended(state: TerminalState) {
@@ -212,12 +224,13 @@ for (const state of ["returned", "dropped", "landed"] as const) for (const route
 		await notices.tick();
 		w.tick(AWAY_MS);
 		await notices.tick();
-		if (route === "tower returns") {
+		// Nobody is left who must act on a landing: the logbook has it, and the tower is not woken.
+		const milestone = state === "landed" && route !== "coordinator" && route !== "successor";
+		if (route === "tower returns" && !milestone) {
 			assert.ok((await gate()).length);
 			w.tick(2 * AWAY_MS);
 			await notices.tick();
 		}
-		const milestone = route === "wrapped" && state === "landed";
 		const target = route === "coordinator" ? COORD : route === "successor" ? SUCC : "sb-tower-wa";
 		const expected = milestone ? [] : route === "tower returns" ? [target, target] : [target];
 		assert.deepEqual(ic.sent.map(s => s.to), expected);
@@ -318,7 +331,7 @@ test("a coordinator that is a subagent session is reached by the id the slip nam
 });
 
 test("queued, a failure, and an unknown outcome are not delivered: tried again at 30 s, 2 min and 5 min, then the tower is told once and the wait ends (escalated)", async () => {
-	const { w, ic, sender, status } = await setup();
+	const { w, ic, sender, status } = await returned();
 	ic.answers = [{ delivered: true, delivery: "queued" }, { delivered: false, delivery: "failed", reason: "session gone" }, { delivered: false, delivery: "unknown", reason: "no answer" }, { delivered: true, delivery: "queued" }];
 	await sender.tick();
 	assert.equal(ic.to(COORD).length, 1);
@@ -343,11 +356,11 @@ test("queued, a failure, and an unknown outcome are not delivered: tried again a
 	const tower = ic.to("sb-tower-wa");
 	assert.equal(tower.length, 1, "one blocked call");
 	const fields = fieldsOf(tower[0]!.text)!;
-	assert.deepEqual([fields.kind, fields.why, fields.reply, fields.from, fields.id], ["call_tower", "blocked", "none", "integ acme", INTEG]);
-	assert.match(tower[0]!.text, /car T-15 is received \(acme\/web\) and its coordinator sess-coord-1 could not be told: 4 sends were not delivered \(last: queued\)\. The notice: received: your car T-15/);
-	assert.match(tower[0]!.text, /\. Complete the car todo with this receipt as evidence only if landing was its last step\..*boss_wrap.*car and head\.$/, "the tower relays the notice with its next step (RV-F002)");
+	assert.deepEqual([fields.kind, fields.why, fields.reply, fields.from, fields.id], ["call_tower", "blocked", "none", "train 1106m", "sess-train-1"]);
+	assert.match(tower[0]!.text, /car T-15 is returned \(acme\/web\) and its coordinator sess-coord-1 could not be told: 4 sends were not delivered \(last: queued\)\. The notice: returned: your car T-15/);
+	assert.match(tower[0]!.text, /\. Rework the car, then send a new car slip\.$/, "the tower relays the notice with its next step (RV-F002)");
 	assert.equal(status().kind, "escalated");
-	assert.deepEqual(noticeSatisfied([w.book.read("acme")[0]!], ["T-15"], "returned"), ["sb: car T-15 has no terminal state yet"]);
+	assert.deepEqual(noticeSatisfied([w.book.read("acme")[0]!], ["T-15"], "returned"), []);
 	w.tick(3600 * SECOND);
 	await sender.tick();
 	assert.equal(ic.to(COORD).length, 4, "no fifth send");
@@ -355,7 +368,7 @@ test("queued, a failure, and an unknown outcome are not delivered: tried again a
 });
 
 test("a coordinator that is not live: one blocked to the tower naming the car, the state and the coordinator's id; escalated is recorded; coming back live it still gets the notice, once", async () => {
-	const { w, ic, sender, status } = await setup();
+	const { w, ic, sender, status } = await returned();
 	ic.sessions = [{ id: "sb-tower-wa" }];
 	await sender.tick();
 	assert.equal(ic.to(COORD).length, 0, "nothing sent to a session that is not there");
@@ -364,7 +377,7 @@ test("a coordinator that is not live: one blocked to the tower naming the car, t
 	await sender.tick();
 	const tower = ic.to("sb-tower-wa");
 	assert.equal(tower.length, 1);
-	assert.match(tower[0]!.text, /car T-15 is received \(acme\/web\) and its coordinator sess-coord-1 could not be told: coordinator sess-coord-1 is not live/);
+	assert.match(tower[0]!.text, /car T-15 is returned \(acme\/web\) and its coordinator sess-coord-1 could not be told: coordinator sess-coord-1 is not live/);
 	assert.equal(status().kind, "escalated");
 	for (let i = 0; i < 5; i++) (w.tick(60 * SECOND), await sender.tick());
 	assert.equal(ic.to("sb-tower-wa").length, 1, "once");
@@ -373,7 +386,7 @@ test("a coordinator that is not live: one blocked to the tower naming the car, t
 	w.tick(10 * 60 * SECOND);
 	await sender.tick();
 	assert.equal(ic.to(COORD).length, 1);
-	assert.deepEqual(w.book.read("acme")[0]!.notice!.states.received!.deliveredAt !== undefined, true);
+	assert.deepEqual(w.book.read("acme")[0]!.notice!.states.returned!.deliveredAt !== undefined, true);
 	assert.equal(status().kind, "delivered");
 	await sender.tick();
 	assert.equal(ic.to(COORD).length, 1, "once");
@@ -400,7 +413,7 @@ test("a coordinator that is not live, whose work a live successor took over: the
 });
 
 test("a successor that does not take the notice, or the direct path off for slips, leaves the notice to the tower as before", async () => {
-	const failing = await setup({ successor: (id) => (id === COORD ? SUCC : id), direct: () => true });
+	const failing = await returned({ successor: (id) => (id === COORD ? SUCC : id), direct: () => true });
 	failing.ic.sessions = [{ id: SUCC }, { id: "sb-tower-wa" }];
 	failing.ic.answers = [{ delivered: false, delivery: "failed", reason: "gone" }];
 	await failing.sender.tick();
@@ -410,7 +423,7 @@ test("a successor that does not take the notice, or the direct path off for slip
 	assert.equal(failing.ic.to("sb-tower-wa").length, 1, "the tower is told");
 	assert.match(failing.ic.to("sb-tower-wa")[0]!.text, /could not be told: coordinator sess-coord-1 is not live; its successor sess-succ-1 did not take it \(gone\)/);
 	assert.equal(failing.status().kind, "escalated");
-	const off = await setup({ successor: (id) => (id === COORD ? SUCC : id), direct: () => false });
+	const off = await returned({ successor: (id) => (id === COORD ? SUCC : id), direct: () => false });
 	off.ic.sessions = [{ id: SUCC }, { id: "sb-tower-wa" }];
 	await off.sender.tick();
 	off.w.tick(30 * SECOND);
@@ -420,7 +433,7 @@ test("a successor that does not take the notice, or the direct path off for slip
 });
 
 test("the broker cannot be asked: nothing is recorded and nothing is escalated; a tower that does not take the call is asked again 30 s later", async () => {
-	const { w, ic, sender, status } = await setup();
+	const { w, ic, sender, status } = await returned();
 	ic.listing = new Error("not connected");
 	await sender.tick();
 	assert.deepEqual([ic.sent.length, status()], [0, { kind: "pending", attempts: 0 }]);
@@ -440,6 +453,18 @@ test("the broker cannot be asked: nothing is recorded and nothing is escalated; 
 	await sender.tick();
 	assert.equal(ic.to("sb-tower-wa").length, 2);
 	assert.equal(status().kind, "escalated");
+});
+
+test("a receipt whose sender is away wakes nobody: no gate waits for it any more, and a sender that comes back still hears it, once (car settle, 2026-12-23)", async () => {
+	const { w, ic, sender, status } = await setup();
+	ic.sessions = [{ id: "sb-tower-wa" }];
+	await sender.tick();
+	assert.equal(status().kind, "pending", "one look that misses it says nothing");
+	for (let i = 0; i < 5; i++) (w.tick(60 * SECOND), await sender.tick());
+	assert.deepEqual([ic.sent, status().kind, receivedTold(w.book.read("acme"), { app: "web", head: SHA_A, ticket: "T-15" })], [[], "recorded", []]);
+	ic.sessions = [{ id: COORD }];
+	for (let i = 0; i < 3; i++) (w.tick(10 * 60 * SECOND), await sender.tick());
+	assert.deepEqual([ic.sent.map((s) => s.to), status().kind], [[COORD], "delivered"]);
 });
 
 test("B6: a retry after an unknown or queued outcome reuses the message id, so the receiver drops a copy it already has; a fresh id comes only after failed", async () => {

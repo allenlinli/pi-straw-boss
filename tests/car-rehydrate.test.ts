@@ -318,7 +318,7 @@ test("a successor opens a train from the receipt alone and that train can land i
 	assert.deepEqual(book.viewOf("acme", "web", SHA_A)?.file.states.map(s => s.by.session), [INTEG, TRAIN]);
 });
 
-for (const state of ["returned", "dropped", "landed"] as const) test(`successor wait after restart: ${state} reaches the tower once`, async () => {
+for (const state of ["returned", "dropped", "landed"] as const) test(`successor wait after restart: ${state} ${state === "landed" ? "wakes nobody" : "reaches the tower once"}`, async () => {
 	const { w, book } = await restarted(0, false);
 	const { look, deps, client } = takeover(w);
 	await look.tick();
@@ -348,8 +348,8 @@ for (const state of ["returned", "dropped", "landed"] as const) test(`successor 
 	w.tick(AWAY_MS);
 	await sender.tick(); await watch.tick(); await watch.end();
 	assert.equal(watch.size(), 0);
-	assert.equal(calls.length, 1);
-	assert.ok(calls[0]!.includes(state) && !calls[0]!.includes("cannot confirm"), calls[0]);
+	assert.equal(calls.length, state === "landed" ? 0 : 1);
+	if (calls.length) assert.ok(calls[0]!.includes(state) && !calls[0]!.includes("cannot confirm"), calls[0]);
 	const views = await client.read("acme");
 	assert.deepEqual(views.map(v => [v.unconfirmed, v.terminalNotice?.state, v.terminalNotice?.settled]), [["restart", state, true]]);
 });

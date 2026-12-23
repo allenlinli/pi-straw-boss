@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+import { poolKey, readItems } from "../src/pool/store.ts";
+import { CarBook } from "../src/server/carbook.ts";
+import { CarNotices, type Intercom } from "../src/server/carnotices.ts";
+import { postSteps } from "../src/server/carsteps.ts";
+import { CarTodos, type Move } from "../src/server/cartodos.ts";
+import { readBook } from "../src/server/logbook.ts";
+import { slipBlock } from "./train-guard-rig.ts";
+import { type CarWorld, carWorld, COORD, INTEG, repo } from "./train-car-rig.ts";
+import { SHA_A } from "./train-fixtures.ts";
+
+// The table of docs/specs/2026-12-23-car-settle.md over the real car book, its commands and its notice sender: what the sender of a car hears of each state, and what becomes of its todo.
+
+const T = "t_k7wrx2jzfq", SECOND = 1000, SUCC = "sess-succ-1";
+const worlds: CarWorld[] = [];
+afterEach(() => worlds.splice(0).forEach((w) => w.done()));
+type Sent = { to: string; text: string; noWake?: boolean };
+
+/** A car of COORD's todo, forwarded and received. `then`: the slip's lines after the landing. */
+async function world(o: { then?: string[]; todo?: string; successor?: Record<string, string>; pool?: boolean } = {}) {
+	const w = carWorld({ store: true }), sent: Sent[] = [], wrapped = new Set<string>();
+	worlds.push(w);
+	repo(w);
+	await w.opened();
+	const live = new Set([COORD, INTEG, "sb-tower-wa"]);
+	const intercom = { listSessions: async () => [...live].map((id) => ({ id })), send: async (to: string, m: { text: string; noWake?: boolean }) => (sent.push({ to, text: m.text.replace(/^\[[^\n]*?\] /, ""), ...(m.noWake ? { noWake: true } : {}) }), { id: "m", delivered: true, delivery: "socket_delivered" }) } as unknown as Intercom;
+	const checkout = join(w.root, "project");
+	mkdirSync(checkout, { recursive: true });
+	const successor = (id: string) => o.successor?.[id] ?? id;
+	const start = (book: CarBook) => {
+		w.cars.book = book;
+		const todos = (w.cars.todos = new CarTodos({ book, now: w.now, successor }));
+		return new CarNotices({ book, todos, successor, now: w.now, intercom: () => intercom, tower: () => "sb-tower-wa", wrap: { ended: async (id) => wrapped.has(id), logDir: w.dir }, post: async (file, entry) => postSteps(w.stateDir, o.pool === false ? undefined : checkout, file, entry, `session:${file.coordinator}`, w.now()) });
+	};
+	let notices = start(w.book);
+	w.tick(60 * SECOND); // the sessions have had their time to ask since the start
+	const text = [slipBlock({ head: SHA_A }), ...(o.todo === undefined ? [`todo: ${T}`] : o.todo ? [`todo: ${o.todo}`] : []), ...(o.then ?? []).map((s) => `then: ${s}`)].join("\n");
+	w.cars.book.noteForward({ fwd: "e".repeat(16), from: COORD, to: [INTEG], text });
+	const ask = async (session = COORD) => (await w.call({ cmd: "cars-rows", session, todos: true, links: [] })) as unknown as { ok: boolean; moves: Move[] };
+	/** A session with the new sb: asks, makes each move, and says so. */
+	const work = async (session = COORD, id = 3) => { const { moves } = await ask(session); for (const m of moves) await w.call({ cmd: "cars-moved", session, move: m.id, said: { ok: true, id: m.event === "todo:follow-up" ? 9 : id, uid: T } }); return moves.map((m) => m.event); };
+	const evidence = `${w.root}/red`;
+	w.freeze(evidence);
+	const set = async (state: "received" | "returned" | "dropped" | "landed") => state === "received"
+		? w.integ.set({ car: { project: "acme", head: SHA_A }, state, fields: { train: "2026-11-06-m", departs: "next train" } })
+		: (state === "landed" && w.merged(repo(w).pushed), w.train.set({ car: { head: SHA_A }, state, fields: state === "landed" ? { version: "1.68.0", commit: repo(w).pushed } : state === "returned" ? { reason: "gate red" } : { reason: "gate red", round: 1, evidence } }));
+	const tick = async (ms = 0) => { w.tick(ms); await notices.tick(); };
+	const file = () => w.cars.book.read("acme")[0]!.file;
+	return { w, sent, wrapped, live, checkout, ask, work, set, tick, file, start: async () => { w.cars.book.flush(); const book = new CarBook(w.deps as never); await book.restored; notices = start(book); w.tick(60 * SECOND); return book; } };
+}
+
+test("received: the sender is told nothing until its todo moved, then in a note that wakes nobody", async () => {
+	const t = await world();
+	await t.ask();
+	await t.set("received");
+	await t.tick();
+	assert.equal(t.sent.length, 0, "the todo first");
+	assert.deepEqual(await t.work(), ["todo:hand-over"]);
+	await t.tick();
+	assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), [[COORD, true]]);
+	assert.match(t.sent[0]!.text, /^received: your car T-15 .* rides train 1106m.*\. Todo #3 is handed over with it; a return opens it again\./);
+});
+
+test("landed without steps: the sender gets no message, and no gate waits for one", async () => {
+	for (const then of [[], ["none"]]) {
+		const t = await world({ then });
+		await t.set("received"); await t.work(); await t.tick();
+		t.sent.length = 0;
+		await t.set("landed");
+		await t.tick();
+		assert.deepEqual(await t.work(), ["todo:settle"], "its dependents are let go on, whatever follows");
+		for (let i = 0; i < 4; i++) { await t.ask(); await t.tick(30 * SECOND); }
+		assert.deepEqual(t.sent, []);
+		assert.ok(t.w.cars.book.read("acme")[0]!.notice!.states.landed!.recordedAt);
+		assert.deepEqual(t.w.cars.todos!.open(t.file()), []);
+	}
+});
+
+test("landed with steps: they are a new todo first, then the sender is woken once with its number", async () => {
+	const t = await world({ then: ["check ws01", "close T-15"] });
+	await t.set("received"); await t.work(); await t.tick();
+	t.sent.length = 0;
+	await t.set("landed");
+	await t.tick();
+	assert.equal(t.sent.length, 0);
+	assert.deepEqual(await t.work(), ["todo:settle", "todo:follow-up"]);
+	await t.tick(); await t.tick(60 * SECOND);
+	assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), [[COORD, undefined]]);
+	assert.match(t.sent[0]!.text, /^landed in 1\.68\.0, your commit is .*\. What you still do is todo #9\.$/);
+});
+
+for (const state of ["returned", "dropped"] as const) test(`${state}: the todo is open again, and the sender is woken with the reason; a session that does not answer is woken after a minute all the same`, async () => {
+	const t = await world();
+	await t.set("received"); await t.work(); await t.tick();
+	t.sent.length = 0;
+	await t.set(state);
+	await t.tick();
+	assert.equal(t.sent.length, 0);
+	assert.deepEqual(await t.work(), ["todo:reopen"]);
+	await t.tick();
+	assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), [[COORD, undefined]]);
+	assert.match(t.sent[0]!.text, /gate red.*\. Rework the car, then send a new car slip\. Todo #3 is open again\.$/);
+	const slow = await world();
+	await slow.set("received"); await slow.work(); await slow.tick();
+	slow.sent.length = 0;
+	await slow.set(state);
+	for (let i = 0; i < 4; i++) { await slow.ask(); await slow.tick(20 * SECOND); }
+	assert.deepEqual([slow.sent.length, slow.sent[0]!.noWake], [1, undefined], "never silenced");
+	assert.deepEqual((await slow.ask()).moves.map((m) => [m.event, m.late]), [["todo:reopen", true]], "and the todo still moves when the session can");
+});
+
+test("a session without the new sb is told as before, each state with a wake, its steps in the words", async () => {
+	const t = await world({ then: ["check ws01"] });
+	await t.set("received"); await t.tick();
+	await t.set("landed"); await t.tick();
+	assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), [[COORD, undefined], [COORD, undefined]]);
+	assert.match(t.sent[0]!.text, /Complete the car todo with this receipt as evidence/);
+	assert.match(t.sent[1]!.text, /You still do: check ws01$/);
+});
+
+for (const end of ["wrapped", "died"] as const) test(`a sender that ${end}: a landing wakes nobody; its steps are one pool item, and a return goes to the tower`, async () => {
+	const gone = async (o: Parameters<typeof world>[0]) => {
+		const t = await world(o);
+		await t.set("received"); await t.work(); await t.tick();
+		t.sent.length = 0;
+		t.live.delete(COORD);
+		if (end === "wrapped") t.wrapped.add(COORD);
+		return t;
+	};
+	const settle = async (t: Awaited<ReturnType<typeof gone>>) => { for (let i = 0; i < 4; i++) await t.tick(60 * SECOND); };
+	const items = (t: Awaited<ReturnType<typeof gone>>) => readItems(t.w.stateDir, poolKey(t.checkout).key);
+
+	const none = await gone({ then: [] });
+	await none.set("landed"); await settle(none);
+	assert.deepEqual([none.sent, items(none), readBook(none.w.dir, none.w.now()).entries.length], [[], [], 1]);
+
+	const steps = await gone({ then: ["check ws01", "close T-15"] });
+	await steps.set("landed"); await settle(steps);
+	assert.deepEqual(steps.sent, []);
+	assert.deepEqual(items(steps).map((x) => [x.state, x.task.subject, x.posted.by]), [["open", "After T-15 landed: check ws01", `session:${COORD}`]]);
+	assert.match(String(items(steps)[0]!.task.description), /^web landed 1\.68\.0 @ .*\ncheck ws01\nclose T-15$/);
+	steps.live.add(COORD); steps.wrapped.clear();
+	assert.ok(!(await steps.ask()).moves.some((m) => m.event === "todo:follow-up"), "a sender that comes back does not get them too");
+
+	const full = await gone({ then: ["check ws01"], pool: false });
+	await full.set("landed"); await settle(full);
+	assert.deepEqual(full.sent.map((s) => s.to), ["sb-tower-wa"], "no pool: the tower routes the steps");
+	assert.match(full.sent[0]!.text, /check ws01/);
+
+	const back = await gone({});
+	await back.set("returned"); await settle(back);
+	assert.deepEqual(back.sent.map((s) => s.to), ["sb-tower-wa"]);
+	assert.match(back.sent[0]!.text, /gate red/);
+});
+
+test("a successor that took the list over gets the moves and the words", async () => {
+	const t = await world({ successor: { [COORD]: SUCC }, then: ["check ws01"] });
+	await t.set("received"); await t.work(); await t.tick();
+	t.sent.length = 0;
+	t.live.delete(COORD); t.live.add(SUCC);
+	await t.set("landed");
+	assert.deepEqual(await t.work(SUCC), ["todo:settle", "todo:follow-up"]);
+	for (let i = 0; i < 3; i++) { await t.ask(SUCC); await t.tick(30 * SECOND); }
+	assert.deepEqual(t.sent.map((s) => [s.to, s.noWake]), [[SUCC, undefined]]);
+	assert.match(t.sent[0]!.text, /whose work you took over: landed in 1\.68\.0.*What you still do is todo #9\.$/);
+});
+
+test("a server restart loses no move and repeats none", async () => {
+	const t = await world({ then: ["check ws01"] });
+	await t.set("received"); await t.work(); await t.tick();
+	await t.set("landed");
+	const settled = (await t.ask()).moves.find((m) => m.event === "todo:settle")!;
+	await t.w.call({ cmd: "cars-moved", session: COORD, move: settled.id, said: { ok: true, id: 3, uid: T } });
+	await t.start();
+	assert.deepEqual((await t.ask()).moves.map((m) => m.event), ["todo:follow-up"], "what was done is kept with the car, what was not is offered again");
+	await t.work();
+	t.sent.length = 0;
+	await t.tick();
+	assert.match(t.sent[0]!.text, /todo #9/);
+	await t.start();
+	assert.deepEqual((await t.ask()).moves, []);
+});

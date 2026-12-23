@@ -8,10 +8,11 @@ import { join as joinTrain, type Joined, joining, tellJoined } from "./carjoin.t
 import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontext.ts";
 import { isAbsolute, join } from "node:path";
 import { trainRestartRule } from "./carrestartrule.ts";
+import type { TodoLife } from "./cartodos.ts";
 import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
-import { addState, type CarFile, carFileName, type CarState, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
+import { addState, type CarFile, carFileName, type CarState, type CarTodo, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { slipBlocks, slipLines } from "../train/accept.ts";
 import { openHeads } from "../train/takeback.ts";
@@ -72,6 +73,12 @@ export class CarBook {
 	onState(fn: () => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 	/** Only confirmed current lives; archived rides and unconfirmed restart history are not board facts. */
 	waitCars(): CarFile[] { return [...this.cars.values()].flatMap(held => [...held].flatMap(([k, h]) => k.includes(PAST) ? [] : [h.file])); }
+	/** Where the car of a `car:` link is, a car the start took back too: still riding, home with the reason, or landed; undefined for one this book does not know (any more). */
+	fate(link: string): "rides" | "landed" | { back: string } | undefined {
+		const head = link.replace(/^car:/, ""), known = [...this.waitCars().map((file) => ({ file, endedAt: undefined })), ...[...this.unconfirmed.values()].map((u) => ({ file: u.delivery?.file ?? u.file, endedAt: u.endedAt }))].filter(({ file }) => file.car.head.startsWith(head));
+		const ends = known.map(({ file, endedAt }) => endOf(file) ?? (endedAt ? undefined : "rides" as const)), back = ends.find((e): e is StateEntry => typeof e === "object" && e.state !== "landed");
+		return ends.includes("rides") ? "rides" : back ? { back: `${back.state}: ${String(back.reason)}` } : known.length ? "landed" : undefined;
+	}
 	private readonly registration: CarRegistration;
 	private forwards: ForwardRecord[] = [];
 	private readonly landing: CarLanding;
@@ -367,6 +374,22 @@ export class CarBook {
 		this.dirty();
 	}
 
+	/** Every life with its notices, the ended ones a start took back too, and the forwards: what the sender's todos are moved by (cartodos.ts). No copy: read only. */
+	todoRead(): { lives: TodoLife[]; forwards: readonly ForwardRecord[] } {
+		const own = [...this.cars].flatMap(([project, held]) => [...held].map(([key, h]) => ({ project, key, file: h.file, ...(h.notice ? { notice: h.notice } : {}) })));
+		return { forwards: this.forwards, lives: [...own, ...[...this.unconfirmed.values()].flatMap((u) => (u.delivery ? [{ project: u.project, key: u.key, ...u.delivery }] : []))] };
+	}
+	/** Changes what is kept of the sender's todo on the life `entry` was set in. */
+	updateTodo(project: string, key: string, entry: StateEntry, change: (todo: CarTodo) => void): void {
+		const life = this.lifeOf(project, key.split(PAST)[0]!, entry) ?? this.lifeOf(project, key, entry);
+		if (!life) return;
+		const [at, held] = life, notice: NoticeRecord = held.notice ?? { v: 1, states: {} };
+		change((notice.todo ??= { done: {} }));
+		held.notice = notice;
+		this.writeCar(project, at ?? carFileName(held.file.app, held.file.car.head), held, at === undefined);
+		this.dirty();
+	}
+
 	/**
 	 * Sets are taken one at a time. The git check at `received` (`unlanded`, a fetch of the base) runs before the request joins that queue, since it reads nothing the book holds: a train's `landed` behind a few receipts is not held up by their fetches
 	 * (car-forward-F002). Inside the queue the check runs again only when the book changed in between so that the receipt needs it and it was not run.
@@ -475,7 +498,7 @@ export class CarBook {
 			// After the last await: the integrator's receipt for a train it opened that is still forming joins the car to it (carjoin.ts); one past forming refuses.
 			const code = String(fields.train), record = this.trainOf(project, code);
 			if (state === "received") joins = joining(this.d, { project, code }, record, { ticket: label, app: slip.app, head, session: setter.session, label }, [...(this.cars.get(project)?.values() ?? [])].map((h) => h.file).filter((f) => f.states.some((s) => s.state === "received" && s.train === code)), record !== undefined && this.registration.registered(record.session));
-			if (!file) (file = emptyCar({ project, app: slip.app, tickets: slip.tickets, branch: slip.branch, head, coordinator: sent.from, todo: slip.todo, then: slip.then })), (slipText = sent.blocks?.[head]);
+			if (!file) (file = emptyCar({ project, app: slip.app, tickets: slip.tickets, branch: slip.branch, head, coordinator: sent.from, todo: slip.todo, then: slip.then, sent: iso(sent.at) })), (slipText = sent.blocks?.[head]);
 			const prior = state === "received" && !record ? this.d.openOf?.(project, code) : undefined;
 			const plan = record?.deployment ?? prior?.kept?.deployment;
 			if (state === "received" && plan && (record?.integrator ?? prior?.sender) === setter.session) {

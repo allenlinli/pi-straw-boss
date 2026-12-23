@@ -6,6 +6,7 @@ import { todosOf } from "./items.ts";
 import { snapshotScan } from "./todo.ts";
 import type { CarFact } from "./train/carfacts.ts";
 import { slipsInText } from "./train/cars.ts";
+import { createCarTodos, type SessionCarTodos } from "./cartodo.ts";
 import { callServer, type ServerCall } from "./server-call.ts";
 
 // A session's car rows (docs/specs/2026-11-28-car-rows.md): it asks the sb server every 15 s for the facts of the cars it coordinates or received (`cars-rows`), remembers the slips it sent that no integrator has received
@@ -33,6 +34,8 @@ export interface CarRowsDeps {
 	/** Between two asks of the server; 0 asks only on `refresh` (tests). */
 	every?: number;
 	held?: Map<string, SentSlip[]>;
+	/** The session's todos that went with cars (cartodo.ts): moved with each answer. */
+	todos?: SessionCarTodos;
 }
 
 export function registerCarRows(d: CarRowsDeps) {
@@ -65,13 +68,14 @@ export function registerCarRows(d: CarRowsDeps) {
 	/** Asks the server once: a slip whose car it holds is forgotten, and a slip 15 minutes old that it still does not hold is told to the model, once. A server that does not answer changes nothing. */
 	async function look(): Promise<void> {
 		if (!d.enabled() || !d.me()) return;
-		const reply = await d.call({ cmd: "cars-rows", session: d.me() }).catch(() => undefined);
+		const reply = await d.call({ cmd: "cars-rows", session: d.me(), ...d.todos?.question() }).catch(() => undefined);
 		if (!reply?.ok || !Array.isArray(reply.cars)) return;
 		facts = reply.cars as CarFact[];
 		const now = d.now();
 		answered = now;
 		const heads = new Set(facts.map((f) => `${f.app}\n${f.head}`)), keep = sent().filter((s) => !heads.has(`${s.app}\n${s.head}`) && now - s.at < KEEP_SENT_MS);
 		held.set(d.me(), keep);
+		await d.todos?.answered(reply);
 		for (const s of keep) {
 			if (s.reminded !== undefined || now - s.at < REMIND_MS) continue;
 			// A busy pi queues follow-ups. Keep the slip here instead: a later poll may see its receipt before pi can read the reminder.
@@ -91,6 +95,7 @@ export function registerCarRows(d: CarRowsDeps) {
 	});
 	d.pi.on("session_start", (_e, c) => {
 		ctx = c;
+		d.todos?.restarted();
 		if (every <= 0) return;
 		if (timer) clearInterval(timer);
 		void refresh();
@@ -112,8 +117,10 @@ export type CarRows = ReturnType<typeof registerCarRows>;
 export function carRowsOf(kit: Kit, enabled: () => boolean): CarRows {
 	const { pi, cfg } = kit;
 	let lang: { at: number; value: Locale } | undefined;
+	const call: ServerCall = cfg.server ? callServer(cfg.env, kit.guiDir) : async () => undefined, scan = snapshotScan();
+	const todos = createCarTodos({ pi, me: kit.me, call, snapshot: () => { try { return scan(kit.s.branch()); } catch { return undefined; } }, say: (text) => kit.tell(text, "warning") });
 	return registerCarRows({
-		pi, me: kit.me, enabled: () => !kit.s.isTower && enabled(), call: cfg.server ? callServer(cfg.env, kit.guiDir) : async () => undefined, branch: () => kit.s.branch(), now: cfg.now,
+		pi, me: kit.me, enabled: () => !kit.s.isTower && enabled(), call, todos, branch: () => kit.s.branch(), now: cfg.now,
 		lang: () => (lang && cfg.now() - lang.at < 30_000 ? lang.value : (lang = { at: cfg.now(), value: localeOf(cfg.env, kit.guiDir) }).value),
 	});
 }

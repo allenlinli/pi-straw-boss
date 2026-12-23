@@ -20,7 +20,7 @@ export type BookKind = "milestone" | "heads-up" | "route" | "dispatch";
  * call woke a tower run (it reached the run as an event), and `clash` says what it overlapped. `msg` is the intercom message's base id (a retry's `~r<n>` removed, towerseen.ts `baseId`) and `hash` the SHA-256 of its
  * whole text: a retry of a message whose receipt never went adds no second entry, and the same id with other words is no retry (quiet-F011).
  */
-export interface BookEntry { seq: number; kind: BookKind; workspace: string; label: string; at: number; from: { id: string; name: string }; text: string; msg?: string; hash?: string; reply?: true; until?: number; resources?: string[]; woke?: true; clash?: string; /** A `route`: the main it went to, and the route. */ to?: { id: string; name: string }; route?: string }
+export interface BookEntry { seq: number; kind: BookKind; workspace: string; label: string; at: number; from: { id: string; name: string }; text: string; msg?: string; hash?: string; reply?: true; until?: number; resources?: string[]; woke?: true; clash?: string; clashNote?: string; /** A `route`: the main it went to, and the route. */ to?: { id: string; name: string }; route?: string }
 export interface Book { v: 1; seq: number; read: Record<string, number>; entries: BookEntry[] }
 /** An entry as a reader of every slot sees it: `slot` is its file's folder. */
 export type SlotEntry = BookEntry & { slot: string };

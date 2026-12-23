@@ -203,7 +203,7 @@ export function createGate(d: GateDeps) {
 			const hit = sort.book === "heads-up" ? headsUpClash(draft) : undefined;
 			verdict = hit ? { wake: true, why: "heads-up", clash: hit } : !read.wake && held && "busy" in held ? { wake: true, why: held.busy } : read;
 			// A retry finds the entry its first try wrote (this tower, its sender, its base id): that try's verdict stands, so an entry never says quiet for an event a run got, or the reverse.
-			e = addEntry(d.slot.dir, { ...draft, ...(verdict.wake ? { woke: true as const, ...(verdict.clash ? { clash: verdict.clash.short } : {}) } : {}) }, now);
+			e = addEntry(d.slot.dir, { ...draft, ...(verdict.wake ? { woke: true as const, ...(verdict.clash ? { clash: verdict.clash.short, clashNote: verdict.clash.notice } : {}) } : {}) }, now);
 		} finally {
 			if (held && "release" in held) held.release();
 		}
@@ -214,9 +214,8 @@ export function createGate(d: GateDeps) {
 		const why = verdict.wake ? verdict.why : "recorded so before";
 		d.log("tower-recorded", { workspace: ws, kind: e.kind, from: from.id, seq: String(e.seq), wake: e.woke ? why : "no" });
 		if (e.woke) {
-			if (verdict.wake && verdict.clash) d.notice(ws, verdict.clash.notice, `clash:${ws}:${e.seq}`);
 			d.log("tower-gate-wake", { workspace: ws, kind: e.kind, from: from.id, seq: String(e.seq), why });
-			i.queue(over?.note);
+			i.queue([e.clashNote ?? e.clash, over?.note].filter(Boolean).join("\n") || undefined);
 			return true;
 		}
 		i.seen();

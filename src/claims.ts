@@ -220,13 +220,16 @@ export interface World {
 	/** The link waits taken for over a day with no answer and no note (R9), on either side. */ taken?: readonly Taken[];
 	/** Since when each thing has not been known, by the keys `judge` gives back: "not known" ends. */ dark?: ReadonlyMap<string, number>;
 }
-export interface Taken { id: string; key: string; side: "holder" | "raiser"; label: string; at: number }
+/** What a holder can say in a wait's thread: a note, an answer alone, or nothing, so that it is only closed. */
+export type Say = "note" | "answer" | "close";
+/** `say`: a holder's, where it is no note. `device`: a raiser's own wait, as `call_tower` withdraws it; without one another session raised it. */
+export interface Taken { id: string; key: string; side: "holder" | "raiser"; label: string; at: number; say?: Say; device?: string }
 export type ClaimState = "worked" | "waiting" | "unworked" | "lead" | "unknown";
 /** A row of the capacity file: a todo in progress, or a pending one with a local claim. `claimed`: it names a ticket or came from the pool, so its main is asked; any other only shows its age. `since`: the start of its clock, to the hour. `on`: the todos it still stands on (`todo:…`), when it waits, or is not known, for nothing but them: another main follows them, so that todos that wait on each other do not look alive. */
 export interface ClaimRow { id: number; uid?: string; name?: string; since: number; state: ClaimState; claimed?: true; asked?: number; on?: string[] }
 export type ItemKind = "todo" | "pool" | "link" | "ticket" | "holder" | "raiser";
 /** One line of the question. `since` is the start of the stretch it is asked about: a later change starts a new one, and so does a wait that counts, set or taken off. */
-export interface AskItem { kind: ItemKind; key: string; since: number; text: string }
+export interface AskItem { kind: ItemKind; key: string; since: number; text: string; /** The number of the todo, the pool item or the ticket, and the link wait, as the call for it takes them. */ id?: number; ref?: string; wait?: Taken }
 
 const days = (ms: number) => Math.max(1, Math.floor(ms / DAY));
 /** What sb cannot tell: where a link leads, or anything it looks at itself (the children, the cars, the questions, the loops, git). Each may silence a todo for so long; after that it counts as nothing. */
@@ -319,17 +322,17 @@ export function judge(h: History, w: World): { rows: ClaimRow[]; items: AskItem[
 		const since = Math.max(t.since, commits.get(t.key) ?? 0), from = Math.max(since, (holds(t) ? t.waitAt : t.freed) ?? 0), asked = h.asked.get(t.key), name = t.ticket ?? t.pool, state = v.state === "idle" ? "unworked" : v.state, label = `#${t.id}${name ? ` ${name}` : ""}`;
 		rows.push({ id: t.id, ...(t.key.startsWith("t_") && { uid: t.key }), ...(name && { name }), since: Math.floor((w.now - ran(since)) / HOUR) * HOUR, state, ...(claimed && { claimed: true as const }), ...(covers(asked, from) && { asked: asked!.at }), ...(v.on && (state === "waiting" || state === "unknown") && { on: v.on }) });
 		if (claimed && v.late && state !== "unknown") ((at) => items.push({ kind: "link", key: `wait:${t.key}`, since: at, text: `${label} (${v.late}, ${days(w.now - at)} d)` }))(v.from ?? t.waitAt ?? since);
-		else if (claimed && state === "unworked") items.push({ kind: t.pool ? "pool" : "todo", key: t.key, since: from, text: `${label} (${days(ran(since))} d)` });
+		else if (claimed && state === "unworked") items.push({ kind: t.pool ? "pool" : "todo", key: t.key, since: from, text: `${label} (${days(ran(since))} d)`, id: t.id, ...(t.pool && { ref: t.pool }) });
 	}
 	// R8: a local claim whose todos are all closed. A car on its way is what the ticket waits for.
 	for (const c of w.claims) {
 		const mine = [...h.tracks.values()].filter((t) => t.tickets.includes(fold(c.ticket))), ends = carEnds([fold(c.ticket)]), at = Math.max(ahead(c.at) ? 0 : c.at, carEnd([fold(c.ticket)]), ...mine.map((t) => t.closed ?? 0));
 		const key = `ticket:${fold(c.ticket)}`, blind = !w.cars || !w.ended || [c.at, ...ends].some(ahead);
-		if (!w.busy && !mine.some((t) => t.closed === undefined) && !w.cars?.some((x) => w.now - (x.since ?? w.now) < WEEK && x.tickets.some((k) => fold(k) === fold(c.ticket))) && (!blind || !hidden({ key }, "look")) && ran(at) >= DAY) items.push({ kind: "ticket", key, since: at, text: `${c.ticket}${at ? ` (${days(ran(at))} d)` : ""}` });
+		if (!w.busy && !mine.some((t) => t.closed === undefined) && !w.cars?.some((x) => w.now - (x.since ?? w.now) < WEEK && x.tickets.some((k) => fold(k) === fold(c.ticket))) && (!blind || !hidden({ key }, "look")) && ran(at) >= DAY) items.push({ kind: "ticket", key, since: at, text: `${c.ticket}${at ? ` (${days(ran(at))} d)` : ""}`, ref: c.ticket });
 	}
 	for (const l of w.taken ?? []) {
 		const key = `link:${l.key}`, at = ahead(l.at) ? 0 : l.at;
-		if ((at || !hidden({ key }, "look")) && ran(at) >= DAY) items.push({ kind: l.side, key, since: at, text: `${l.id} (${l.label}${at ? `, ${days(w.now - at)} d` : ""})` });
+		if ((at || !hidden({ key }, "look")) && ran(at) >= DAY) items.push({ kind: l.side, key, since: at, text: `${l.id} (${l.label}${at ? `, ${days(w.now - at)} d` : ""})`, wait: l });
 	}
 	return { rows: rows.slice(0, ROWS), items, dark: [...dark] };
 }
@@ -342,22 +345,37 @@ const HEAD: Record<ItemKind, string> = {
 	ticket: "Tickets you hold with no open todo here: ",
 	holder: "Link waits you took, with no answer or note for a day: ",
 	raiser: "Your link waits, taken there with no answer for a day: ",
-}, DO: Record<ItemKind, string> = {
-	todo: `${START}, or give it back: todo {action: "move", ids, to: "pool"}.`,
-	pool: `${START}, or give it back: pool {action: "return", item}.`,
-	link: "Check that it still comes; if not, change the wait.",
-	ticket: `Acceptance met: close it, team_work {action: "close"}. Not met: add a todo for the rest, or hand it off, team_work {action: "handoff", release: true}.`,
-	holder: "Answer or note it: call_tower linkWait.",
-	raiser: `Ask there, or withdraw it: call_tower why: milestone, waitsOn: {device, cancel: true, wait: "L<n>"}.`,
+};
+/** What this session can call. `pool`: the pool is on; `team`: it has `team_work`. */
+export interface Means { pool?: boolean; team?: boolean }
+/**
+ * A call as it is made, `tool {arguments}`, so that it is taken as it stands and nobody has to confirm it (tests/claim-steps.test.ts makes each of them). Where a call takes one thing, it is written for the first, and the rest
+ * are named by what differs.
+ */
+const call = (tool: string, args: object) => `${tool} ${JSON.stringify(args).replace(/"([A-Za-z]\w*)":/g, "$1: ").replace(/,(?=[A-Za-z]\w*: )/g, ", ")}`;
+const others = (ids: readonly string[]) => (ids.length > 1 ? ` (the others: ${ids.slice(1).join(", ")})` : "");
+const DO: Record<ItemKind, (of: readonly AskItem[], can: Means) => string> = {
+	todo: (of, can) => (can.pool === false ? `${START}.` : `${START}, or give it back: ${call("todo", { action: "move", ids: of.map((i) => i.id), to: "pool", dropBlockers: true })}.`),
+	pool: (of, can) => (can.pool === false ? `${START}.` : `${START}, or give it back: ${call("pool", { action: "return", item: of[0]!.ref })}${others(of.map((i) => i.ref!))}.`),
+	link: () => "Check that it still comes; if not, change the wait.",
+	ticket: (of, can) => {
+		const ticket = of[0]!.ref!, close = can.team === false ? "close it at its source" : `close it, ${call("team_work", { action: "close", ticket, message: "…" })}, with mergedSha when a work order holds it`;
+		return `Acceptance met: ${close}. Not met: add a todo for the rest, ${call("todo", { action: "create", subject: "…", metadata: { ticket } })}.${of.length > 1 ? " Each ticket by its own id." : ""}`;
+	},
+	holder: (of) => {
+		const part = (say: Say, words: string, message: string, state: string) => ((l) => (l.length ? [`${words}: ${call("call_tower", { why: "milestone", message, linkWait: { id: l[0]!.id, state } })}${others(l.map((x) => x.id))}.`] : []))(of.flatMap((i) => (i.wait && (i.wait.say ?? "note") === say ? [i.wait] : [])));
+		return [...part("note", "Say how it stands, or answer it with state done or declined", "…", "note"), ...part("answer", "Answer it, done or declined", "…", "done"), ...part("close", "Close it, nothing goes back for it", "", "done")].join(" ");
+	},
+	raiser: (of) => ((l) => `Ask there${l.length ? `, or withdraw it: ${l.map((x) => call("call_tower", { why: "milestone", message: "…", waitsOn: { device: x.device, cancel: true, wait: x.id } })).join(", ")}` : ""}.`)(of.flatMap((i) => (i.wait?.device ? [i.wait] : []))),
 };
 /**
  * The one message of a day: all that has not been asked about since its stretch began.
  */
-export function question(items: readonly AskItem[], h: Pick<History, "asked" | "last">, now: number): { text: string; details: { asked: Record<string, number> } } | undefined {
+export function question(items: readonly AskItem[], h: Pick<History, "asked" | "last">, now: number, can: Means = {}): { text: string; details: { asked: Record<string, number> } } | undefined {
 	if (h.last !== undefined && now - h.last < DAY) return undefined;
 	const list = items.filter((i) => !covers(h.asked.get(i.key), i.since));
 	if (!list.length) return undefined;
-	const parts = (Object.keys(HEAD) as ItemKind[]).flatMap((kind) => ((of) => (of.length ? [`${HEAD[kind]}${of.map((i) => i.text).join(", ")}. ${DO[kind]}`] : []))(list.filter((i) => i.kind === kind)));
+	const parts = (Object.keys(HEAD) as ItemKind[]).flatMap((kind) => ((of) => (of.length ? [`${HEAD[kind]}${of.map((i) => i.text).join(", ")}. ${DO[kind](of, can)}`] : []))(list.filter((i) => i.kind === kind)));
 	return { text: [`sb: ${parts[0]}`, ...parts.slice(1), "A change is the answer: work that runs, a commit on the todo's branch, evidence or a new status (todo update), or such a wait. No reply is needed; sb asks again only after one."].join("\n"), details: { asked: Object.fromEntries(list.map((i) => [i.key, i.since])) } };
 }
 

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { openStore, storeDirFor } from "@weihung1017/work-store";
 import { claimOp } from "@weihung1017/work-store/rules";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
+import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { writeHeir } from "../src/carry.ts";
 import { claimHistory, DAY, judge, question, type Taken, type World as Facts } from "../src/claims.ts";
@@ -137,7 +138,7 @@ function callsIn(text: string): { tool: string; args: Record<string, unknown> }[
 		return { tool: m[1]!, args: new Function(`return (${text.slice(from, to)});`)() as Record<string, unknown> };
 	});
 }
-const DUE: Taken[] = [{ id: "L3", key: "wA:L3", side: "holder", label: "Box 1", at: 0 }, { id: "L5", key: "wA:L5", side: "holder", label: "Box 1", at: 0, plain: true }, { id: "L4", key: "wA:L4", side: "raiser", label: "Box 1", device: "abc123", at: 0 }];
+const DUE: Taken[] = [{ id: "L3", key: "wA:L3", side: "holder", label: "Box 1", at: 0 }, { id: "L5", key: "wA:L5", side: "holder", label: "Box 1", at: 0, say: "answer" }, { id: "L6", key: "wA:L6", side: "holder", label: "Box 1", at: 0, say: "close" }, { id: "L4", key: "wA:L4", side: "raiser", label: "Box 1", device: "abc123", at: 0 }];
 
 test("F102: every call the question names is taken as it is written, without a person to confirm it", async () => {
 	const a = await main("first"), b = await main("second"), closed: string[][] = [];
@@ -159,7 +160,7 @@ test("F102: every call the question names is taken as it is written, without a p
 	const now = Date.now() + 3 * DAY, claims = await ticketClaims(w.stateDir, key, () => {});
 	const facts: Facts = { now, session: a.id, spans: [], kids: [], asks: [], cars: [], ended: [], armed: new Set(), link: () => ({ state: "unknown" }), commit: () => null, claims, taken: DUE.map((t) => ({ ...t, at: now - 2 * DAY })) };
 	const h = claimHistory()(a.journal.getBranch(), now), { items } = judge(h, facts);
-	assert.deepEqual(items.map((i) => i.kind), ["todo", "todo", "todo", "pool", "ticket", "holder", "holder", "raiser"]);
+	assert.deepEqual(items.map((i) => i.kind), ["todo", "todo", "todo", "pool", "ticket", "holder", "holder", "holder", "raiser"]);
 
 	const waitOps: unknown[] = [], tower = { name: "", parameters: {} as never, run: undefined as unknown as (args: unknown) => Promise<unknown> };
 	callTowerTool(((name: string, _d: string, parameters: never, run: typeof tower.run) => Object.assign(tower, { name, parameters, run })) as never, false, (async () => ({ text: "sent", details: {} })) as never, { waitOp: (async (op: unknown) => (waitOps.push(op), { ok: true, text: "done" })) as never });
@@ -167,15 +168,15 @@ test("F102: every call the question names is taken as it is written, without a p
 	let calls = 0;
 	for (const text of [...texts, all]) for (const { tool, args } of callsIn(text)) {
 		const parameters = tool === "call_tower" ? tower.parameters : a.tools.get(tool)!.parameters as { properties: object };
-		assert.ok(Value.Check(parameters as never, args), `${tool} ${JSON.stringify(args)} does not fit its schema`);
+		assert.ok(Value.Check(parameters as TSchema, args), `${tool} ${JSON.stringify(args)} does not fit its schema`);
 		for (const k of Object.keys(args)) assert.ok(k in (parameters as { properties: object }).properties, `${tool} takes no ${k}`);
 		assert.notEqual(args.action, "handoff", "a person has to confirm it");
 		calls++;
 		if (text === all) continue; // the same calls again, on what is given back by now
 		if (tool === "call_tower") await tower.run(args); else await ok(a, tool, args);
 	}
-	assert.equal(calls, 9 + 7, "each part names its step: a call for each todo, item and wait, and two for the ticket");
-	assert.deepEqual([posted().filter((i) => i.state === "open").length, closed.map((c) => c[1]), waitOps.length], [4, ["MP-3"], 3]);
+	assert.equal(calls, 10 + 8, "each part names its step: a call for each todo, item and wait, and two for the ticket");
+	assert.deepEqual([posted().filter((i) => i.state === "open").length, closed.map((c) => c[1]), waitOps.length], [4, ["MP-3"], 4]);
 	assert.equal(a.dialogs.length, 0);
 });
 

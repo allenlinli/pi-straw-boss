@@ -1,9 +1,9 @@
-import type { LinkFact, Taken } from "../claims.ts";
+import type { LinkFact, Say, Taken } from "../claims.ts";
 import { restrictLabel } from "../link/text.ts";
 import { parseLinks } from "../pool/links.ts";
 import { devicePool } from "../pool/store.ts";
 import { type CarFile, endOf } from "../train/cars.ts";
-import { readWaits } from "./linkwaits.ts";
+import { type LinkWait, readWaits } from "./linkwaits.ts";
 import type { Slot } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
 import { listServices } from "./towerstore.ts";
@@ -12,7 +12,7 @@ import { waitResolver } from "./waitresolve.ts";
 // What a main's own look cannot read by itself (claimlook.ts, docs/specs/2026-12-24-claims.md): what stands behind the links its todos wait on, and the link waits that were taken and then left (R9). It reads what the server
 // already holds, on that look's request; it grants nothing and changes nothing.
 
-export interface ClaimOps { slot: Slot; /** The car book's cars; none while the server still starts. */ cars(): readonly CarFile[] | undefined }
+export interface ClaimOps { slot: Slot; /** The car book's cars; none while the server still starts. */ cars(): readonly CarFile[] | undefined; /** What the device of a teammate can take, none while it is not heard. */ caps?(team: string, device: string): readonly string[] }
 const SESSION = /^[\w.:-]{1,128}$/, LINKS = 200;
 
 /** A link as the claimed-work rules read it. A closed row says nothing of a link the server knows nothing of: that is `unknown`, never `open`. */
@@ -27,13 +27,18 @@ export async function linkFacts(stateDir: string, cars: readonly CarFile[], link
 	})));
 }
 
-/** The waits between this computer and a teammate's that one of `sessions` took (`holder`) or raised (`raiser`) and that stand `taken`, each with the last thing said in its thread. No word of the teammate's goes along, only its device's label. */
-export function takenWaits(slot: Slot, sessions: ReadonlySet<string>): Taken[] {
+/** What `linkWait` takes for a wait (linkwaits.ts `act`): no note for one without a thread, for an approval, or to an older sb; nothing at all for a reply and a notice. */
+function sayFor(w: LinkWait, caps: readonly string[]): Say | undefined {
+	if (w.kind === "reply" || w.kind === "notice") return "close";
+	return !w.wait || w.kind === "approval" || (caps.length && !caps.includes("tower.note")) ? "answer" : undefined;
+}
+/** The waits between this computer and a teammate's that one of `sessions`, the asking one first, took (`holder`) or raised (`raiser`) and that stand `taken`, each with the last thing said in its thread. No word of the teammate's goes along, only its device's label. */
+export function takenWaits({ slot, caps }: Pick<ClaimOps, "slot" | "caps">, sessions: readonly string[]): Taken[] {
 	return listServices(slot).flatMap(({ workspace }) => ((entries) => entries.flatMap((w): Taken[] => {
 		const side = w.dir === "in" ? "holder" as const : "raiser" as const, who = side === "holder" ? w.claimedBy : w.raiser;
-		if (w.state !== "taken" || !who || !sessions.has(who.id)) return [];
+		if (w.state !== "taken" || !who || !sessions.includes(who.id)) return [];
 		const notes = entries.flatMap((n) => (n.dir === "in" && n.kind === "notice" && n.re === w.n ? [n.since] : []));
-		return [{ id: `L${w.n}`, key: `${workspace}:L${w.n}`, side, label: restrictLabel(w.label), at: Math.max(w.at, w.noted ?? 0, ...notes) }];
+		return [{ id: `L${w.n}`, key: `${workspace}:L${w.n}`, side, label: restrictLabel(w.label), at: Math.max(w.at, w.noted ?? 0, ...notes), ...(side === "raiser" ? who.id === sessions[0] && { device: w.short } : ((say) => say && { say })(sayFor(w, caps?.(w.team, w.device) ?? []))) }];
 	}))(readWaits(slot, workspace).entries));
 }
 
@@ -47,5 +52,5 @@ export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | und
 	if (!Array.isArray(sessions) || !sessions.length || sessions.length > 16 || !sessions.every((x) => typeof x === "string" && SESSION.test(x)) || !Array.isArray(links) || links.length > LINKS || !links.every((x) => typeof x === "string" && x.length <= 300 && ![undefined, "invalid"].includes(parseLinks(x) as never)))
 		return Promise.resolve({ ok: false, error: `sb: claim-facts takes sessions, and at most ${LINKS} links` });
 	const cars = o.cars() ?? [], mine = new Set(sessions as string[]);
-	return linkFacts(o.slot.stateDir, cars, links as string[]).then((facts) => ({ ok: true, links: facts, taken: takenWaits(o.slot, mine), ended: endedCars(cars, mine) }), (error: Error) => ({ ok: false, error: error.message }));
+	return linkFacts(o.slot.stateDir, cars, links as string[]).then((facts) => ({ ok: true, links: facts, taken: takenWaits(o, sessions as string[]), ended: endedCars(cars, mine) }), (error: Error) => ({ ok: false, error: error.message }));
 }

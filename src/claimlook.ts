@@ -13,7 +13,7 @@ import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
 import { readHold } from "./hold.ts";
 import type { Ask } from "./host.ts";
 import { hostRows } from "./host/launch-proof.ts";
-import { readPools } from "./pool/store.ts";
+import { poolEnabled, readPools } from "./pool/store.ts";
 import { ticketClaims } from "./pool/tickets.ts";
 import { readSlept } from "./server/awake.ts";
 import { lockDirOf } from "./server/trainlock.ts";
@@ -184,9 +184,10 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		const judged = seen !== stamp || now >= due;
 		if (judged) await judgeNow();
 		const free = () => !busy && dialogs <= 0 && still === undefined && ctx.isIdle() && !ctx.hasPendingMessages() && !handing() && role() === "main" && (sent === undefined || now - sent >= DAY);
-		if (!free() || !question(items, h, now)) return false;
+		const can = { pool: poolEnabled(guiDir), team: pi.getAllTools().some((t) => t.name === "team_work") };
+		if (!free() || !question(items, h, now, can)) return false;
 		if (!judged) await judgeNow(); // what was judged up to an hour ago is judged again before it is asked
-		const q = question(items, h, now);
+		const q = question(items, h, now, can);
 		if (!q || !free()) return false;
 		sent = now;
 		d.ownWake();

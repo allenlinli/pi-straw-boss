@@ -95,3 +95,19 @@ test("what is not known for a while, or not written, is no news when it is known
 	cap(main.id, rows("unworked")); w.now += 31 * MIN; await tick();
 	assert.equal(lead.length, 2, "it was worked on between");
 });
+
+test("F108: a main that one look does not show, as in a reload, is no news when it is back; after a day away it is", async () => {
+	const { main } = await w.pair(), pane = w.herdr.pane(main.pane), role = pane.tokens.sb_role!;
+	cap(main.id, [row(1, "unworked", 3 * DAY)]); await tick();
+	for (let i = 0; i < 3; i++) {
+		delete pane.tokens.sb_role; w.now += 31 * MIN; await tick(); await tick();
+		pane.tokens.sb_role = role; w.now += 31 * MIN; cap(main.id, i === 1 ? undefined : [row(1, "unworked", 3 * DAY)]); await tick();
+	}
+	assert.equal(lead.length, 1);
+	delete pane.tokens.sb_role; w.now += 31 * MIN; await tick();
+	pane.tokens.sb_role = role; cap(main.id, [row(1, "unworked", 3 * DAY), row(2, "unworked", 2 * DAY)]); await tick();
+	assert.equal(lead.length, 2, "another todo is news");
+	delete pane.tokens.sb_role; w.now += 31 * MIN; await tick(); w.now += 25 * HOUR; await tick();
+	pane.tokens.sb_role = role; cap(main.id, [row(1, "unworked", 5 * DAY)]); await tick();
+	assert.equal(lead.length, 3);
+});

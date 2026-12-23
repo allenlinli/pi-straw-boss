@@ -47,6 +47,8 @@ test("one ordinary coordinator takes the open todos, claims, offers, replies, pe
 	lead.transcript.push({ type: "custom_message", customType: "intercom_message", details: { from: { id: "sender" }, message: { id: "msg", expectsReply: true, timestamp: w.now, content: { text: "ETA?" } } } });
 	lead.on(ASK_ROWS_EVENT, p => Object.assign(p as object, { rows: { session: lead.id, rows: [{ mine: true, id: "W1", subject: "publish?" }, { mine: false, id: "W2", subject: "unrelated" }] } }));
 	const { key, project } = poolKey(lead.cwd!);
+	const post = postItem(w.stateDir, { by: "session:lead", now: w.now, project, task: { subject: "pending" } });
+	const directed = postItem(w.stateDir, { by: "session:lead", now: w.now, project, task: { subject: "placed" }, for: { session: other.id, until: w.now + 60_000 } });
 	const item = postItem(w.stateDir, { by: "boss", now: w.now, project, task: { subject: "held" } });
 	assert.ok("item" in claimItem(w.stateDir, key, item.id, { by: lead.id, now: w.now }));
 	const dispatch = newDispatch({ event: "e", requester: { id: "sender" }, tower: "tower-wA", body: "next", now: w.now, cwd: project, project, uid: "t_abcdefghij" });
@@ -59,6 +61,8 @@ test("one ordinary coordinator takes the open todos, claims, offers, replies, pe
 	assert.deepEqual(owedOf(branch(lead), lead.id, w.now), []);
 	assert.deepEqual(owedOf(branch(main), main.id, w.now).map(o => o.id), ["msg"]);
 	assert.equal(readItem(w.stateDir, key, item.id)?.claim?.by, main.id);
+	assert.equal(readItem(w.stateDir, key, post.id)?.for?.session, main.id);
+	assert.equal(readItem(w.stateDir, key, directed.id)?.for?.session, other.id);
 	assert.equal(pendingOffer(readItem(w.stateDir, key, dispatch.id)!.dispatch!)?.to, main.id);
 	const notice = main.sent.find(m => m.customType === "straw-boss-factory")!.content;
 	for (const phrase of ["publish?", "the others are testing", "ETA?", "other", item.id, dispatch.id]) assert.ok(notice.includes(phrase), phrase);

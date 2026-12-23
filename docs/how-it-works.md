@@ -128,6 +128,7 @@ The numbered rules below are the whole behavior.
    **When the lead steps down**, `boss_duty` takes `to`, one local coordinator's session ID, and `reason`, the handoff note.
    The lead names the main that can best take the remaining work. If none fits, it can ask the tower to open one.
    sb lists the candidates and what the lead holds, saves a recovery record, moves open todos through `todo:move` and `todo:import`, passes claims, pending offers and replies, and lists outstanding boss decisions for the receiver.
+   A local one-time post the lead has not placed goes to the same coordinator for the usual 15 minutes. Work already directed to another main stays there.
    The receiver remains a coordinator. Other mains keep their work. The integrator and releaser get a notice, and `call_peer` to `lead` names the receiver while the project has no lead.
    If nobody was named, the boss closes the lead, or delivery fails, sb asks the tower to place what remains with one coordinator. After a move, only the named destination can import it; the tower gets the recovery path under `<state dir>/factory-exits/` and the move path if available.
    A forced close never waits beyond the usual close-out timeout. A restart and `boss_handover` keep their usual recovery and succession rules.

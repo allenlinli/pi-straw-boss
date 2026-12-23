@@ -1,7 +1,8 @@
 import { ASK_ROWS_EVENT, type AskRowsAnswerV1 } from "./asktypes.ts";
 import { owedOf } from "./owed.ts";
 import { pendingOffer } from "./pool/dispatch.ts";
-import { holdsFor } from "./pool/lineage.ts";
+import { holdsFor, lineageOf } from "./pool/lineage.ts";
+import { FOR_MS, type Item } from "./pool/rule.ts";
 import { handItem, readItem, readItems, readPools, updateItem } from "./pool/store.ts";
 import { handOnTickets, heldTickets } from "./pool/tickets.ts";
 import type { Kit } from "./state.ts";
@@ -9,17 +10,21 @@ import { snapshotOfBranch } from "./todo.ts";
 import { isSnapshotV1 } from "./todo/replay.ts";
 
 /** The ledger moves its own pool marks. Also account for reservations, offers and claims that have no ledger row yet. */
+function unplaced(it: Item, mine: (holder: string) => boolean) {
+	return it.kind === "once" && !it.dispatch && !it.device && !it.away && !it.source && !it.for && !it.forUser && it.posted.by.startsWith("session:") && mine(it.posted.by.slice(8));
+}
 function reservations(dir: string, from: string) {
-	const mine = (id: string) => holdsFor(dir, id, from);
-	const items: { key: string; id: string; n?: number; offer?: string }[] = [];
+	const memo = {}, mine = (id: string) => id === from || lineageOf(dir, id, memo).at(-1) === from;
+	const items: ({ key: string; id: string } & ({ kind: "claim"; n: number } | { kind: "offer"; offer?: string } | { kind: "post" }))[] = [];
 	let tickets = false;
 	for (const { key } of readPools(dir)) {
 		tickets ||= heldTickets(dir, key, mine);
 		for (const it of readItems(dir, key)) {
-			if (it.state === "claimed" && it.claim && mine(it.claim.by)) items.push({ key, id: it.id, n: it.claim.n });
+			if (it.state === "claimed" && it.claim && mine(it.claim.by)) items.push({ key, id: it.id, kind: "claim", n: it.claim.n });
 			if (it.state !== "open") continue;
 			const offer = it.dispatch && pendingOffer(it.dispatch);
-			if (offer ? mine(offer.to) : it.for && mine(it.for.session)) items.push({ key, id: it.id, offer: offer?.dlv });
+			if (offer ? mine(offer.to) : it.for && mine(it.for.session)) items.push({ key, id: it.id, kind: "offer", offer: offer?.dlv });
+			else if (unplaced(it, mine)) items.push({ key, id: it.id, kind: "post" });
 		}
 	}
 	return { tickets, items };
@@ -36,7 +41,7 @@ export function heldWork({ pi, s, me, cfg, guiDir }: Kit) {
 		...open.map(t => `#${t.id} ${t.subject}`),
 		...replies.map(r => `reply to ${r.from.id} (${r.id}): ${r.text}`),
 		...decisions.map(d => `boss decision pending: ${d}`),
-		...items.map(i => `${i.n ? "claim" : "offer"} ${i.id}`),
+		...items.map(i => `${i.kind} ${i.id}`),
 		...(tickets ? ["ticket claims"] : []),
 	];
 	return { from, tasks, ids: open.map(t => t.id), replies, items, tickets, held };
@@ -46,14 +51,16 @@ export type HeldWork = ReturnType<typeof heldWork>;
 export function passReservations(dir: string, work: HeldWork, to: string, now: number) {
 	const mine = (id: string) => holdsFor(dir, id, work.from);
 	if (work.tickets) handOnTickets(dir, mine, to);
-	for (const { key, id, n, offer } of work.items) {
-		if (n) {
+	for (const item of work.items) {
+		const { key, id } = item;
+		if (item.kind === "claim") {
 			const claim = readItem(dir, key, id)?.claim;
-			if (claim?.n === n && mine(claim.by)) handItem(dir, key, id, n, to, now, claim.by);
+			if (claim?.n === item.n && mine(claim.by)) handItem(dir, key, id, item.n, to, now, claim.by);
 		} else updateItem(dir, key, id, undefined, it => {
 			if (it.state !== "open") return;
+			if (item.kind === "post") return unplaced(it, mine) ? { ...it, for: { session: to, until: now + FOR_MS } } : undefined;
 			const p = it.dispatch && pendingOffer(it.dispatch);
-			if (p?.dlv !== offer || !(p ? mine(p.to) : it.for && mine(it.for.session))) return;
+			if (p?.dlv !== item.offer || !(p ? mine(p.to) : it.for && mine(it.for.session))) return;
 			return { ...it, ...(it.for && { for: { ...it.for, session: to } }), ...(it.dispatch && p && { dispatch: { ...it.dispatch, offers: it.dispatch.offers.map(o => o === p ? { ...o, to } : o) } }) };
 		});
 	}

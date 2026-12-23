@@ -59,11 +59,16 @@ test("project, record and sidecar changes: same size and mtime, atomic replaceme
 	writeFileSync(record, raw); w.post("new"); w.match();
 	const path = join(w.folder, "project.json"), project = readFileSync(path);
 	rmSync(path); w.match();
+	assert.equal(w.read().project, undefined);
 	writeFileSync(path, "{"); w.match();
 	writeFileSync(path, project); w.match();
 	const other = world(); other.post("another store");
-	writeFileSync(path, JSON.stringify({ project: other.project })); w.match();
-	assert.equal(w.read().items[0]?.task.subject, "another store");
+	const [listed] = w.reader.projects();
+	writeFileSync(path, JSON.stringify({ project: other.project }));
+	const swapped = w.reader.read(listed!.key);
+	assert.equal(swapped.project, other.project);
+	assert.equal(swapped.items[0]?.task.subject, "another store");
+	w.match();
 });
 
 test("link tombs see a same-length in-place rewrite even at the same mtime", () => {

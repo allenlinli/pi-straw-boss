@@ -28,7 +28,7 @@ function recordIds(dir: string) {
 	catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
 }
 
-export interface PoolSnapshot { items: Item[]; links(): Links }
+export interface PoolSnapshot { /** The project actually read; its file can change after projects() listed it. */ project?: string; items: Item[]; links(): Links }
 const empty = (): PoolSnapshot => ({ items: [], links: () => () => undefined });
 
 function projectReader(stateDir: string, folder: string, project: string) {
@@ -60,7 +60,7 @@ function projectReader(stateDir: string, folder: string, project: string) {
 		}, () => sideIds(folder));
 		records = next;
 		sides = side;
-		return { items, links: () => links(rows) };
+		return { project, items, links: () => links(rows) };
 	};
 }
 

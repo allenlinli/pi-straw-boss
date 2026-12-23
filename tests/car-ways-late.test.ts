@@ -141,3 +141,18 @@ test("a received car that nobody takes back for a day after a start: the tower h
 	await settleDown(t, []);
 	assert.equal(t.item(item).state, "done");
 });
+
+test("a todo corrected by a session that has itself rotated since is still corrected", async () => {
+	const { t, m } = await world("T-15 the fix", "T-15 the other half"), chain = [m];
+	m.send(A, { todo: "#1" });
+	await t.set("received", A); await m.look();
+	for (const id of ["sess-next-1", "sess-next-2", "sess-next-3"]) {
+		const last = chain.at(-1)!, next = await rotated(t, last, id);
+		await next.call({ action: "import", session: last.file });
+		await next.look();
+		if (id === "sess-next-2") next.send(A, { todo: "#2" });
+		chain.push(next);
+	}
+	await settleDown(t, [chain.at(-1)!]);
+	assert.deepEqual(status(chain.at(-1)!), ["#1 in_progress", "#2 completed"]);
+});

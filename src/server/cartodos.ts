@@ -194,14 +194,14 @@ export class CarTodos {
 		}
 		return { moves, landed };
 	}
-	/** A slip sent again for a car that rides or landed changes nothing of the car, but its `todo:` says which todo the car carries: the one it went with until then is given back. Only the sender's word counts, or its successor's. Done as soon as the slip is in: who holds the list, or whether the server still knows the slip, can change before the next look. */
+	/** A slip sent again for a car that rides or landed changes nothing of the car, but its `todo:` says which todo the car carries: the one it went with until then is given back. Only the sender's word counts, or that of a session its work went on to. Done as soon as the slip is in: who holds the list, or whether the server still knows the slip, can change before the next look. */
 	async correct(): Promise<void> {
 		const { lives, forwards } = this.d.book.todoRead();
 		for (const life of lives) {
 			const { app, car, coordinator } = life.file, named = forwards.flatMap((f) => f.slips.flatMap((s) => (s.app === app && s.head === car.head && s.todo ? [{ from: f.from, at: f.at, todo: s.todo }] : []))).sort((a, b) => a.at - b.at).at(-1);
 			if (!named || !received(life) || cameBack(life) || named.at <= sentAt(life) || named.todo === uidOf(life)) continue;
 			const holder = recordOf(life).holder ?? coordinator;
-			if (named.from !== holder && named.from !== coordinator && named.from !== (await this.heir(holder))) continue;
+			if (named.from !== holder && named.from !== coordinator && (await this.heir(named.from)) !== (await this.heir(holder))) continue;
 			const at = iso(this.d.now()), uid = uidOf(life);
 			this.change([life], (r) => {
 				const was = [...(r.was ?? []).filter((w) => w.uid !== named.todo), ...(uid && uid !== "none" ? [{ uid, at, holder }] : [])];

@@ -977,7 +977,7 @@ The server wakes the tower for a joined holder over its cap that did not answer,
 The boss changes a line there himself, and no tower is asked (`line/move`, `pause`, `resume`, `stop`, `drop`; `src/server/linepanel.ts`):
 
 - Move an entry to the front, or one place earlier or later. The entry says he did it.
-- Pause a line for a time or until he lets it go on, with a reason if he likes. The tower is not asked about a pause of his.
+- Pause a line for a time, or with no end, and with a reason if he likes. The tower is not asked about a pause of his, which `turn list` shows as `paused by the boss`; it can still change one with `tower_line`.
 - Stop a turn, after a confirmation. A command is ended with all it started, as at its cap, exits with 143, counts as `stopped`, and keeps no place. A joined turn is over at once and its session is told to stop using the resource; sb does not end what that session runs there.
 - Take a waiting entry off, after a confirmation. Its session is told.
 

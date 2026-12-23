@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { drop, order, pause, resume, stop } from "../src/lineops.ts";
-import { ANSWER_MS, placesOf, unanswered } from "../src/lineforecast.ts";
+import { ANSWER_MS, forecast, placesOf, ranOf, unanswered } from "../src/lineforecast.ts";
 import type { LineReading } from "../src/lineboard.ts";
 import { pauseText } from "../src/linetext.ts";
 import { linesView } from "../src/lineview.ts";
@@ -169,4 +169,25 @@ test("the sidebar's token is written when a place changes and before it lapses, 
 	assert.deepEqual(await look(), ["p2=-", "p3=使用 box2 中"], "a session that moved leaves nothing behind");
 	pane.A = undefined;
 	assert.deepEqual(await look(), ["p3=-"]);
+});
+
+test("an entry past its 15 minutes that stays only for a word to its session has left: it has no place, delays nobody, and cannot be moved", async () => {
+	const w = desk(), run = w.command("gate", { session: "S", est: { low: 10 * MIN, high: 20 * MIN } }).ticket.try().turn!, old = w.command("old", { session: "A" }), next = w.command("next", { session: "B" });
+	run.starts({ pid: 900 });
+	old.ticket.leave();
+	w.change((t) => t.put({ ...t.find(old.id)!.entry, news: "a word" }));
+	assert.deepEqual(w.view().waiters.map((x) => [x.entry.id, x.kept, x.parted]), [[old.id, true, undefined], [next.id, undefined, undefined]], "its place stands");
+	const rest = () => Math.max(0, 20 * MIN - ranOf(w.wall.now())(w.line.look().holders[0]!.entry!)!), wait = () => forecast(w.line.look(), w.wall.now(), ranOf(w.wall.now())).get(next.id)!.high;
+	assert.ok(wait() > rest(), "that run may come back and go first");
+	for (let i = 0; i < 16; i++) (w.wall.advance(MIN), run.beat(), next.ticket.try());
+	const look = w.line.look(), times = forecast(look, w.wall.now(), ranOf(w.wall.now()));
+	assert.deepEqual(w.view().waiters.map((x) => [x.entry.id, x.parted]), [[old.id, true], [next.id, undefined]]);
+	assert.equal(times.has(old.id), false);
+	assert.equal(wait(), rest(), "only the turn that runs is ahead of the next one");
+	assert.deepEqual([...placesOf([look]).keys()], ["S", "B"]);
+	const last = w.command("last");
+	assert.deepEqual(await w.act("move", { entry: old.id, first: true }), [409, "changed"]);
+	assert.deepEqual(await w.act("move", { entry: last.id, first: true }), [200, undefined]);
+	assert.equal(w.entry(last.id)!.pin!.before, next.id, "the first is the first that still waits");
+	run.end("done");
 });

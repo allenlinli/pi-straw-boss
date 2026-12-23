@@ -67,8 +67,8 @@ export interface Entry extends TurnRequest {
 }
 /** `gone`: its wrapper is dead and the program still runs, or its session is gone and its turn stands for 15 minutes. `lapsed`: an offer nobody took in time, so the turn is the next one's. No `entry`: a lock this version cannot read. */
 export interface Holder { k: number; entry?: Entry; gone?: true; lapsed?: true }
-/** `kept`: its process is gone and its place stands. `unmet`: its `after` does not hold yet. `carried`: it stands aside for the entry in `with`. All three let others pass. */
-export interface Waiter { entry: Entry; kept?: true; unmet?: true; carried?: true }
+/** `kept`: its process is gone and its place stands; `parted`: its 15 minutes are over too, and it stays only for a word to its session, so it waits for nothing. `unmet`: its `after` does not hold yet. `carried`: it stands aside for the entry in `with`. All three let others pass. */
+export interface Waiter { entry: Entry; kept?: true; parted?: true; unmet?: true; carried?: true }
 /** `at`, `by`: when it was set, and the workspace of the tower that did; `boss`: he did, from the roster, and no tower is asked about it. `told`: when the tower was last asked about a pause without an end. */
 export interface Pause { why: string; until?: number; at: number; by?: string; boss?: true; told?: number }
 /** Whether the entry `id` waits for `other`: by its `after`, behind the run it counts on, or through an entry in between. */
@@ -201,7 +201,7 @@ export function openLine(d: LineDeps) {
 			if (entry.end) { if (kept) over.push(entry); else expired.push(file); }
 			else if (entry.kind === "command" && entry.with !== undefined) waiters.push({ entry }); // it has no process any more, and stands for as long as the run that is to carry it
 			else if (joined ? alive(entry.pid) : entry.left === undefined && live(entry.pid, file, pass)) waiters.push({ entry });
-			else if (kept || joined) { waiters.push({ entry, kept: true }); if (joined) away.push({ entry }); }
+			else if (kept || joined) { waiters.push({ entry, kept: true, ...(parted(entry) ? { parted: true } : {}) }); if (joined) away.push({ entry }); }
 			else expired.push(file);
 		}
 		for (const name of list(folder)) {

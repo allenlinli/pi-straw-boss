@@ -7,7 +7,7 @@ import type { After, Est, Pause } from "./lines.ts";
 export const ANSWER_MS = 5 * 60_000;
 export interface ForecastEntry { id: string; est: Est; cap: number; startedAt?: number; passBy?: number; after?: After }
 /** `kept`, `unmet`, `carried`: why others pass a waiter (lines.ts `Waiter`). */
-interface Passed { kept?: true; unmet?: true; carried?: true }
+interface Passed { kept?: true; /** It left, and holds back nobody. */ parted?: true; unmet?: true; carried?: true }
 export interface ForecastLine<E extends ForecastEntry = ForecastEntry> { width: number; pause?: Partial<Pause>; holders: readonly { entry?: E }[]; waiters: readonly (Passed & { entry: E })[] }
 
 /** When each waiter's turn comes, in ms from now, by the low ends and by the high ends: a forecast, never a promise. Nothing while a pause has no end. `ran`: how long a turn's program has run, nothing before it started. */
@@ -24,7 +24,7 @@ export function forecast<E extends ForecastEntry>(l: ForecastLine<E>, now: numbe
 			return rest;
 		}).sort(asc);
 		const free = left.length >= l.width ? left.slice(left.length - l.width) : [...Array<number>(l.width - left.length).fill(0), ...left]; // a narrowed line passes on only once enough turns ended
-		const queue = l.waiters.filter((w) => !w.carried && (side === "high" || !w.kept)); // a kept place may come back or not; a carried entry has no turn of its own
+		const queue = l.waiters.filter((w) => !w.carried && !w.parted && (side === "high" || !w.kept)); // a kept place may come back or not; a carried entry has no turn of its own
 		const ready = ({ entry: { after: a } }: ForecastLine<E>["waiters"][number]) => (!a ? 0 : "at" in a ? a.at - now : ends.get(a.entry) ?? (queue.some((q) => q.entry.id === a.entry) ? Infinity : 0));
 		while (queue.length) {
 			free.sort(asc);
@@ -37,7 +37,7 @@ export function forecast<E extends ForecastEntry>(l: ForecastLine<E>, now: numbe
 		return start;
 	};
 	const low = starts("low"), high = starts("high");
-	for (const { entry: { id }, carried } of l.waiters) if (!carried) {
+	for (const { entry: { id }, carried } of l.waiters) if (!carried && high.has(id)) {
 		const b = high.get(id)!, a = low.get(id) ?? b;
 		out.set(id, { low: Math.min(a, b), high: Math.max(a, b) });
 	}
@@ -61,7 +61,7 @@ export function placesOf(lines: readonly PlaceLine[]): Map<string, Place[]> {
 		const seen = new Set<string>(), add = (session: string, p: Omit<Place, "line">) => { if (!seen.has(session)) (seen.add(session), by.set(session, [...(by.get(session) ?? []), { line: l.line, ...p }])); };
 		for (const { entry: e } of l.holders) if (e) add(e.session, { at: e.state === "offered" ? "offered" : "using" });
 		l.waiters.filter(able).forEach((w, i) => add(w.entry.session, { at: "waiting", place: i + 1 }));
-		for (const w of l.waiters) add(w.entry.session, { at: "waiting" });
+		for (const w of l.waiters) if (!w.parted) add(w.entry.session, { at: "waiting" });
 	}
 	for (const list of by.values()) list.sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)));
 	return by;

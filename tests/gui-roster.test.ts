@@ -222,3 +222,13 @@ test("a turn he stopped says it is ending, and offers no second stop; one that i
 	assert.match(o.has("ln-turn")[0]!.textContent, /輪到它了，還沒開始/);
 	assert.ok(o.button("停止 box2"));
 });
+
+test("an entry that left and stays only until its session is told is no waiter: no place, no count, nothing to move", () => {
+	const lines = demoLines("busy", NOW), box2 = lines.lines.find((l) => l.line === "box2")!, first = box2.waiters[0]!, count = box2.waiters.length;
+	Object.assign(first, { kept: true, parted: true });
+	const d = desk(lines), at = d.section("box2");
+	assert.deepEqual([d.has("ln-wait", at).length, d.has("ln-count", at)[0]!.textContent], [count - 1, `${count - 1} 件在等`]);
+	assert.equal(d.has("ln-place", at)[0]!.textContent, "1");
+	assert.equal(d.button("調整「結帳頁冒煙測試」"), undefined);
+	assert.match(at.textContent, /「結帳頁冒煙測試」已經離開，只等 sb 通知它的工作階段/);
+});

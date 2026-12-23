@@ -17,13 +17,13 @@ const id = (v: unknown): string => { if (typeof v !== "string" || !ID.test(v)) t
 
 /** The change a request asks for, its fields checked before the line is touched. */
 function workOf(op: string, line: string, json: Record<string, unknown>, now: number): ((t: Table) => string) | undefined {
-	const waiter = (t: Table, entry: string) => { const at = t.find(entry); if (!at) throw changed(); if (at.k !== undefined) throw new Refused(409, "started", "Its turn has come meanwhile."); return at.entry; };
+	const waiter = (t: Table, entry: string) => { const at = t.find(entry); if (!at || (at.k === undefined && t.look().waiters.some((w) => w.entry.id === entry && w.parted))) throw changed(); if (at.k !== undefined) throw new Refused(409, "started", "Its turn has come meanwhile."); return at.entry; };
 	switch (op) {
 		case "move": {
 			const entry = id(json.entry), before = json.first === true ? undefined : id(json.before);
 			if (entry === before) throw new Refused(400, "bad_request", "An entry cannot go before itself.");
 			return (t) => {
-				const other = before ?? t.look().waiters[0]?.entry.id;
+				const other = before ?? t.look().waiters.find((w) => !w.parted)?.entry.id;
 				waiter(t, entry);
 				if (other === undefined || other === entry) return "it is the first already";
 				waiter(t, other);

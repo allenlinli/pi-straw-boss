@@ -99,7 +99,8 @@ export function mountRoster(io: RosterIo): Roster {
 		d.addEventListener("toggle", () => closed.set(mark, d.open));
 		return d;
 	};
-	function section(l: LineView, find: (session: string) => Who | undefined, at: number) {
+	function section(all: LineView, find: (session: string) => Who | undefined, at: number) {
+		const left = all.waiters.filter((w) => w.parted), l = left.length ? { ...all, waiters: all.waiters.filter((w) => !w.parted) } : all; // one that left waits for nothing: it has no place, no count and no way to move it
 		const p = sayPause(l, at), turns = l.holders.map((x) => sayHolder(l, x, at)), waits = sayWaiters(l, at), related = sayRelated(l);
 		return h("section", { class: "ln", "data-line": l.line, "aria-label": l.line, ...(p ? { "data-paused": "" } : {}), ...(turns.some((t) => t.needs) ? { "data-needs": "" } : {}) },
 			h("header", { class: "ln-head" }, h("h3", null, l.line), h("p", { class: "ln-count" }, l.waiters.length ? h("span", null, m.roster_waiting({ count: l.waiters.length })) : null, l.width > 1 ? h("span", null, m.roster_at_once({ count: l.width })) : null),
@@ -108,6 +109,7 @@ export function mountRoster(io: RosterIo): Roster {
 			l.holders.length ? h("ul", { class: "ln-turns" }, ...l.holders.map((x, i) => holder(l, x, turns[i]!, x.entry && find(x.entry.session)))) : h("p", { class: "ln-free" }, m.roster_free()),
 			l.waiters.length ? fold(`wait ${l.line}`, true, "ln-queue", m.roster_order(),
 				h("ol", { class: "ln-waits", "aria-label": m.roster_wait_label({ line: l.line }) }, ...l.waiters.map((w, i) => waiter(l, w, waits[i]!, i, find(w.entry.session)))), related.length ? h("ul", { class: "ln-related" }, ...related.map((x) => h("li", null, x))) : null) : null,
+			left.length ? h("ul", { class: "ln-notes" }, ...left.map((w) => h("li", null, m.roster_left({ what: w.entry.what })))) : null,
 			l.past.length ? fold(`past ${l.line}`, false, "ln-past", m.roster_past(), h("ul", null, ...l.past.map((r) => ((s) => h("li", { "data-end": r.end }, h("b", null, r.what), h("span", null, s.end), h("span", null, s.took), h("time", { datetime: new Date(r.at).toISOString() }, clock(r.at, at))))(sayPast(r))))) : null,
 		);
 	}

@@ -146,6 +146,8 @@ export const SENTENCES: SentencePack = {
 		supply_mains: "墓穴中的血僕",
 		supply_col_units: "隨行蝙蝠",
 		supply_none: "無 · {points} 點",
+		roster_pair_job: "「{a}」和「{b}」是同一個專案的同一種工作，跑一次就能一起做。由它們自己或管家決定。",
+		roster_pair_names: "「{a}」和「{b}」都提到 {names}，也許跑一次就能一起做。由它們自己或管家決定。",
 	},
 	en: {
 		board_title: "Steward's journal",

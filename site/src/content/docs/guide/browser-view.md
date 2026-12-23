@@ -121,7 +121,7 @@ Each agent's card says its own place, such as `box2: no. 2`.
 You can act on a line yourself:
 
 - **Change** moves an entry to the front, one earlier or one later, or takes it off the line.
-- **Pause** keeps the next one from starting, for a time or until you press **Go on**. What runs now goes on.
+- **Pause** keeps the next one from starting, for a time or until **Go on** is pressed. What runs now goes on.
 - **Stop** ends a turn after you confirm. A command is stopped unfinished. An agent that works there by hand is told to stop, but sb does not end what it started there.
 
 The button shows a number only when a turn is over its limit and its agent does not answer. Open that agent, or stop its turn.

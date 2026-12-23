@@ -47,3 +47,12 @@ test("R4-F004 a predecessor's list that never comes holds the steps up for half 
 	await next.look(); t.w.tick(31 * MIN); await next.look();
 	assert.match(next.tasks()[0]!.description!, /check ws01/);
 });
+
+test("the receipt and the landing of a wrapped sender's car, both heard at once: its steps are a pool item", async () => {
+	const { t, m } = await world();
+	m.send(A, { todo: "none", then: "check ws01" });
+	m.wrap();
+	await t.set("received", A); t.w.tick(SEC); await t.set("landed", A);
+	await settleDown(t, []);
+	assert.deepEqual(t.items().map((i) => /check ws01/.test(i.task.description ?? "")), [true]);
+});

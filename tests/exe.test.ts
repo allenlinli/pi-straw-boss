@@ -167,7 +167,7 @@ test("no source file starts a program by a bare name: every child_process call i
 		assert.doesNotMatch(text, /from "node:child_process"[^\n]*\n[^]*\bexecFile(Sync)?\("(herdr|tailscale|git|ps)"/, file);
 	}
 	for (const file of ["src/closing.ts"]) assert.match(readFileSync(join(root, file), "utf8"), /resolveExe\(process\.env\.HERDR_BIN_PATH \|\| "herdr"\)[^]*resolveExe\("sh"\)/);
-	for (const file of ["src/gui.ts", "src/pairing.ts"]) assert.match(readFileSync(join(root, file), "utf8"), /execFileExe\(/);
+	for (const file of ["src/openbrowser.ts", "src/pairing.ts"]) assert.match(readFileSync(join(root, file), "utf8"), /execFileExe\(/);
 });
 
 // --- todo #155: a time limit that holds ---

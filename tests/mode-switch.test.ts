@@ -75,6 +75,41 @@ test("an Enter held on the switch presses nothing where the focus lands: only a 
 	assert.deepEqual(key(into, "Enter", true), [false, false], "and so are its repeats");
 });
 
+test("a press gives the text box he was typing in the focus again when its mode comes back, and at once when the mode was on already (zen-review-2-F001, F007)", () => {
+	const g = group(), composer = new El("textarea"), dialog = new El("button");
+	page.body.append(composer, dialog);
+	let now: ModeName = "dashboard";
+	mountModes(g as unknown as HTMLElement, { root: { dataset: {} }, now: () => now, said: { textContent: "" }, pick: (name) => { if (name !== now && (now = name) === "dashboard") dialog.focus(); } });
+	const press = (name: ModeName) => { const b = g.all((el) => el.dataset.mode === name)[0]!; b.bubble("focusin", { relatedTarget: page.activeElement }); page.focused = b; b.click(); };
+	composer.focus();
+	press("dashboard");
+	assert.equal(page.focused, composer, "the current mode: nothing moved");
+	press("zen");
+	assert.equal(page.focused, undefined, "Zen has none of its own to give back");
+	press("dashboard");
+	assert.equal(page.focused, composer, "not the dialog that is open beside it");
+	dialog.focus();
+	press("zen");
+	press("dashboard");
+	assert.equal(page.focused, dialog, "a control of the dialog is the dialog's to give back");
+});
+
+test("a second quick Enter or Space on the switch presses nothing where the focus lands (zen-review-2-F005)", () => {
+	const g = group(), into = new El("button");
+	page.body.append(into);
+	mountModes(g as unknown as HTMLElement, { root: { dataset: {} }, now: () => "dashboard", said: { textContent: "" }, pick: () => into.focus() });
+	const key = (target: El, name: string, timeStamp: number) => {
+		const e = { key: name, repeat: false, target, timeStamp, stopped: false, preventDefault() {}, stopPropagation() { this.stopped = true; } };
+		for (const on of page.on.keydown ?? []) on(e);
+		return e.stopped;
+	};
+	const zenButton = g.all((el) => el.tagName === "button")[1]!;
+	zenButton.bubble("click", { detail: 0, timeStamp: 1000 }); // a key's press has no detail
+	assert.deepEqual([key(into, "Enter", 1090), key(into, " ", 1200), key(into, "Tab", 1200), key(into, "Enter", 1450)], [true, true, false, false]);
+	zenButton.bubble("click", { detail: 1, timeStamp: 3000 });
+	assert.equal(key(into, "Enter", 3100), false, "a pointer's press has no second Enter");
+});
+
 test("one switch, first in the page's header, each mode named in words and told to a reader; the old Zen button is gone", () => {
 	const g = group();
 	assert.equal(markup.split('id="mode-switch"').length, 2);

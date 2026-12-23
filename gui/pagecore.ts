@@ -19,7 +19,7 @@ import type { Exit, Term } from "./zentypes.ts";
 /** An Escape keydown, as far as the page reads it. */
 export interface Esc { key: string; defaultPrevented: boolean; isComposing: boolean; preventDefault(): void; stopPropagation(): void }
 /** The Zen layer, as the page drives it. `escape` says whether it took the key. `key`: a Zen key of the keymap (hotkeys.ts), true when the layer did it. */
-export interface ZenFace { key(hotkey: Hotkey): boolean; net(alerts: Map<string, Alert>, net: Net): void; /** The pair requests the server lists now (lanwait.ts); Zen shows one as a card. */ pairs(list: PairRequest[]): void; show(): void; hide(): void; refresh(): void; escape(e: Esc): boolean; /** A terminal in the layer's own screen (zenterm.ts). */ terminal(t: Term): void; /** A step an answer left, as the layer's terminal card. */ step(s: StepOpen): void; /** The server's build changed: `go` (the page's reload) runs when the layer is on the breathing circle with nothing open, or at once while hidden (zen.ts). */ upgrade(go: () => void): void }
+export interface ZenFace { key(hotkey: Hotkey): boolean; net(alerts: Map<string, Alert>, net: Net): void; /** The pair requests the server lists now (lanwait.ts); Zen shows one as a card. */ pairs(list: PairRequest[]): void; show(): void; hide(): void; refresh(): void; escape(e: Esc): boolean; /** A terminal in the layer's own screen (zenterm.ts). */ terminal(t: Term): void; /** A step an answer left, as the layer's terminal card. */ step(s: StepOpen): void; /** The server's build changed: `go` (the page's reload) runs when the layer is on the breathing circle with nothing open, or at once while hidden, and never while an answer begun would be lost (zen.ts). */ upgrade(go: () => void): void }
 /** The overlay layer (the dialogs and tiles), as the page drives it. */
 interface PanelsFace { /** A page key for the dialogs (layer.ts); false when it had nothing to do. */ hotkey(key: "next" | "zoom"): boolean; stack: { /** The open dialog, if any, takes the focus. */ enter(): void; show(a: Alert): void; close(how?: "go"): boolean }; /** A step an answer left, as the dock's terminal card. */ step(s: StepOpen, net?: Net): void }
 /** The focus views (the base, the session's comms and dossier). */
@@ -133,21 +133,17 @@ export function createPage(io: PageIo) {
 		if (zenOn()) return io.withZen((z) => (zenOn() ? z.step(s) : openStep(s)));
 		io.withPanels((p) => p.step(s, latest));
 	}
-	/** From Zen to Dashboard: the theme's page first, then the session or page opened from Zen, and the newest snapshot; with none opened, a dialog that was open has the focus again, and the page is scrolled to where it was while the route is the same. */
-	function leaveZen({ route }: Exit) {
-		const was = place;
-		place = undefined;
-		face.to("dashboard");
+	/** The page goes to a mode, and to `route` when a session or page was opened from Zen. Whenever Zen's look is left, for any mode, the page under it is as it was: the newest snapshot, and with no route opened, an open dialog has the focus again and the page is scrolled to where it was while the route is the same. */
+	function toMode(name: ModeName, route?: Route) {
+		const left = zenOn(), was = place, here = current.view === "settings" ? place : { at: formatRoute(current), y: io.scrolled() }; // read before the face moves. The settings page keeps no place of its own: the switch leaves it
+		place = ownFace({ mode: name, settings: false }) === "zen" ? here : undefined;
+		face.to(name);
 		route && io.go(route);
+		if (zenOn()) return;
 		wake();
-		if (route) return;
+		if (route || !left) return;
 		io.panels()?.stack.enter();
 		if (was?.at === formatRoute(current)) io.scroll(was.y);
-	}
-	/** From Dashboard to Zen. The settings page keeps no place of its own: the switch leaves it. */
-	function enterMode(name: ModeName) {
-		if (!own() && current.view !== "settings") place = { at: formatRoute(current), y: io.scrolled() }; // read before the face moves
-		face.to(name);
 	}
 	return {
 		/** The route and the newest snapshot. */
@@ -178,10 +174,11 @@ export function createPage(io: PageIo) {
 		},
 		openAlert, openSession,
 		openStep,
-		leaveZen,
-		/** The server's build changed (a newer pi-straw-boss took it over): the page loads the new one, but never under a Zen page in use (Z-D20): Zen waits for the breath with a quiet line, Standard, Geek, and a Zen that is not shown or not loaded reload at once. */
+		/** From Zen to Dashboard, or to the session or page opened from Zen. */
+		leaveZen: ({ route }: Exit) => toMode("dashboard", route),
+		/** The server's build changed (a newer pi-straw-boss took it over): the page loads the new one, but never under a Zen page in use (Z-D20), nor while the Zen layer keeps an answer begun: once loaded, the layer says when (zen.ts `upgrade`), at once under Dashboard with nothing to lose. A page that never showed Zen reloads at once. */
 		upgrade(go: () => void) {
-			const z = zenOn() ? io.zen() : undefined;
+			const z = io.zen();
 			z ? z.upgrade(go) : go();
 		},
 		/** The pair requests waiting at this computer (lanwait.ts reads them for the page); Zen draws one as a card, and Standard has its header notice. */
@@ -189,8 +186,8 @@ export function createPage(io: PageIo) {
 			pairList = list;
 			if (zenOn()) io.withZen((z) => z.pairs(list)); // a Zen that is not on is given the list when it comes on (`sync`)
 		},
-		/** The mode switch (modeswitch.ts): the page goes to that mode (from the settings page, it leaves the page first), and Dashboard shows the page as it was. */
-		pickMode: (name: ModeName) => (name === "dashboard" ? leaveZen({}) : enterMode(name)),
+		/** The mode switch (modeswitch.ts): the page goes to that mode (from the settings page, it leaves the page first). A press on the mode that shows already does nothing. */
+		pickMode: (name: ModeName) => void ((name === io.mode.now() && own() === ownFace({ mode: name, settings: false })) || toMode(name)),
 		/** A click on a system notification: Zen tells its one item itself; a trust question or a wait for the boss opens its dialog, any other alert its session. */
 		notified: (a: Alert) => rules().announce === "current" || Boolean(a.card) || (a.trust || a.wait ? openAlert(a) : openSession(a.ws, unitOf(a))), // a card (Zen's) has no dialog or session in Standard: the click only brings the page forward
 		/** The chime for new link notices: Zen makes no sound of its own accord. */

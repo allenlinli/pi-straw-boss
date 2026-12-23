@@ -34,15 +34,16 @@ const net = (h?: HeadUnit, units: Unit[] = []): Net => ({ bases: units.length ? 
 function rig(o: { head?: HeadUnit | null; items?: Item[]; offline?: boolean; music?: unknown; reply?: (action: string, body: Record<string, unknown>) => Promise<Answer> } = {}) {
 	let t = 1_000_000;
 	const timers: { at: number; fn: () => void }[] = [];
-	const calls = { sound: [] as string[], leave: [] as unknown[], watch: [] as (string | null)[], posts: [] as { key: string; action: string; body: Record<string, unknown> }[], composers: [] as { key: string; box: El }[], logs: [] as string[], applied: [] as HistoryEvent[] };
+	const calls = { sound: [] as string[], leave: [] as unknown[], watch: [] as (string | null)[], posts: [] as { key: string; action: string; body: Record<string, unknown> }[], composers: [] as { key: string; box: El; sending: boolean }[], logs: [] as string[], applied: [] as HistoryEvent[] };
 	let items = o.items ?? [];
 	const mounts = {
 		...real,
 		composer: ((root: El, key: string) => {
 			const box = new El("textarea");
 			root.replaceChildren(box);
-			calls.composers.push({ key, box });
-			return { box, update() {} };
+			const made = { key, box, sending: false };
+			calls.composers.push(made);
+			return { box, update() {}, sending: () => made.sending };
 		}) as never,
 		chat: async () => (_root: El, _data: unknown, _deps: unknown) => (calls.logs.push("mounted"), { apply: (e: HistoryEvent) => calls.applied.push(e), setLive() {}, reveal() {}, box() {} } as unknown as Chat),
 	};
@@ -341,6 +342,37 @@ test("Esc folds the input and does nothing else; the draft is kept for this visi
 	r.typed("kept");
 	r.box().blur();
 	assert.equal(r.form().hidden, false, "a blur with text folds nothing");
+});
+
+test("a line he sent before going to Dashboard is not the strip's newest for good: the head's page on return says where it stands (zen-review-2-F003)", async () => {
+	const r = rig();
+	await r.start();
+	r.put([headLine("a1", "Ready.", 1)]);
+	r.unfold();
+	r.typed("Deploy the branch");
+	r.enter();
+	await r.settle();
+	assert.equal(r.lines().at(-1), "Deploy the branch", "shown before the stream brings it");
+	r.z.hide();
+	r.z.show();
+	r.put([...Array.from({ length: 70 }, (_, i) => headLine(`n${i}`, `step ${i}`, 2)), headLine("done", "Deployed; all green.", 3)]); // his line is further back than the page goes
+	await r.settle();
+	assert.equal(r.lines().at(-1), "Deployed; all green.");
+	assert.ok(!r.lines().includes("Deploy the branch"));
+});
+
+test("a new build waits while the strip's input holds words, folded or not, and loads once it is empty (zen-review-2-F008)", async () => {
+	const r = rig();
+	let reloads = 0;
+	await r.start();
+	r.unfold();
+	r.typed("half a sentence");
+	r.z.hide();
+	r.z.upgrade(() => void reloads++);
+	assert.equal(reloads, 0);
+	r.box().value = "";
+	await r.advance(2_000);
+	assert.equal(reloads, 1);
 });
 
 test("Dashboard and back keeps the draft in the open input (zen-review-F001: a plain mode switch), and one that was folded stays folded with its draft", async () => {
@@ -1394,6 +1426,32 @@ test("ZF §5.3: a pick moves the draft and the focus to the tower's companion; t
 	r.esc();
 	await r.settle();
 	assert.equal(r.by("zen-company").length, 0, "and Esc goes back to the breath from it as before");
+});
+
+test("words on their way to a tower that wakes meanwhile are not carried into its box as unsent, and words typed for it go with him, leaving none behind (zen-review-2-F002)", async () => {
+	const awake = () => { const n = towers(headless()); return { ...n, bases: [n.bases[0]!, { ...n.bases[1]!, tower: { ...n.bases[0]!.tower!, key: "tQ" } }] } as Net; };
+	for (const sending of [true, false]) {
+		const r = rig();
+		await r.start(towers(headless()));
+		r.unfold();
+		r.typed("wake up");
+		r.by("target-btn")[0]!.click();
+		r.by("target-row")[2]!.click(); // Quarry: no tower yet
+		await r.settle();
+		const first = r.calls.composers.at(-1)!;
+		assert.deepEqual([first.key, first.box.value], ["addr:wQ", "wake up"]);
+		first.sending = sending;
+		r.feed(awake());
+		await r.settle();
+		if (sending) {
+			assert.equal(r.calls.composers.at(-1), first, "the box that sent them stays until they are answered");
+			[first.sending, first.box.value] = [false, ""];
+			r.feed(awake());
+			await r.settle();
+		}
+		const now = r.calls.composers.at(-1)!;
+		assert.deepEqual([now.key, now.box.value, first.box.value], ["tQ", sending ? "" : "wake up", ""]);
+	}
 });
 
 test("ZF §5.3: a typed `@<workspace> text` posts `to` on the head's route, adds no line to the strip, and makes the tower the companion only after a 2xx; a refusal keeps the strip and the draft", async () => {

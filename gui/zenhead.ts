@@ -379,6 +379,7 @@ export function mountHead(io: HeadIo) {
 		leave() {
 			stop();
 			picker?.close(false);
+			pending.length = 0; // the head's first page on return has what he sent, or no longer goes back that far
 			left = true;
 		},
 		/** Zen shows again. A strip that was left at rest rests on: what came meanwhile, in the page's memory or in the stream's first history, was on Dashboard and is no news. */
@@ -400,6 +401,8 @@ export function mountHead(io: HeadIo) {
 		/** The lines are on show and Esc can send them away (zenkeys.ts `rest`). */
 		restable,
 		isOpen: () => unfolded && showing,
+		/** The input holds words, folded or not. */
+		draft: () => box.value.trim() !== "",
 		/** The target list's veil: the layer puts it at its root, over everything the page shows (zen.ts). */
 		veil: picker?.veil,
 		/** The target list is open (zenkeys.ts `pick`): Esc closes it, nothing else. */

@@ -1,3 +1,4 @@
+import type { Net } from "../src/contracts/snapshot.ts";
 import type { Item } from "../src/items.ts";
 import type { Alert } from "./alerts.ts";
 import type { Chat, Data, HistoryEvent, Who } from "./chat.ts";
@@ -54,6 +55,9 @@ export interface ZenDeps {
 	activity?(): { working: number; idle: number };
 	/** The live trains and how many of them wait (trains.ts `zenTrains`): the strip says these two numbers and nothing more of the trains (docs/specs/2026-11-07-train-workers.md D9). */
 	trains?(): { count: number; waiting: number };
+	/** The page's newest snapshot, which Zen is not told of while Dashboard is shown; and whether Dashboard keeps an answer begun (kept.ts). */
+	newest?(): Net | undefined;
+	unsent?(): boolean;
 	/** The page's settings route (the palette's Settings); unset: no such entry. */
 	settings?(): void;
 	/** The music controls (zenmusicbar.ts): the server's tracks, the player, the stored switch. Unset: no music control. */

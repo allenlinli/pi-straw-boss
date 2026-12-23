@@ -1,3 +1,5 @@
+import { take } from "./kept.ts";
+
 // The answer form's keys (ask.ts), so a question is answered from the keyboard alone. In a question's options the arrows (and Left/Right) move
 // between them, and a single choice selects as the focus moves (a radio group); Tab and Shift+Tab move between questions; Enter (and Space, on a
 // single choice) confirms the option and goes on to the next unanswered question, then to Send; Enter on a multiple choice only goes on, and Space
@@ -37,7 +39,7 @@ export function route(key: string, shift: boolean, at: Spot, shapes: Shape[], an
 /** One question's controls: its options, its own-words and note boxes, and whether it has an answer. */
 export interface Group { opts: HTMLButtonElement[]; multiple: boolean; own?: HTMLTextAreaElement; note?: HTMLInputElement; answered(): boolean }
 
-/** Wires the keys onto the form's element; `send` is Send's button. Options keep one tab stop each (the chosen one, or the one last focused). Returns where the focus goes on entering the form. */
+/** Wires the keys onto the form's element; `send` is Send's button. Options keep one tab stop each (the chosen one, or the one last focused). Returns what enters the form: the focus goes to the first question that is drawn, to its own words when it holds some (an option would erase them), else to its chosen or first option; false when none can take it. */
 export function wire(el: HTMLElement, groups: Group[], send: () => HTMLButtonElement | undefined) {
 	const chosen = (g: Group) => Math.max(0, g.opts.findIndex((b) => b.getAttribute("aria-checked") === "true"));
 	const rove = (g: Group, k: number) => g.opts.forEach((b, n) => b.setAttribute("tabindex", n === k ? "0" : "-1"));
@@ -82,5 +84,5 @@ export function wire(el: HTMLElement, groups: Group[], send: () => HTMLButtonEle
 		if (spaced || !pressed) e.preventDefault(); // Firefox clicks on Space's release, whichever control has the focus then
 		spaced = pressed = false;
 	});
-	return () => groups[0]?.opts[chosen(groups[0])];
+	return () => groups.some((g) => take(g.own?.value.trim() ? g.own : g.opts[chosen(g)]));
 }

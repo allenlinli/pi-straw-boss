@@ -62,6 +62,21 @@ test("the dock's dialog answers only while the stream is live: a stale page disa
 	assert.deepEqual([choice(0).disabled, choice(1).disabled], [false, false], "and the stream's return enables them");
 });
 
+test("Dashboard shown again gives the dialog's focus back to the control he was in, not to the first option (zen-review-2-F001)", () => {
+	const layer = mount(), asks: Pending = { callId: "c2", tool: "ask_user_question", answer: { dialog: "q1", digest: "1".repeat(64), questions: [{ question: "When?", multiple: false, options: [{ title: "Tonight" }, { title: "Tomorrow" }] }] } }, mine = { ...alert, pending: asks };
+	layer.alerts([mine], new Map([[mine.key, mine]]));
+	layer.stack.show(mine);
+	assert.equal(page.focused, choice(0), "a dialog just opened starts at its first option");
+	const own = dock.all((el) => el.tagName === "textarea")[0]!;
+	own.focus();
+	own.type("not tonight, wait");
+	page.focused = undefined;
+	layer.stack.enter();
+	assert.equal(page.focused, own);
+	own.bubble("keydown", { key: "Enter" });
+	assert.deepEqual([own.value, page.focused], ["not tonight, wait", send()], "Enter goes on to Send with the words");
+});
+
 test("an answer from the dock's dialog goes by the page's fixture route when it has one, never to the server", async () => {
 	const layer = mount();
 	layer.alerts([alert], new Map([[alert.key, alert]]));

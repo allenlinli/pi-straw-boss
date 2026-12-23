@@ -32,7 +32,7 @@ const secret = (): Pending => ({ callId: "c3", tool: "secret_drop", why: "It wai
 const readonly = (): Pending => ({ callId: "c4", tool: "ask_user_question", why: "Two dialogs are open.", asks: [{ header: "A", question: "First?", options: [{ title: "x" }], multiple: false, freeform: false }] });
 const TRUST = { id: "tr", digest: "d".repeat(64), folder: "/work/harbor", found: [{ kind: "skills", path: ".pi/skills", items: ["deploy"], more: 0 }], agents: [{ pane: "1", base: "Harbor", role: "member", at: 5 }] };
 
-function rig(o: { offline?: boolean; ripple?: Record<string, unknown>; remote?: boolean | null; /** The companion the visit starts with: the tower `t` unless given; null for none. */ start?: With | null; latest?: () => Promise<{ items: Item[]; before?: string }>; z4b?: boolean; /** The strip also says the trains (todo #125 task 7). */ trains?: boolean; candidates?: (n: Net | undefined) => { key: string; ws: string }[] } = {}) {
+function rig(o: { offline?: boolean; ripple?: Record<string, unknown>; remote?: boolean | null; /** The companion the visit starts with: the tower `t` unless given; null for none. */ start?: With | null; latest?: () => Promise<{ items: Item[]; before?: string }>; z4b?: boolean; /** The strip also says the trains (todo #125 task 7). */ trains?: boolean; /** Dashboard holds an answer begun. */ unsent?: () => boolean; candidates?: (n: Net | undefined) => { key: string; ws: string }[] } = {}) {
 	let t = 1_000_000;
 	const timers: { at: number; fn: () => void }[] = [];
 	const calls = { sound: [] as string[], leave: [] as Exit[], watch: [] as (string | null)[], remind: [] as string[], posts: [] as { key: string; action: string; body: Record<string, unknown> }[], trust: [] as Record<string, unknown>[], applied: [] as HistoryEvent[], settings: 0, composers: [] as { key: string; box: El; updates: unknown[]; post: (a: never, b: Record<string, unknown>) => Promise<Answer> }[], logs: [] as string[], embeds: [] as string[], debug: [] as string[], chats: [] as { away(): boolean }[], boxes: 0 };
@@ -60,6 +60,7 @@ function rig(o: { offline?: boolean; ripple?: Record<string, unknown>; remote?: 
 		remind: (a: { key: string }) => void calls.remind.push(a.key), sound: (s: string) => void calls.sound.push(s), leave: (e: Exit) => void calls.leave.push(e), terminals: async () => ({ embed: (key: string) => (calls.embeds.push(key), () => {}), watch: () => ({ conn: {}, stop() {} }), post: () => async () => ({ ok: true, status: 200, body: {} }), stream: () => "st" }), watch: (k: string | null) => void calls.watch.push(k),
 		remote: o.remote === null ? undefined : (o.remote ?? false), now: () => t, start: () => (o.start === null ? undefined : (o.start ?? { key: "t", ws: "w" })),
 		fs: { doc: { addEventListener() {}, documentElement: {} }, standalone: () => false, touch: () => false, seen: { getItem: () => "1", setItem() {} }, later: () => () => {} }, // no full screen here: the control hides
+		newest: () => netNow, ...(o.unsent ? { unsent: o.unsent } : {}),
 		still: () => false, random: () => 0, ...(o.ripple ? { ripple: o.ripple } : {}),
 		...(o.z4b ? { companions: () => (o.candidates ?? companionsOf)(netNow), activity: () => activityOf(netNow), ...(o.trains ? { trains: () => zenTrains(netNow) } : {}), settings: () => void calls.settings++, menu: { sound: { effects: { on: () => false, volume: () => 50, set() {}, setVolume() {}, try() {}, onChange() {} }, background: { on: () => false, volume: () => 50, set() {}, setVolume() {}, try() {}, onChange() {} } } } } : {}),
 		later: (fn: () => void, ms: number) => {
@@ -86,6 +87,8 @@ function rig(o: { offline?: boolean; ripple?: Record<string, unknown>; remote?: 
 	return {
 		z, root, calls, advance, settle, items, now: () => t, pending: () => timers.map((e) => e.at - t),
 		feed: (n: Net) => ((netNow = n), z.net(alertsOf(n, t), n)),
+		/** A snapshot while Dashboard is shown: the page holds it and Zen is not told. */
+		newest: (n: Net) => void (netNow = n),
 		reply: async (body: Record<string, unknown>, status = 200) => (replies.shift()!({ ok: status < 400, status, body }), await settle()),
 		button: (text: string) => root.all((el) => el.tagName === "button" && el.textContent === text)[0],
 		by: (match: (el: El) => boolean) => root.all(match),
@@ -1532,6 +1535,48 @@ test("Dashboard and back keeps an unanswered card with what was picked and typed
 	l.z.key("talk");
 	await l.settle();
 	assert.equal(own(l).value, "", "another sig under the same key: a fresh card");
+});
+
+/** One question a card, taken; the switch to Dashboard takes the focus out of the page's Zen, and back. */
+const takenCard = async (pending: Pending) => {
+	const r = rig({ start: null });
+	r.feed(net([unit("a", "waiting", { since: 5, pending })]));
+	r.z.show();
+	r.z.key("talk");
+	await r.settle();
+	const own = () => r.by((el) => el.getAttribute("placeholder") === m.own_answer_placeholder()), radio = () => r.by((el) => el.getAttribute("role") === "radio");
+	return Object.assign(r, { own, radio, key: (name: string) => page.activeElement.bubble("keydown", { key: name, stopPropagation() {} }), away: async () => (r.z.hide(), (page.focused = undefined), r.z.show(), await r.settle()) });
+};
+
+test("the focus comes back to the control he was in, so the next Enter sends the words he typed and erases none (zen-review-2-F001)", async () => {
+	const r = await takenCard(questions()), box = r.own()[0]!;
+	box.focus();
+	box.type("not tonight, wait");
+	await r.away();
+	assert.equal(page.focused, box, "not option 1, whose Enter would clear the box");
+	r.key("Enter");
+	assert.equal(page.focused, r.button("Send answer"), "Enter goes on, as it does without a switch");
+	r.button("Send answer")!.click();
+	assert.deepEqual(r.calls.posts.map((p) => p.body.answers), [[{ text: "not tonight, wait" }]]);
+	const clicked = await takenCard(questions()); // Safari does not focus a button it was clicked on
+	clicked.radio()[1]!.click();
+	await clicked.away();
+	assert.equal(page.focused, clicked.radio()[1], "the option he clicked");
+});
+
+test("the second question's control has the focus again, and a control that is gone or off gives it to the words typed, never to an option that would erase them (zen-review-2-F001)", async () => {
+	const r = await takenCard(several());
+	r.key("Enter");
+	assert.equal(page.focused, r.radio()[2], "Enter answered the first question and went on");
+	await r.away();
+	assert.equal(page.focused, r.radio()[2]);
+	const w = await takenCard(questions());
+	w.own()[0]!.type("words the page never saw focused"); // an IME or a paste by the menu
+	await w.away();
+	assert.equal(page.focused, w.radio()[0], "where he was");
+	w.radio()[0]!.focus = () => {}; // a browser does not focus what is not drawn
+	await w.away();
+	assert.equal(page.focused, w.own()[0], "else the box that holds words");
 });
 
 test("a card's open Context is open on the way back, and the stream follows it again", async () => {
@@ -2981,6 +3026,55 @@ test("ZNR upgrade: a hidden page loads the new version at once, held or not; Zen
 	away.z.upgrade(third);
 	assert.equal(third.reloads, 1, "a hello that arrives on a hidden page loads it at once");
 	page.hidden = false;
+});
+
+test("a new build does not reload the page while an answer begun in the kept card, or words in a log's form, would be lost; it does once nothing is (zen-review-2-F008)", async () => {
+	const go = upgraded(), r = await takenCard(questions()), radios = r.radio();
+	radios[1]!.click();
+	r.z.upgrade(go);
+	r.z.hide();
+	await pass(r, 30_000);
+	assert.equal(go.reloads, 0, "the switch to Dashboard keeps the card, so it does not load the build");
+	page.hidden = true;
+	r.z.visible(false);
+	assert.equal(go.reloads, 0, "nor does a page that went hidden");
+	page.hidden = false;
+	r.z.show();
+	await r.settle();
+	assert.equal(radios[1]!.getAttribute("aria-checked"), "true");
+	r.button("Send answer")!.click();
+	await r.reply(ok);
+	r.z.hide();
+	assert.equal(go.reloads, 1, "answered: nothing is kept");
+	const late = upgraded(), w = await takenCard(questions());
+	w.own()[0]!.type("half");
+	w.own()[0]!.bubble("input");
+	w.z.hide();
+	w.z.upgrade(late);
+	assert.equal(late.reloads, 0, "a build that comes while Dashboard is shown finds the kept card too");
+	w.newest(net([unit("a", "working")])); // answered on Dashboard: Zen is not told until it is shown
+	await pass(w, 2_000);
+	assert.equal(late.reloads, 1, "its question is over, so its words are nothing to lose");
+	const below = upgraded(), d = rig({ start: null, unsent: () => true });
+	d.feed(net([unit("b", "idle")]));
+	d.z.show();
+	await d.settle();
+	d.z.upgrade(below);
+	assert.equal(below.reloads, 0, "an answer begun in Dashboard's dialog, under Zen's circle");
+	const typed = upgraded(), c = rig({ start: { key: "b", ws: "w" } });
+	c.feed(net([unit("b", "idle")]));
+	c.z.show();
+	await c.settle();
+	const field = new El("textarea");
+	c.root.querySelector(".zen-log")!.append(field);
+	field.value = "a form in the log";
+	field.bubble("input");
+	c.z.upgrade(typed);
+	c.z.hide();
+	assert.equal(typed.reloads, 0);
+	field.value = "";
+	await pass(c, 2_000);
+	assert.equal(typed.reloads, 1);
 });
 
 test("ZNR upgrade: the pause after an answer is not the breath yet: the line shows on it, and the page loads when the circle is back", async () => {

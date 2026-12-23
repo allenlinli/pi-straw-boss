@@ -6,6 +6,7 @@ import { joined, outcome, type WaitActions, waitActions } from "./asks.ts";
 import { actions, choices, LONG_Q, mark, option, say, sendButton, statusLine, wire } from "./askview.ts";
 import { selectText } from "./copy.ts";
 import { h, nodes } from "./dom.ts";
+import { take } from "./kept.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
 import { aim, text } from "./render.ts";
@@ -306,8 +307,7 @@ export function waitCard(o: WaitCardOptions) {
 		},
 		/** The chosen row takes the focus when the card is taken (Z-D20), else the first one that can be pressed; false when there is none to take. */
 		enter(): boolean {
-			const to = keys(), take = to && !to.disabled ? to : rows.find((el) => !el.disabled); // the chosen row of a pressed choice is off: the first row that can still be pressed
-			return Boolean(take && (take.focus(), true));
+			return keys() || take(rows.find((el) => !el.disabled)); // the chosen row of a pressed choice is off: the first row that can still be pressed
 		},
 	};
 }

@@ -14,6 +14,7 @@ import type { Status } from "../gui/stream.ts";
 import { type Choice, mountView, type ViewEnv } from "../gui/view.ts";
 import { mountMode } from "../gui/mode.ts";
 import { ownFace } from "../gui/viewface.ts";
+import { MODES, type ModeName } from "../src/views.ts";
 
 // The page's wiring (gui/pagecore.ts) run with plain fakes for its parts: which presenter a snapshot reaches in each face, the tab icon, the clips, a hidden page, the stream's watch, and the way the face moves (Z3R-F006).
 
@@ -29,7 +30,7 @@ function world(o: { stored?: Choice | "zen"; away?: boolean; route?: Route; hidd
 	let own = () => ownFace({ mode: mode.now(), settings: false });
 	const view = mountView(env, () => own());
 	const w = {
-		view, root, hidden: o.hidden ?? false, zenEl: { hidden: true }, held: undefined as (() => void) | undefined, zenLoaded: o.zenLoaded ?? true, waiting: [] as ((z: ZenFace) => void)[],
+		view, root, hidden: o.hidden ?? false, zenEl: { hidden: true }, held: undefined as (() => void) | undefined, /** The Zen layer keeps an answer begun. */ begun: false, zenLoaded: o.zenLoaded ?? true, waiting: [] as ((z: ZenFace) => void)[],
 		nets: [] as [Map<string, Alert>, Net][], pairLists: [] as string[], shows: 0, hides: 0, refreshes: 0, icons: [] as number[], signals: [] as string[][], draws: [] as { net: Net; fresh: string[]; now: number }[], maps: [] as Net[],
 		navigations: [] as [Route, Route][], layouts: 0, restarts: 0, faces: 0, links: 0, y: 0, leftSettings: 0, modal: o.modal ?? false, dialogOpen: o.dialogOpen ?? false, chimes: 0, escapes: 0,
 		/** The calls the overlay layer, the focus views, and the router received, in order. */
@@ -39,7 +40,7 @@ function world(o: { stored?: Choice | "zen"; away?: boolean; route?: Route; hidd
 			w.waiting.splice(0).forEach((call) => call(zen));
 		},
 	};
-	const zen: ZenFace = { key: (hotkey) => { w.calls.push(hotkey === "history" ? "history" : hotkey === "palette" ? "palette" : hotkey === "pause" ? "tap" : `cycle:${hotkey === "next-companion" ? 1 : -1}`); return (hotkey === "history" || hotkey === "pause" ? o.tapTakes : hotkey === "palette" ? o.paletteTakes : o.cycleTakes) ?? false; }, net: (a, n) => w.nets.push([a, n]), pairs: (list) => void w.pairLists.push(list.map((p) => p.id).join(",")), show: () => void w.shows++, hide: () => void w.hides++, refresh: () => void w.refreshes++, escape: () => (w.escapes++, o.zenTakesEscape ?? false), terminal: (t) => void w.calls.push(`zenterm:${JSON.stringify(t)}`), step: (s) => void w.calls.push(`zenstep:${JSON.stringify(s)}`), upgrade: (go) => (w.calls.push("zenupgrade"), void (w.held = go)) };
+	const zen: ZenFace = { key: (hotkey) => { w.calls.push(hotkey === "history" ? "history" : hotkey === "palette" ? "palette" : hotkey === "pause" ? "tap" : `cycle:${hotkey === "next-companion" ? 1 : -1}`); return (hotkey === "history" || hotkey === "pause" ? o.tapTakes : hotkey === "palette" ? o.paletteTakes : o.cycleTakes) ?? false; }, net: (a, n) => w.nets.push([a, n]), pairs: (list) => void w.pairLists.push(list.map((p) => p.id).join(",")), show: () => void w.shows++, hide: () => void w.hides++, refresh: () => void w.refreshes++, escape: () => (w.escapes++, o.zenTakesEscape ?? false), terminal: (t) => void w.calls.push(`zenterm:${JSON.stringify(t)}`), step: (s) => void w.calls.push(`zenstep:${JSON.stringify(s)}`), upgrade: (go) => (w.calls.push("zenupgrade"), core.zenOn() || w.begun ? void (w.held = go) : go()) };
 	const panels = {
 		hotkey: (key: string) => (w.calls.push(`hotkey:${key}`), o.hotkeyTakes ?? false),
 		stack: { enter: () => void w.calls.push("dialog"), show: (a: Alert) => void w.calls.push(`show:${a.key}`), close: (how?: string) => (w.calls.push(`close:${how ?? ""}`), w.dialogOpen) },
@@ -318,6 +319,45 @@ test("Dashboard comes back where it was scrolled (zen-review-F002): only on the 
 	assert.deepEqual(scrolls(settings), ["scroll:900"], "the settings page Zen opened over it does not take its place");
 });
 
+test("whichever mode takes over from Zen's look, the page comes back as it was: the snapshot held back, the dialog's focus, the scroll (zen-review-2-F006)", () => {
+	const modes = MODES as Record<string, { own: boolean }>;
+	modes.ade = { own: false };
+	try {
+		const w = world(), ade = "ade" as ModeName;
+		w.core.snapshot(net(unit("a")));
+		w.y = 900;
+		w.core.pickMode("zen");
+		w.core.snapshot(net(unit("a", "waiting")));
+		w.calls.length = 0;
+		w.core.pickMode(ade);
+		assert.deepEqual([w.core.zenOn(), w.draws.at(-1)!.fresh, w.calls], [false, ["a"], ["dialog", "scroll:900"]]);
+		w.y = 300;
+		w.core.pickMode("dashboard");
+		assert.deepEqual(w.calls, ["dialog", "scroll:900"], "between two modes without a look of their own nothing was hidden");
+		w.core.pickMode("zen");
+		w.core.pickMode("dashboard");
+		assert.equal(w.calls.at(-1), "scroll:300", "where he was last, not where he was then");
+	} finally {
+		delete modes.ade;
+	}
+});
+
+test("a press on the mode that shows does nothing; on the settings page, which sets Zen aside, Zen's button leaves the page (zen-review-2-F007)", () => {
+	const dash = world({ dialogOpen: true });
+	dash.core.snapshot(net(unit("a")));
+	const faces = dash.faces;
+	dash.core.pickMode("dashboard");
+	dash.core.route({ view: "settings" });
+	dash.core.pickMode("dashboard");
+	assert.deepEqual([dash.calls, dash.leftSettings], [[], 0], "no open dialog takes the focus");
+	const zen = world({ stored: "zen" });
+	zen.core.pickMode("zen");
+	assert.deepEqual([zen.shows, zen.faces, faces], [0, 0, 0]);
+	zen.core.route({ view: "settings" });
+	zen.core.pickMode("zen");
+	assert.equal(zen.leftSettings, 1);
+});
+
 test("a click on a system notification: Zen changes nothing (it tells its item itself), a trust question opens its dialog, any other alert opens its session", () => {
 	const std = world();
 	std.core.notified(alert("a"));
@@ -456,12 +496,12 @@ test("the pair requests the page reads go to Zen as they come, and a Zen chunk t
 	assert.deepEqual(w.pairLists, ["ab12", ""]);
 });
 
-test("ZNR upgrade: a new build reloads Standard and Geek at once; a page showing Zen hands the reload to the Zen layer, which holds it for the breath; a Zen that is not shown or not loaded reloads at once", () => {
+test("ZNR upgrade: a new build reloads Standard and Geek at once; a page showing Zen hands the reload to the Zen layer, which holds it for the breath; under Dashboard a loaded layer holds it only for an answer begun (zen-review-2-F008), and one not loaded has nothing to hold", () => {
 	for (const stored of ["standard", "geek"] as const) {
-		const w = world({ stored });
+		const w = world({ stored, zenLoaded: false });
 		let reloads = 0;
 		w.core.upgrade(() => void reloads++);
-		assert.deepEqual([reloads, w.calls.includes("zenupgrade")], [1, false], `${stored}: at once, Zen not asked`);
+		assert.equal(reloads, 1, `${stored}: at once`);
 	}
 	const zen = world({ stored: "zen" });
 	let reloads = 0;
@@ -473,7 +513,10 @@ test("ZNR upgrade: a new build reloads Standard and Geek at once; a page showing
 	const left = world({ stored: "zen", away: true });
 	let leftReloads = 0;
 	left.core.upgrade(() => void leftReloads++);
-	assert.deepEqual([leftReloads, left.calls.includes("zenupgrade")], [1, false], "a page that left Zen shows Standard: at once");
+	assert.equal(leftReloads, 1, "a page that left Zen shows Standard: at once");
+	left.begun = true;
+	left.core.upgrade(() => void leftReloads++);
+	assert.equal(leftReloads, 1, "but not over the card Zen keeps");
 	const settings = world({ stored: "zen", route: { view: "settings" } });
 	let settingsReloads = 0;
 	settings.core.upgrade(() => void settingsReloads++);

@@ -1,6 +1,7 @@
 import type { RunDialog } from "../src/contracts/snapshot.ts";
 import { outcome, runDialogActions } from "./asks.ts";
 import { h } from "./dom.ts";
+import { take } from "./kept.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
 
@@ -8,7 +9,7 @@ import type { Answer } from "./post.ts";
 // dot, filled when chosen) and Send, an input a hairline field and Send; every one has Cancel (the run gets `cancelled`; for an approval it is Deny). Each press is `runDialogActions` (asks.ts), the call Standard's row makes, and Zen's `wrap` turns the
 // reply into the knock or the low bowl. The dialog's words are data: text nodes only. An approval's arguments are the confirm card's style: every line shown, dim monospace on the tint, no box.
 
-export interface RunPanel { el: HTMLElement; sending(): boolean; update(live: boolean): void; /** The primary control takes the focus (Allow, Yes, the first option, the field), so the next fresh Enter presses it; false when none can. */ enter(): boolean; /** The card's Cancel; false while it cannot be pressed. */ cancel(): boolean }
+export interface RunPanel { el: HTMLElement; sending(): boolean; update(live: boolean): void; /** The primary control takes the focus (Allow, Yes, the chosen or first option, the field), so the next fresh Enter presses it; false when none can. */ enter(): boolean; /** The card's Cancel; false while it cannot be pressed. */ cancel(): boolean }
 
 export function runPanel(d: RunDialog, wrap: (reply: Promise<Answer>, picked?: HTMLElement) => Promise<Answer>, send?: Parameters<typeof runDialogActions>[2]): RunPanel {
 	const acts = runDialogActions(d, undefined, send), note = h("p", { class: "zen-head-note", role: "alert" });
@@ -66,8 +67,8 @@ export function runPanel(d: RunDialog, wrap: (reply: Promise<Answer>, picked?: H
 		sending: () => busy,
 		update: (on) => ((live = on), draw()),
 		enter: () => {
-			const first = field && !field.disabled ? field : options.find((o) => !o.disabled) ?? primary.find((b) => !b.disabled);
-			return Boolean(first && (first.focus(), true));
+			const on = options.filter((o) => !o.disabled);
+			return take(field && !field.disabled ? field : on.find((o) => o.getAttribute("aria-checked") === "true") ?? on[0] ?? primary.find((b) => !b.disabled));
 		},
 		cancel: () => (cancel.disabled ? false : (cancel.click(), true)),
 	};

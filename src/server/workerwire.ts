@@ -15,7 +15,7 @@ import { renewBook } from "./workerbook.ts";
 import { shortId } from "../link/device.ts";
 import { NoTowerYet, type PoolWorkerOpen } from "./poolbox.ts";
 
-// The towers' side of the worker door (workerally.ts), kept out of towers.ts, which carries a line budget: the run's peer and asks, the workspace's checkout, the route, and the code's reply to the slip's ask.
+// The towers' side of the worker door (workerally.ts), kept out of towers.ts: the run's peer and asks, the workspace's checkout, the route, and the code's reply to the slip's ask.
 
 /** The points of every worker the ally runs of these workspaces opened, by session: a worker's row counts its own (capacity.ts `joinCaps`). */
 export const workerPointsOf = (slot: Slot, workspaces: readonly string[], now: number): Map<string, number> => new Map(workspaces.flatMap((ws) => readRoutes(slot, ws, now).flatMap((r) => (r.worker ? [[r.to, r.worker.points] as const] : []))));

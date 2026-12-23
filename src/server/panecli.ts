@@ -17,7 +17,7 @@ import { protectedSet } from "./procs.ts";
 import { askProcs, type Asked } from "./procscli.ts";
 
 // `cli.mjs pane close <pane> [--checkout <root>] [--force]` (docs/how-it-works.md#a-checked-pane-close): a pane close that is checked. `herdr pane close` can answer ok and leave the pane listed, and a pane it closes
-// runs no session_shutdown, so what its pi started (a monitor, a poll loop) goes on, adopted by init, and holds the checkout. Kept out of cli.ts, which carries a line budget.
+// runs no session_shutdown, so what its pi started (a monitor, a poll loop) goes on, adopted by init, and holds the checkout. Kept out of cli.ts.
 // Before anything is closed: the close is authorized by the table of deadpane.ts (the pane is in the caller's workspace, an agent's, at a bare shell, not opening or reviving) unless the operator says `--force`;
 // `--checkout` must be the root of a linked worktree; and the pane's tree is read from its shell, whose identity (pid and start time) is read between two process-info answers that name the same shell. The target is
 // bound to the Herdr socket, its workspace, its terminal and that shell, and read again before each retry: the same target, and without `--force` still allowed by the table. Once the pane is gone, its tree goes through the kill sequence one verified pid at a time (no group

@@ -11,7 +11,7 @@ import { serverId, type Slot } from "./record.ts";
 import { DISCONNECTED, type Reply, type Request } from "./socket.ts";
 import { createThreads, type ThreadsDeps, type Threads } from "./threads.ts";
 
-// The server's side of the review threads (docs/specs/2026-11-23-lite-b2-d-e-f.md §2): the control-socket commands, their requests checked, and the threads built for the server. Kept out of main.ts, which carries a line budget.
+// The server's side of the review threads (docs/specs/2026-11-23-lite-b2-d-e-f.md §2): the control-socket commands, their requests checked, and the threads built for the server. Kept out of main.ts.
 //   main side:  `thread-pair {owner, worker, reviewer, rounds?, item?}`, `thread-read {owner, thread}`, `thread-list {owner}`
 //   child side: `thread-member`, `thread-post {thread, to, tag, text, refs?}`, `thread-wait {thread, since?}`, each with the child's tie {session, child, activityFile} (childtie.ts)
 // The owner a main sends is its own session id: the socket cannot check it, and a child's tie decides which threads it may speak on.

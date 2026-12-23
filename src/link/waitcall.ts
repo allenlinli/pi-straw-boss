@@ -8,7 +8,7 @@ import { waitOwner, waitWhat } from "./kinds.ts";
 import type { Link } from "./runtime.ts";
 
 // `call_tower`, a joined session's call to its tower, with the two parts of a link wait (docs/specs/2026-11-21-box-mac-waits.md): `waitsOn` says the task ends at a step only a teammate device can take, and the tower forwards it as a
-// wait the other end must route (§2.1); `linkWait` answers a wait a teammate device has on this workspace (§2.4). The router in the sb server acts first, so a refusal sends nothing. Kept out of tools.ts, which carries a line budget.
+// wait the other end must route (§2.1); `linkWait` answers a wait a teammate device has on this workspace (§2.4). The router in the sb server acts first, so a refusal sends nothing. Kept out of tools.ts.
 
 /** What a tool body gets besides its parameters: the call's signal and pi's context, for a dialog in the pane. */
 export type ToolCtx = Pick<ExtensionContext, "hasUI" | "ui">;

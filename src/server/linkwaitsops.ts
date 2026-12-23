@@ -30,7 +30,7 @@ import { heldHere } from "../hold.ts";
 import type { IntercomLike } from "./kit.ts";
 
 // The wait router wired into the sb server (docs/specs/2026-11-21-box-mac-waits.md): its seams to the link holder (sends as a workspace's tower identity, a device's caps), to the tower service (a line from a tower identity, a card), and
-// the holder ops sessions and runs ask it through (`device-resolve`, `wait-act`, `wait-cancel`, `waits-read`). Kept out of main.ts, which carries a line budget.
+// the holder ops sessions and runs ask it through (`device-resolve`, `wait-act`, `wait-cancel`, `waits-read`). Kept out of main.ts.
 
 const WAIT_TICK_MS = 60_000;
 type Answer = { ok: boolean; error?: string; [key: string]: unknown };

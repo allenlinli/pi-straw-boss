@@ -9,7 +9,7 @@ import { createWatches, type Watches, type WatchesDeps } from "./watches.ts";
 import { createWardRead, WARD, type WardDeps, type WardRead } from "./ward.ts";
 
 // The server's side of `boss_watch` (docs/specs/2026-11-23-lite-b2-d-e-f.md §3.3): the control-socket commands `watch-add`, `watch-stop` and `watch-list` (watches.ts), their requests checked, and the watch-read holds they run on
-// (watchread.ts). Kept out of main.ts, which carries a line budget. `watch-read` is still answered for one release (0.83.0), for a watchdog child of an older build; `watch-report` is retired.
+// (watchread.ts). Kept out of main.ts. `watch-read` is still answered for one release (0.83.0), for a watchdog child of an older build; `watch-report` is retired.
 
 export const REPORT_RETIRED = "watch-report is retired in pi-straw-boss 0.83.0 with the watchdog: the main watches with boss_watch, and the sb server wakes it";
 /** `main`: the live main a session id is in the server's own reading of the net, with its workspace and pane, or why it is none (ward-review F003). */

@@ -7,7 +7,7 @@ import type { Item } from "../pool/rule.ts";
 import { findItem } from "../pool/store.ts";
 import { ASK_KEEP_MS, type Asks } from "./asks.ts";
 
-// The work pool across devices wired into the sb server (docs/specs/2026-12-02-todo-pool.md §8, Phase C), kept out of main.ts, which carries a line budget: the link holder's sink for pool messages, which judges a
+// The work pool across devices wired into the sb server (docs/specs/2026-12-02-todo-pool.md §8, Phase C), kept out of main.ts: the link holder's sink for pool messages, which judges a
 // push by this computer's trust of its sender and its hold (place.ts `targetRefusal`), and the placement's view of the holder for a push and the capacity minute's `auto` look.
 
 type Log = (event: string, facts: Record<string, string | number | boolean>) => void;

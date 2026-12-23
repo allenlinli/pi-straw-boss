@@ -7,7 +7,7 @@ import { inTestRun } from "./testguard.ts";
 import { towerRunsEnabled } from "./towerruns.ts";
 import type { Towers } from "./towertypes.ts";
 
-// The server's side of the stall watch (stallwatch.ts): what it reads of this machine (pi-intercom's list, Herdr's panes, the session files) and the tower it tells. Kept out of main.ts, which carries a line budget.
+// The server's side of the stall watch (stallwatch.ts): what it reads of this machine (pi-intercom's list, Herdr's panes, the session files) and the tower it tells. Kept out of main.ts.
 
 export interface StartStall extends ProcessSource {
 	/** The slot's folder and the state folder (`config.json`). */

@@ -10,7 +10,7 @@ import { processReader, type ProcessSource } from "../terminal/herdr-processes.t
 // `cli.mjs doctor --session <id | prefix | pane>` (docs/how-it-works.md#the-doctor): the doctor for another session, from outside it. It cannot read that process's tools, so it gathers
 // what can be read: a fresh headless load of the same folder and settings (pi's own DefaultResourceLoader, in a child node with the session's environment dropped, so its errors are
 // pi's), the session file (the tool calls pi answered "No such tool available", the model), Herdr's pane and the pi process's start, and the installed pi-herdr-agents. A tool the fresh
-// load has and the live session was refused is a fault of that process: H1 or H3, which only the in-process sb_doctor tells apart. Kept out of cli.ts, which carries a line budget.
+// load has and the live session was refused is a fault of that process: H1 or H3, which only the in-process sb_doctor tells apart. Kept out of cli.ts.
 
 export interface FreshLoad { pi?: string; errors: { path: string; error: string }[]; tools: ToolFact[]; stamp?: LoadStamp }
 export interface DoctorCliDeps extends ProcessSource {

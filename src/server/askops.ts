@@ -9,7 +9,7 @@ import type { Slot } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
 
 // The server's side of the Asks (docs/specs/2026-11-28-boss-asks.md): the store under the slot's asks/, kept in step with every reading of the net (askmirror.ts), the control socket's commands, and the page's
-// answer route. Kept out of main.ts, which carries a line budget.
+// answer route. Kept out of main.ts.
 //
 //   ask-open {session, name, ask: {subject, questions, toolCallId?, item?, itemUid?}} a blocking Ask of `call_tower`'s boss question; answers the record
 //   ask-answer {id, answerId, digest, replies | cancel, by}                    one answer (`by`: terminal, gui, phone); answers {status, body} as the page's route does

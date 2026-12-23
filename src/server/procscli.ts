@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { type Ctx, trusted } from "./client.ts";
 import { callControl, ControlError } from "./socket.ts";
 
-// `cli.mjs procs`: the owner registry of the running server (procs.ts). `procs` lists the workers it knows, `procs reap` kills what an ended one left. Kept out of cli.ts, which carries a line budget.
+// `cli.mjs procs`: the owner registry of the running server (procs.ts). `procs` lists the workers it knows, `procs reap` kills what an ended one left. Kept out of cli.ts.
 // Exit codes: 0 done; 1 the server was not reached, the request was refused or failed, or `reap` left a process alive (the JSON on stdout says which).
 
 export interface ProcsIo { out(value: unknown): void; err(text: string): void }

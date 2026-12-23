@@ -25,7 +25,7 @@ import { readTowerRuns } from "./towerruns.ts";
 import { joinTrainOpen, trainOpenOf } from "./towerstore.ts";
 
 // The server's side of the car book (carbook.ts) and the notice sender (carnotices.ts): the control-socket commands `cars-register`, `cars-check`, `cars-set`, `cars-read`, and the wiring of both to the broker, Herdr and a timer.
-// Kept out of main.ts, which carries a line budget.
+// Kept out of main.ts.
 
 export interface Cars { waitDelivery?: () => ReturnType<typeof waitDelivery>; book: CarBook; notices: CarNotices; /** The car rows of a session (docs/specs/2026-11-28-car-rows.md): the cars it coordinates or received, from the yards the page reads. */ rows?(session: string): CarFact[]; ended?(session: string, slip: unknown): boolean | null }
 

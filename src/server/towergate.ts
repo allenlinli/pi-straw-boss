@@ -28,8 +28,7 @@ import { closeTrain, directTrain, openedTrain, type TrainDeps, trainEnded } from
 // (blocked, unspecified, a car slip or a train manifest under any why, a wait's fields, a peer's turn, a handover notice, a message that is no call_tower) is queued and wakes as before; a manifest that does not
 // read is refused with a resend (quiet-F006). The gate classifies and records a call before the intake remembers or receipts it (quiet-F002). It reads the header the sender's code wrote, so a main of an older
 // Straw Boss goes through it unchanged (its handover notice, which has no `handed-to`, by its words: quiet-F007). A heads-up is compared with every slot's open heads-ups and written in one step under the
-// logbook lock, after the net reads (quiet-F010); a retry under `~r<n>` is the call its base id names, for the same tower and sender, when its words are the same (quiet-F011). Kept out of towers.ts, which
-// carries a line budget.
+// logbook lock, after the net reads (quiet-F010); a retry under `~r<n>` is the call its base id names, for the same tower and sender, when its words are the same (quiet-F011). Kept out of towers.ts.
 
 /** Header fields that make a call part of a flow the tower routes (a wait on a device, the head's asks, a forward, a peer's turn, a handover notice): it is queued as before. */
 const ROUTED = ["waits-on", "ask", "relay", "in-reply-to", "fwd", "origin", "remote", "handed-to"] as const;

@@ -11,7 +11,7 @@ import { lockDirOf } from "./trainlock.ts";
 import type { Reply, Request } from "./socket.ts";
 import type { CostMeter } from "./costmeter.ts";
 
-// The server's side of the owner registry (procs.ts): the control-socket commands and the wiring of the registry to Herdr's events and a timer. Kept out of main.ts, which carries a line budget.
+// The server's side of the owner registry (procs.ts): the control-socket commands and the wiring of the registry to Herdr's events and a timer. Kept out of main.ts.
 
 const str = (value: unknown, max = 4096) => (typeof value === "string" && value.length > 0 && value.length <= max ? value : undefined);
 const refusal = (error: unknown): Reply => ({ ok: false, error: (error as Error).message });

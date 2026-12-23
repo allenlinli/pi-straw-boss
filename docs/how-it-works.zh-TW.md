@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 48d00d85 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 4f75b10e -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -106,7 +106,8 @@ stateDiagram-v2
 
 1. Herdr 裡每個可加入的 pi 在 session 啟動時，會以**聊天者**的身分加入所在分頁的網：不提醒、不詢問。以下情況不會加入：不在 Herdr 裡、是子智慧體（`PI_SUBAGENT_ID`，由它的上層代表它）、在子工作區（見下）、或本身就是塔台。它的 pane token、訊息標頭與 GUI 的傳輸格式仍以 `member` 稱呼這個角色（`sb_role`、`role=member`），與先前版本寫入和讀取的一致。
 2. 聊天者透過升任成為所在分頁的**主智慧體**。工作變大時（步驟變多、要派工作者、涉及不只一個 app），智慧體會呼叫 `boss_promote`；聊天者的 prompt 會這樣告訴它。聊天者如果沒有升任就呼叫 Straw Boss 的 `subagent` 或 `subagent_resume` 工具，會在子智慧體啟動或恢復之前自動升任。聊天者的 `todo` 呼叫建立它的第一個待辦時（`create`，一個或一批、`import`，包括移入的檔案，或不是試跑的 `flow` 展開）也一樣：呼叫結束後，它會像 `boss_promote` 那樣升任，那次呼叫的結果會告訴它一次：它現在是分頁的主智慧體，以及它的種類。分頁已有主智慧體時，待辦照樣建立、不升任，結果會告訴聊天者一次主智慧體是誰。子智慧體、塔台、列車、塔台 run 與隊友的回合都不會這樣升任。聊天者收不到 sb 給主智慧體的任何提醒：沒有閒置提醒、沒有欠回覆提醒，也沒有產能監看的停滯或產能通知，因為產能監看只讀主智慧體與列車。啟動時若加入失敗，重試時會加入窗格當下所在的分頁。
-   聊天者加入後若移動窗格，sb 會在升任前重新查明窗格所在的分頁，建立第一個待辦或執行 `/boss` 時也一樣。
+   每一輪開始時，只有當聊天者目前所在的分頁既沒有主智慧體、也沒有火車時，sb 才向它提供 `boss_promote`。
+   聊天者加入後若移動窗格，sb 會在升任前再次查明窗格目前所在的分頁，建立第一個待辦或執行 `/boss` 時也一樣。
    移入的分頁已有主智慧體時，聊天者無法自動升任，也不能用 `boss_promote` 升任；若有列車，連 `/boss` 也不能接手。
    查詢失敗時，sb 不會向原分頁提出升任請求。
    若在啟動時查詢失敗，sb 會按加入時的重試間隔重新查詢，無須重新加入，也不會再索取開啟者的一次性憑據。
@@ -956,6 +957,9 @@ sb 確認沒開票後，才恢復原本的傳送規則。
 <details>
 <summary>細節</summary>
 
+**每分鐘檢查。** sb 伺服器在處理各專案之間，會讓等候中的請求先執行。
+同一輪內，它重複使用沒有變動的紀錄與附屬檔案，並在提供工作之前再檢查一次檔案，讓通知期間完成的認領也算數。
+
 **提供工作。** sb 伺服器每分鐘把每個可認領的項目提供給一個閒著的 main（窗格不在 working、沒有占用點數、沒有可接的 todo、沒有東西在跑、沒有暫停），條件是它的主題涵蓋項目自己的目標：task 的 `metadata.cwd`，以及 anchor 裡寫到的路徑。沒有主題的 main 以它的資料夾和這些目標比對；隊友推過來的項目，以它的專案為目標。閒置最久的那個拿到，每次查看每個 main 最多一則。有人值守的裝置在 `red` 時，伺服器只提供工作池在發件時核實過 `urgent` 優先級的項目，被擋下的項目這段期間也不發 `pool_waits`。同一項目在同一輪裡只提供給同一個 main 一次（認領一次就開始新的一輪）：項目等那個 main 30 分鐘，看它認領或用 `pool {action: "return", item, why}` 婉拒，之後才輪到下一個涵蓋它的 main；婉拒會讓它立刻往下走。指名期間只有指定的 main 會收到邀請。只有項目曾因 `until` 暫停排隊，原張貼者和接手的 main 才可能在到期後收到這項工作的邀請。
 只有 `for` 的指名期限屆滿不算。
 項目退回後，原張貼者仍可指定編號認領。
@@ -1421,6 +1425,12 @@ Straw Boss 每次啟動塔台時，都會把它當作 `--model` 傳給 pi，並�
 </details>
 
 ### 主智慧體自己交接
+
+**當一個 pi 行程執行了很久。** 預設情況下，行程已執行至少 8 小時且使用至少 700 MB，或不論執行多久、使用至少 1,024 MB 時，sb 會建議交接。提醒會附上讀數。它絕不會自行開始交接，也不會擋下工作。若有工作要交出去，先把 todo 更新到最新，再照下面的步驟做。`/reload` 和 `boss_rotate` 都不會換掉行程。
+
+提醒的對象是做 sb 工作的本機協調者、值守主智慧體（包括專案統籌），以及處於兩列火車之間的整合員。它會等到某一輪已停定、佇列是空的，且沒有開著的對話框、子智慧體、monitor、迴圈、watch 或擱置中的工作。若兩小時過去仍沒有這樣的空檔，sb 改把提醒加進下一次本機執行。整個主智慧體的 `boss_snooze` 會暫緩這兩種形式。兩者合計在同一個行程中每 12 小時最多出現一次，即使經過 `/reload` 或 `boss_rotate` 也一樣。新的 pi 行程不會沿用這個限制。
+
+要更改門檻，請在 `~/.pi/agent/straw-boss/config.json` 設定 `"longRun": { "enabled": true, "hours": 8, "mb": 700, "anyAgeMB": 1024 }`。把 `enabled` 設為 `false` 即可關閉提醒。每個門檻都要填正數。缺少或無效的值使用預設值，檔案讀不到時也一樣。每分鐘檢查最多每 15 分鐘取樣一次記憶體（這裡的 1 MB 是 1,048,576 位元組）。在 macOS 上，它讀取本行程的實體記憶體用量（physical footprint），其中包含壓縮記憶體。若 `footprint` 失敗，sb 保留上一次讀數，免得一次逾時讓兩小時的等待重新起算。沒有先前讀數時，或在其他平台上，它使用常駐記憶體（resident memory）。
 
 輪替 session 的 main 用 `boss_handover` 自己開出接班者：不用 `/new`，老闆也不必做什麼。接班者在同一個工作區開新分頁，沿用舊 main 的名稱與種類。第一則提示會指出交接檔的位置。
 寫檔前，舊 main 先只帶 `reason` 呼叫 `boss_handover`：sb 不開分頁，只列出要用 `team_work handoff` 交接的未完成工單。只有 `metadata.ticket` 填了非空白的工單編號字串，待辦才算綁定工單；`metadata.ticketSource` 可選填工單系統名稱。標題不影響判定。若未註冊 `team_work` 工具，sb 不提醒交接，也不指示整合者關閉工單批次。`boss_fork` 也會提醒，但只看這次移走的待辦。sb 不會替人把交接紀錄貼到工單上。
@@ -3719,6 +3729,9 @@ pi-herdr-agents 沒有「父層還活著」的紀錄，所以對它的 worktree 
 <details>
 <summary>細節</summary>
 
+為了查明必須保護哪些行程，server 透過 Herdr 的 socket API，每次最多同時詢問八個 pane 的 shell 與前景行程。
+它會等所有請求完成，答案依 pane 順序保存，並跳過不再回應的 pane。
+
 如果 server 拒絕 hello，worker 會說一次，而它啟動的東西不會被清理；沒有 server 在執行時，會在下一次 beat 再試一次 hello。server 會拒絕 pid 是 Herdr server、pane 的 shell、shell、server 或 broker，或底下有 Herdr 或 pane 的 shell 的 hello。session 的資料夾、session 檔與通知函式在它啟動時讀取，絕不在 await 之後讀，所以進行中的重新載入不會在過期的情境上出錯。
 
 **server 保存什麼。** 每 10 秒（上一次 tick 花了超過一秒時改為 30 秒，連續 10 次快的 tick 後回到 10 秒；第一次 tick 的成本記為 `procs-tick-cost`，每次改變頻率記為 `procs-tick-rate`），server 依 ppid 對每個存活擁有者的後代做快照，格式為（pid、啟動時間、pgid）。之後才換親的行程仍被視為該擁有者的。身分在每個地方都是 `(pid, start time)`，而且每個動作在執行之前都會再檢查一次。
@@ -3825,7 +3838,10 @@ sb server 是獨立成一個行程的 Straw Boss 後端，讓塔台、連線持�
 <details>
 <summary>細節</summary>
 
-唯一的執行期依賴 `tsx` 從這個套件解析（它的 ESM 進入點 `dist/esm/api/index.mjs`，從 tsx 的 `exports` 讀取：從 CommonJS 進入點執行的 `tsImport` 在 Node 22.22.1 與 22.22.2 上失敗，在 22.23.4 與 24 上可行），而且只透過它有範圍的 `tsImport()` 來載入 pi-intercom 的 TypeScript 用戶端（pi-intercom 0.18.1 或更新版本，啟動時檢查：這個版本要求它，較舊的 pi-intercom 會讓 server 無法啟動），所以 server 自己的程式碼從不被轉換；載入失敗時會記錄一行，指名 Node 版本。server 透過 headless kit 以 `sb-server-<8 hex>` 連到 broker，並在 Herdr 停止回應後 60 秒離開。它的 broker 用戶端給心跳 20 秒回應（`PI_INTERCOM_LIVENESS_TIMEOUT_MS`，除非已經設定）；失去連線的塔台身分要等 server 自己的連線恢復（broker 離開時是新連線）才重新註冊；`intercom-lost` 與 `tower-lost-intercom` 會寫出原因（`heartbeat-timeout`、`socket-<code>`、`refused`、`closed`）。每 10 分鐘有一行 `server-cost`，列出 server 花最多時間的五項工作（它的計時器與依指令分類的控制請求），以及它的 CPU 占比、記憶體與事件迴圈最長的停頓。
+唯一的執行期依賴 `tsx` 從這個套件解析（它的 ESM 進入點 `dist/esm/api/index.mjs`，從 tsx 的 `exports` 讀取：從 CommonJS 進入點執行的 `tsImport` 在 Node 22.22.1 與 22.22.2 上失敗，在 22.23.4 與 24 上可行），而且只透過它有範圍的 `tsImport()` 來載入 pi-intercom 的 TypeScript 用戶端（pi-intercom 0.18.1 或更新版本，啟動時檢查：這個版本要求它，較舊的 pi-intercom 會讓 server 無法啟動），所以 server 自己的程式碼從不被轉換；載入失敗時會記錄一行，指名 Node 版本。server 透過 headless kit 以 `sb-server-<8 hex>` 連到 broker，並在 Herdr 停止回應後 60 秒離開。它的 broker 用戶端給心跳 20 秒回應（`PI_INTERCOM_LIVENESS_TIMEOUT_MS`，除非已經設定）；失去連線的塔台身分要等 server 自己的連線恢復（broker 離開時是新連線）才重新註冊；`intercom-lost` 與 `tower-lost-intercom` 會寫出原因（`heartbeat-timeout`、`socket-<code>`、`refused`、`closed`）。每 10 分鐘有一行 `server-cost`，回報 server 的 CPU 占比、記憶體與事件迴圈最長的停頓。
+`top` 列出耗用時間最多的五項工作，包括依指令分類的控制請求。
+`periodic` 給出每個執行過的 GUI、capacity 與塔台工作的次數與耗用時間，即使沒有一項進入前五名。
+這些時間包含等待，且可能重疊：GUI tick 包含它讀取工作池與火車的時間，capacity tick 包含它讀取工作池與盯守的時間。
 
 **檔案**放在 slot 的資料夾裡，全部權限 600，資料夾權限 700：`server.json`（紀錄：pid 與啟動時間、版本、模式 `detached` 或 `serve`、桌面開關是否開啟、控制 socket 或 Windows 具名管道與它的 hello 密鑰、server 啟動時使用的 PI_INTERCOM 範圍與傳輸、`stopped`、`restarting {began, since, reason, by}`、`lastRestart`、`lastError`）、`server.lock`（持有者的 pid 與啟動時間；已死的持有者在下一次查看時失去它，而超過 120 秒的鎖即使持有者還活著也會被取走）、`start-error.json`（上次啟動失敗的原因：`loader`、`intercom` 或 `acl`；在啟動嘗試開始時以及 `hello` 之後清除）、`openings.json`（頁面的開啟／基地所建立的工作區，依開啟 id）、`server.log`（5 MB，3 個檔案；只有事件與錯誤，絕不含訊息文字或密鑰），以及 `server.sock`（超過約 100 位元組的 socket 路徑放不進 `sun_path`，此時 socket 是使用者自己的私人資料夾中的 `/tmp/sb-<uid>/<hash>.sock`；server 絕不會 unlink 仍在接受連線的 socket）。
 
@@ -4889,7 +4905,7 @@ Straw Boss 給智慧體一組工具（`boss_*`、`tower_*`、`call_tower`、`boa
 
 | 工具 | 誰可以用 | 做什麼 |
 |---|---|---|
-| `boss_promote` | 已加入且不是塔台的 session | 成為這個分頁的主智慧體；分頁已有存活的主智慧體時會被拒絕。`topic`（名稱、範圍、repos）提議它的主題，由塔台記下（見[主智慧體的主題](#主智慧體的主題)）。 |
+| `boss_promote` | 分頁裡沒有主智慧體或火車的聊天者 | 成為這個分頁的主智慧體；分頁已有存活的主智慧體時會被拒絕。`topic`（名稱、範圍、repos）提議它的主題，由塔台記下（見[主智慧體的主題](#主智慧體的主題)）。 |
 | `boss_watch` | 分頁的主智慧體與火車（聊天者、塔台、隊友的輪次，以及塔台執行關閉時都不行） | 請 sb server 盯著網裡的一個單位（`key`、`quiet`、`idle`、`until`、`stop`；不給鍵就列出盯守），在需要時喚醒你（`everyChange: true` 也通知進度）：每個盯守每分鐘最多一則、只送最新狀態、每小時 12 則，你在工作時等這一輪結束再送（見[盯守](#盯守)）。 |
 | `boss_pair` | 分頁的主智慧體與火車（聊天者、塔台與隊友的輪次都不行） | 派工前把一個 worker 和一個 reviewer 配到審查串 `T<n>` 上（`worker`、`reviewer`、`rounds` 1 到 3，預設 3，以及可選的工作項目 `item`：todo 的 uid 或 `<session8>#<id>`）；主智慧體先派出 worker，等它第一次貼 `review` 才派出 reviewer（見[審查串](#審查串)）。 |
 | `boss_open_main` | 塔台與專案統籌 | 統籌只能為自己的專案開啟協調者，可用 `request` 交付新工作，或用 `pool` 交付已持有的派工。塔台可以在自己的工作區開一個新分頁，以新的 pi 作為它的主智慧體，交給它一個沒有任何 session 擁有的請求，每個請求一次（見[開啟主智慧體](#開啟主智慧體)）。帶 `role: "train"` 時開啟火車；在 sb server 的執行裡帶 `role: "integrator"` 時，把車廂單送給專案唯一的整合員，沒有在跑的就開一個，當成塔台自己的主智慧體。`topic`（名稱、範圍、repos）是新主智慧體的主題，塔台在交接之前記下（預設：標籤與它開啟所在的資料夾）。 |
@@ -4905,7 +4921,7 @@ Straw Boss 給智慧體一組工具（`boss_*`、`tower_*`、`call_tower`、`boa
 | `tower_reply` | 僅塔台 run（不含主塔台） | 以塔台的標頭，用 intercom 名稱或 session id 回答一個本機 session（主智慧體或聊天者）。`reply` 說明是否等待答案；`basis` 在自動模式下指出對 blocked 的 `call_tower` 的回答依據什麼；`forward` 把車廂單（[合併火車](#合併火車)）或 route 呼叫的工作（[主智慧體的主題](#主智慧體的主題)）照原樣送出，標上寄件者。 |
 | `tower_done` | 僅塔台 run | 以一份給下一次執行的交接筆記結束這次執行：每行一項，1 到 1,200 個字元。`wakeAfter`（5 到 240 分鐘）要求一次後續執行，只限本機 run。老闆在執行裡時，執行不會結束（[執行中的老闆](#執行中的老闆)）。 |
 | `board_read` | 塔台、主智慧體；聊天者只拿到 `towers` 區段 | 工作看板：`list` 每位主智慧體一行，並列出各區段筆數；`query` 篩選這些行，`detail` 讀一位主智慧體的檢查清單。用 `only` 選區段：未結的 link 等待、`towers`（每個分頁的主智慧體與種類、這個工作區的塔台、主塔台、其他塔台；0.83.0 之前是 `boss_status`）、`logbook` 區段（sb 為塔台記下的里程碑與報備），以及主智慧體的審查串；`thread` 讀一個串的貼文；`only: "waits"` 只回傳 `waits` 區段，`wait: "L<n>"` 只回傳一個等待，以 JSON 形式（見[工作看板](#工作看板)）。 |
-| `boss_snooze` | 已加入且不是塔台的 session（只有分頁的主智慧體） | 延後停滯提醒：`why`，加上 `for`（`30m`）或 `watch`（一個 `boss_watch` 鍵，直到它下次變化）；`todo` 只延後一個 todo。它在 0.134.0 取代了 `board_set`；主智慧體的看板行由它的 todo 清單而來。 |
+| `boss_snooze` | 已加入且不是塔台的 session（只有分頁的主智慧體） | 延後停滯提醒；延後整個主智慧體時，也延後長時間執行提醒：`why`，加上 `for`（`30m`）或 `watch`（一個 `boss_watch` 鍵，直到它下次變化）；`todo` 只延後一個 todo。它在 0.134.0 取代了 `board_set`；主智慧體的看板行由它的 todo 清單而來。 |
 | `link_request` | 設好 Straw Link 的受管電腦上的每個 session（session 啟動時決定），以及本機塔台 run | 以一個理由請求一個 Straw Link 動作（create、invite、invite-unattended、join、trust、leave、remove、role、rotate）。老闆在一個顯示動作、每個引數、理由與這個 session 的對話框裡核准每一個；沒有任何東西會未經詢問就執行。在無人值守裝置上與遠端輪次裡會被拒絕。 |
 | `call_tower` | 已加入的 session 與塔台 | 在標頭之下送一則訊息給這個工作區的塔台，或依 id 或完整標籤送給另一個工作區的。沒有塔台在跑時會開啟塔台分頁。`why`（在 pi 裡必填：`milestone`、`shared`、`blocked`，或 `route` 搭配 `route`，也就是主題之外那件工作所在的 repository）寫進標頭。`reply`（預設 true）說明是否期望塔台回答。`boss`（搭配 `why: blocked`）是只有老闆能做的決定，在本機主智慧體的面板裡問（見[主智慧體呼叫塔台時](#主智慧體呼叫塔台時)）。sb 把 `milestone` 或 `shared` 呼叫記進帳本，只照[帳本](#帳本)說的時機喚醒塔台。 |
 | `boss_duty` | 分頁的主智慧體（聊天者、火車、塔台與子智慧體會被拒絕或沒有這個工具） | 設定主智慧體的種類：`coordinator`、`integrator`、`releaser` 或 `standing`，附一行理由（至多 200 字元）。整合關閉時不提供 `integrator` 與 `releaser`。卸任專案統籌時，`to` 指定一位本機協調者接手剩餘工作。還有未完成的 `train` 待辦時，不能從 `integrator` 切換出去；Straw Link 遠端輪次也不能切換種類。寫入種類項目、重新 brief（一次 steer，帶完整的新角色 prompt；system 段落不變）、發佈 `sb_duty`，並記到塔台的摘要裡。 |

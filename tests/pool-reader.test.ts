@@ -66,6 +66,18 @@ test("project, record and sidecar changes: same size and mtime, atomic replaceme
 	assert.equal(w.read().items[0]?.task.subject, "another store");
 });
 
+test("link tombs see a same-length in-place rewrite even at the same mtime", () => {
+	const w = world(); w.post("active");
+	const path = join(storeDirFor(w.project).dir, "tombs.json"), fixed = new Date(w.now);
+	for (const [state, expected] of [["done", "landed"], ["dropped", "dropped"]]) {
+		writeFileSync(path, JSON.stringify({ p_aaaaaaaaaa: { state, swept: fixed.toISOString() } }).padEnd(128));
+		utimesSync(path, fixed, fixed);
+		assert.equal(w.read().links()("item:p_aaaaaaaaaa"), expected);
+	}
+	rmSync(path);
+	assert.equal(w.read().links()("item:p_aaaaaaaaaa"), undefined);
+});
+
 test("link binding is lazy; a broken counter fails only the link read and a repair takes effect", () => {
 	const w = world(), item = w.post("first"), counter = join(storeDirFor(w.project).dir, "counter.json");
 	const value = readFileSync(counter), token = `item:${item.id}`;

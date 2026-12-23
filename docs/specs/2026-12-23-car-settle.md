@@ -33,6 +33,30 @@ The slip may carry `then:`: what the sender still does after the landing (check 
 - When the sender has wrapped, its successor or the pool gets the `then:` todo or the reopened one, by the route a returned car takes today.
 - Work that needs the landed change to begin (`blockedBy`, or `waitsOn: car:`) still waits. That is a real wait. It is a different todo from the one that sent the car. On `landed` sb clears that link itself instead of asking for it.
 
+## Handing over ends the reporting
+
+> 送車以後，甚至也不用不斷往前回報進度了。我的意思是說，交接以後，只要不是直屬的工作者，不需要報告後續進度 (the boss, 2026-12-23)
+
+This holds for every handover: a car, a pool item, a `route`, a tower's dispatch, a topic or a seat handed on. Over two days 1,880 of 2,159 `call_peer` messages expected no reply.
+
+- Whoever takes work over owns it to the end and reports to nobody: no progress, no "started", no "done".
+- **A direct worker still reports**: a subagent to the session that launched it, as today, nested ones to their own launcher.
+- Three things still go back to the giver: the work itself, returned or refused with a reason; a question only the giver can answer; a result the giver asked for in so many words, which makes it a request and not a handover (`result: wanted` on the item, off by default).
+- What the next owner needs is a handover, not a report: the landing record to the releaser.
+- Whoever wants to know looks: `board_read`, the GUI, `boss_watch` for one thing that matters. Nobody is asked for progress.
+
+What this changes in sb:
+
+| Today | Then |
+|---|---|
+| every car notice wakes the sender | `received` and a `landed` without `then:` change the todo and wake nobody; `returned`, `dropped` and a `then:` todo wake |
+| a dispatched item says "send the result to" its requester, and its check defaults to "result sent" (`src/pool/dispatch.ts` `resultLine`, `checkOf`) | only with `result: wanted`; else the check is the work's own |
+| `milestone` for a landed task (`main.md`) | dropped; a milestone answers a request that wants one |
+| a main opened by a tower reports done so that the tower can close it | the wrap itself tells sb, which closes the pane |
+| prompts of tower, lead, standing and integrator | one sentence: you gave it away, so do not ask or tell how it goes |
+
+A returned car, a failed deploy and a decision for the boss are not progress and are never silenced by this.
+
 ## The ledger
 
 pi-todo-ledger gains an outcome on `completed`: `handed-over`, with `to` (`car:<sha>`), shown as 已交車. A todo's own check stays as it is: `handed-over` says who holds the rest and claims no pass. Only sb's call with a receipt sets it, and only that call reopens it. An older ledger reads it as `completed`.
@@ -53,6 +77,7 @@ At the first start sb handles today's waits once: a todo waiting on a landed car
 
 ## Done when
 
+- After `received`, a sender whose car lands without `then:` gets no message. A dispatched item without `result: wanted` ends with none to its requester.
 - From `received` on, no sending todo stays open or waiting, and a returned car reopens exactly one.
 - A main whose last work was a car can wrap at `received`.
 - The integrator's session reads no board of an ended train in a day of use.

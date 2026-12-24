@@ -51,7 +51,7 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 	};
 	const handOver = (of: TodoLife[], item?: string, over: Over[] = []) => {
 		const last = of.reduce((a, b) => (time(received(b)!.at) > time(received(a)!.at) ? b : a)), entry = received(last)!, trains = [...new Set(of.map((l) => trainOf(l.file)))];
-		add("received", "todo:hand-over", of, { to: of.map((l) => carLinkOf(l.file)).join(" "), receipt: `received by ${entry.by.name} (${entry.by.session})`, line: `train ${trains.join(", ")}, ${of.map((l) => nameOf(l.file)).join(", ")}`, at: iso(Math.max(time(entry.at), ...of.map((l) => time(recordOf(l).since ?? entry.at)), ...over.map((x) => time(x.at)))) }, { ...(item ? { item } : {}), over });
+		add("received", "todo:hand-over", of, { to: of.map((l) => carLinkOf(l.file)).join(" "), receipt: `received by ${entry.by.name} (${entry.by.session})`, line: `train ${trains.join(", ")}, ${of.map((l) => nameOf(l.file)).join(", ")}`, at: iso(Math.max(time(entry.at), ...of.map((l) => time(recordOf(l).since ?? entry.at)), ...over.map((x) => time(x.at)))) }, { ...(item ? { item } : {}), holder: last.notice?.todo?.holder ?? last.file.coordinator, over });
 	};
 	const reopen = (life: TodoLife, end: StateEntry, item?: string) => add(end.state, "todo:reopen", [life], { link: carLinkOf(life.file), reason: `${end.state}: ${String(end.reason)}`, at: end.at }, item ? { item } : {});
 

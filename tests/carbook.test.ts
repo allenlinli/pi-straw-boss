@@ -199,3 +199,21 @@ test("RV-F005: another integrator's receipt for the train is taken as before and
 	assert.match(out.text, /^Car T-16 is received\.(?!.*joined)/);
 	assert.deepEqual([w.book.trainOf("acme", CODE)?.heads, told], [[SHA_A], []]);
 });
+
+test("one head sent for two apps before either is answered: each app's own slip is received, checks and all; an app nobody sent is refused", async () => {
+	const w = carWorld(); worlds.push(w);
+	const send = (head: string, car: string, branch: string) => w.book.noteForward({ fwd: head.slice(0, 16), from: COORD, to: [INTEG], text: slipBlock({ ...JOINED, head, car, branch }) });
+	const receiveFor = (head: string, app?: string) => w.integ.set({ car: { project: "acme", head, ...(app ? { app } : {}) }, state: "received", fields: { train: CODE, departs: "next train" } } as never);
+	send(SHA_B, "web", "fix/peer"); await receiveFor(SHA_B, "web");
+	send(SHA_A, "web", "fix/web"); w.tick(1000); send(SHA_A, "api", "fix/api");
+	await refused(receiveFor(SHA_A, "admin"), "app differs");
+	await receiveFor(SHA_A, "web");
+	const web = w.book.viewOf("acme", "web", SHA_A)!.file;
+	assert.deepEqual([web.car.branch, web.clash?.pairs[0]?.head], ["fix/web", SHA_B], "the look before the queue was of this app too");
+	await receiveFor(SHA_A, "api");
+	assert.equal(w.book.viewOf("acme", "api", SHA_A)!.file.car.branch, "fix/api");
+	const w2 = carWorld(); worlds.push(w2);
+	for (const car of ["web", "api"]) w2.book.noteForward({ fwd: "f".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ ...JOINED, car }) });
+	await w2.integ.set({ car: { project: "acme", head: SHA_B }, state: "received", fields: { train: CODE, departs: "next train" } } as never);
+	assert.deepEqual(w2.book.read("acme").map((v) => v.file.app), ["api"], "without an app the newest slip speaks, as before");
+});

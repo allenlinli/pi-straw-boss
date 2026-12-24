@@ -5,7 +5,7 @@ import { HOUR, main, MIN, scene, type Scene, SEC, settleDown, TOWER } from "./ca
 
 // docs/specs/2026-12-23-car-settle.md, "Where the work is now": a sender that is away before its own list has recorded the receipt. Its list then says nothing of the car, so everybody else has to ask the slips.
 
-const A = "a".repeat(40), B = "b".repeat(40), open: Scene[] = [];
+const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), open: Scene[] = [];
 afterEach(() => open.splice(0).forEach((t) => t.w.done()));
 async function claimed() {
 	const t = await scene(), item = (open.push(t), t.post("T-15 the fix")), m = await main(t), id = await m.claim(item);
@@ -199,4 +199,24 @@ test("the same head sent again with todo: none before any answer takes the work 
 	m.record(); t.live.delete(m.id);
 	await away(t, HOUR);
 	assert.equal(t.item(item).state, "open");
+});
+
+test("settle6-F001 a second main sends the car again and the server starts before its receipt: its own todo is handed over, not one of the first main that wrapped", async () => {
+	const { t, m, item, id } = await claimed();
+	m.send(A, { app: "api", branch: "one", todo: `#${id}` }); m.send(B, { app: "web", branch: "two", todo: `#${id}` });
+	await t.set("received", A, "api"); await t.set("received", B, "web"); await settleDown(t, [m]);
+	assert.equal(m.task(id).status, "completed");
+	m.record(); m.wrap();
+	await t.set("landed", A, "api"); await t.set("returned", B, "web", { reason: "gate red" });
+	await away(t, 45 * MIN);
+	assert.equal(t.item(item).state, "open");
+	const next = await main(t, "sess-second-1"), n = await next.claim(item);
+	next.record();
+	await t.restart(); t.w.tick(2 * SEC);
+	next.send(C, { app: "web", branch: "two", todo: `#${n}` });
+	await t.set("received", C, "web"); await settleDown(t, [next]);
+	assert.equal(next.task(n).status, "completed");
+	next.wrap();
+	await t.set("landed", C, "web"); await settleDown(t, []);
+	assert.equal(t.item(item).state, "done");
 });

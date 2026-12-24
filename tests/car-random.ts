@@ -50,7 +50,7 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 	const did: Record<string, (r: number) => Promise<string | void> | string | void> = {
 		send: async (r) => {
 			const head = HEADS[r % cfg.heads]!, app = APPS[Math.floor(r / 7) % cfg.apps]!, open = mine();
-			if (!here() || !open.length || hist.some((s) => s.head === head && s.app === app && s.end === "landed") || waiting().some((s) => s.head === head && s.app !== app)) return; // the integrator can only answer the last forward of a head
+			if (!here() || !open.length || hist.some((s) => s.head === head && s.app === app && s.end === "landed") || waiting().some((s) => s.head === head && s.app !== app)) return; // each app has its own answer (carbook.test.ts); left out here so that the days of the seeds that failed before stay as they were
 			const mode = Math.floor(r / 31) % 6, tm = Math.floor(r / 13) % 4, todo = mode === 0 ? "none" : mode <= 2 ? `#${pick(open, Math.floor(r / 101))!.id}` : undefined, then = tm === 0 ? undefined : tm === 1 ? "none" : `step-${++steps}`, branch = cfg.same ? "fix/t-15" : `fix/${head.slice(0, 3)}`;
 			t.w.tick(SEC);
 			const named = /\ntodo: (\S+)/.exec(cur.send(head, { app, branch, ...(todo ? { todo } : {}), ...(then ? { then } : {}) }))?.[1], rides = riding().find((s) => s.head === head && s.app === app);

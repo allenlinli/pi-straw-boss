@@ -10,7 +10,7 @@ import { appFromRequest } from "../trainrole.ts";
 
 type Open = (input: OpenRequest) => Promise<Opened>;
 export interface TrainNoteDeps {
-	cars: (Pick<CarBook, "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "deploymentReceipts" | "routesOf">>) | undefined;
+	cars: (Pick<CarBook, "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "deploymentReceipts">>) | undefined;
 	/** The tower workspace's checkout folder, or undefined when it has none. */
 	checkout(): Promise<string | undefined>;
 	error(what: string, message: string): void;
@@ -24,7 +24,7 @@ export function noteTrains(open: Open, d: TrainNoteDeps): Open {
 	return async (input) => {
 		let before: { facts: ReturnType<typeof openingFacts>; url: string | undefined; appUrls: Record<string, string | null>; apps: string[]; routes: SshRoutes } | undefined;
 		if (input.role === "train" && d.cars && !input.retry) {
-			try { const checkout = await d.checkout(), url = await d.cars.remoteOf(checkout), appUrls = await d.cars.appRemotesOf(checkout); before = { facts: openingFacts(input.request), url, appUrls, apps: await d.cars.appNamesOf(checkout), routes: d.cars.routesOf?.([url, ...Object.values(appUrls)]) ?? {} }; } catch (cause) { d.error("cars", (cause as Error).message); }
+			try { const checkout = await d.checkout(), routes: SshRoutes = {}, url = await d.cars.remoteOf(checkout, routes), appUrls = await d.cars.appRemotesOf(checkout, routes); before = { facts: openingFacts(input.request), url, appUrls, apps: await d.cars.appNamesOf(checkout), routes }; } catch (cause) { d.error("cars", (cause as Error).message); }
 		}
 		// The remotes read before the open go into its ledger row (opener.ts `Opened.kept`): what a train taken back or ended after a restart is checked against (trainrestart-F002). No caller sees them.
 		const remote = before ? { ...(before.url ? { url: before.url } : {}), appUrls: before.appUrls, apps: before.apps, ...(Object.keys(before.routes).length ? { routes: before.routes } : {}) } : undefined;

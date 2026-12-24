@@ -12,8 +12,8 @@ function target(url: string): { args: string[]; host: string; user: boolean; por
 	return { args: ["-G", ...(port ? ["-p", port] : []), ...(user ? ["-l", user] : []), "--", host!], host: host!, user: Boolean(user), port: Boolean(port) };
 }
 
-/** What each value of a route may be, whether ssh said it or a ledger row on disk keeps it. */
-const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]*$/, PORT = /^\d{1,5}$/, USER = /^[^\s"-][^\s"]*$/, KEY_ALIAS = /^[A-Za-z0-9[][A-Za-z0-9.:[\]-]*$/, FILE = /^[^"\p{Cc}]{1,1000}$/u;
+/** What each value of a route may be, whether ssh said it or a ledger row on disk keeps it. A host key alias that is an IPv6 address is not taken: it could spell this computer, and the key is then looked up under the host's own name. */
+const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]*$/, PORT = /^\d{1,5}$/, USER = /^[^\s"-][^\s"]*$/, KEY_ALIAS = /^(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[A-Za-z0-9][A-Za-z0-9.-]*\]:\d{1,5})$/, FILE = /^[^"\p{Cc}]{1,1000}$/u;
 /** True for a route whose every value is one `sshRoute` would give (a row on disk may hold anything). */
 export function soundRoute(r: SshRoute): boolean {
 	const ok = (v: unknown, re: RegExp) => typeof v === "string" && re.test(v), may = (v: unknown, re: RegExp) => v === undefined || ok(v, re);

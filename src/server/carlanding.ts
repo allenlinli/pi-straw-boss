@@ -26,7 +26,7 @@ const URL_OK = [new RegExp(`^https://${USER}${HOST}(?::\\d{1,5})?(?:/[^\\s]*)?$`
 /** True for a host that is this computer, or spelled so that a resolver could read it as such (a number that is not a plain dotted quad, a quad that starts with 127 or 0). */
 function localHost(host: string): boolean {
 	const h = host.toLowerCase().replace(/\.+$/, "");
-	if (h === "localhost" || h.endsWith(".localhost") || h === "localhost.localdomain") return true;
+	if (h === "localhost" || h.endsWith(".localhost") || h === "localhost.localdomain" || h === "ip6-localhost" || h === "ip6-loopback") return true;
 	const labels = h.split(".");
 	if (labels.every((l) => /^(?:0x[0-9a-f]+|[0-9]+)$/.test(l))) {
 		const quad = labels.length === 4 && labels.every((l) => /^(?:0|[1-9][0-9]{0,2})$/.test(l) && Number(l) <= 255);
@@ -67,8 +67,6 @@ export class CarLanding {
 	private readonly kinds = new Map<string, { own: boolean; url: string | null }>();
 	/** Where ssh went for each remote at the first open of this server's life that read it: a later open whose ssh configuration sends the same URL elsewhere is a remote that moved. */
 	private readonly routes = new Map<string, string>();
-	/** The route `usable` read last for each ssh remote it accepted: `routesOf` gives this one, so a remote and its route come from one `ssh -G`. */
-	private readonly read = new Map<string, SshRoute>();
 	/** When each failed `landed` check of a car (project/train/head) happened, within the window. */
 	private readonly failures = new Map<string, number[]>();
 
@@ -81,28 +79,24 @@ export class CarLanding {
 		for (const [key, times] of this.failures) if (times.every((t) => now - t >= FAIL_WINDOW_MS)) this.failures.delete(key);
 	}
 
-	/** The remote of the project whose checkout is `checkout`, read the way `landed` will fetch it; undefined when there is none or it is no safe URL. Read at the open, before the train exists. */
-	async remoteOf(checkout: string | undefined): Promise<string | undefined> {
+	/** The remote of the project whose checkout is `checkout`, read the way `landed` will fetch it; undefined when there is none or it is no safe URL. Read at the open, before the train exists. Where ssh goes for it is added to the caller's `routes`, so an open keeps what it read itself. */
+	async remoteOf(checkout: string | undefined, routes?: SshRoutes): Promise<string | undefined> {
 		if (!checkout || !isAbsolute(checkout)) return undefined;
-		try { return await this.usable((await this.d.git(checkout, ["config", "--get", "remote.origin.url"])).trim()); } catch { return undefined; }
+		try { return await this.usable((await this.d.git(checkout, ["config", "--get", "remote.origin.url"])).trim(), routes); } catch { return undefined; }
 	}
 	/**
 	 * The remote when the server may fetch from it: a `safeUrl`, or an scp-like `host:path` with no user whose host the user's ssh configuration sends to another name, or which has a dot (issue #29; any other `x:y` stays no remote). Neither when ssh would go to this
 	 * computer for it: an alias of `localhost` is `localhost`.
 	 */
-	private async usable(url: string): Promise<string | undefined> {
+	private async usable(url: string, routes?: SshRoutes): Promise<string | undefined> {
 		const safe = safeUrl(url), bare = safe === undefined ? bareHost(url) : undefined;
 		if (safe === undefined && (bare === undefined || localHost(bare))) return undefined;
 		const route = await sshRoute(url, this.d.ssh);
 		if (route && routeHosts(route).some(localHost)) return undefined;
 		// ssh gives the host in lower case, so `Forge` alone is no alias.
 		const found = safe ?? (route && (route.hostName.toLowerCase() !== bare!.toLowerCase() || bare!.includes(".")) ? url : undefined);
-		if (found && route) this.read.set(found, route); else this.read.delete(url);
+		if (found && route && routes) routes[found] = route;
 		return found;
-	}
-	/** Where the user's ssh configuration sent each of these remotes when they were last read (`usable`); a URL that is not ssh, or that ssh said nothing usable of, has no entry. Asked at the open right after the remotes, before the train exists. */
-	routesOf(urls: readonly (string | null | undefined)[]): SshRoutes {
-		return Object.fromEntries([...new Set(urls)].flatMap((url) => { const route = url ? this.read.get(url) : undefined; return url && route ? [[url, route]] : []; }));
 	}
 	/** The route an open read for a remote; refused when it leads to this computer or is not of a route's shape: it may come from a ledger row on disk. */
 	private routeOf(routes: SshRoutes | undefined, url: string): { route?: SshRoute } {
@@ -113,17 +107,17 @@ export class CarLanding {
 		return route ? { route } : {};
 	}
 	/** Undefined: the app shares the project's repository. Null: the app has its own repository but no safe remote. Only apps at the same open share a cache. */
-	private async appRemote(checkout: string, name: string, cache: AppRemoteCache = {}): Promise<string | null | undefined> {
+	private async appRemote(checkout: string, name: string, cache: AppRemoteCache = {}, routes?: SshRoutes): Promise<string | null | undefined> {
 		const repos = appRepos(checkout, name);
 		if (!repos.length && !(await this.gitlink(checkout, name))) return undefined;
-		for (const repo of repos) { const url = await this.remoteOf(repo); if (url) return url; }
+		for (const repo of repos) { const url = await this.remoteOf(repo, routes); if (url) return url; }
 		const { root, paths: [path] } = appLinkPaths(checkout, name);
 		cache.modules ??= await submoduleUrls(root, this.d.git);
 		const named = path && cache.modules.get(path);
 		if (!named) return null;
-		if (!named.startsWith("./") && !named.startsWith("../")) return (await this.usable(named)) ?? null;
+		if (!named.startsWith("./") && !named.startsWith("../")) return (await this.usable(named, routes)) ?? null;
 		cache.project ??= this.remoteOf(root);
-		return (await this.usable(relativeSubmoduleUrl(await cache.project, named) ?? "")) ?? null;
+		return (await this.usable(relativeSubmoduleUrl(await cache.project, named) ?? "", routes)) ?? null;
 	}
 	/**
 	 * Whether the project's own git says `app` is a submodule though no checkout of it is found (R0802-F002: `git submodule deinit`, a clone without `--recurse-submodules`): the app's `dir`, or a folder above it below the root, is a gitlink in the index of `checkout` (mode 160000) or a
@@ -147,13 +141,13 @@ export class CarLanding {
 	 * The remote of each app of the checkout's apps.json that is a repository of its own (`appRepos`: a git submodule of the project, whose commits are not on the project's remote; R0801-F004): `remote.origin.url` of the app's checkout inside the project's, read the way
 	 * `remoteOf` reads the project's, else the safe URL of the matching submodule path in the project's `.gitmodules`, else null. An app that is not listed has the project's commits and the project's remote. Read at the open with `remoteOf`, before the train exists.
 	 */
-	async appRemotesOf(checkout: string | undefined): Promise<Record<string, string | null>> {
+	async appRemotesOf(checkout: string | undefined, routes?: SshRoutes): Promise<Record<string, string | null>> {
 		if (!checkout || !isAbsolute(checkout)) return {};
 		const apps = readApps(checkout), out: [string, string | null][] = [];
 		const cache: AppRemoteCache = {};
 		// One git at a time: a project of many submodule apps starts no burst of processes at an open.
 		for (const name of new Set(apps.ok ? apps.apps.flatMap((a) => (typeof a.name === "string" ? [a.name] : [])) : [])) {
-			const url = await this.appRemote(checkout, name, cache);
+			const url = await this.appRemote(checkout, name, cache, routes);
 			if (url !== undefined) out.push([name, url]);
 		}
 		return Object.fromEntries(out);
@@ -330,10 +324,10 @@ export class CarLanding {
 			this.d.log?.("cars-received-refused", { project, car: label.slice(0, 40), reason: word.slice(0, 200) });
 			throw refusal(word);
 		}
-		const { url, base } = where;
+		const { url, base, routes } = where;
 		let on: boolean;
 		try {
-			on = await withBase(this.d, { project, url, base, key: "receipt", state: "received", remote, ...this.routeOf(this.routesOf([url]), url) }, async (git, tip) => {
+			on = await withBase(this.d, { project, url, base, key: "receipt", state: "received", remote, ...this.routeOf(routes, url) }, async (git, tip) => {
 				if (tip === head) return true;
 				try { await git("cat-file", "-e", `${head}^{commit}`); } catch { return false; }
 				try { await git("merge-base", "--is-ancestor", head, tip); return true; } catch (error) {
@@ -360,13 +354,13 @@ export class CarLanding {
 	 * own there (`appRepos`, or a submodule with no checkout: `gitlink`): the remote is then read by `appRemote`, never replaced by the project's. `unread` when the remote cannot be read, `refused` (why) when the remote is read and the base is not there or not usable.
 	 * A car received for train `code` that has departed is checked against the base that train departed with (train/departure.ts, B.5), not the file's now.
 	 */
-	private async baseOf(look: Look, app: string, project?: string, code?: string): Promise<{ own: boolean } & ({ url: string; base: string } | { unread: true } | { refused: string })> {
+	private async baseOf(look: Look, app: string, project?: string, code?: string): Promise<{ own: boolean } & ({ url: string; base: string; routes: SshRoutes } | { unread: true } | { refused: string })> {
 		let checkout: string | undefined;
 		try { checkout = await this.d.checkoutOf?.(look); } catch { checkout = undefined; }
 		checkout ??= look.cwd;
 		if (!checkout || !isAbsolute(checkout)) return { own: false, unread: true };
-		const appUrl = await this.appRemote(checkout, app), own = appUrl !== undefined;
-		const url = own ? appUrl : await this.remoteOf(checkout);
+		const routes: SshRoutes = {}, appUrl = await this.appRemote(checkout, app, {}, routes), own = appUrl !== undefined;
+		const url = own ? appUrl : await this.remoteOf(checkout, routes);
 		if (!url) return { own, unread: true };
 		const departed = project !== undefined && code !== undefined ? departedBase(this.d.stateDir, project, code, app) : undefined;
 		if (departed && "refusal" in departed) return { own, refused: departed.refusal.replace(/^sb: /, "") };
@@ -379,6 +373,6 @@ export class CarLanding {
 			base = isObject(entry.integration) ? entry.integration.base : undefined;
 		}
 		if (typeof base !== "string" || !BASE_RE.test(base) || base.includes("..")) return { own, refused: `app ${app} names no usable integration.base in ${where}` };
-		return { own, url, base };
+		return { own, url, base, routes };
 	}
 }

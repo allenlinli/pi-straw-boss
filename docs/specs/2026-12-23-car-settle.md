@@ -144,6 +144,7 @@ One function answers this for the todo, the pool item, the ticket, the waits and
 | 15 | several cars at once: of a claim, of a todo, or of one head | one that waits or rides speaks for all; then one that came back; then unknown; landed only when all have, at the time of the last |
 
 - A slip counts for a day without an answer. A received car that a restart could not match counts as waiting until it has an end.
+- When a slip fits several rows, 6 and 7 come before 8 and 10: the branch or the head sent again is the work itself.
 - **Moving a todo asks for more**: its return opens nothing only when the later slip for the branch carries *that* todo. Row 6 with another todo or none opens it again and says so, while the pool item, which holds the work and not the todo, stays with B.
 - In row 13 the same head sent again is a correction: the work of the todo that only the first slip names is not in the car.
 - After a server start a todo is not opened again for a corrected car while another received car of it has not been taken back.

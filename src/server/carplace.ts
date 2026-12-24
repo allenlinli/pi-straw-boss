@@ -41,7 +41,7 @@ export function whereOf(s: Slip, slips: readonly Slip[]): Where | undefined {
 	if (s.unread) return undefined;
 	const end = s.life && endOf(s.life.file);
 	if (!end) return { is: s.life ? "rides" : "waits", slip: s, at: s.at };
-	const at = Date.parse(end.at), next = end.state === "landed" ? undefined : slips.find((t) => inPlace(t, s) || (t.at > Math.max(at, s.at) && (t.head === s.head || sameTodo(t, s)) && ofOne(t, s)));
+	const at = Date.parse(end.at), next = end.state === "landed" ? undefined : slips.find((t) => inPlace(t, s)) ?? slips.find((t) => t.at > Math.max(at, s.at) && (t.head === s.head || sameTodo(t, s)) && ofOne(t, s));
 	return next ? whereOf(next, slips) : { is: end.state === "landed" ? "landed" : "back", slip: s, at };
 }
 /** The answers for several cars as one: what still flies speaks first, then what came back; landed only when all have. */

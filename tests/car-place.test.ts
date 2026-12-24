@@ -82,3 +82,8 @@ test("a todo that a car was said to carry long after its return makes no circle"
 	const slips = world({ head: A, sent: 70, todo: T, states: [["returned", 20]] }, { head: A, sent: 60, app: "api", todo: T, states: [["returned", 30]] });
 	assert.deepEqual([of(slips), of(slips, A, "api")], ["back a/web", "back a/web"]);
 });
+test("7 comes before 10: a head sent again is where its new trip is, though a car of another branch with the todo was sent between", () => {
+	const slips = world({ head: A, sent: 0, todo: T, states: [["returned", 2]] }, { head: B, sent: 3, branch: "other", todo: T, states: [["returned", 5]] }, { head: A, sent: 4, todo: T, states: [["received", 6], ["landed", 7]] });
+	assert.equal(said(whereOf(slips[0]!, slips)), "landed a/web");
+	assert.ok(headLanded(A, slips), "what waits on the head goes on");
+});

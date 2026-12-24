@@ -57,6 +57,7 @@ Windows 支援還在實驗階段。
 | [pi-todo-ledger](https://www.npmjs.com/package/pi-todo-ledger) | 提供計畫圖所需的待辦、記錄綁定分支的檢查執行，並顯示列車車廂及待答問題。在 `settings.json` 的 `packages` 中把它放在 `pi-straw-boss` 前面，讓它在 sb 改寫重型工作指令前先讀到原指令。調整後重新載入。 |
 | [@juicesharp/rpiv-todo](https://www.npmjs.com/package/@juicesharp/rpiv-todo) 2.13 或更新版本 | 沒有 pi-todo-ledger 時，作為 GUI 待辦清單的備援來源。 |
 
+要讓待辦跟著[車廂](/pi-straw-boss/docs/zh-tw/guide/merge-train/)一起結清，需要 pi-todo-ledger 0.23.0。
 啟用 sb 的子代理宿主後，`boss_rotate` 需要 pi-todo-ledger 0.22.0 和 [pi-todo-monitor](https://www.npmjs.com/package/pi-todo-monitor) 0.2.0。
 即使關閉宿主，只要待辦套件回覆了輪替檢查，監控套件也必須回覆。
 以上兩種情況只要缺少監控套件的回覆，即使工作階段閒置、待辦清單空白，sb 也會拒絕輪替。

@@ -61,6 +61,8 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 		else if (!uid && back && !done[back.state]) reopen(life, back);
 		else if (!uid && !end && received(life) && !done.received) handOver([life]);
 	}
+	/** The todos of cars that were received and that a start has not taken back yet (`todoRead`): they still ride. */
+	const untaken = new Set(forwards.flatMap((f) => (f.fwd ? [] : f.slips.map((s) => s.todo))));
 	const wrong = lives.flatMap((life) => (recordOf(life).was ?? []).map((w) => ({ ...w, over: { life, at: w.at, was: w.at } })));
 	for (const { uid } of wrong) if (!groups.has(uid)) groups.set(uid, []);
 	for (const [uid, all] of groups) {
@@ -70,7 +72,7 @@ export function carMoves(lives: readonly TodoLife[], forwards: readonly ForwardR
 		// The todo goes when the last of its cars is in, and after a return only with a car that was sent since. It goes again, without it, when a replaced car it went with came back: that one lands no more, so nothing may wait for it.
 		const lastBack = Math.max(-Infinity, ...backs.map(({ back }) => time(back.at))), mine = wrong.filter((w) => w.uid === uid), over: Over[] = [...replaced.filter((l) => recordOf(l).done.received && !recordOf(l).done[cameBack(l)!.state]).map((life) => ({ life, at: cameBack(life)!.at })), ...mine.map((w) => w.over)], waits = trips.some((s) => !s.life);
 		if ((over.length || riding.some((l) => !recordOf(l).done.received)) && riding.some((l) => sentAt(l) > lastBack) && !waits) handOver(riding, uid, over);
-		else for (const { over: x, holder } of mine) out.push({ step: "returned", lives: [], over: [x], holder, move: { id: createHash("sha256").update(JSON.stringify(["wrong", uid, x.life.project, x.life.key, x.at])).digest("hex").slice(0, 24), event: "todo:reopen", item: uid, late: true, fields: { link: carLinkOf(x.life.file), reason: `${nameOf(x.life.file)} carries another todo`, at: x.at } } });
+		else if (!untaken.has(uid)) for (const { over: x, holder } of mine) out.push({ step: "returned", lives: [], over: [x], holder, move: { id: createHash("sha256").update(JSON.stringify(["wrong", uid, x.life.project, x.life.key, x.at])).digest("hex").slice(0, 24), event: "todo:reopen", item: uid, late: true, fields: { link: carLinkOf(x.life.file), reason: `${nameOf(x.life.file)} carries another todo`, at: x.at } } });
 		// Once for a head, whatever number of apps it lands in, and not while a slip of the todo has no answer: its car is no link of the todo yet, so nothing would hold what the todo blocks.
 		for (const head of new Set(riding.filter((l) => endOf(l.file) && !recordOf(l).done.landed).map((l) => l.file.car.head))) {
 			const last = waits ? undefined : headLanded(head, slips, uid), of = riding.filter((l) => l.file.car.head === head);

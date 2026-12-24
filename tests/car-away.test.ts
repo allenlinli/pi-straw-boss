@@ -173,6 +173,25 @@ for (const end of ["landed", "returned"] as const) test(`settle5-F001 a slip tha
 	if (end === "returned") assert.match(String(t.item(item).task.description), /its car came back: returned: gate red/);
 });
 
+test("a todo is not opened again right after a server start while another of its cars is not taken back yet", async () => {
+	const { t, m, id } = await claimed();
+	m.send(A, { app: "api", todo: `#${id}` });
+	await t.set("received", A, "api");
+	m.send(A, { app: "web", todo: `#${id}` });
+	await t.set("received", A, "web"); await settleDown(t, [m]);
+	assert.equal(m.task(id).status, "completed");
+	t.w.tick(SEC); m.send(A, { app: "api", todo: "none" });
+	m.record(); t.live.delete(m.id);
+	await t.tick(MIN); await t.set("landed", A, "api"); await t.tick(MIN);
+	await t.restart(); t.w.tick(2 * SEC);
+	t.live.add(m.id);
+	await m.look();
+	assert.equal(m.task(id).status, "completed", "its other car rides");
+	await settleDown(t, [m]);
+	await t.set("landed", A, "web"); await settleDown(t, [m]);
+	assert.deepEqual([m.task(id).status, m.task(id).settled?.length], ["completed", 1]);
+});
+
 test("the same head sent again with todo: none before any answer takes the work out of the car", async () => {
 	const { t, m, item, id } = await claimed();
 	m.send(A, { todo: `#${id}` }); t.w.tick(SEC); m.send(A, { todo: "none" });

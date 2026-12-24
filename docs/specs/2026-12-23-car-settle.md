@@ -145,6 +145,8 @@ One function answers this for the todo, the pool item, the ticket, the waits and
 
 - A slip counts for a day without an answer. A received car that a restart could not match counts as waiting until it has an end.
 - **Moving a todo asks for more**: its return opens nothing only when the later slip for the branch carries *that* todo. Row 6 with another todo or none opens it again and says so, while the pool item, which holds the work and not the todo, stays with B.
+- In row 13 the same head sent again is a correction: the work of the todo that only the first slip names is not in the car.
+- After a server start a todo is not opened again for a corrected car while another received car of it has not been taken back.
 - In row 13 the book knows of A for a day. If B rides for longer, names no todo, and the session that claimed the item is gone, the item is offered again.
 - A sender is told that there is nothing to rework only for rows 6 and 7. In rows 8 and 10 the later car may be something else that was sent before the return was read.
 

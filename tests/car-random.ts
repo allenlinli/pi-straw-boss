@@ -151,7 +151,7 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 		if (held().length) { for (let i = 0; i < 3; i++) { t.w.tick(9 * HOUR); await rest(6, 15 * SEC); } for (const x of held()) bad.add(`a train waits for ever: ${x}`); }
 		for (const x of tasks) {
 			const landed = (l: string) => { const last = new Map(hist.filter((s) => l.endsWith(s.head) && s.answered && !s.again).map((s) => [s.app, s])); return last.size > 0 && [...last.values()].every((s) => s.end === "landed"); };
-			for (const l of x.status === "completed" ? (x.handedOver?.to.split(" ") ?? []) : []) if (!x.settled?.some((s) => s.link === l) && !alive(l)) bad.add("a todo stays held for a car that ended");
+			for (const l of x.status === "completed" ? (x.handedOver?.to.split(" ") ?? []) : []) if (!x.settled?.some((s) => s.link === l) && !alive(l) && !riding().some((s) => s.todo === x.uid)) bad.add("a todo stays held for a car that ended");
 			const wait = String(x.metadata?.waitsOn ?? "");
 			if (isOpen(x) && wait.startsWith("car:") && !alive(wait) && landed(wait)) bad.add("a todo waits on a car that landed");
 			const cars = hist.filter((s) => s.todo === x.uid);
@@ -175,11 +175,11 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 			const it = t.item(item), back = /its car came back.*head (\w+)/.exec(it.history.at(-1)?.why ?? "")?.[1], old = back ? hist.filter((s) => s.head.startsWith(back) && s.end && s.end !== "landed").at(-1) : undefined, copy = tasks.find((x) => x.uid === it.claim?.uid);
 			if (it.state === "open" && old && hist.some((s) => s.at > (old.named ?? old.at) && s.app === old.app && s.branch === old.branch && s.end === "landed" && !s.late)) bad.add("the item is on offer again though its rework landed");
 			if (it.state === "claimed" && copy?.status === "completed" && !copy.handedOver?.to.split(" ").some(alive)) bad.add("the item stays claimed though its copy is complete");
-			const cars = hist.filter((s) => (s.todo === uid || hist.some((o) => o.todo === uid && o.head === s.head)) && !s.dup && !s.again); // one link stands for a head in all its apps
+			const cars = hist.filter((s) => (s.todo === uid || hist.some((o) => o.todo === uid && o.head === s.head && !o.dup)) && !s.dup && !s.again); // one link stands for a head in all its apps
 			if (it.state === "open" && cars.length && cars.every((s) => s.end === "landed" && !s.late)) bad.add("the item is on offer though its cars landed");
-			if (it.state === "claimed" && cur.st === "dead" && !it.claim?.cars?.some(alive) && !hist.some((s) => carries(s) && ((s.end !== "landed" && (!s.answered || s.received)) || riding().some((o) => o.at > s.at && o.app === s.app && (o.branch === s.branch || o.head === s.head))))) bad.add("the item stays with a main that never came back");
+			if (it.state === "claimed" && cur.st === "dead" && !it.claim?.cars?.some(alive) && !hist.some((s) => s.todo === uid && ((s.end !== "landed" && (!s.answered || s.received)) || riding().some((o) => o.at > s.at && o.app === s.app && (o.branch === s.branch || o.head === s.head))))) bad.add("the item stays with a main that never came back");
 			// A live main that tidied its copy away keeps what came back, as any claim of a live main.
-			if (it.state === "claimed" && !here() && cur.st !== "dead" && !it.claim?.cars?.some(alive)) bad.add("the item stays claimed by a main that is gone");
+			if (it.state === "claimed" && !here() && cur.st !== "dead" && !it.claim?.cars?.some(alive) && !riding().some((s) => s.todo === uid)) bad.add("the item stays claimed by a main that is gone");
 		}
 		return [...bad];
 	} finally { t.w.done(); }

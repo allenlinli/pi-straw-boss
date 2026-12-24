@@ -8,10 +8,10 @@ export const blankUser = (text: string) => text.replace(/\/\/[^/@\s'"]+@/g, "//*
 export const firstLine = (error: unknown) => blankUser(String((error as { stderr?: unknown }).stderr || (error as Error).message).trim().split("\n")[0]!).slice(0, 200);
 /** Why git could not reach a remote, read from its first line of stderr; undefined for any other failure. Only `received` acts on it (0.77.2). */
 export function reachClass(line: string): "auth" | "connection" | "repository-not-found" | undefined {
-	if (/could not read (?:Username|Password)|terminal prompts disabled|Authentication failed|Access denied|Permission denied \(publickey|returned error: 40[13]|Host key verification failed|No \S+ host key is known/i.test(line)) return "auth";
+	if (/could not read (?:Username|Password)|terminal prompts disabled|Authentication failed|Access denied|Permission denied \(publickey|returned error: 40[13]|Host key verification failed|No \S+ host key is known|Too many authentication failures|agent refused operation|^@{20,}$/i.test(line)) return "auth";
 	// A repository the remote says is not there, and no other "not found" (`ssh: command not found` is a broken server, not a gone repository; R0772-F003).
 	if (/Repository not found|repository '[^']*' not found|does not appear to be a git repository|returned error: 404/i.test(line)) return "repository-not-found";
-	if (/Could not resolve host|Connection refused|Connection timed out|timed out|Failed to connect|Network is unreachable|Could not read from remote repository|unable to access|Connection reset|Connection closed/i.test(line)) return "connection";
+	if (/Could not resolve host|Connection refused|Connection timed out|timed out|Failed to connect|Network is unreachable|Could not read from remote repository|unable to access|Connection reset|Connection closed|No route to host|Host is down/i.test(line)) return "connection";
 	return undefined;
 }
 /** A refusal of a remote git could not reach: `reach` names the class. */

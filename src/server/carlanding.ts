@@ -10,7 +10,7 @@ import { holderOf, type ReceiptLife } from "./carretake.ts";
 import { type BookDeps, type Look, type PaneFacts, type SshRoute, type SshRoutes, type TrainRecord, refusal } from "./carcontext.ts";
 import { blankUser, firstLine, withBase } from "./carmirror.ts";
 import { iso } from "./phrase.ts";
-import { bareHost, routeTo, sshRoute } from "./sshroute.ts";
+import { bareHost, routeHosts, routeTo, soundRoute, sshRoute } from "./sshroute.ts";
 import { relativeSubmoduleUrl, submoduleUrls } from "./submoduleurls.ts";
 
 const BASE_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
@@ -66,6 +66,8 @@ export class CarLanding {
 	private readonly kinds = new Map<string, { own: boolean; url: string | null }>();
 	/** Where ssh went for each remote at the first open of this server's life that read it: a later open whose ssh configuration sends the same URL elsewhere is a remote that moved. */
 	private readonly routes = new Map<string, string>();
+	/** The route `usable` read last for each ssh remote it accepted: `routesOf` gives this one, so a remote and its route come from one `ssh -G`. */
+	private readonly read = new Map<string, SshRoute>();
 	/** When each failed `landed` check of a car (project/train/head) happened, within the window. */
 	private readonly failures = new Map<string, number[]>();
 
@@ -91,19 +93,22 @@ export class CarLanding {
 		const safe = safeUrl(url), bare = safe === undefined ? bareHost(url) : undefined;
 		if (safe === undefined && (bare === undefined || localHost(bare))) return undefined;
 		const route = await sshRoute(url, this.d.ssh);
-		if (route && localHost(route.hostName)) return undefined;
-		return safe ?? (route && (route.hostName !== bare || bare.includes(".")) ? url : undefined);
+		if (route && routeHosts(route).some(localHost)) return undefined;
+		// ssh gives the host in lower case, so `Forge` alone is no alias.
+		const found = safe ?? (route && (route.hostName.toLowerCase() !== bare!.toLowerCase() || bare!.includes(".")) ? url : undefined);
+		if (found && route) this.read.set(found, route); else this.read.delete(url);
+		return found;
 	}
-	/** Where the user's ssh configuration sends each of these remotes now; a URL that is not ssh, or that ssh says nothing usable of, has no entry. Read at the open with the remotes, before the train exists. */
-	async routesOf(urls: readonly (string | null | undefined)[]): Promise<SshRoutes> {
-		const out: [string, SshRoute][] = [];
-		for (const url of new Set(urls)) { const route = url ? await sshRoute(url, this.d.ssh) : undefined; if (url && route) out.push([url, route]); }
-		return Object.fromEntries(out);
+	/** Where the user's ssh configuration sent each of these remotes when they were last read (`usable`); a URL that is not ssh, or that ssh said nothing usable of, has no entry. Asked at the open right after the remotes, before the train exists. */
+	routesOf(urls: readonly (string | null | undefined)[]): SshRoutes {
+		return Object.fromEntries([...new Set(urls)].flatMap((url) => { const route = url ? this.read.get(url) : undefined; return url && route ? [[url, route]] : []; }));
 	}
-	/** The route an open read for a remote; refused when it leads to this computer (the configuration changed between the two reads of one open). */
+	/** The route an open read for a remote; refused when it leads to this computer or is not of a route's shape: it may come from a ledger row on disk. */
 	private routeOf(routes: SshRoutes | undefined, url: string): { route?: SshRoute } {
 		const route = routes && Object.hasOwn(routes, url) ? routes[url] : undefined;
-		if (route && localHost(route.hostName)) throw refusal(`sb: ssh goes to this computer (${route.hostName}) for the remote ${blankUser(url).slice(0, 120)}, and a repository here is no remote`);
+		if (route && !soundRoute(route)) throw refusal(`sb: the ssh route kept for the remote ${blankUser(url).slice(0, 120)} is not one the server wrote, so the remote cannot be checked`);
+		const here = route && routeHosts(route).find(localHost);
+		if (here) throw refusal(`sb: ssh goes to this computer (${here}) for the remote ${blankUser(url).slice(0, 120)}, and a repository here is no remote`);
 		return route ? { route } : {};
 	}
 	/** Undefined: the app shares the project's repository. Null: the app has its own repository but no safe remote. Only apps at the same open share a cache. */
@@ -325,7 +330,7 @@ export class CarLanding {
 		const { url, base } = where;
 		let on: boolean;
 		try {
-			on = await withBase(this.d, { project, url, base, key: "receipt", state: "received", remote, ...this.routeOf(await this.routesOf([url]), url) }, async (git, tip) => {
+			on = await withBase(this.d, { project, url, base, key: "receipt", state: "received", remote, ...this.routeOf(this.routesOf([url]), url) }, async (git, tip) => {
 				if (tip === head) return true;
 				try { await git("cat-file", "-e", `${head}^{commit}`); } catch { return false; }
 				try { await git("merge-base", "--is-ancestor", head, tip); return true; } catch (error) {

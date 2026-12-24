@@ -97,7 +97,7 @@ function month(seed: number, turns = false) {
 	function look() {
 		const h: History = read(entries, now), open: Span[] = dialog ? [[dialog.at, now]] : [], live = reals.filter((r) => !r.closed);
 		if (dialog) spans.push([dialog.at, now]);
-		if (!dark("server")) facts = { ended: cars.flatMap((c) => (c.to <= now && now - c.to < 3 * DAY ? [{ tickets: [c.ticket], at: c.stamp ?? c.to }] : [])), taken: [{ id: "L1", key: "L1", side: "holder", label: "box", at: words.stamp ?? words.at }] }; // the look keeps the last answer
+		if (!dark("server")) facts = { ended: cars.flatMap((c) => (c.to <= now && now - (c.stamp ?? c.to) < 3 * DAY ? [{ tickets: [c.ticket], at: c.stamp ?? c.to }] : [])), taken: [{ id: "L1", key: "L1", side: "holder", label: "box", at: words.stamp ?? words.at }] }; // the look keeps the last answer
 		const w: World = {
 			now, session: "aaaaaaaa-1", spans: [...slept, ...open], claims, dark: new Map([...seen, ...h.dark]), armed: new Set([...armed].flatMap(([k, to]) => (now < to ? [k] : []))),
 			...(!dark("kids") && { kids: live.flatMap((r) => ((r.kidTo ?? 0) > now ? [{ name: `w-${r.id}`, uid: r.uid, since: r.work }] : [])) }), ...(!dark("server") && { asks: [] }),
@@ -116,7 +116,7 @@ function month(seed: number, turns = false) {
 			for (const key of Object.keys(q.details.asked)) {
 				const x = reals.find((e) => key.endsWith(e.uid)), began = x ? Math.max(x.began, come(x)) : key.startsWith("link:") ? Math.max(words.at, (words.stamp ?? Infinity) <= now + HOUR ? words.stamp! : 0) : Math.max(...reals.map((e) => (key === `ticket:${e.ticket.toLowerCase()}` ? Math.max(e.began, landed(e.ticket), come(e, true)) : 0)));
 				assert.ok(!(lately.get(key)! >= began), at(`${key} is asked about twice in one stretch`)); lately.set(key, now); named++;
-				if (x && key === x.uid && !anyDark) assert.ok(!stands(x), at(`#${x.id} is named, and something stands behind it: ${JSON.stringify({ ...x, row: x.row.metadata })}`));
+				if (x && key === x.uid && !anyDark && !(x.stamp !== undefined && night !== undefined && ran(turned) >= DAY - HOUR) /* its commit was not known since the turn, and then a list did not answer */) assert.ok(!stands(x), at(`#${x.id} is named, and something stands behind it: ${JSON.stringify({ ...x, row: x.row.metadata })}`));
 				if (x) x.owed = 0;
 			}
 			add({ type: "custom_message", customType: CLAIMS, content: q.text, details: q.details });

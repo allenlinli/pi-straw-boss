@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { recordOf } from "./claims.ts";
 import { factoryPrioritySource } from "./factoryrecord.ts";
 import { forkPrioritySource, rememberForkPriority } from "./forktext.ts";
 import { claimSource } from "./pool/store.ts";
@@ -14,7 +15,7 @@ import { GUARD_EVENT, isSnapshotV1, type LedgerChange, READY_EVENT, sessionTasks
 // is known until the role record says `handedOver`, so the successor counts as its predecessor's lineage head before that record is written.
 
 export const CARRY_MESSAGE = "straw-boss-carry", CARRY_MS = 30 * 60_000;
-export interface Carry { v: 1; from: string; fromFile?: string; todosPath?: string; todosHash?: string; at: number }
+export interface Carry { v: 1; from: string; fromFile?: string; todosPath?: string; todosHash?: string; at: number; /** What the old main kept of its claimed work (claims.ts). */ claims?: ReturnType<typeof recordOf> }
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const safe = (id: string) => typeof id === "string" && id.length > 0 && id.length <= 128 && !/^\.+$/.test(id);

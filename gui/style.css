@@ -1494,7 +1494,7 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .board-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-height: 44px; }
 .board-model { overflow-wrap: anywhere; }
 .board-name { font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; } a.board-name { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); text-decoration: none; } a.board-name:hover, a.board-name:focus-visible { text-decoration: underline; }
-.board-tag, .board-state, .board-age, .board-cap, .board-snooze { font-size: 12px; color: var(--dim); } .board-row[data-stale] .board-state, .board-cap[data-paused] { color: var(--gold); }
+.board-tag, .board-state, .board-age, .board-cap, .board-snooze, .board-claim { font-size: 12px; color: var(--dim); } .board-row[data-stale] .board-state, .board-cap[data-paused], .board-claim[data-late] { color: var(--gold); }
 .board-activity, .board-now, .board-none { margin: 0 0 2px; overflow-wrap: anywhere; white-space: pre-wrap; } .board-activity, .board-none { color: var(--dim); }
 .board-items > summary { display: flex; align-items: center; min-height: 44px; font-size: 12px; color: var(--dim); cursor: pointer; }
 .board-items ul { margin: 0 0 4px; padding: 0 0 0 4px; } .board-items li { padding: 2px 0; overflow-wrap: anywhere; } .board-items li[data-done="true"] { color: var(--dim); text-decoration: line-through; }

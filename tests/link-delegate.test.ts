@@ -112,6 +112,41 @@ test("(b) the delegate's done returns to the box: the tower gets a notice that m
 	assert.equal(b.notices.length, 1);
 });
 
+test("an approval arrives whole: the tower's notice and the raiser's line carry all 1,023 characters (docs/specs/2026-12-24-claims.md, cause 1b)", async () => {
+	const words = `Approved with conditions: ${"keep the old timer until Friday; ".repeat(40)}`.slice(0, 1022) + "Z", caps = [...APPROVAL_CAPS, "approval.whole"];
+	const b = box(), m = mac({ caps });
+	await memoryTool(toolEnv(b), CARD_ARGS);
+	await pump(b, BOX, "waydosoft", m);
+	await m.router.act("s-work", "L1", "done", words);
+	await pump(m, MAC, "mac", b);
+	assert.ok(b.notices.at(-1)!.text.includes(`«${words}»`), "the tower");
+	assert.ok(b.posts.find((p) => p.to.includes(RAISER))!.text.includes(`«${words}»`), "the raiser");
+});
+
+test("a long approval: the tower's notice carries its first 2,000 characters and says where the whole of it is, which board_read shows on this computer alone; the raiser gets it whole", async () => {
+	const words = `Approved with conditions: ${"keep the old timer until Friday; ".repeat(200)}`.slice(0, 5000) + "Z", b = box(), m = mac({ caps: [...APPROVAL_CAPS, "approval.whole"] });
+	await memoryTool(toolEnv(b), CARD_ARGS);
+	await pump(b, BOX, "waydosoft", m);
+	await m.router.act("s-work", "L1", "done", words);
+	await pump(m, MAC, "mac", b);
+	const notice = b.notices.at(-1)!.text;
+	assert.ok(notice.includes(`«${words.slice(0, 2000)}…» (the first 2,000 of 5,001 characters; read all of it for a day with board_read {only:"waits", wait:"L1"})`), notice.slice(-400));
+	assert.ok(b.posts.find((p) => p.to.includes(RAISER))!.text.includes(`«${words}»`), "the raiser");
+	assert.equal(b.router.view({ wait: "L1" })[0]?.answer, words);
+	assert.deepEqual([b.router.view({}), b.router.view({ teams: ["t1"], wait: "L1" }).map((w) => w.answer)], [[], []], "closed: only when it is asked for; never in a teammate's turn");
+});
+
+test("a device that would cut an approval gets none over 300 characters: the call says so, the wait stays open, and a shorter one goes", async () => {
+	const b = box(), m = mac();
+	await memoryTool(toolEnv(b), CARD_ARGS);
+	await pump(b, BOX, "waydosoft", m);
+	m.sends.length = 0;
+	await assert.rejects(m.router.act("s-work", "L1", "done", "x".repeat(301)), /301 characters.*waydosoft.*cuts an approval at 300.*L1 stays open/);
+	assert.deepEqual([m.sends.length, ledger(m)[0]!.state], [0, "told"]);
+	await m.router.act("s-work", "L1", "done", "x".repeat(300));
+	assert.equal(ledger(m)[0]!.state, "done");
+});
+
 test("(b) an answer counts only while the delegate is still at dispatch here: one that dropped below raises the card instead", async () => {
 	let level = "dispatch";
 	const b = side({ self: BOX, label: "waydosoft", ws: "wBox", delegate: { device: MAC }, level: "dispatch" }), m = mac();

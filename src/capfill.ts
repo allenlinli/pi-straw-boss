@@ -7,6 +7,7 @@ import { capDir, capOfTodos, capTasksOf, type Line, type MainCap, openOf, PAUSE_
 import type { Ask } from "./host.ts";
 import { SNOOZE_END, type Snooze, snoozeId, snoozeOf, withSnooze } from "./snooze.ts";
 import { engaged } from "./engaged.ts";
+import type { ClaimRow } from "./claims.ts";
 import type { Kit } from "./state.ts";
 import { snapshotScan } from "./todo.ts";
 import { ledgerScan } from "./todo/replay.ts";
@@ -21,6 +22,10 @@ export const NOT_MAIN = "Only the main agent of a tab has a line on the work boa
 export interface CapFill {
 	onMain(): void;
 	refresh(): void;
+	/** What stands behind its claimed todos, as the session's own look judged it (claimlook.ts). */
+	claims(rows: ClaimRow[] | undefined): void;
+	/** Since when a quota pause holds the session. */
+	paused(): number | undefined;
 	/** The whole main's snooze, including the watch end the capacity watch recorded. */
 	snoozed(): boolean;
 	/** `boss_snooze`, checked against the open todos and, for a watch, this session's own watches (the sb server's `watch-list`), kept, and written; throws with what to fix. */
@@ -30,7 +35,7 @@ export interface CapFill {
 export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): CapFill {
 	const dir = capDir(join(guiDir, "board")), snapshotOf = snapshotScan(), ledger = ledgerScan();
 	let background: Background | undefined, indexWaits = waitIndexer(), hadTurn = false;
-	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], tickets: TicketRow[] = [], last: string | undefined, wrote: string | undefined, restored = false;
+	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], tickets: TicketRow[] = [], claims: ClaimRow[] | undefined, last: string | undefined, wrote: string | undefined, restored = false;
 	const branch = (): readonly unknown[] => { try { return ctx?.sessionManager?.getBranch() ?? []; } catch { return []; } }; // a replaced session's context throws
 	// The whole ledger is projected again only when its snapshot changed (snapshotScan hands back the same one until a todo write): a refresh runs at every tool call (Performance in the stale-snooze spec).
 	let seen: { snapshot: unknown; committed?: unknown; view: ReturnType<typeof todosOf>; list: ReturnType<typeof capTasksOf>; keep?: string; key?: string; facts?: Omit<MainCap, "v" | "session" | "updated" | "pause" | "snoozes"> } | undefined, handed: typeof seen;
@@ -54,6 +59,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		pause ??= mine?.pause;
 		if (!snoozes.length) snoozes = mine?.snoozes ?? [];
 		line ??= mine?.line; // a /reload keeps the line's own age
+		claims ??= mine?.claims;
 		if (!tickets.length) tickets = ownTickets(dir, id); // and each ticket's first sight (docs/specs/2026-12-09-owner-lookup.md, S2)
 	};
 	/** Writes the file when its facts changed; a failed write is tried again at the next change, unless `strict` (boss_snooze, review F004), which throws it. */
@@ -73,9 +79,9 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 			}
 			line = lineFor(id, at);
 			const chat = !engaged({ s: state }, list.length > 0);
-			const facts = at.facts, key = `${at.key}${JSON.stringify([chat, hadTurn, background, pause ?? null, snoozes, line ?? null])}`;
+			const facts = at.facts, key = `${at.key}${JSON.stringify([chat, hadTurn, background, pause ?? null, snoozes, line ?? null, claims ?? null])}`;
 			if (key === last && wrote === id) return;
-			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(chat && { chat: true }), ...(hadTurn && { turnPid: process.pid }), ...(background && { background }), ...(pause ? { pause } : {}), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
+			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, ...(chat && { chat: true }), ...(hadTurn && { turnPid: process.pid }), ...(background && { background }), ...(pause ? { pause } : {}), ...(claims && !state.saved.successor && { claims }), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
 			writeCap(dir, cap);
 			[last, wrote] = [key, id];
 		} catch (error) {
@@ -91,7 +97,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		pause = said.state === "paused" ? said.pause : undefined;
 		refresh();
 	});
-	pi.on("session_start", (e, c) => ((hadTurn = (e.reason === "reload" || e.reason === "resume") && c.sessionManager.getBranch().some(x => x.type === "message" && x.message.role === "assistant")), (background = undefined), (last = undefined), (restored = false), (line = undefined), (pause = undefined), (snoozes = []), (tickets = []), again(c)));
+	pi.on("session_start", (e, c) => ((hadTurn = (e.reason === "reload" || e.reason === "resume") && c.sessionManager.getBranch().some(x => x.type === "message" && x.message.role === "assistant")), (background = undefined), (last = undefined), (restored = false), (line = undefined), (pause = undefined), (snoozes = []), (tickets = []), (claims = undefined), again(c)));
 	pi.on("turn_start", (_e, c) => ((hadTurn = true), (pause = undefined), (snoozes = snoozes.filter((s) => s.until > cfg.now())), again(c)));
 	pi.on("turn_end", (_e, c) => again(c));
 	pi.on("tool_execution_end", (_e, c) => again(c)); // the todo tool ends here
@@ -101,6 +107,7 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		if ((event as { reason?: string }).reason !== "reload" && wrote) removeCap(dir, wrote);
 	});
 	return {
+		claims: (rows) => { claims = rows; refresh(); }, paused: () => pause?.at,
 		onMain: () => { if (hadTurn) refresh(); }, refresh, // a resumed session can rejoin after session_start and then sit idle
 		snoozed() {
 			const id = me();

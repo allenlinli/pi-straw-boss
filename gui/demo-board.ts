@@ -56,6 +56,7 @@ export function boardFromUrl(net: Net, now: number, _update: (change: (n: Net) =
 	Object.assign(rows[1]!, zero, { paused: "quota", pausedUntil: now + 40 * MIN });
 	for (const r of [rows[2]!, rows[3]!, rows[4]!]) Object.assign(r, zero);
 	rows[3]!.snoozes = [{ at: now - 5 * MIN, why: said("等列車把 API 合進去", "waits for the API to land"), until: now + 6 * 60 * MIN, watch: "train 1109a" }, { at: now - 5 * MIN, why: said("圖檔還沒到", "the images are not in"), until: now + 25 * MIN, todo: 4 }]; // its stale reminder snoozed (docs/specs/2026-11-28-stale-snooze.md)
+	rows[1]!.claims = { todos: 3, since: now - 6.4 * 24 * 60 * MIN, unknown: 1 }; rows[2]!.claims = { todos: 1, since: now - 2.2 * 24 * 60 * MIN }; rows[4]!.claims = { older: true }; // claimed work that stands still (docs/specs/2026-12-24-claims.md)
 	if (mode === "pool") net.pool = [
 		{ id: "p_k3f7qa2bcd", project: "Harbor API", state: "open", kind: "once", subject: said("複核跨月結帳的進位差額", "Check month-end rounding"), points: 3, until: now + 19 * 60 * MIN, after: 3 },
 		{ id: "p_yeabcd3z4x", project: "Lighthouse Web", state: "open", kind: "once", subject: said("補齊退款測試案例", "Add refund test cases"), points: 1, after: 2 },

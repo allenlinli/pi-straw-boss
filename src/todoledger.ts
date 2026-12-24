@@ -84,13 +84,12 @@ export function sessionTasks(file: string, session: string): Json[] {
 	try { return fromJournal(readFileSync(file, "utf8"), s => s.tasks, session) ?? []; }
 	catch { return []; }
 }
-/** Capacity-only deadlines by todo id, over the whole ledger (r2-F001). Date-only means midnight UTC; reject dates Date.parse would roll into the following month. */
+/** Capacity-only deadlines by todo id, over the whole ledger (r2-F001). An `until` counts beside a `waitsOn`; one without it has no scheduled return. Date-only means midnight UTC; reject dates Date.parse would roll into the following month. */
 export function todoDeadlines(snapshot: unknown): Map<number, number> {
 	const dates = new Map<number, number>();
 	if (isObject(snapshot) && Array.isArray(snapshot.tasks)) for (const t of snapshot.tasks) {
 		const s = t?.metadata?.until, who = t?.metadata?.waitsOn;
-		if (typeof who === "string" && who.trim()) { dates.set(t.id, 8.64e15); continue; } // No scheduled return: last representable instant.
-		const at = untilOf(s);
+		const at = untilOf(s) ?? (typeof who === "string" && who.trim() ? 8.64e15 : undefined); // No scheduled return: last representable instant.
 		if (at !== undefined) dates.set(t.id, at);
 	}
 	return dates;

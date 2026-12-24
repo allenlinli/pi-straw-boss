@@ -1,6 +1,7 @@
 import { BOARD, clean, fold } from "./boardtext.ts";
 export { BOARD, clean, cleanText } from "./boardtext.ts";
 import type { Background } from "./background.ts";
+import type { ClaimSum } from "./claims.ts";
 import { createHash } from "node:crypto";
 import { ticketField } from "./boardticket.ts";
 import { isGraph, type MainKind } from "./duty.ts";
@@ -24,7 +25,7 @@ export type Src = "todo" | "set";
 /** The todo list's tasks done and in all, kept with an auto entry. */
 export interface Count { done: number; total: number }
 /** What the file holds. `count`, `who` (the scrubbed session name, the only text an ally gets of an auto entry), and `plan` go with `src: "todo"` only. */
-export interface Entry extends BoardText { v: 1; session: string; updated: number; src: Src; count?: Count; who?: string; plan?: Plan }
+export interface Entry extends BoardText { v: 1; session: string; updated: number; src: Src; count?: Count; who?: string; plan?: Plan; /** Its claimed work that stands still (claims.ts); this computer only. */ claims?: ClaimSum }
 
 // Control and format characters (escapes, bidi overrides, zero-width joiners) are refused on write and removed on read.
 const BAD = /[\p{Cc}\p{Cf}]/u;
@@ -92,6 +93,7 @@ export interface LocalRow {
 	src?: Src;
 	count?: Count;
 	who?: string;
+	claims?: ClaimSum;
 }
 
 /**
@@ -105,7 +107,7 @@ export function joinLocal(entries: Entry[], mains: LiveMain[], now: number, o: {
 	const live = mains.map((m): LocalRow => {
 		const found = byId.get(m.session), e = found && finished(found) && now - found.updated > ENDED_MS ? undefined : found;
 		return {
-			session: m.session, ...(m.activity && { activity: m.activity }), ...(m.role ? { role: m.role } : {}), workspaceId: m.workspaceId, workspace: m.workspace, tab: m.tab, main: m.name, state: m.state, items: e?.items ?? [],
+			session: m.session, ...(m.activity && { activity: m.activity }), ...(m.role ? { role: m.role } : {}), workspaceId: m.workspaceId, workspace: m.workspace, tab: m.tab, main: m.name, state: m.state, items: e?.items ?? [], ...(e?.claims && { claims: e.claims }),
 			...(e ? { now: e.now, src: e.src, ...(e.count ? { count: e.count } : {}), ...(e.who ? { who: e.who } : {}), lineChangedSecondsAgo: Math.max(0, Math.round((now - e.updated) / 1000)), ...(m.state === "idle" && !m.paneWorking && !m.commanding && m.duty !== "standing" && now - e.updated > STALE_MS ? { stale: true as const } : {}) } : {}), ...(m.cwd ? { cwd: m.cwd } : {}),
 		};
 	});

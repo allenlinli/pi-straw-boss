@@ -14,7 +14,7 @@ import { commanding, sessionMark, subagentsOfAll } from "../netdata.ts";
 import { nameOf, netMembers } from "../reach.ts";
 import { type AllySeen, type CapDeps, type CapEvent, createCapWatch, loadOf } from "./capwatch.ts";
 import { startLoadSampler } from "./loadsampler.ts";
-import { stallTarget } from "./stallops.ts";
+import { noticeTower, stallTarget } from "./stallops.ts";
 import { createPoolWatch } from "./poolwatch.ts";
 import { createRedNotice, type KnownSession, type RedNoticeDeps } from "./rednotice.ts";
 import { poolRound, type PoolRound } from "../pool/round.ts";
@@ -24,7 +24,7 @@ import { inTestRun } from "./testguard.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { createWorked } from "./worked.ts";
 import type { LocalNet } from "../factory.ts";
-import { wrapLists } from "./wraplist.ts";
+import { waitedOut, wrapLists } from "./wraplist.ts";
 import type { Towers } from "./towertypes.ts";
 export { createMainActivity } from "./mainactivity.ts";
 export { workerPointsOf } from "./workerwire.ts";
@@ -143,7 +143,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			net = { sessions, ps: panes };
 			return facts;
 		},
-		wrapLists: async (facts, caps, now) => { if (net) await wrapLists(o.stateDir, net, facts, caps, now, o.tellSession); },
+		wrapLists: async (facts, caps, now) => { if (net) (await wrapLists(o.stateDir, net, facts, caps, now, o.tellSession), await waitedOut(o.stateDir, net, facts, caps, now, (workspace, text, key) => noticeTower(workspace, text, key, o.run, o.towers()))); },
 		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), pool: metered(o.meter, "capacity-pool", pool.tick),
 		poolItems: metered(o.meter, "capacity-read", async () => {
 			const round = poolRound(o.stateDir), reading = await round.device();

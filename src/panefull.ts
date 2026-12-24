@@ -9,7 +9,7 @@ import { createBossWatch } from "./bosswatch.ts";
 import { leadTool } from "./leadtool.ts";
 import { createWard } from "./wardtool.ts";
 import { createBossAsk } from "./bossask.ts";
-import { askRowsOf } from "./askrows.ts";
+import { askRowsOf, STALE_MS } from "./askrows.ts";
 import { createBossPair } from "./bosspair.ts";
 import { createCloseMain } from "./closemain.ts";
 import { createDigest } from "./digest.ts";
@@ -23,6 +23,7 @@ import { type Ask, createHost } from "./host.ts";
 import { createLink } from "./link/runtime.ts";
 import { createMainDuty } from "./mainduty.ts";
 import { registerLongRun } from "./longrun.ts";
+import { registerClaims } from "./claimlook.ts";
 import { factoryChannel } from "./factorychannel.ts";
 import { factoryExit } from "./factoryexit.ts";
 import { createMembership } from "./membership.ts";
@@ -150,13 +151,15 @@ export function createStrawBoss(deps: Deps = {}) {
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn, acceptsAbort: proof => trainGuard?.acceptsAbort(proof) === true });
 		const factory = factoryChannel(kit), leaveFactory = factoryExit(kit, reach, factory, () => Boolean(s.remoteOrigin || link.remoteScope()));
 		const wrap = createWrapUp(kit, { reach, factory, closeSelf, here: host.here, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
-			if (!s.isTrain) return await rot.look(c) || remind(c);
+			if (!s.isTrain) return await rot.look(c) || await claims(c) || remind(c);
 			if (!s.closing && c.isIdle() && !c.hasPendingMessages()) trainGuard?.remind(c, content => pi.sendMessage({ customType: "straw-boss-train-step", content, display: true }, { triggerTurn: true }));
 			return true;
 		} }); // idle wrap-up and boss_wrap (wrapup.ts)
 		const rot = createRotationClose(kit, { control, running: transferred => wrap.running(transferred), reach, closeSelf, remote: () => Boolean(link.remoteScope()) }); // an old main closes itself once its successor took over (rotclose.ts)
 		const rotate = createMainRotation(kit, { membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks, parkingBusy: () => parking?.busy() ?? false }, cfg.ask ?? look?.ask); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
 		const remind = registerLongRun(kit, { probe: wrap.probe, canAdvise: rotate.canAdviseHandover, ownWake: wrap.ownWake, snoozed: capFill.snoozed, parked: () => !!parking?.busy() }, deps.longRun);
+		const asks = askRowsOf(kit), lately = (at: number | undefined) => at !== undefined && now() - at <= STALE_MS;
+		const claims = registerClaims(kit, { cars: () => (!cars.enabled() ? [] : lately(carRows.answered()) ? carRows.rows() : undefined), asks: () => (lately(asks.answered()) ? asks.rows() : undefined), write: capFill.claims, paused: capFill.paused, ownWake: wrap.ownWake, ask: cfg.ask ?? look?.ask, ...deps.claims }); // claimed work nobody works on (claimlook.ts)
 		const watch = createBossWatch(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
 		const ward = createWard(kit, { ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()) }); // sb_ward (wardtool.ts)
 		leadTool(kit, { owned: ward.owned, read: reach.read, remote: () => Boolean(link.remoteScope()) });
@@ -166,7 +169,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		registerHookGuard(kit); // skipped git hooks on an unattended box (hookgrants.ts), before the heavy slots: a refused call never waits for one
 		registerHeavy(kit, priorityProof, runMode); // heavy-job slots, after the train guard: a train's MonitorCreate is a train gate before this sees it; a tower run of its own passes the line, an ally run waits
 		mainDuty.trainOn(() => Boolean(trainGuard)); // a train's todo and MonitorCreate calls, and the integrator's train todos (nothing loads with the merge train off)
-		registerBoss(kit, { mainDuty, leaveFactory, runMode, host, membership, reach, closeSelf, wrap, server: look, paths: createBossPaths(kit, { host, server: look, closeSelf, here: host.here }), doctor, cars: carRows, asks: askRowsOf(kit), parking }); // asks: the open questions to the boss, their probe and /boss asks (askrows.ts)
+		registerBoss(kit, { mainDuty, leaveFactory, runMode, host, membership, reach, closeSelf, wrap, server: look, paths: createBossPaths(kit, { host, server: look, closeSelf, here: host.here }), doctor, cars: carRows, asks, parking }); // asks: the open questions to the boss, their probe and /boss asks (askrows.ts)
 	};
 }
 

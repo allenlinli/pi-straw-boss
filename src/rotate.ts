@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { briefText, prepareBrief, rotationParameters, writeBrief } from './transfer/brief.ts';
 import { clean } from "./board.ts";
 import { writeCarry } from "./carry.ts";
+import { CLAIMS, claimHistory, type Mark, recordOf } from "./claims.ts";
 import type { MainKind } from "./duty.ts";
 import type { Fork } from "./fork.ts";
 import { forkTaken } from "./forktext.ts";
@@ -77,7 +78,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 	};
 
 	/** `setup` of pi's newSession: the old session is torn down, so only the plain data gathered before is used; every write is its own, and one that fails is named in the first message. */
-	function handOn(sm: SessionManager, p: Scheduled & { restored?: true; todosPath?: string; transferId?: string; waits: string; through: number }, o: { from: string; file?: string; name: string; pane: string; tab: string; workspace: string; duty?: MainKind; lead?: string; openedBy?: string; topic?: Topic; owed: ReturnType<typeof owedOf>; now: number }) {
+	function handOn(sm: SessionManager, p: Scheduled & { restored?: true; todosPath?: string; transferId?: string; waits: string; through: number; claims: ReturnType<typeof recordOf> }, o: { from: string; file?: string; name: string; pane: string; tab: string; workspace: string; duty?: MainKind; lead?: string; openedBy?: string; topic?: Topic; owed: ReturnType<typeof owedOf>; now: number }) {
 		const to = sm.getSessionId(), problems: string[] = [];
 		const step = (what: string, write: () => unknown) => { try { write(); } catch (error) { problems.push(`${what} (${clean((error as Error).message, 160)})`); } };
 		if (o.topic) step("your topic", () => writeTopic(topicsDir(guiDir), { ...o.topic!, session: to }));
@@ -92,6 +93,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 		try {
 			if (o.name) sm.appendSessionInfo?.(o.name);
 			sm.appendCustomEntry(ENTRY, { rotation, ...(p.through && { manualThrough: p.through }), ...(o.duty ? { duty: o.duty, dutyFrom: null, dutyWhy: `rotated from session ${o.from}`, dutyAt: o.now, ...(o.lead ? { lead: { project: o.lead, at: o.now } } : {}) } : {}), ...(o.openedBy ? { openedBy: o.openedBy, openedPane: o.pane } : {}) });
+			sm.appendCustomEntry(CLAIMS, { carried: { from: o.from, ...p.claims } } satisfies Mark);
 			if (o.owed.length) sm.appendCustomEntry(FORK_OWED_ENTRY, { owes: o.owed.map(({ id, from, at, text, tower }) => ({ id, from, at, text, tower })) });
 		} catch (error) {
 			if (p.restored) throw error;
@@ -108,7 +110,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 		const snapshot = snapshotOfBranch(s.branch()), manual = manualWaits(snapshot); // export again at the turn's end (F003)
 		let todosPath: string | undefined, carry = true; // a failed export still owes the list: the first message names the session file's import (G2)
 		try { const t = writeHandoverTodos(p.handoff, snapshot); [todosPath, carry] = [t.path ?? undefined, owesList(t)]; } catch { /* no file: the first message says so */ }
-		const now = cfg.now(), from = me(), o = { from, ...(s.file ? { file: s.file } : {}), name: pi.getSessionName() || s.ownName || from.slice(0, 8), pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), owed: owedOf(s.branch(), from, now), now };
+		const now = cfg.now(), claims = recordOf(claimHistory()(s.branch(), now)), from = me(), o = { from, ...(s.file ? { file: s.file } : {}), name: pi.getSessionName() || s.ownName || from.slice(0, 8), pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), owed: owedOf(s.branch(), from, now), now };
 		const topic = d.topics.current();
 		let transferId: string | undefined, asked = false, resigned = false;
 		const live = checked.inventory && liveSource(k, checked.inventory, checked.monitor, checked.active, p.handoff);
@@ -144,7 +146,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 			d.membership.resign(); // inside the try (rotate review round 4, F009): a throw here is a stop before the teardown, rolled back as one; nothing awaits between it and newSession
 			asked = true;
 			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async sm => {
-				const write = () => handOn(sm, { ...p, carry, ...manual, ...(live && { restored: true }), ...(transferId && { transferId }), ...(todosPath ? { todosPath } : {}) }, { ...o, ...(topic ? { topic } : {}) });
+				const write = () => handOn(sm, { ...p, claims, carry, ...manual, ...(live && { restored: true }), ...(transferId && { transferId }), ...(todosPath ? { todosPath } : {}) }, { ...o, ...(topic ? { topic } : {}) });
 				if (live) live.bind(sm, write); else write();
 			} });
 			if (out?.cancelled && !torn) return rollback("pi cancelled the new session (an extension's session_before_switch refused it)");

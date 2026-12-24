@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { claimHistory, recordOf } from '../claims.ts';
 import { clearHeir, readCarry, writeCarry, writeHeir } from '../carry.ts';
 import { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest } from '../reviver.ts';
 import { markHandedOver } from '../roles.ts';
@@ -44,7 +45,7 @@ export async function handoff(k: Pick<Kit, 'pi' | 's' | 'guiDir' | 'me' | 'cfg'>
 		writeHeir(guiDir, from, to, cfg.now());
 		// A live retry does not reset the original carry's deadline or reinstate one the successor already imported.
 		const rolledBack = previous && previous.file === undefined && !previous.returned && !readCarry(guiDir, to); // older sb removed the carry on refusal
-		if (request.carry && (!previous || rolledBack)) writeCarry(guiDir, to, { from, ...(request.fromFile && { fromFile: request.fromFile }), ...(request.todosPath && { todosPath: request.todosPath }), at: cfg.now() });
+		if (request.carry && (!previous || rolledBack)) writeCarry(guiDir, to, { from, ...(request.fromFile && { fromFile: request.fromFile }), ...(request.todosPath && { todosPath: request.todosPath }), at: cfg.now(), claims: recordOf(claimHistory()(s.branch(), cfg.now())) });
 		if (active) {
 			target = { ...target, preparing: true };
 			savePending(k, target); // durable address even if prepare commits just before the source dies

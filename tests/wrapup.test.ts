@@ -13,7 +13,7 @@ import { ledgerFile } from "../src/server/ledger.ts";
 import { createRemoteTurns } from "../src/link/hooks.ts";
 import { MESSAGE_TYPE } from "../src/link/turn.ts";
 import { ARM_IDLE_MS, ARM_MESSAGE } from "../src/idlewake.ts";
-import { ARM_TEXT, HELD_ARM_TEXT, HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "../src/moments.ts";
+import { ARM_TEXT, AWAY_NUDGE, HELD_ARM_TEXT, HELD_CAP_HINT, HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "../src/moments.ts";
 import { writeHold } from "../src/hold.ts";
 import { IDLE_MS, idleClock, WORKER_IDLE_MS, WRAP_MESSAGE } from "../src/wrapup.ts";
 import { type Agent, PROMPT_DIR, settle, until, World } from "./fakes.ts";
@@ -228,6 +228,7 @@ test("on a held box the coordinator's nudge takes the held words", async () => {
 	await r.look();
 	assert.deepEqual(r.nudges().map((m) => m.content), [HELD_NUDGE]);
 	for (const term of ["take no next eligible work", "metadata.waitsOn", "boss_wrap"]) assert.ok(HELD_NUDGE.includes(term), term);
+	for (const text of [NUDGE_TEXT, AWAY_NUDGE, HELD_NUDGE, HELD_CAP_HINT]) assert.match(text, /metadata\.waitsOn`? (?:\(who\) )?and [`a-z.]*until/, "a bare name would count as unworked after a day (claims.ts)");
 });
 
 test("a held box's standing main gets the held wake", async () => {

@@ -458,7 +458,7 @@ test("nothing here writes a field of a todo: an entry only names it", () => {
 	const w = world(), a = w.session("A"), id = a.join("uat", { todo: "t_aaaaaaaaaa", title: "MP-1" });
 	a.start();
 	a.end();
-	assert.deepEqual([w.entry(id), JSON.parse(readFileSync(path(w.root, LINE, "history.json"), "utf8")).ran[0].todo], [undefined, undefined]);
+	assert.deepEqual([w.entry(id), JSON.parse(readFileSync(path(w.root, LINE, "history.json"), "utf8")).ran[0].todo], [undefined, "t_aaaaaaaaaa"], "the ended run names it as the entry did");
 	assert.deepEqual(readdirSync(w.root), [LINE]);
 });
 

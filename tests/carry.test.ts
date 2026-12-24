@@ -8,6 +8,7 @@ import { attachLedger } from "./ledger-fake.ts";
 import { repos } from "./topic-fixture.ts";
 import { capDir, readCaps } from "../src/capacity.ts";
 import { CARRY_MESSAGE, CARRY_MS, carryDir, heirOf, readCarry, writeCarry } from "../src/carry.ts";
+import { CLAIMS, type Mark } from "../src/claims.ts";
 import { recordPath } from "../src/roles.ts";
 import { claimItem, poolKey, postItem, readItem } from "../src/pool/store.ts";
 
@@ -118,7 +119,7 @@ test("the first message names the file's import and never says recreate", async 
 });
 
 /** A main with one todo that hands over to a successor with the ledger; `onHandoff` runs as the handoff message reaches the successor, before boss_handover writes `handedOver`. */
-async function handedOver(onHandoff?: (successor: Agent, path: string, file: string) => void) {
+async function handedOver(onHandoff?: (successor: Agent, path: string, file: string) => void, before?: (m: Agent) => void) {
 	const moves = mkdtempSync(join(tmpdir(), "sb-carry-hmoves-"));
 	world.herdr.onAgentStart = (pane) => {
 		const a = world.agent({ id: `opened-${pane.pane_id}`, name: "main", pane: pane.pane_id, env: { STRAW_BOSS_ROLE: "main" } });
@@ -130,6 +131,7 @@ async function handedOver(onHandoff?: (successor: Agent, path: string, file: str
 	await m.start();
 	await m.promote();
 	m.entries.push({ customType: "todo/v1", data: { v: 1, sessionId: "main-1", nextId: 2, tasks: [{ id: 1, subject: "one", status: "pending" }] } });
+	before?.(m);
 	const handoff = join(mkdtempSync(join(tmpdir(), "psb-carry-hh-")), "handoff.md");
 	writeFileSync(handoff, "# Handoff\n");
 	const outbox = world.broker.outbox.bind(world.broker);
@@ -207,4 +209,18 @@ test("a rotation keeps a pool claim: no claim is rewritten, the successor's impo
 	const pooled = (await n.call("todo", { action: "list" })).result.content[0]!.text!.match(/#(\d+) pooled/)![1]!;
 	assert.equal((await n.call("todo", { action: "update", id: Number(pooled), status: "completed" })).isError, false);
 	assert.equal(readItem(world.stateDir, key, item)!.state, "done", "the successor, the lineage head, finished the predecessor's claim");
+});
+
+test("what a main was asked about its claimed work, and each todo's age, go to the session that takes over: into a rotation's own entries, beside a handover's list", async () => {
+	const at = Date.now() - 3600_000, asked = (m: Agent) => { const uid = (m.entries.filter((e) => e.customType === "todo/v1").at(-1)!.data as { tasks: { uid?: string }[] }).tasks[0]!.uid ?? "#1"; m.transcript.push({ type: "custom_message", customType: CLAIMS, details: { asked: { [uid]: 1 } }, timestamp: new Date(at).toISOString() } as never); return uid; };
+	let uid = "";
+	const { n } = await rotated({ before: async (m) => void (uid = asked(m)) });
+	const { carried } = n.entries.find((e) => e.customType === CLAIMS)!.data as Mark;
+	assert.deepEqual([carried!.from, carried!.last, carried!.rows[uid]!.asked, typeof carried!.rows[uid]!.since], ["main-1", at, at, "number"]);
+	await world.stopAll(); world = new World();
+	const { successor } = await handedOver(undefined, (m) => void (uid = asked(m)));
+	const claims = readCarry(world.stateDir, successor.id)!.claims!;
+	assert.deepEqual([claims.last, claims.rows[uid]!.asked], [at, at]);
+	await successor.fireAll("before_agent_start", { prompt: "go", systemPromptOptions: { sections: {} } });
+	assert.deepEqual(successor.entries.filter((e) => e.customType === CLAIMS).map((e) => (e.data as Mark).carried!.from), ["main-1"]);
 });

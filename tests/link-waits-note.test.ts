@@ -78,6 +78,7 @@ test("linkWait note: a main sends a note in the thread of a wait it holds; the w
 	assert.match(sent!.wait!.id, /^[0-9a-f]{32}$/);
 	assert.notEqual(sent!.wait!.id, OUT, "a note is a message of its own");
 	assert.deepEqual(ledger().map((e) => [e.n, e.state]), [[1, "told"]], "the wait stays as it was");
+	assert.equal(ledger()[0]!.noted, Date.parse("2026-11-26T02:00:00Z"), "and says when it was last noted (claimops.ts)");
 	await assert.rejects(w.router.act("s-work", "L1", "note"), /linkWait note needs the note as message/);
 	w.caps = ["tower.wait", "tower-reply", "tower.awaitsReply", "tower.standing"];
 	await assert.rejects(w.router.act("s-work", "L1", "note", "x"), /waydosoft's build takes no note in a wait's thread \(tower\.note\)/);

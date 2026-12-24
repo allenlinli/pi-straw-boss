@@ -87,3 +87,11 @@ test("7 comes before 10: a head sent again is where its new trip is, though a ca
 	assert.equal(said(whereOf(slips[0]!, slips)), "landed a/web");
 	assert.ok(headLanded(A, slips), "what waits on the head goes on");
 });
+test("a branch used again for other work takes no todo over that went on with another branch; without such a car it is the work itself", () => {
+	const a: Trip = { head: A, sent: 0, todo: T, states: [["returned", 2]] }, b: Trip = { head: B, sent: 3, branch: "other", todo: T, states: [["received", 4], ["landed", 5]] };
+	for (const todo of [T2, "none", undefined]) {
+		const c: Trip = { head: C, sent: 6, todo, states: [["received", 7]] };
+		assert.deepEqual([of(world(a, b, c)), of(world(a, c))], ["landed b/web", "rides c/web"], String(todo));
+	}
+	assert.equal(of(world(a, b, { head: C, sent: 6, todo: T, states: [["received", 7]] })), "rides c/web", "with the todo it is the work again");
+});

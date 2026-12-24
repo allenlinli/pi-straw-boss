@@ -6,7 +6,7 @@ import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { linksIn, sameLink } from "../todo/handed.ts";
 import type { CarFile, StateEntry } from "../train/cars.ts";
-import type { Slip } from "./carplace.ts";
+import { holdsWork, type Slip } from "./carplace.ts";
 import { carLinkOf, type Steps } from "./cartodos.ts";
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
@@ -18,8 +18,8 @@ export const stepsItemId = (file: CarFile, entry: StateEntry): string => {
 /** The pool item whose claim rides in this car, or whose todo the car carries when its sender went away before its list said so: the pool opens it again when the car comes back and its holder is gone (poolwatch.ts), so nobody else hands that work out. */
 export function ridingItem(stateDir: string, file: CarFile, slips: readonly Slip[]): string | undefined {
 	if (!poolEnabled(stateDir)) return undefined;
-	const uid = slips.find((s) => s.life?.file === file)?.todo ?? file.todo;
-	for (const { key } of readPools(stateDir)) for (const it of readItems(stateDir, key)) if (it.state === "claimed" && (it.claim?.cars?.some((l) => sameLink(l, carLinkOf(file))) || (uid !== undefined && it.claim?.uid === uid))) return it.id;
+	const slip = slips.find((s) => s.life?.file === file);
+	for (const { key } of readPools(stateDir)) for (const it of readItems(stateDir, key)) if (it.state === "claimed" && (it.claim?.cars?.some((l) => sameLink(l, carLinkOf(file))) || (it.claim?.uid !== undefined && (slip ? holdsWork(slip, it.claim.uid) : file.todo === it.claim.uid)))) return it.id;
 	return undefined;
 }
 /** Whether the sender's list, or that of the session its work went on to, has these steps already: it made them a todo and was gone before the server heard of it. */

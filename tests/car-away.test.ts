@@ -155,3 +155,20 @@ test("the tower hears the steps of every app the head of an absent sender landed
 	await away(t, HOUR);
 	for (const step of [/check api/, /check web/]) assert.equal(toTower(t).filter((x) => step.test(x)).length, 1, String(step));
 });
+
+for (const end of ["landed", "returned"] as const) test(`settle5-F001 a slip that a later one of its branch replaced before any answer: the item goes with the later one, which names no todo and ${end}`, async () => {
+	const { t, m, item, id } = await claimed();
+	m.send(A, { todo: `#${id}` });
+	t.w.tick(SEC);
+	m.send(B, { todo: "none" });
+	m.record(); t.live.delete(m.id);
+	await away(t, HOUR);
+	assert.equal(t.item(item).state, "claimed", "it waits");
+	await t.set("received", B);
+	await away(t, HOUR);
+	assert.equal(t.item(item).state, "claimed", "it rides");
+	await t.set(end, B, "web", end === "returned" ? { reason: "gate red" } : {});
+	await away(t, 45 * MIN);
+	assert.equal(t.item(item).state, end === "landed" ? "done" : "open");
+	if (end === "returned") assert.match(String(t.item(item).task.description), /its car came back: returned: gate red/);
+});

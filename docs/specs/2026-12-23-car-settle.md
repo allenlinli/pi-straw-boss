@@ -96,6 +96,7 @@ At the first start sb handles today's waits once: a todo waiting on a landed car
 - **The receipt is still told**, as a note for the next turn: a train departs only once each sender has the word.
 - **Moving over does not read a todo's text.** Code cannot tell whether a text promises more than the landing. The main is asked once, by the new todo at the landing.
 - **A todo that waits and is not the one that sent the car** is freed by the landing and its main is woken. sb does not close it: only the main knows if the landing was all it waited for.
+- **The steps of one head may be in two todos** in one rare case: the session made the todo, its answer to sb was lost, and the head landed in another app before the session asked again, 15 seconds later. The second todo has all the steps. Nothing is lost, so sb leaves it.
 - **The landing message waits for the last car of the train**, ten minutes at most after its last landing, so that the releaser gets one message and not one per car.
 - **A train waits only for a todo that a session can move now.** The move of a session that is away stays in the car book for three days, and the train goes without it.
 - **A wrapped sender's `then:` steps** become one pool item of the integrator's project. Only a returned car, or steps the pool cannot take, reach the tower. The steps stay due until the pool or the tower has them. A sender that only went away, as for a slow reload, keeps them for ten minutes before the pool gets them; steps its list already has stay there. The pool or the tower takes the steps alone: when the sender comes back, its todo is still settled and what it blocks goes on. For a slip from before `then:`, the pool item carries the old todo's own text, since nobody has that list any more.
@@ -138,12 +139,13 @@ One function answers this for the todo, the pool item, the ticket, the waits and
 | 10 | A came back; a car for another branch was sent since with the same todo | where that car is |
 | 11 | A came back; a car for another branch and another todo was sent since | came back: that is other work |
 | 12 | A rides or landed; B was sent later for its branch | where A is: a later slip only takes the place of one that came back |
-| 13 | A and B, one branch, neither has an answer | A counts no more; B waits |
+| 13 | A and B, one branch, neither has an answer | A counts no more; B waits, also with the work of a todo that only A names |
 | 14 | the later slip is another session's | it takes the place only if both name a ticket or the todo in common: a successor's does, a stranger's on a branch of the same name does not |
 | 15 | several cars at once: of a claim, of a todo, or of one head | one that waits or rides speaks for all; then one that came back; then unknown; landed only when all have, at the time of the last |
 
 - A slip counts for a day without an answer. A received car that a restart could not match counts as waiting until it has an end.
 - **Moving a todo asks for more**: its return opens nothing only when the later slip for the branch carries *that* todo. Row 6 with another todo or none opens it again and says so, while the pool item, which holds the work and not the todo, stays with B.
+- In row 13 the book knows of A for a day. If B rides for longer, names no todo, and the session that claimed the item is gone, the item is offered again.
 - A sender is told that there is nothing to rework only for rows 6 and 7. In rows 8 and 10 the later car may be something else that was sent before the return was read.
 
 `tests/car-random.test.ts` lives random days of a sender through sb's own code and checks what must hold at their end, with seeds that failed before. Some of the days have a sender that dies between its slip and the receipt, for minutes, hours or good, and a second main that takes the item. With `SB_LEDGER` set to a checkout of pi-todo-ledger, the tests of this scene run on its code instead of the fake list. `tests/ledger-contract.test.ts` holds the fake todo list of these tests to pi-todo-ledger's code where that is found.

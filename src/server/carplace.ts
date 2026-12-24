@@ -12,11 +12,13 @@ export const cameBack = (life: TodoLife) => { const end = endOf(life.file); retu
 export const sentAt = ({ file, notice }: TodoLife) => Date.parse(notice?.todo?.since ?? file.sent ?? file.states[0]?.at ?? "");
 
 /** One slip a session sent: a car once the integrator answered it. */
-export interface Slip { from: string; project?: string; app: string; branch: string; head: string; tickets: readonly string[]; todo?: string; at: number; life?: TodoLife; /** It ended, and a start did not take back how. */ unread?: true }
+export interface Slip { from: string; project?: string; app: string; branch: string; head: string; tickets: readonly string[]; todo?: string; at: number; life?: TodoLife; /** It ended, and a start did not take back how. */ unread?: true; /** The todos of the slips it replaced before they had an answer: their work is in this one. */ took?: readonly string[] }
 export interface Where { is: "waits" | "rides" | "landed" | "back"; /** The slip the work is with now. */ slip: Slip; at: number }
 
 const carried = (s: Slip) => (s.todo === "none" ? undefined : s.todo);
 const sameTodo = (a: Slip, b: Slip) => carried(a) !== undefined && carried(a) === carried(b);
+/** Whether the work of a todo is in this slip: it carries it, or replaced one that did. The todo itself moves only with a slip that carries it. */
+export const holdsWork = (s: Slip, uid: string) => s.todo === uid || s.took?.includes(uid) === true;
 /** Of one sender: the session itself, or another that has the same todo or ticket, as after a rotation. */
 const ofOne = (a: Slip, b: Slip) => (a.from === b.from || sameTodo(a, b) || a.tickets.some((t) => b.tickets.includes(t))) && (!a.project || !b.project || a.project === b.project);
 /** Whether `t` is the same work sent again: a later head of the branch, or the head with its branch corrected. */
@@ -28,7 +30,8 @@ export function slipsOf(lives: readonly TodoLife[], forwards: readonly ForwardRe
 	const cars = lives.map(slipOf), answered = (s: Slip) => cars.some(({ app, head, life }) => app === s.app && head === s.head && (!cameBack(life!) || Date.parse(life!.file.states.at(-1)!.at) >= s.at));
 	const asked = forwards.flatMap((f) => f.slips.flatMap(({ app, branch, head, tickets, todo, over, problems }): Slip[] => (over || problems?.length ? [] : [{ from: f.from, app, branch, head, tickets, todo, at: f.at }])));
 	const all = [...cars, ...asked.filter((s) => !answered(s))].sort((a, b) => a.at - b.at);
-	return all.filter((s) => s.life || !all.some((t) => inPlace(t, s)));
+	const counts = all.filter((s) => s.life || !all.some((t) => inPlace(t, s))), gone = all.filter((s) => !counts.includes(s));
+	return counts.map((s) => { const took = gone.flatMap((x) => (carried(x) !== undefined && x.todo !== s.todo && inPlace(s, x) ? [x.todo!] : [])); return took.length ? { ...s, took } : s; });
 }
 
 /** A slip whose car may still land. */

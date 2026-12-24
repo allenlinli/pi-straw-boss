@@ -23,7 +23,7 @@ import { revertDue, reverted } from "../link/pool.ts";
 import { dispatchLook, type LookHost } from "./dispatch.ts";
 import { endedElsewhere } from "../pool/bound.ts";
 import { endOf } from "../train/cars.ts";
-import { backWord, flying, inFlight, together, whereOf } from "./carplace.ts";
+import { backWord, flying, holdsWork, inFlight, together, whereOf } from "./carplace.ts";
 import { ticketLook } from "./ticketwatch.ts";
 import { promotionWatch } from "./promotewatch.ts";
 
@@ -93,7 +93,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	};
 	/** Where a claim's work is (carplace.ts): in the cars its copy or the claim names, and in every slip since the claim that carries its todo, answered or not. A holder that went away before its list recorded the receipt names no car. */
 	const placeOf = ({ uid, at }: Claim, cars: readonly string[]) => {
-		const slips = d.slips?.() ?? [], mine = uid === undefined ? [] : slips.filter((s) => s.todo === uid && (flying(s) || Date.parse(endOf(s.life!.file)?.at ?? "") >= at));
+		const slips = d.slips?.() ?? [], mine = uid === undefined ? [] : slips.filter((s) => holdsWork(s, uid) && (flying(s) || Date.parse(endOf(s.life!.file)?.at ?? "") >= at));
 		return together([...cars.map((l) => d.fate?.(l)), ...mine.map((s) => whereOf(s, slips))]);
 	};
 	async function lease(key: string, it: Item, now: number): Promise<void> {

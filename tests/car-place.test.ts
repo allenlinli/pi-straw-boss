@@ -63,7 +63,10 @@ test("10 and 11 another branch sent since: that car with the same todo, else oth
 test("12 a later slip takes the place only of a car that came back", () => {
 	for (const [end, is] of [[[], "rides"], [[["landed", 2]], "landed"]] as [State[], string][]) assert.equal(of(world({ head: A, sent: 0, states: [["received", 1], ...end] }, { head: B, sent: 3 })), `${is} a/web`);
 });
-test("13 of two slips of a branch without an answer only the later counts", () => assert.deepEqual(world({ head: A, sent: 0 }, { head: B, sent: 1 }).map((s) => s.head), [B]));
+test("13 of two slips of a branch without an answer only the later counts, and the work of the earlier one is in it", () => {
+	assert.deepEqual(world({ head: A, sent: 0 }, { head: B, sent: 1 }).map((s) => s.head), [B]);
+	assert.deepEqual(world({ head: A, sent: 0, todo: T }, { head: B, sent: 1, todo: "none" }).map((s) => [s.head, s.todo, s.took]), [[B, "none", [T]]]);
+});
 test("14 another session's slip takes the place only with the ticket or the todo in common", () => {
 	const other = (over: Partial<Trip>) => of(world({ head: A, sent: 0, todo: T, states: [["returned", 2]] }, { head: B, sent: 3, from: "next", ticket: "MP-9", ...over }));
 	assert.deepEqual([other({ ticket: "MP-1" }), other({ todo: T }), other({})], ["waits b/web", "waits b/web", "back a/web"]);

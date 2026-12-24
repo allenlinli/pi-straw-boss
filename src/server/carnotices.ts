@@ -256,7 +256,7 @@ export class CarNotices {
 		const text = absent === "wrapped"
 			? state === "landed" ? `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head}: ${this.line(item, undefined, true)}. Its coordinator ${file.coordinator} wrapped and the pool did not take these steps: route them.`
 				: `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was ${state}: ${entry.reason}. Its coordinator ${file.coordinator} wrapped. ${route}`
-			: `car ${file.car.tickets[0] ?? "?"} is ${state} (${project}/${file.app}) and its coordinator ${file.coordinator} could not be told: ${why}.${rework} The notice: ${this.line(item)}`;
+			: `car ${file.car.tickets[0] ?? "?"} is ${state} (${project}/${file.app}) and its coordinator ${file.coordinator} could not be told: ${why}.${rework} The notice: ${this.line(item, undefined, absent === "gone")}`;
 		const message = stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text);
 		let attempt: Attempt;
 		let taken = false;

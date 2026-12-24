@@ -142,3 +142,16 @@ test("steps the pool cannot take and the tower was told of are not made a todo o
 	await settleDown(t, [m]);
 	assert.deepEqual(m.tasks().map((x) => [x.id, x.status, x.settled?.length]), [[1, "completed", 1]]);
 });
+
+test("the tower hears the steps of every app the head of an absent sender landed in, before they are closed", async () => {
+	const t = await scene({ pool: false }), m = (open.push(t), await main(t));
+	await m.call({ action: "create", subject: "T-15 the fix" }); await m.call({ action: "update", id: 1, status: "in_progress" });
+	m.send(A, { app: "api", todo: "#1", then: "check api" });
+	await t.set("received", A, "api"); await settleDown(t, [m]);
+	m.send(A, { app: "web", todo: "#1", then: "check web" });
+	await t.set("received", A, "web"); await settleDown(t, [m]);
+	m.record(); t.live.delete(m.id);
+	await t.set("landed", A, "api"); await t.set("landed", A, "web");
+	await away(t, HOUR);
+	for (const step of [/check api/, /check web/]) assert.equal(toTower(t).filter((x) => step.test(x)).length, 1, String(step));
+});

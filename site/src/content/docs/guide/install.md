@@ -58,6 +58,7 @@ For `boss_rotate`, check the requirements below the table.
 | [pi-todo-ledger](https://www.npmjs.com/package/pi-todo-ledger) | Supplies todos for plan graphs, witnesses runs for bound checks, and shows train cars and questions waiting on you. List it before `pi-straw-boss` in `settings.json` `packages` so it sees commands before sb wraps them for heavy slots. Reload after changing the order. |
 | [@juicesharp/rpiv-todo](https://www.npmjs.com/package/@juicesharp/rpiv-todo) 2.13 or newer | Fallback source for the GUI todo list when pi-todo-ledger is absent. |
 
+Todos that move along with their [train cars](/pi-straw-boss/docs/guide/merge-train/) need pi-todo-ledger 0.23.0.
 With sb's subagent host active, `boss_rotate` requires pi-todo-ledger 0.22.0 and [pi-todo-monitor](https://www.npmjs.com/package/pi-todo-monitor) 0.2.0.
 Even with the host off, if the ledger answers the rotation check, the monitor package must answer too.
 In either case, a missing monitor reply blocks rotation even for an idle session with an empty todo list.

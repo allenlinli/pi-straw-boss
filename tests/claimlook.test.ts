@@ -372,3 +372,20 @@ test("F208: an entry that only stays for a word to its session is no place in th
 	assert.equal((await r.look()).length, 1);
 	assert.deepEqual([line.look().waiters[0]!.parted, r.cap().claims![0]!.state], [true, "unworked"]);
 });
+
+test("F206: a main's own place counts for the todo it names, one that names none for all of them, and each for a week, waiting or with the turn", async () => {
+	for (const turn of [false, true]) for (const named of [true, false]) {
+		const m = machine(), { enter, begin } = box(m), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1), row(2)])] }), states = () => r.cap().claims!.map((c) => c.state), what = `${turn ? "the turn" : "waiting"}, ${named ? "for #1" : "for none"}`;
+		if (!turn) begin("main-2", enter("main-2"));
+		const id = enter("main-1", named ? uid(1) : undefined);
+		if (turn) begin("main-1", id);
+		const first = await r.look();
+		assert.deepEqual([states(), first.length], [["worked", named ? "unworked" : "worked"], named ? 1 : 0], what);
+		if (named) assert.doesNotMatch(first[0]!, /#1/);
+		m.advance(6 * DAY); assert.deepEqual(await r.look(), [], what);
+		m.advance(DAY);
+		const [late] = await r.look();
+		assert.match(late!, named ? /week: #1 MP-1 \(its place in a line, 7 d\)\./ : /a day: #1 MP-1 \(12 d\), #2 MP-2 \(12 d\)\./, what);
+		for (let d = 0; d < 5; d++) { m.advance(DAY); assert.deepEqual(await r.look(), [], "once"); }
+	}
+});

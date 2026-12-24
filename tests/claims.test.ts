@@ -81,15 +81,15 @@ test("R1: a running child, a heavy command, a commit or a change in the last day
 	assert.equal(stateOf(old({ herdr: { id: "r1", name: "a", runs: [{ id: "r0", name: "b" }] } }), { kids: [{ ...kid("zz"), id: "r0" }] }), "worked", "by an earlier run of it");
 	assert.equal(stateOf(old(), { kids: [kid("mp1-api")] }), "worked", "by the ticket in the child's name");
 	assert.equal(stateOf(old(), { kids: [{ ...kid("queued"), todo: 1 }] }), "worked", "by the todo its launch names");
-	assert.equal(stateOf(old(), { busy: true }), "worked");
+	assert.equal(stateOf(old(), { work: [{ since: NOW - HOUR }] }), "worked");
 	assert.equal(stateOf(old(), { commit: () => NOW - HOUR }), "worked");
 	assert.equal(stateOf(old(), { commit: () => NOW - 2 * DAY }), "unworked");
 	assert.equal(Math.round((NOW - judge(old().history(), world({ commit: () => NOW - 2 * DAY })).rows[0]!.since) / DAY), 2, "its age runs from the commit");
-	assert.equal(stateOf(old(), { placed: new Set([uid(1)]) }), "worked", "a place in a line taken for it");
-	assert.equal(stateOf(old(), { placed: new Set([uid(2)]) }), "unworked");
-	const place = (session: string, todo?: string) => ({ session, ...(todo && { todo }) }), line = (...places: { session: string; todo?: string }[]) => { const r = inLine(places, (s) => s === "me" || s === "me-before", (s) => s.startsWith("main")); return [r.busy, [...r.todos]]; };
-	assert.deepEqual([line(), line(place("me")), line(place("me-before", "t")), line(place("child", "t"), place("child")), line(place("main-2", "t"))], [[false, []], [true, []], [true, []], [false, ["t"]], [false, []]]);
-	assert.deepEqual(asks(old(), { busy: true }), []);
+	assert.equal(stateOf(old(), { work: [{ todo: uid(1), since: NOW - HOUR }] }), "worked", "a place in a line taken for it");
+	assert.equal(stateOf(old(), { work: [{ todo: uid(2), since: NOW - HOUR }] }), "unworked");
+	const place = (session: string, todo?: string) => ({ session, since: 1, ...(todo && { todo }) }), line = (...places: ReturnType<typeof place>[]) => inLine(places, (s) => s === "me" || s === "me-before", (s) => s.startsWith("main")).map((x) => x.todo ?? "all");
+	assert.deepEqual([line(), line(place("me")), line(place("me-before", "t")), line(place("child", "t"), place("child")), line(place("main-2", "t"))], [[], ["all"], ["t"], ["t"], []]);
+	assert.deepEqual(asks(old(), { work: [{ since: NOW - HOUR }] }), []);
 });
 
 test("R2: an open link waits, and for over a week it is asked about once and stays; an ended one gives a day; a todo link counts as what stands at its end", () => {

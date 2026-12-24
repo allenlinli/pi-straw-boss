@@ -7,7 +7,7 @@ import { capDir, type MainCap, readCaps, readSent } from "./capacity.ts";
 import { queueDir, readTickets } from "./capqueue.ts";
 import type { CarRowV1 } from "./carline.ts";
 import { CARRY_MS, readCarry } from "./carry.ts";
-import { type AskItem, claimHistory, type ClaimRow, CLAIMS, darkness, DAY, type History, HOUR, inLine, judge, type Kid, type LinkFact, question, ranFor, type Span, STEP, STILL_MIN, type Taken, type Track, type World } from "./claims.ts";
+import { type AskItem, claimHistory, type ClaimRow, CLAIMS, darkness, DAY, type History, HOUR, inLine, judge, type Kid, type LinkFact, question, ranFor, type Span, STEP, STILL_MIN, type Taken, type Track, type Work, type World } from "./claims.ts";
 import { execFileExe } from "./exe.mjs";
 import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
 import { readHold } from "./hold.ts";
@@ -116,14 +116,14 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 
 	/** What the resource lines say of this main's work (lines.ts); its predecessor's place is its own. */
 	const lines = (now: number) => {
-		const places = readLines(guiDir, cfg.env, () => now).flatMap(({ look: l }) => [...l.holders.flatMap((x) => x.entry ?? []), ...l.waiters.flatMap((x) => (x.parted ? [] : [x.entry]))]), owns = ownsIn(guiDir), mains = places.length ? new Set(readCaps(dir, now, true).map((c) => c.session)) : undefined;
+		const places = readLines(guiDir, cfg.env, () => now).flatMap(({ look: l }) => [...l.holders.flatMap((x) => x.entry ?? []), ...l.waiters.flatMap((x) => (x.parted ? [] : [x.entry]))]).map((e) => ({ session: e.session, since: e.takenAt ?? e.queuedAt, ...(e.todo !== undefined && { todo: e.todo }) })), owns = ownsIn(guiDir), mains = places.length ? new Set(readCaps(dir, now, true).map((c) => c.session)) : undefined;
 		return inLine(places, (session) => owns(session, me()), (session) => Boolean(mains?.has(session)));
 	};
 
 	/** Whether another main leads this project, by the seat's lock alone. */
 	const led = () => { const p = leadProject(cfg.cwd()), owner = p.ok ? seatOwner(guiDir, "leads", p.project, { startOf: () => undefined }) : undefined; return owner !== undefined && owner !== me(); };
 	/** Judges every todo anew, reading only what the rules ask for: first the links, then the branches of the todos about to be shown. */
-	async function judgeAll(h: History, now: number, spans: readonly Span[], work: Pick<World, "busy" | "placed">, children: Kid[] | undefined) {
+	async function judgeAll(h: History, now: number, spans: readonly Span[], work: readonly Work[], children: Kid[] | undefined) {
 		const dark = new Map([...unseen, ...h.dark]), caps = readCaps(dir, now, true), wakes = readSent(join(guiDir, "pool")), facts = new Map<string, LinkFact>(), silent = new Set<string>(), asks = d.asks(), cars = d.cars(), on = armed(h, now), sessions = [me(), ...h.from].slice(0, 16);
 		const claims = (await Promise.all(readPools(guiDir).map(({ key }) => ticketClaims(guiDir, key, () => {})))).flat().filter((c) => c.session === me()).map(({ ticket, at }) => ({ ticket, at }));
 		let complete = Boolean(asks && cars && children && on), tried = false;
@@ -145,7 +145,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		for (let pass = 0; ; pass++) {
 			const links = new Set<string>(), branches = new Map<string, { repo: string; ref: string }>();
 			const world: World = {
-				now, session: me(), spans, ...work, claims, dark, ...(children && { kids: children }), ...(on && { armed: on }), ...(taken && { taken: taken.list, ended: taken.ended }),
+				now, session: me(), spans, work, claims, dark, ...(children && { kids: children }), ...(on && { armed: on }), ...(taken && { taken: taken.list, ended: taken.ended }),
 				...(asks && { asks: asks.filter((a) => a.mine).map((a) => (a.item?.session === me() ? { id: a.item.id, ...(a.item.uid && { uid: a.item.uid }) } : {})) }),
 				...(cars && { cars: cars.filter((c) => ON_ITS_WAY.has(c.phase)).map((c) => ({ tickets: c.tickets, since: c.since, ...(c.item && { item: c.item }) })) }),
 				link: (t, link) => { const f = (link.startsWith("todo:") ? elsewhere(caps, me(), t, link) : undefined) ?? facts.get(link); if (!f) links.add(link); return f ? dated(t, link, f) : { state: "unknown" }; },
@@ -184,10 +184,10 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		// The clock stands still from the first of these to the end of the last.
 		const since = [d.paused(), readHold(dir, now)?.since, ...table.waiters.filter((w) => w.session === me()).map((w) => w.queuedAt), dialogAt, ctx.isIdle() ? undefined : h.dialog].filter((x) => x !== undefined);
 		if (since.length) still = Math.min(still ?? now, ...since); else mark(now);
-		const spans: Span[] = [...readSlept(dir), ...(still !== undefined ? [[still, now] as const] : [])], line = lines(now), running = table.holders.some((x) => x.session === me()) || line.busy, children = kids(now, spans);
-		const seen = JSON.stringify([h.tracks.size, [...h.tracks.values()].reduce((n, t) => n + t.since, 0), running, [...line.todos].sort(), children?.map((k) => k.id ?? k.name) ?? null, h.last ?? 0]);
+		const spans: Span[] = [...readSlept(dir), ...(still !== undefined ? [[still, now] as const] : [])], work: Work[] = [...table.holders.flatMap((x) => (x.session === me() ? [{ since: Date.parse(x.since) }] : [])), ...lines(now)], children = kids(now, spans);
+		const seen = JSON.stringify([h.tracks.size, [...h.tracks.values()].reduce((n, t) => n + t.since, 0), work, children?.map((k) => k.id ?? k.name) ?? null, h.last ?? 0]);
 		const judgeNow = async () => {
-			const r = await judgeAll(h, now, spans, { busy: running, placed: line.todos }, children);
+			const r = await judgeAll(h, now, spans, work, children);
 			[items, stamp, due, judges] = [r.items, seen, now + (r.complete ? HOUR : RETRY), true];
 			d.write(r.rows);
 			const dark = darkness(unseen, h, r.dark, now);

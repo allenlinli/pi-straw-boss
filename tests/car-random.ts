@@ -150,14 +150,14 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 		const held = () => t.lives().flatMap(({ file, notice }) => (endOf(file) ? trainSettled([{ ticket: "T-15", life: { file, ...(notice ? { notice } : {}) } }], t.w.now()) : noticeStatus(notice, "received").kind === "pending" ? ["a receipt is told to nobody"] : []));
 		if (held().length) { for (let i = 0; i < 3; i++) { t.w.tick(9 * HOUR); await rest(6, 15 * SEC); } for (const x of held()) bad.add(`a train waits for ever: ${x}`); }
 		/** One app of the head came back and nothing of it was sent since: the head has not landed until that is done again. */
-		const half = (l: string) => hist.some((s) => l.endsWith(s.head) && s.end && s.end !== "landed" && !hist.some((o) => o.at > s.at && o.app === s.app && (o.branch === s.branch || o.head === s.head) && o.end === "landed"));
+		const half = (l: string, of?: string) => hist.some((s) => l.endsWith(s.head) && (!of || !s.todo || s.todo === of) && s.end && s.end !== "landed" && !hist.some((o) => o.at > s.at && o.app === s.app && (o.branch === s.branch || o.head === s.head) && o.end === "landed"));
 		for (const x of tasks) {
 			const landed = (l: string) => { const last = new Map(hist.filter((s) => l.endsWith(s.head) && s.answered && !s.again).map((s) => [s.app, s])); return last.size > 0 && [...last.values()].every((s) => s.end === "landed"); };
 			for (const l of x.status === "completed" ? (x.handedOver?.to.split(" ") ?? []) : []) if (!x.settled?.some((s) => s.link === l) && !alive(l) && !riding().some((s) => s.todo === x.uid) && !half(l)) bad.add("a todo stays held for a car that ended");
 			const wait = String(x.metadata?.waitsOn ?? "");
 			if (isOpen(x) && wait.startsWith("car:") && !alive(wait) && landed(wait)) bad.add("a todo waits on a car that landed");
 			const cars = hist.filter((s) => s.todo === x.uid);
-			if (isOpen(x) && x.uid && cars.some((s) => s.received) && cars.every((s) => s.dup || (s.end === "landed" && !s.late)) && cars.some((s) => s.endAt! > back - 72 * HOUR) && !cars.some((s) => half(s.head))) bad.add("a todo is open though its cars landed");
+			if (isOpen(x) && x.uid && cars.some((s) => s.received) && cars.every((s) => s.dup || (s.end === "landed" && !s.late)) && cars.some((s) => s.endAt! > back - 72 * HOUR) && !cars.some((s) => half(s.head, x.uid))) bad.add("a todo is open though its cars landed");
 		}
 		for (const s of hist.filter((x) => !x.dup && !x.again)) {
 			if (s.end === "landed" && s.then) {

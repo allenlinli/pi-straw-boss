@@ -9,8 +9,10 @@ import { writeCarry } from "../src/carry.ts";
 import { branchTip, type ClaimDeps, elsewhere } from "../src/claimlook.ts";
 import { CLAIMS, claimHistory, DAY, HOUR, recordOf } from "../src/claims.ts";
 import { writeHold } from "../src/hold.ts";
+import { leadProject } from "../src/lead.ts";
 import { end as endTurn, join as joinLine, start as startTurn, type Caller } from "../src/lineops.ts";
 import { lineOf } from "../src/lines.ts";
+import { takeLock } from "../src/server/trainlock.ts";
 import { ENTRY } from "../src/state.ts";
 import { type Agent, World } from "./fakes.ts";
 
@@ -343,4 +345,14 @@ test("R1: a todo or its main with a place in a resource line, waiting or running
 	begin("a-child", child); leave("a-child", child);
 	m.advance(2 * MIN); await mine.look();
 	assert.deepEqual(states(), ["unworked", "unworked"]);
+});
+
+test("F201: what a main can neither start nor wait for goes to the project's lead by name, and to the tower where there is none or it leads itself", async () => {
+	for (const [who, word] of [[undefined, /call_tower \{why: "blocked"/], ["main-1", /call_tower \{why: "blocked"/], ["main-9", /call_peer \{to: "lead"/]] as const) {
+		const m = machine(), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] }), at = leadProject(r.a.cwd ?? process.cwd());
+		assert.ok(at.ok);
+		const seat = who && takeLock(join(m.w.stateDir, "leads", at.project), "main", { train: who, step: 0 });
+		assert.match((await r.look())[0]!, word, who ?? "nobody");
+		if (seat && seat.ok) seat.release();
+	}
 });

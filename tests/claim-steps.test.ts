@@ -48,7 +48,7 @@ async function ok(a: Agent, name: string, params: Record<string, unknown>) {
 
 /** Each call a text names, as `tool {arguments}`: the arguments are read as they stand. */
 function callsIn(text: string): { tool: string; args: Record<string, unknown> }[] {
-	return [...text.matchAll(/\b(todo|pool|team_work|call_tower|boss_\w+) (?=\{)/g)].map((m) => {
+	return [...text.matchAll(/\b(todo|pool|team_work|call_tower|call_peer|boss_\w+) (?=\{)/g)].map((m) => {
 		const from = m.index + m[0].length;
 		let depth = 0, to = from;
 		do { if (text[to] === "{") depth++; if (text[to] === "}") depth--; to++; } while (depth && to < text.length);
@@ -66,40 +66,44 @@ test("F102: every call the question names is taken as it is written, without a p
 		if (args[0] === "order") return "";
 		return args[0] === "done" ? (closed.push(args), "Done") : undefined;
 	});
-	// #1 and #2 depend on each other's order, #3 stands alone, #4 came from the pool, and MP-3 is held with no open todo.
+	// #1 to #3 are its own, #4 and #5 came from the pool, #5 with its ticket started, and MP-3 is held with no open todo.
 	await ok(a, "todo", { action: "create", tasks: [{ subject: "MP-10 api" }, { subject: "MP-11 page" }, { subject: "MP-12 docs" }] });
 	await ok(a, "todo", { action: "update", id: 2, addBlockedBy: [1] });
 	await ok(b, "pool", { action: "post", what: "Port the parser", ticket: "MP-13" });
-	await ok(a, "pool", { action: "claim", item: posted()[0]!.id });
+	await ok(b, "pool", { action: "post", what: "Port the printer", ticket: "MP-14" });
+	for (const item of posted().sort((x, y) => x.posted.at - y.posted.at)) await ok(a, "pool", { action: "claim", item: item.id });
+	assert.equal(start(a, "MP-14"), undefined);
 	assert.equal(start(a, "MP-3"), undefined);
-	for (const id of [1, 2, 3, 4]) await ok(a, "todo", { action: "update", id, status: "in_progress" });
+	for (const id of [1, 2, 3, 4, 5]) await ok(a, "todo", { action: "update", id, status: "in_progress" });
 
 	const now = Date.now() + 3 * DAY, claims = await ticketClaims(w.stateDir, key, () => {});
 	const facts: Facts = { now, session: a.id, spans: [], kids: [], asks: [], cars: [], ended: [], armed: new Set(), link: () => ({ state: "unknown" }), commit: () => null, claims, taken: DUE.map((t) => ({ ...t, at: now - 2 * DAY })) };
 	const h = claimHistory()(a.journal.getBranch(), now), { items } = judge(h, facts);
-	assert.deepEqual(items.map((i) => i.kind), ["todo", "todo", "todo", "pool", "ticket", "holder", "holder", "holder", "raiser"]);
+	assert.deepEqual(items.map((i) => i.kind), ["todo", "todo", "todo", "pool", "todo", "ticket", "holder", "holder", "holder", "raiser"]);
 
+	let calledTower = 0;
 	const waitOps: unknown[] = [], tower = { name: "", parameters: {} as never, run: undefined as unknown as (args: unknown) => Promise<unknown> };
-	callTowerTool(((name: string, _d: string, parameters: never, run: typeof tower.run) => Object.assign(tower, { name, parameters, run })) as never, false, (async () => ({ text: "sent", details: {} })) as never, { waitOp: (async (op: unknown) => (waitOps.push(op), { ok: true, text: "done" })) as never });
-	const texts = items.map((i) => question([i], { asked: new Map() }, now)!.text), all = question(items, h, now)!.text;
+	callTowerTool(((name: string, _d: string, parameters: never, run: typeof tower.run) => Object.assign(tower, { name, parameters, run })) as never, false, (async () => (calledTower++, { text: "sent", details: {} })) as never, { waitOp: (async (op: unknown) => (waitOps.push(op), { ok: true, text: "done" })) as never });
+	const texts = items.map((i) => question([i], { asked: new Map() }, now)!.text), all = question(items, h, now)!.text, led = question(items, h, now, { lead: true })!.text;
+	assert.doesNotMatch(all + led, /move|dropBlockers/);
 	let calls = 0;
-	for (const text of [...texts, all]) for (const { tool, args } of callsIn(text)) {
+	for (const text of [...texts, all, led]) for (const { tool, args } of callsIn(text)) {
 		const parameters = tool === "call_tower" ? tower.parameters : a.tools.get(tool)!.parameters as { properties: object };
 		assert.ok(Value.Check(parameters as TSchema, args), `${tool} ${JSON.stringify(args)} does not fit its schema`);
 		for (const k of Object.keys(args)) assert.ok(k in (parameters as { properties: object }).properties, `${tool} takes no ${k}`);
 		assert.notEqual(args.action, "handoff", "a person has to confirm it");
 		calls++;
-		if (text === all) continue; // the same calls again, on what is given back by now
+		if (text === all || text === led) continue; // the same calls again, on what is given back by now; a lead there is none here
 		if (tool === "call_tower") await tower.run(args); else await ok(a, tool, args);
 	}
-	assert.equal(calls, 10 + 8, "each part names its step: a call for each todo, item and wait, and two for the ticket");
-	await a.fire("agent_end"); // the moves are posted when the turn ends
-	assert.deepEqual([posted().filter((i) => i.state === "open").length, closed.map((c) => c[1]), waitOps.length], [4, ["MP-3"], 4]);
+	assert.equal(calls, 11 + 8 + 8, "each part names its step: a word to the tower for the own todos, a call for each item and wait, and two for the ticket");
+	assert.deepEqual([posted().map((i) => i.state).sort(), closed.map((c) => c[1]), waitOps.length, calledTower], [["claimed", "open"], ["MP-3"], 4, 7]);
 	assert.equal(a.dialogs.length, 0);
 });
 
-test("F102: where the pool is off, the question does not offer it", () => {
-	const items = judge(claimHistory()([{ type: "custom", id: "e1", timestamp: new Date(0).toISOString(), customType: "todo/v1", data: { v: 1, sessionId: "s", nextId: 2, tasks: [{ id: 1, uid: "t_aaaaaaaaab", subject: "MP-1 work", status: "in_progress" }] } }], 9 * DAY), { now: 9 * DAY, session: "s", spans: [], kids: [], asks: [], cars: [], ended: [], armed: new Set(), link: () => ({ state: "unknown" }), commit: () => null, claims: [] }).items;
-	assert.doesNotMatch(question(items, { asked: new Map() }, 9 * DAY, { pool: false })!.text, /pool/);
-	assert.match(question(items, { asked: new Map() }, 9 * DAY)!.text, /to: "pool"/);
+test("F201: an item whose ticket this main holds is not offered for return, nor any where the pool is off", () => {
+	const item = { id: 1, uid: "t_aaaaaaaaab", subject: "MP-1 work", status: "in_progress", metadata: { pool: { key: "k", item: "p_aaaaaaaaaa", claim: 1 } } };
+	const text = (claims: Facts["claims"], can = {}) => question(judge(claimHistory()([{ type: "custom", id: "e1", timestamp: new Date(0).toISOString(), customType: "todo/v1", data: { v: 1, sessionId: "s", nextId: 2, tasks: [item] } }], 9 * DAY), { now: 9 * DAY, session: "s", spans: [], kids: [], asks: [], cars: [], ended: [], armed: new Set(), link: () => ({ state: "unknown" }), commit: () => null, claims }).items, { asked: new Map() }, 9 * DAY, can)!.text;
+	assert.match(text([]), /pool \{action: "return"/);
+	for (const t of [text([{ ticket: "MP-1", at: 0 }]), text([], { pool: false })]) { assert.doesNotMatch(t, /return/); assert.match(t, /call_tower \{why: "blocked"/); }
 });

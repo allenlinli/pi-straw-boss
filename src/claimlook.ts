@@ -13,10 +13,12 @@ import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
 import { readHold } from "./hold.ts";
 import type { Ask } from "./host.ts";
 import { hostRows } from "./host/launch-proof.ts";
+import { leadProject } from "./lead.ts";
 import { readLines } from "./lineboard.ts";
 import { ownsIn } from "./lines.ts";
 import { poolEnabled, readPools } from "./pool/store.ts";
 import { ticketClaims } from "./pool/tickets.ts";
+import { seatOwner } from "./seat.ts";
 import { readSlept } from "./server/awake.ts";
 import { lockDirOf } from "./server/trainlock.ts";
 import type { Kit } from "./state.ts";
@@ -118,6 +120,8 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		return inLine(places, (session) => owns(session, me()), (session) => Boolean(mains?.has(session)));
 	};
 
+	/** Whether another main leads this project, by the seat's lock alone. */
+	const led = () => { const p = leadProject(cfg.cwd()), owner = p.ok ? seatOwner(guiDir, "leads", p.project, { startOf: () => undefined }) : undefined; return owner !== undefined && owner !== me(); };
 	/** Judges every todo anew, reading only what the rules ask for: first the links, then the branches of the todos about to be shown. */
 	async function judgeAll(h: History, now: number, spans: readonly Span[], work: Pick<World, "busy" | "placed">, children: Kid[] | undefined) {
 		const dark = new Map([...unseen, ...h.dark]), caps = readCaps(dir, now, true), wakes = readSent(join(guiDir, "pool")), facts = new Map<string, LinkFact>(), silent = new Set<string>(), asks = d.asks(), cars = d.cars(), on = armed(h, now), sessions = [me(), ...h.from].slice(0, 16);
@@ -192,10 +196,9 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		const judged = seen !== stamp || now >= due;
 		if (judged) await judgeNow();
 		const free = () => !busy && dialogs <= 0 && still === undefined && ctx.isIdle() && !ctx.hasPendingMessages() && !handing() && role() === "main" && (sent === undefined || now - sent >= DAY);
-		const can = { pool: poolEnabled(guiDir), team: pi.getAllTools().some((t) => t.name === "team_work") };
-		if (!free() || !question(items, h, now, can)) return false;
+		if (!free() || !question(items, h, now)) return false;
 		if (!judged) await judgeNow(); // what was judged up to an hour ago is judged again before it is asked
-		const q = question(items, h, now, can);
+		const q = question(items, h, now, { pool: poolEnabled(guiDir), team: pi.getAllTools().some((t) => t.name === "team_work"), lead: led() });
 		if (!q || !free()) return false;
 		sent = now;
 		d.ownWake();

@@ -1,3 +1,4 @@
+import "./pkg-loader.ts";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -6,9 +7,9 @@ import { pathToFileURL } from "node:url";
 import { type List, handover } from "./handover-fake.ts";
 import { dice } from "./dice.ts";
 
-// The fake ledger's hand-over writes against pi-todo-ledger's own code, the same requests to both. It runs where that source is: SB_LEDGER names a checkout, else one beside this worktree is looked for. Nothing in it is changed.
+// The fake ledger's hand-over writes against pi-todo-ledger's own code, the same requests to both. SB_LEDGER names a checkout, else one beside this worktree is looked for, else the installed package. Nothing in it is changed.
 
-const root = [process.env.SB_LEDGER, resolve(import.meta.dirname, "../../../pi-todo-ledger/handed-over")].find((d) => d && existsSync(join(d, "src/state/handover.ts")));
+const root = [process.env.SB_LEDGER, resolve(import.meta.dirname, "../../../pi-todo-ledger/handed-over"), resolve(import.meta.dirname, "../node_modules/pi-todo-ledger")].find((d) => d && existsSync(join(d, "src/state/handover.ts")));
 
 test("the fake ledger answers and writes as pi-todo-ledger does", { skip: root ? false : "no pi-todo-ledger source here" }, async () => {
 	const real = await import(pathToFileURL(join(root!, "src/state/handover.ts")).href), kinds = new Set<string>();

@@ -249,13 +249,10 @@ export class CarBook {
 		this.dirty();
 		this.d.onChange?.();
 	}
-	/** The newest forward of this head to this session, with the slip it carries. */
-	forwardOf(head: string, to: string, project?: string): (ForwardRecord & { slip: SlipFacts }) | undefined {
-		for (const f of [...this.forwards].reverse()) {
-			const slip = f.slips.find((x) => x.head === head);
-			if (slip && this.d.now() - f.at < KEEP_MS && f.to.includes(to) && (!project || !f.inherited || f.inherited === project)) return { ...f, slip };
-		}
-		return undefined;
+	/** The newest forward of this head to this session, with the slip it carries: that of `app` when one is, since a head can be sent for several apps, else the newest of any (the caller refuses an app that differs). */
+	forwardOf(head: string, to: string, project?: string, app?: unknown): (ForwardRecord & { slip: SlipFacts }) | undefined {
+		const all = [...this.forwards].reverse().filter((f) => this.d.now() - f.at < KEEP_MS && f.to.includes(to) && (!project || !f.inherited || f.inherited === project)).flatMap((f) => f.slips.filter((x) => x.head === head).map((slip) => ({ ...f, slip })));
+		return all.find(({ slip }) => slip.app === app) ?? all[0];
 	}
 	remoteOf(checkout: string | undefined) { return this.landing.remoteOf(checkout); }
 	appRemotesOf(checkout: string | undefined) { return this.landing.appRemotesOf(checkout); }
@@ -424,7 +421,7 @@ export class CarBook {
 		const head = String(req.car.head);
 		let found: { setter: Setter; look: Look } | undefined;
 		try { found = await this.registration.who(req.secret); } catch { return undefined; }
-		const project = req.car.project, sent = this.forwardOf(head, found.setter.session, project);
+		const project = req.car.project, sent = this.forwardOf(head, found.setter.session, project, req.car.app);
 		if (found.setter.role !== "main" || !isName(project) || !sent || sent.slip.over) return undefined;
 		const name = carFileName(sent.slip.app, head);
 		if (!this.startsLife(project, name, sent.at)) return undefined;
@@ -463,7 +460,7 @@ export class CarBook {
 		let rebook: StateEntry | undefined, weight: ReceiptWeight = {}, file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined, joins: Joined | undefined;
 		if (setter.role === "main") {
 			// The integrator's: the slip arrived as a tower's forward to this session; the car is what that slip says, and the session that sent it to the tower is the coordinator. Nothing of the car comes from the caller.
-			const sent = this.receivedSlip(project, head, car.app, setter.session) ?? this.forwardOf(head, setter.session, project);
+			const sent = this.receivedSlip(project, head, car.app, setter.session) ?? this.forwardOf(head, setter.session, project, car.app);
 			if (!sent) throw refusal(`sb: no forward by a tower carries head ${head.slice(0, 12)} to this session: a car slip reaches the integrator only as a forward from sb or the tower (the code stamps fwd-from).${restartWord(this.kept, this.since, this.d.now())}`);
 			const slip = sent.slip;
 			if (slip.over) throw refusal(slip.over);

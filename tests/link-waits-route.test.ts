@@ -264,7 +264,7 @@ test("a link card auto mode parked is shown to the boss again at its end: the sa
 // BMWR-F001: the router's changes run one at a time, so a sweep, a main's answer, and a new wait never act on the same wait at once. Each case holds a wake or a send on a promise the test resolves.
 const settle = () => new Promise<void>((r) => setImmediate(r));
 async function until(f: () => boolean, what: string) {
-	for (let i = 0; i < 200 && !f(); i++) await settle();
+	for (const end = performance.now() + 5000; performance.now() < end && !f();) await settle(); // by time: a slow disk may take more than any count of turns
 	assert.ok(f(), what);
 }
 const gate = (w: World) => {

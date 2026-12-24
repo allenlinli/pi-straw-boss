@@ -12,7 +12,7 @@ export const cameBack = (life: TodoLife) => { const end = endOf(life.file); retu
 export const sentAt = ({ file, notice }: TodoLife) => Date.parse(notice?.todo?.since ?? file.sent ?? file.states[0]?.at ?? "");
 
 /** One slip a session sent: a car once the integrator answered it. */
-export interface Slip { from: string; project?: string; app: string; branch: string; head: string; tickets: readonly string[]; todo?: string; at: number; life?: TodoLife; /** It ended, and a start did not take back how. */ unread?: true; /** The todos of the slips it replaced before they had an answer: their work is in this one. */ took?: readonly string[] }
+export interface Slip { from: string; project?: string; app: string; branch: string; head: string; tickets: readonly string[]; todo?: string; at: number; life?: TodoLife; /** It ended, and a start did not take back how. */ unread?: true; /** The todos of the slips of other heads it replaced before they had an answer: their work is in this one. The same head sent again corrects its todo. */ took?: readonly string[] }
 export interface Where { is: "waits" | "rides" | "landed" | "back"; /** The slip the work is with now. */ slip: Slip; at: number }
 
 const carried = (s: Slip) => (s.todo === "none" ? undefined : s.todo);
@@ -31,7 +31,7 @@ export function slipsOf(lives: readonly TodoLife[], forwards: readonly ForwardRe
 	const asked = forwards.flatMap((f) => f.slips.flatMap(({ app, branch, head, tickets, todo, over, problems }): Slip[] => (over || problems?.length ? [] : [{ from: f.from, app, branch, head, tickets, todo, at: f.at }])));
 	const all = [...cars, ...asked.filter((s) => !answered(s))].sort((a, b) => a.at - b.at);
 	const counts = all.filter((s) => s.life || !all.some((t) => inPlace(t, s))), gone = all.filter((s) => !counts.includes(s));
-	return counts.map((s) => { const took = gone.flatMap((x) => (carried(x) !== undefined && x.todo !== s.todo && inPlace(s, x) ? [x.todo!] : [])); return took.length ? { ...s, took } : s; });
+	return counts.map((s) => { const took = gone.flatMap((x) => (carried(x) !== undefined && x.head !== s.head && x.todo !== s.todo && inPlace(s, x) ? [x.todo!] : [])); return took.length ? { ...s, took } : s; });
 }
 
 /** A slip whose car may still land. */

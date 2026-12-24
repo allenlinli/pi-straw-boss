@@ -172,3 +172,12 @@ for (const end of ["landed", "returned"] as const) test(`settle5-F001 a slip tha
 	assert.equal(t.item(item).state, end === "landed" ? "done" : "open");
 	if (end === "returned") assert.match(String(t.item(item).task.description), /its car came back: returned: gate red/);
 });
+
+test("the same head sent again with todo: none before any answer takes the work out of the car", async () => {
+	const { t, m, item, id } = await claimed();
+	m.send(A, { todo: `#${id}` }); t.w.tick(SEC); m.send(A, { todo: "none" });
+	assert.equal(t.w.cars.book.slips().some((s) => s.took), false);
+	m.record(); t.live.delete(m.id);
+	await away(t, HOUR);
+	assert.equal(t.item(item).state, "open");
+});

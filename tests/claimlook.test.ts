@@ -317,12 +317,16 @@ test("F106: a server that does not answer is asked once at each judging, however
 	assert.deepEqual([n.asked.length, q.cap().claims![0]!.state], [1, "unknown"], "one that never answered");
 });
 
-test("R1: a todo or its main with a place in a resource line, waiting or running, is worked; a turn of another main is not; tested on the line's own files", async () => {
-	const m = machine(), dir = m.w.stateDir, old = [m.list(m.now() - 5 * DAY, [row(1), row(2)])], line = lineOf(dir, "box2", {}, m.now);
-	const by = (session: string): Caller => ({ session, pid: process.pid, name: session, owns: (h) => h === session });
+/** A real line of the computer, by the clock of `m`. */
+function box(m: ReturnType<typeof machine>) {
+	const line = lineOf(m.w.stateDir, "box2", {}, m.now), by = (session: string): Caller => ({ session, pid: process.pid, name: session, owns: (h) => h === session });
 	const turn = { what: "suite", key: "suite", est: { low: 10 * MIN, high: 20 * MIN }, cap: 30 * MIN, tier: "normal" as const, head: "" };
-	const enter = (session: string, todo?: string) => line.change((t) => joinLine(t, "box2", { ...turn, key: session, session, ...(todo && { todo }) }, by(session), m.now()))!.done.id;
-	const begin = (session: string, id: string) => line.change((t) => startTurn(t, "box2", by(session), id, m.now())), leave = (session: string, id: string) => line.change((t) => endTurn(t, "box2", by(session), id, "done", m.now()));
+	return { line,
+		enter: (session: string, todo?: string) => line.change((t) => joinLine(t, "box2", { ...turn, key: session, session, ...(todo && { todo }) }, by(session), m.now()))!.done.id,
+		begin: (session: string, id: string) => line.change((t) => startTurn(t, "box2", by(session), id, m.now())), leave: (session: string, id: string) => line.change((t) => endTurn(t, "box2", by(session), id, "done", m.now())) };
+}
+test("R1: a todo or its main with a place in a resource line, waiting or running, is worked; a turn of another main is not; tested on the line's own files", async () => {
+	const m = machine(), old = [m.list(m.now() - 5 * DAY, [row(1), row(2)])], { line, enter, begin, leave } = box(m);
 	const mine = await m.load({ entries: old }), other = await m.load({ id: "main-2", tab: 2, entries: [m.list(m.now(), [row(9)], "main-2")] }), states = () => mine.cap().claims!.map((c) => c.state);
 	await other.look();
 
@@ -355,4 +359,16 @@ test("F201: what a main can neither start nor wait for goes to the project's lea
 		assert.match((await r.look())[0]!, word, who ?? "nobody");
 		if (seat && seat.ok) seat.release();
 	}
+});
+
+test("F208: an entry that only stays for a word to its session is no place in the line", async () => {
+	const m = machine(), { line, enter, begin } = box(m), r = await m.load({ entries: [m.list(m.now() - 5 * DAY, [row(1)])] });
+	begin("main-2", enter("main-2"));
+	const id = enter("main-1");
+	const left = (ago: number) => line.change((t) => t.put({ ...t.find(id)!.entry, left: m.now() - ago, news: "a word" }));
+	left(5 * MIN); await r.look();
+	assert.deepEqual([line.look().waiters[0]!.parted, r.cap().claims![0]!.state], [undefined, "worked"], "its place is kept for 15 minutes");
+	left(20 * MIN); m.advance(2 * MIN);
+	assert.equal((await r.look()).length, 1);
+	assert.deepEqual([line.look().waiters[0]!.parted, r.cap().claims![0]!.state], [true, "unworked"]);
 });

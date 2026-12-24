@@ -116,7 +116,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 
 	/** What the resource lines say of this main's work (lines.ts); its predecessor's place is its own. */
 	const lines = (now: number) => {
-		const places = readLines(guiDir, cfg.env, () => now).flatMap(({ look: l }) => [...l.holders.flatMap((x) => x.entry ?? []), ...l.waiters.map((x) => x.entry)]), owns = ownsIn(guiDir), mains = places.length ? new Set(readCaps(dir, now, true).map((c) => c.session)) : undefined;
+		const places = readLines(guiDir, cfg.env, () => now).flatMap(({ look: l }) => [...l.holders.flatMap((x) => x.entry ?? []), ...l.waiters.flatMap((x) => (x.parted ? [] : [x.entry]))]), owns = ownsIn(guiDir), mains = places.length ? new Set(readCaps(dir, now, true).map((c) => c.session)) : undefined;
 		return inLine(places, (session) => owns(session, me()), (session) => Boolean(mains?.has(session)));
 	};
 

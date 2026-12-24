@@ -117,6 +117,8 @@ A main may wrap at `received`, so its list, its role record and its close-out ca
 - **The holder's list is not asked alone.** It names a car only once it has recorded the receipt, and its session may have died before that. So the claim, the waits and the return notice also ask the slips that carry the todo, answered or not.
 - The claim is asked for its cars before its holder is looked at. A holder that only died keeps the item for the usual half hour, since it may come back to its reopened todo.
 - **A car that nothing here knows is no proof of a landing.** The item opens again and says to look whether it landed.
+- **A main that comes back after its item was reopened has a stale copy.** What it sends from that copy is nobody's claim: its car moves its own todo as usual, but it neither holds the item nor finishes it.
+- **Known limit, to be fixed in the next version:** nobody tells that main that its copy is stale. The item stays on offer while its rework rides, and after the landing, so a second main can do the same work again. It takes a car that came back while its main was away for more than half an hour, and the same session coming back to it.
 - A session may delete a handed-over todo or clear its list. That gives nothing back while the car rides.
 - **What somebody must act on is told however old it is**, for as long as the car book has the car (three days after its end): a return, or steps after a landing. The computer may have slept over a weekend. Any other notice ends after a day.
 - A car that a restart cannot match to its train is not returned, since the train may still run. Its slip is on the resend list for a day. A day after the first start that left it so, the tower is told once. Both times are kept with the car, so a later start does not begin the day again; a car that is taken back starts afresh. Until the car has an end, its pool item stays claimed.
@@ -143,8 +145,8 @@ One function answers this for the todo, the pool item, the ticket, the waits and
 | 14 | the later slip is another session's | it takes the place only if both name a ticket or the todo in common: a successor's does, a stranger's on a branch of the same name does not |
 | 15 | several cars at once: of a claim, of a todo, or of one head | one that waits or rides speaks for all; then one that came back; then unknown; landed only when all have, at the time of the last |
 
-- A slip counts for a day without an answer. A received car that a restart could not match counts as waiting until it has an end.
-- When a slip fits several rows, 6 and 7 come before 8 and 10: the branch or the head sent again is the work itself.
+- A slip counts for a day without an answer, within one server life. A start forgets it: that slip can no longer be received and has to be sent again, and the pool item of a sender that is away can be offered meanwhile. A received car that a restart could not match counts as waiting until it has an end.
+- When a slip fits several rows, 6 and 7 come before 8 and 10 if the later slip has the same head or the same todo: that is the work itself. A branch used again for another todo or none takes its turn with the others, and the slip sent first counts. So it does not take over work that already went on with another car.
 - **Moving a todo asks for more**: its return opens nothing only when the later slip for the branch carries *that* todo. Row 6 with another todo or none opens it again and says so, while the pool item, which holds the work and not the todo, stays with B.
 - In row 13 the same head sent again is a correction: the work of the todo that only the first slip names is not in the car.
 - After a server start a todo is not opened again for a corrected car while another received car of it has not been taken back.

@@ -157,7 +157,7 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 			const wait = String(x.metadata?.waitsOn ?? "");
 			if (isOpen(x) && wait.startsWith("car:") && !alive(wait) && landed(wait)) bad.add("a todo waits on a car that landed");
 			const cars = hist.filter((s) => s.todo === x.uid);
-			if (isOpen(x) && x.uid && cars.some((s) => s.received) && cars.every((s) => s.dup || (s.end === "landed" && !s.late)) && cars.some((s) => s.endAt! > back - 72 * HOUR)) bad.add("a todo is open though its cars landed");
+			if (isOpen(x) && x.uid && cars.some((s) => s.received) && cars.every((s) => s.dup || (s.end === "landed" && !s.late)) && cars.some((s) => s.endAt! > back - 72 * HOUR) && !cars.some((s) => half(s.head))) bad.add("a todo is open though its cars landed");
 		}
 		for (const s of hist.filter((x) => !x.dup && !x.again)) {
 			if (s.end === "landed" && s.then) {

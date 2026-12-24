@@ -79,7 +79,7 @@ export function waitsFor(look: LineLook, id: string, other: string): boolean {
 }
 export interface LineLook { line: string; width: number; pause?: Pause; holders: Holder[]; /** In the order of the line. */ waiters: Waiter[] }
 /** One ended run: what was said, and the awake time it took. */
-export interface Past { id: string; key: string; what: string; session: string; est: Est; cap: number; end: End; ms: number; at: number; /** What the program left running when its turn passed on. */ behind?: Left[]; carries?: string[] }
+export interface Past { id: string; key: string; what: string; session: string; est: Est; cap: number; end: End; ms: number; at: number; /** What the program left running when its turn passed on. */ behind?: Left[]; carries?: string[]; todo?: string }
 
 export interface Turn {
 	id: string; k: number; waitedMs: number;
@@ -269,7 +269,7 @@ export function openLine(d: LineDeps) {
 	/** Keeps a run's time; a run already there (its turn was freed as dead while it stood still) gets its own word. Only inside the step. */
 	function keep(e: Entry, end: End, ms: number, behind: readonly Left[] = []) {
 		try {
-			const rows = trimPast([...past().filter((r) => r.id !== e.id), { id: e.id, key: e.key, what: e.what, session: e.session, est: e.est, cap: e.cap, end, ms: Math.max(0, Math.round(ms)), at: now(), ...(e.carries ? { carries: e.carries } : {}), ...(behind.length ? { behind: [...behind] } : {}) }]);
+			const rows = trimPast([...past().filter((r) => r.id !== e.id), { id: e.id, key: e.key, what: e.what, session: e.session, est: e.est, cap: e.cap, end, ms: Math.max(0, Math.round(ms)), at: now(), ...(e.carries ? { carries: e.carries } : {}), ...(e.todo ? { todo: e.todo } : {}), ...(behind.length ? { behind: [...behind] } : {}) }]);
 			publish(pastFile, dir, "history", { v: 1, ran: rows });
 		} catch { /* a time that cannot be kept holds no turn */ }
 	}

@@ -8,11 +8,12 @@ import { capDir, type MainCap, PAUSE_EVENT, readCaps, writeCap } from "../src/ca
 import { writeCarry } from "../src/carry.ts";
 import { branchTip, type ClaimDeps, elsewhere } from "../src/claimlook.ts";
 import { CLAIMS, claimHistory, DAY, HOUR, recordOf } from "../src/claims.ts";
+import { heavyDirOf, openTable } from "../src/heavyslots.ts";
 import { writeHold } from "../src/hold.ts";
 import { leadProject } from "../src/lead.ts";
 import { end as endTurn, join as joinLine, start as startTurn, type Caller } from "../src/lineops.ts";
 import { lineOf } from "../src/lines.ts";
-import { takeLock } from "../src/server/trainlock.ts";
+import { lockDirOf, takeLock } from "../src/server/trainlock.ts";
 import { ENTRY } from "../src/state.ts";
 import { type Agent, World } from "./fakes.ts";
 
@@ -342,13 +343,13 @@ test("R1: a todo or its main with a place in a resource line, waiting or running
 	assert.deepEqual([line.look().holders[0]!.entry!.state, states()], ["held", ["worked", "worked"]], "it has the turn");
 	leave("main-1", place);
 	m.advance(2 * MIN); await mine.look();
+	assert.deepEqual(states(), ["worked", "worked"], "its end gives a day");
+	m.advance(DAY); await mine.look();
 	assert.deepEqual(states(), ["unworked", "unworked"]);
 	const child = enter("a-child", uid(2));
 	m.advance(2 * MIN); await mine.look();
 	assert.deepEqual(states(), ["unworked", "worked"], "a subagent's, for the todo it names");
 	begin("a-child", child); leave("a-child", child);
-	m.advance(2 * MIN); await mine.look();
-	assert.deepEqual(states(), ["unworked", "unworked"]);
 });
 
 test("F201: what a main can neither start nor wait for goes to the project's lead by name, and to the tower where there is none or it leads itself", async () => {
@@ -388,4 +389,47 @@ test("F206: a main's own place counts for the todo it names, one that names none
 		assert.match(late!, named ? /week: #1 MP-1 \(its place in a line, 7 d\)\./ : /a day: #1 MP-1 \(12 d\), #2 MP-2 \(12 d\)\./, what);
 		for (let d = 0; d < 5; d++) { m.advance(DAY); assert.deepEqual(await r.look(), [], "once"); }
 	}
+});
+
+test("F205: the end of a turn gives its todo a day, a subagent's too, and the end of one that names none gives all of them one", async () => {
+	for (const [session, todo, left] of [["main-1", uid(1), ["worked", "unworked"]], ["main-1", undefined, ["worked", "worked"]], ["a-child", uid(1), ["worked", "unworked"]], ["main-2", uid(1), ["unworked", "unworked"]]] as const) {
+		const m = machine(), { enter, begin, leave } = box(m), r = await m.load({ entries: [m.list(m.now(), [row(1), row(2)])] }), states = () => r.cap().claims!.map((c) => c.state), what = `${session}, ${todo ? "for #1" : "for none"}`;
+		const other = await m.load({ id: "main-2", tab: 2, entries: [m.list(m.now(), [row(9)], "main-2")] });
+		m.advance(23 * HOUR); await other.look(); await r.look();
+		const id = enter(session, todo); begin(session, id);
+		m.advance(2 * HOUR); await r.bare(); r.a.sent.splice(0);
+		leave(session, id); m.advance(MIN); await r.look();
+		assert.deepEqual(states(), left, what);
+		m.advance(DAY - 2 * MIN); await r.look(); assert.equal(states()[0], left[0], what);
+		m.advance(HOUR); await r.look(); assert.deepEqual(states(), ["unworked", "unworked"], what);
+	}
+});
+
+test("F205: the end of a heavy command gives a day, over a reload and to a successor too; a main that runs one each hour still hears of a todo after a week", async () => {
+	const m = machine(), table = openTable({ dir: heavyDirOf(lockDirOf(m.w.stateDir)), now: m.now, slots: () => ({ total: 1, inForce: 1, level: "green" }) });
+	const run = () => table.ticket({ session: "main-1", name: "x", label: "suite", class: "test", tier: "normal", head: "" }).try().held!;
+	let r = await m.load({ entries: [m.list(m.now() - 25 * HOUR, [row(1)])] });
+	const state = () => r.cap().claims![0]!.state, again = async () => { r = await m.load({ entries: [...r.a.entries] }); };
+	let held = run(); await r.look(); assert.equal(state(), "worked");
+	held.release(); m.advance(MIN);
+	assert.deepEqual([await r.look(), state()], [[], "worked"]);
+	await again(); m.advance(HOUR); assert.deepEqual([await r.look(), state()], [[], "worked"], "a reload");
+	const kept = recordOf(claimHistory()(r.a.entries.map((e) => ({ type: "custom", ...e })), m.now()));
+	assert.equal(kept.ran, m.now() - HOUR);
+	const heir = claimHistory()([{ type: "custom", customType: CLAIMS, data: { carried: { from: "main-1", ...kept } }, ...m.stamped() }], m.now());
+	assert.equal(heir.ran, kept.ran);
+	held = run(); await r.look(); await r.a.fire("session_shutdown"); held.release();
+	await again(); m.advance(HOUR); assert.deepEqual([await r.look(), state()], [[], "worked"], "one that ran when the session ended");
+	m.advance(23 * HOUR); assert.equal((await r.look()).length, 1);
+
+	const n = machine(), often = openTable({ dir: heavyDirOf(lockDirOf(n.w.stateDir)), now: n.now, slots: () => ({ total: 1, inForce: 1, level: "green" }) }), q = await n.load({ entries: [n.list(n.now(), [row(1)])] });
+	let first: number | undefined;
+	for (let h = 1; h <= 9 * 24 && first === undefined; h++) {
+		const x = often.ticket({ session: "main-1", name: "x", label: "suite", class: "test", tier: "normal", head: "" }).try().held!;
+		await q.bare(); n.advance(MIN); x.release();
+		if ((await q.look()).length) first = h;
+		n.advance(HOUR - MIN);
+	}
+	assert.equal(first, 7 * 24 + 1, "a week after its last change");
+	assert.ok(q.a.entries.filter((e) => e.customType === CLAIMS).length <= 7 * 24 + 1, "one word an hour at most in the session's file");
 });

@@ -7,7 +7,7 @@ import { capDir, type MainCap, readCaps, readSent } from "./capacity.ts";
 import { queueDir, readTickets } from "./capqueue.ts";
 import type { CarRowV1 } from "./carline.ts";
 import { CARRY_MS, readCarry } from "./carry.ts";
-import { type AskItem, claimHistory, type ClaimRow, CLAIMS, darkness, DAY, type History, HOUR, inLine, judge, type Kid, type LinkFact, question, ranFor, type Span, STEP, STILL_MIN, type Taken, type Track, type Work, type World } from "./claims.ts";
+import { type AskItem, claimHistory, type ClaimRow, CLAIMS, darkness, DAY, type History, HOUR, inLine, judge, type Kid, type LinkFact, question, ranFor, type Span, STEP, STILL_MIN, type Taken, type Track, WEEK, type Work, type World } from "./claims.ts";
 import { execFileExe } from "./exe.mjs";
 import { heavyDirOf, openTable, slotCountOf } from "./heavyslots.ts";
 import { readHold } from "./hold.ts";
@@ -71,9 +71,9 @@ export function elsewhere(caps: readonly MainCap[], me: string, start: Pick<Trac
 /** A main's look; it answers whether it sent the question. */
 export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) => Promise<boolean> {
 	const { pi, cfg, s, me, role, guiDir } = kit, dir = capDir(join(guiDir, "board")), loops = d.loopsDir ?? join(homedir(), ".pi", "loops"), tip = d.tip ?? branchTip;
-	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, before = 0, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[]; ended?: World["ended"] } | undefined, judges = false;
+	let history = claimHistory(), stamp: string | undefined, due = 0, items: AskItem[] = [], dialogs = 0, dialogAt: number | undefined, busy = false, before = 0, still: number | undefined, sent: number | undefined, taken: { at: number; list: Taken[]; ended?: World["ended"] } | undefined, judges = false, heavy = false, ran: number | undefined;
 	const unseen = new Map<string, number>(), tips = new Map<string, { at: number; tip: number | null }>(), firstEnd = new Map<string, number>(), stale = new Map<string, { mtime: number; at: number }>();
-	const reset = () => { unseen.clear(); [history, stamp, due, items, dialogs, dialogAt, still, sent, taken] = [claimHistory(), undefined, 0, [], 0, undefined, undefined, undefined, undefined]; };
+	const reset = () => { unseen.clear(); [history, stamp, due, items, dialogs, dialogAt, still, sent, taken, heavy, ran] = [claimHistory(), undefined, 0, [], 0, undefined, undefined, undefined, undefined, false, undefined]; };
 	const mark = (to: number) => { if (still !== undefined && to - still >= STILL_MIN) pi.appendEntry(CLAIMS, { still: [still, to] }); still = undefined; };
 	/** A predecessor's record comes with its list, before the first turn that could import it. */
 	const inherit = () => { const c = me() ? readCarry(guiDir, me()) : undefined; if (c?.claims && !history(s.branch(), cfg.now()).from.has(c.from)) pi.appendEntry(CLAIMS, { carried: { from: c.from, ...c.claims } }); };
@@ -83,7 +83,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 	pi.on("agent_settled", () => { busy = false; });
 	pi.on("ui_prompt_start", () => { if (++dialogs > 0) dialogAt ??= cfg.now(); }); // an end can precede its start (blocked.ts)
 	pi.on("ui_prompt_end", () => { if (--dialogs <= 0) dialogAt = undefined; });
-	pi.on("session_shutdown", () => { try { mark(cfg.now()); } catch { /* the session is gone */ } });
+	pi.on("session_shutdown", () => { try { mark(cfg.now()); if (heavy) ended(cfg.now()); } catch { /* the session is gone */ } });
 	pi.events?.on(CHANGED_EVENT, () => { due = 0; });
 
 	/** The session hands its work over, waits for the list of the one it took over from, or ends: nothing is asked. The stale reminder still names its todos. */
@@ -115,10 +115,18 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 	};
 
 	/** What the resource lines say of this main's work (lines.ts); its predecessor's place is its own. */
-	const lines = (now: number) => {
-		const places = readLines(guiDir, cfg.env, () => now).flatMap(({ look: l }) => [...l.holders.flatMap((x) => x.entry ?? []), ...l.waiters.flatMap((x) => (x.parted ? [] : [x.entry]))]).map((e) => ({ session: e.session, since: e.takenAt ?? e.queuedAt, ...(e.todo !== undefined && { todo: e.todo }) })), owns = ownsIn(guiDir), mains = places.length ? new Set(readCaps(dir, now, true).map((c) => c.session)) : undefined;
-		return inLine(places, (session) => owns(session, me()), (session) => Boolean(mains?.has(session)));
+	const lines = (h: History, now: number) => {
+		const owns = ownsIn(guiDir), own = new Map<string, boolean>();
+		const mine = (session: string) => own.get(session) ?? (own.set(session, owns(session, me())), own.get(session)!);
+		const places = readLines(guiDir, cfg.env, () => now).flatMap(({ look: l, past }) => [
+			...[...l.holders.flatMap((x) => x.entry ?? []), ...l.waiters.flatMap((x) => (x.parted ? [] : [x.entry]))].map((e) => ({ session: e.session, todo: e.todo, since: e.takenAt ?? e.queuedAt })),
+			...past().flatMap((p) => (now - p.at < WEEK ? [{ session: p.session, todo: p.todo, since: p.at, end: p.at }] : [])),
+		]).filter((p) => mine(p.session) || (p.todo !== undefined && h.tracks.has(p.todo)));
+		let mains: Set<string> | undefined;
+		return inLine(places, mine, (session) => (mains ??= new Set(readCaps(dir, now, true).map((c) => c.session))).has(session));
 	};
+	/** A heavy command of this main has ended, as far as a look can tell; the session's file gets a word of it an hour at most. */
+	const ended = (at: number) => { ran = at; if (at - (history(s.branch(), at).ran ?? -Infinity) >= HOUR) pi.appendEntry(CLAIMS, { ran: at }); };
 
 	/** Whether another main leads this project, by the seat's lock alone. */
 	const led = () => { const p = leadProject(cfg.cwd()), owner = p.ok ? seatOwner(guiDir, "leads", p.project, { startOf: () => undefined }) : undefined; return owner !== undefined && owner !== me(); };
@@ -172,6 +180,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		for (const [k, at] of unseen) if (at > now) unseen.set(k, now);
 		if (sent !== undefined) sent = Math.min(sent, now);
 		if (still !== undefined) still = Math.min(still, now);
+		if (ran !== undefined) ran = Math.min(ran, now);
 		if (dialogAt !== undefined) dialogAt = Math.min(dialogAt, now);
 	};
 	const look = async (ctx: ExtensionContext): Promise<boolean> => {
@@ -184,7 +193,10 @@ export function registerClaims(kit: Kit, d: ClaimDeps): (ctx: ExtensionContext) 
 		// The clock stands still from the first of these to the end of the last.
 		const since = [d.paused(), readHold(dir, now)?.since, ...table.waiters.filter((w) => w.session === me()).map((w) => w.queuedAt), dialogAt, ctx.isIdle() ? undefined : h.dialog].filter((x) => x !== undefined);
 		if (since.length) still = Math.min(still ?? now, ...since); else mark(now);
-		const spans: Span[] = [...readSlept(dir), ...(still !== undefined ? [[still, now] as const] : [])], work: Work[] = [...table.holders.flatMap((x) => (x.session === me() ? [{ since: Date.parse(x.since) }] : [])), ...lines(now)], children = kids(now, spans);
+		const spans: Span[] = [...readSlept(dir), ...(still !== undefined ? [[still, now] as const] : [])], held = table.holders.filter((x) => x.session === me()).map((x) => ({ since: Date.parse(x.since) })), children = kids(now, spans);
+		if (heavy && !held.length) ended(now);
+		heavy = held.length > 0;
+		const last = ran ?? h.ran, work: Work[] = [...held, ...lines(h, now), ...(last !== undefined ? [{ since: last, end: last }] : [])];
 		const seen = JSON.stringify([h.tracks.size, [...h.tracks.values()].reduce((n, t) => n + t.since, 0), work, children?.map((k) => k.id ?? k.name) ?? null, h.last ?? 0]);
 		const judgeNow = async () => {
 			const r = await judgeAll(h, now, spans, work, children);

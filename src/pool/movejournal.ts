@@ -4,7 +4,6 @@ import { readdir, readFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { writeJson } from '../capacity.ts';
 import { planBatch } from './movewaits.ts';
-import { freeTicket } from './giveback.ts';
 import type { PostOpts } from './post.ts';
 import { everyOf, type Item } from './rule.ts';
 import { sideLock } from './side.ts';
@@ -150,8 +149,6 @@ export function ingestMove(state: string, m: Move, o: Attempt, prepare: (task: T
 		});
 		writeJson(holds, name, { ...attempt, ids });
 		for (const i of order) items[i] = postItemOnce(state, items[i]).item;
-		// Before the move counts as posted, so that a crash in between frees the tickets at the retry. A claim made after the move is new work.
-		for (const t of tasks) freeTicket(state, key, t, m.from, untilOf((t.moved as Task | undefined)?.at) ?? o.now);
 		writeJson(done, name, { at: o.now, key, items: ids });
 		rmSync(file, { force: true });
 		return items;

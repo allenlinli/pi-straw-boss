@@ -6,8 +6,7 @@ import { createReservations } from "../capres.ts";
 import { admitPoints } from "../workercap.ts";
 import { postTask } from "./post.ts";
 import { everyOf, SCRIPT_LEASE_MS } from "./rule.ts";
-import { returnItem } from "./giveback.ts";
-import { claimItem, findItem, finishItem, poolKey, readItems, removeItem, scriptClaim, updateItem } from "./store.ts";
+import { claimItem, findItem, finishItem, poolKey, readItems, removeItem, returnItem, scriptClaim, updateItem } from "./store.ts";
 
 // `cli.mjs pool …` (docs/specs/2026-12-02-todo-pool.md §3, §7 "Scripts"): a script posts work, and registers work it runs outside sb's host (`pool run`: post and claim for `script:<label>` in one step, refused with the
 // admission's words on an unattended device with no room), so the device counts it until `done`, `return`, the pid's end or the lease. Exit codes: 0 done, 1 refused, 2 usage.

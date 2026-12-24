@@ -3,8 +3,7 @@ import { type receivedRefusal, rosterSender } from "../pool/target.ts";
 import { PUSH_ACK_MS, type PoolWire, reportOf } from "../link/pool.ts";
 import { type PoolOpen, poolOpenPlan } from "../pool/open.ts";
 import { type Item, withHistory } from "../pool/rule.ts";
-import { returnItem } from "../pool/giveback.ts";
-import { findItem, updateItem } from "../pool/store.ts";
+import { findItem, returnItem, updateItem } from "../pool/store.ts";
 import { poolRound } from "../pool/round.ts";
 import { type WorkerSpec, workerSpec } from "../workerslip.ts";
 

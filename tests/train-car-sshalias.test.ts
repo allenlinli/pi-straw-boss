@@ -48,8 +48,6 @@ async function land(w: CarWorld, commit: string) {
 	const secret = (await w.call({ cmd: "cars-register", session: TRAIN, pid: 222, pane: "wA:p2", started: startOf(222) }))?.secret;
 	return w.call({ cmd: "cars-set", secret, state: "landed", car: { app: "web", head: SHA_A }, fields: { version: "1", commit } });
 }
-/** The key files ssh tries with no configuration, which the check offered before it knew an entry's. */
-const DEFAULTS = ["rsa", "ecdsa", "ecdsa_sk", "ed25519", "ed25519_sk"].map((kind) => `~/.ssh/id_${kind}`);
 /** What ssh itself makes of the command the check gives git. */
 const effective = (command: string, host: string) => {
 	const out = execFileSync("sh", ["-c", `${command} -G ${host}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -67,7 +65,7 @@ test("#29: a car of a project whose remote is an ssh alias is received checked a
 	for (const command of commands) {
 		assert.match(command, /^ssh -F (?:\/dev\/null|NUL) /);
 		const opt = effective(command, "forge");
-		assert.deepEqual([opt("hostname"), opt("port"), opt("user"), opt("identityfile")], [["git.example.test"], ["2222"], ["git"], ["/keys/forge-key", "/keys/with space", ...DEFAULTS]]);
+		assert.deepEqual([opt("hostname"), opt("port"), opt("user"), opt("identityfile")], [["git.example.test"], ["2222"], ["git"], ["/keys/forge-key", "/keys/with space"]]);
 		assert.deepEqual([opt("stricthostkeychecking"), opt("identitiesonly"), opt("batchmode")], [["true"], ["yes"], ["yes"]]);
 		assert.ok(opt("proxycommand").every((v) => v === "none"), "the entry's proxy is not taken");
 		assert.match(opt("userknownhostsfile")[0]!, /cars-mirror-.*known_hosts$/, "the server's known_hosts, not the entry's");
@@ -79,7 +77,7 @@ test("#29: the key an entry names is offered for a full ssh URL too, and the URL
 	const { w } = aliasWorld(config, url), route = await sshRoute(url, w.deps.ssh);
 	assert.deepEqual(route, { hostName: "git.example.test", identityFiles: ["/keys/forge-key"], identityAgent: "/agents/my agent.sock" });
 	const opt = effective(sshCommand("/k", route), "-p 2200 me@git.example.test");
-	assert.deepEqual([opt("port"), opt("user"), opt("identityfile"), opt("identityagent")], [["2200"], ["me"], ["/keys/forge-key", ...DEFAULTS], ["/agents/my agent.sock"]]);
+	assert.deepEqual([opt("port"), opt("user"), opt("identityfile"), opt("identityagent")], [["2200"], ["me"], ["/keys/forge-key"], ["/agents/my agent.sock"]]);
 });
 
 test("#29: a host whose key the server does not know is a remote it could not get in to, so a car is received unchecked, as when its alias was unknown", () => {
@@ -196,12 +194,16 @@ test("#29: an open keeps the route it read itself, whatever another read of the 
 	assert.equal((await open(w)).routes?.[ALIAS]?.hostName, "git.example.test");
 });
 
-test("#29: ssh's default keys are offered once, after an entry's, a user with a backslash reaches ssh as it is, and one ssh refuses on its command line is not taken", async () => {
-	const opts = (user: string, identityFiles: string[]) => effective(sshCommand("/k", { hostName: "git.example.test", user, identityFiles }), "forge");
-	assert.deepEqual(opts("git", ["~/.ssh/id_ed25519", "/keys/own"])("identityfile"), ["~/.ssh/id_ed25519", "/keys/own", ...DEFAULTS.filter((f) => f !== "~/.ssh/id_ed25519")]);
-	for (const user of ["DOM\\me", "a#b"]) assert.deepEqual(opts(user, [])("user"), [user]);
-	const { w } = aliasWorld(`Host forge\n  HostName git.example.test\n  User "a'b"\n`), route = await sshRoute(ALIAS, w.deps.ssh);
-	assert.deepEqual([route?.hostName, route?.user], ["git.example.test", undefined]);
+test("#29: an entry's key files are offered alone, with or without IdentitiesOnly, and an entry that names none leaves ssh's own", async () => {
+	const files = async (lines: string) => { const route = await sshRoute(ALIAS, aliasWorld(`Host forge\n  HostName git.example.test\n${lines}`).w.deps.ssh); return effective(sshCommand("/k", route), "forge")("identityfile"); };
+	for (const only of ["", "  IdentitiesOnly yes\n"]) assert.deepEqual(await files(`  IdentityFile /keys/own\n${only}`), ["/keys/own"]);
+	assert.deepEqual(await files(""), effective(sshCommand("/k"), "forge")("identityfile"));
+});
+
+test("#29: a user reaches ssh as the entry says it, or is not taken when ssh would refuse or expand it", async () => {
+	const user = async (config: string) => { const route = await sshRoute(ALIAS, aliasWorld(`Host forge\n  HostName git.example.test\n  User ${config}\n`).w.deps.ssh); assert.equal(route?.hostName, "git.example.test"); return route.user === undefined ? undefined : effective(sshCommand("/k", route), "forge")("user")[0]; };
+	for (const name of ["git", "DOM\\me", "a#b", "a$b", "a@b"]) assert.equal(await user(`"${name}"`), name);
+	for (const name of ["\"a'b\"", "a%%b", "a\u0001b", "\"a\\\\\"", "用戶"]) assert.equal(await user(name), undefined, name);
 });
 
 test("#29: a kept row whose route is no route is noted whole, without it", async () => {

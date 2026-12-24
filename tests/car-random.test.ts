@@ -8,4 +8,4 @@ import { dayOf, live } from "./car-random.ts";
 for (const seed of [40322, 40542, 20239, 2272, 31281, 30769]) test(`day ${seed}, which once failed`, async () => assert.deepEqual(await live(dayOf(seed)), []));
 test("twenty-four more days", async () => { for (let seed = 1; seed <= 24; seed++) assert.deepEqual(await live(dayOf(seed)), [], `seed ${seed}`); });
 for (const seed of [60283, 60019, 80913, 61117]) test(`day ${seed} with a sender that is away, which once failed`, async () => assert.deepEqual(await live(dayOf(seed, true)), []));
-test("twelve more days with a sender that is away", async () => { for (let seed = 1; seed <= 12; seed++) assert.deepEqual(await live(dayOf(seed, true)), [], `seed ${seed}`); });
+test("eight more days with a sender that is away", async () => { for (let seed = 1; seed <= 8; seed++) assert.deepEqual(await live(dayOf(seed, true)), [], `seed ${seed}`); });

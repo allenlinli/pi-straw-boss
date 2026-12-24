@@ -38,13 +38,15 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 	const item = cfg.pool ? t.post("T-15 the fix") : undefined;
 	if (item) await cur.claim(item); else { await cur.call({ action: "create", subject: "T-15 the fix" }); await cur.call({ action: "update", id: 1, status: "in_progress" }); }
 	const T1 = cur.task(1).uid, left: Session[] = [];
-	let started = -Infinity, back = -Infinity, forGood = false, uid = T1, kin = new Set([COORD]);
+	let started = -Infinity, back = -Infinity, off = 0, forGood = false, uid = T1, kin = new Set([COORD]);
 	if (cfg.todos > 1) await cur.call({ action: "create", subject: "T-15 the other half" });
 	if (cfg.deps) await cur.call({ action: "create", tasks: [{ subject: "use it", blockedBy: [1] }, { subject: "wait for it", metadata: { waitsOn: `car:${HEADS[0]}` } }] });
 	cur.record();
 	const mine = () => cur.tasks().filter((x) => /^T-15/.test(x.subject) && x.status !== "deleted"), here = () => cur.st === "live";
 	const waiting = () => hist.filter((s, i) => !s.answered && !s.dead && t.w.now() - s.at < 24 * HOUR && !hist.some((o, j) => j > i && o.head === s.head && o.app === s.app)), counts = (s: Sent) => s.at > started && !hist.some((o) => o.at > s.at && o.app === s.app && o.branch === s.branch);
 	const riding = () => hist.filter((s) => s.received && !s.end), carries = (s: Sent) => s.todo === uid && !s.late, taken = (id: number) => void (uid = cur.task(id).uid), alive = (link: string) => [...riding(), ...waiting()].some((s) => link.endsWith(s.head));
+	/** Nobody hears of an end that the book let go of while the broker was away for three days, as when the computer slept that long. */
+	const heard = () => { if (t.net.off && t.w.now() - off >= 72 * HOUR) slept = Math.max(slept, t.w.now() - 72 * HOUR); };
 	const did: Record<string, (r: number) => Promise<string | void> | string | void> = {
 		send: async (r) => {
 			const head = HEADS[r % cfg.heads]!, app = APPS[Math.floor(r / 7) % cfg.apps]!, open = mine();
@@ -52,7 +54,7 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 			const mode = Math.floor(r / 31) % 6, tm = Math.floor(r / 13) % 4, todo = mode === 0 ? "none" : mode <= 2 ? `#${pick(open, Math.floor(r / 101))!.id}` : undefined, then = tm === 0 ? undefined : tm === 1 ? "none" : `step-${++steps}`, branch = cfg.same ? "fix/t-15" : `fix/${head.slice(0, 3)}`;
 			t.w.tick(SEC);
 			const named = /\ntodo: (\S+)/.exec(cur.send(head, { app, branch, ...(todo ? { todo } : {}), ...(then ? { then } : {}) }))?.[1], rides = riding().find((s) => s.head === head && s.app === app);
-			if (rides && named && kin.has(rides.by)) rides.todo = named; // another sender's word does not change what a car carries
+			if (rides && named && kin.has(rides.by)) { rides.todo = named; rides.named = t.w.now(); if (item && t.item(item).state !== "claimed") rides.late = true; } // another sender's word does not change what a car carries
 			if (rides) await t.tick(); // a slip makes the server look at once
 			hist.push({ ...(item && t.item(item).state !== "claimed" ? { late: true } : {}), head, app, branch, at: t.w.now(), by: cur.id, again: Boolean(rides), answered: Boolean(rides), ...(rides || !named ? {} : { todo: named }), ...(then?.startsWith("step") ? { then } : {}) });
 			return `send ${head[0]}/${app} todo ${named} then ${then}`;
@@ -87,7 +89,7 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 		clear: async () => { if (!here() || !cur.tasks().length || cur.tasks().some(isOpen)) return; await cur.call({ action: "clear" }); cur.record(); return "clear the list"; },
 		forget: async () => { const x = here() ? cur.tasks().find((y) => y.uid === T1) : undefined; if (x?.status !== "completed") return; await cur.call({ action: "delete", id: x.id }); cur.record(); return "delete the copy"; },
 		tower: () => (t.live.delete(TOWER) ? "tower away" : (t.live.add(TOWER), "tower back")),
-		broker: () => ((t.net.off = !t.net.off), `broker ${t.net.off ? "away" : "back"}`),
+		broker: () => (heard(), (t.net.off = !t.net.off), (off = t.w.now()), `broker ${t.net.off ? "away" : "back"}`),
 		look: async () => { if (here()) await cur.look(); },
 		tick: async (r) => { if (r % 4 > 1 && here()) await cur.look(); await t.tick([SEC, 5 * SEC, 15 * SEC, 40 * SEC][r % 4]); },
 		pool: () => t.look(),
@@ -110,7 +112,7 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 		die: () => { if (!here()) return; cur.record(); t.live.delete(cur.id); cur.st = "dead"; return "die"; },
 		revive: () => { if (cur.st !== "dead" || forGood) return; back = t.w.now(); t.live.add(cur.id); cur.st = "live"; cur.todos.restarted(); return "back"; },
 		rotate: async () => {
-			if (!here()) return;
+			if (!here() || !cur.tasks().length) return;
 			const old = cur, id = `sess-rot-${++sessions}`;
 			old.record({ handedOver: { at: t.w.now(), to: id, rotated: true } }); t.heirs[old.id] = id;
 			for (const x of old.tasks()) if (x.status !== "deleted" && x.metadata?.pool && item && t.item(item).claim?.uid !== x.uid && t.item(item).state !== "done") await old.call({ action: "delete", id: x.id }); // as the guard asks of a stale copy
@@ -133,7 +135,7 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 	try {
 		for (const op of ops) await step(op);
 		if (cfg.close) for (let i = 0; i < 12 && (waiting().length || riding().length); i++) for (const op of [["answer", 11 + i], ["look", 0], ["tick", 2], ["end", 0], ["look", 0], ["tick", 2]] as Op[]) await step(op);
-		t.live.add(TOWER); t.net.off = false;
+		heard(); t.live.add(TOWER); t.net.off = false;
 		const rest = async (n: number, ms: number) => { for (let i = 0; i < n; i++) { if (here()) await cur.look(); await t.tick(ms); if (i % 4 === 3) await step(["pool", 0]); } };
 		await rest(12, 15 * SEC); await rest(12, 5 * MIN); await rest(4, 15 * MIN); await rest(8, 15 * SEC);
 		if (hist.some((s) => !s.answered)) { t.w.tick(25 * HOUR); await rest(12, 15 * SEC); await rest(4, 15 * MIN); await rest(8, 15 * SEC); }
@@ -170,7 +172,7 @@ export async function live({ cfg, ops }: ReturnType<typeof dayOf>, say: (line: s
 		}
 		if (item) {
 			const it = t.item(item), back = /its car came back.*head (\w+)/.exec(it.history.at(-1)?.why ?? "")?.[1], old = back ? hist.filter((s) => s.head.startsWith(back) && s.end && s.end !== "landed").at(-1) : undefined, copy = tasks.find((x) => x.uid === it.claim?.uid);
-			if (it.state === "open" && old && hist.some((s) => s.at > old.at && s.app === old.app && s.branch === old.branch && s.end === "landed" && !s.late)) bad.add("the item is on offer again though its rework landed");
+			if (it.state === "open" && old && hist.some((s) => s.at > (old.named ?? old.at) && s.app === old.app && s.branch === old.branch && s.end === "landed" && !s.late)) bad.add("the item is on offer again though its rework landed");
 			if (it.state === "claimed" && copy?.status === "completed" && !copy.handedOver?.to.split(" ").some(alive)) bad.add("the item stays claimed though its copy is complete");
 			const cars = hist.filter((s) => s.todo === uid && !s.dup);
 			if (it.state === "open" && cars.length && cars.every((s) => s.end === "landed" && !s.late)) bad.add("the item is on offer though its cars landed");

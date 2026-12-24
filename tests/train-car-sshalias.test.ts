@@ -81,6 +81,36 @@ test("#29: a host whose key the server does not know is a remote it could not ge
 	assert.equal(reachClass("No ED25519 host key is known for [git.example.test]:2222 and you have requested strict checking."), "auth");
 });
 
+test("#29: a host that cannot be reached leaves a car of a bare alias received unchecked, as before the alias was known", async () => {
+	for (const line of ["ssh: connect to host 10.0.0.5 port 22: No route to host", "ssh: connect to host 10.0.0.5 port 22: Host is down"]) assert.equal(reachClass(line), "connection", line);
+	for (const line of ["Received disconnect from 10.0.0.5 port 22:2: Too many authentication failures", "sign_and_send_pubkey: signing failed for ED25519 \"/k\" from agent: agent refused operation", "@".repeat(59)]) assert.equal(reachClass(line), "auth", line);
+	const { w } = aliasWorld(), real = w.deps.git;
+	w.deps.git = async (cwd, args, env) => { if (args.includes("ls-remote")) throw Object.assign(new Error("git"), { stderr: "ssh: connect to host git.example.test port 2222: No route to host\n" }); return real(cwd, args, env); };
+	await open(w);
+	assert.match(JSON.stringify(await receive(w)), /received unchecked/i);
+});
+
+test("#29: a host key looked up under this computer's name is a route to it", async () => {
+	for (const alias of ["localhost", "[127.0.0.1]:2222"]) assert.equal(await aliasWorld(`${FORGE}  HostKeyAlias ${alias}\n`).remoteOf(), undefined, alias);
+	assert.equal(await aliasWorld(`${FORGE}  HostKeyAlias forge.example.test\n`).remoteOf(), ALIAS);
+});
+
+test("#29: a route kept on disk that is not of a route's shape is refused, not used", async () => {
+	const { w, r } = aliasWorld();
+	for (const route of [{ hostName: 5, identityFiles: "nope" }, { hostName: "git.example.test", identityFiles: ["/k\n-x"] }, { hostName: "localhost", identityFiles: [] }]) {
+		w.opens.set(`acme/${CODE}`, { main: TRAIN, sender: INTEG, kept: { base: "develop", heads: [r.pushed], url: ALIAS, routes: { [ALIAS]: route } } as never });
+		await assert.rejects(new CarBook(w.deps as never)["landing"].onBase("acme", CODE, r.pushed), /^Error: sb: (?:the ssh route kept|ssh goes to this computer)/);
+	}
+});
+
+test("#29: the open reads the configuration once for a remote and its route", async () => {
+	const { w } = aliasWorld(), real = w.deps.ssh;
+	let calls = 0;
+	w.deps.ssh = async (args) => { if (++calls > 1) throw new Error("timed out"); return real(args); };
+	assert.equal((await open(w)).routes?.[ALIAS]?.hostName, "git.example.test");
+	assert.equal(calls, 1);
+});
+
 test("#29: an alias that leads to this computer is no remote, with or without a user", async () => {
 	const { w, write, remoteOf } = aliasWorld();
 	for (const host of ["127.0.0.1", "localhost", "0.0.0.0"]) for (const url of [ALIAS, `git@${ALIAS}`, "ssh://git@forge/acme/web.git"]) {
@@ -92,7 +122,7 @@ test("#29: an alias that leads to this computer is no remote, with or without a 
 
 test("#29: a host without a user is a remote only when the ssh configuration knows it or it has a dot; what git reads otherwise stays none", async () => {
 	const { w } = aliasWorld(), remoteOf = (url: string) => { git(w.checkout, "remote", "set-url", "origin", url); return w.book.remoteOf(w.checkout); };
-	for (const url of ["evil:evil.git", "c:/evil.git", "x:y", "forge::acme", "forge://acme/web.git", "forge:-oProxyCommand=x", "ext::sh -c x", "localhost:acme.git", "file:///tmp/evil.git"]) assert.equal(await remoteOf(url), undefined, url);
+	for (const url of ["evil:evil.git", "Evil:evil.git", "c:/evil.git", "x:y", "forge::acme", "forge://acme/web.git", "forge:-oProxyCommand=x", "ext::sh -c x", "localhost:acme.git", "file:///tmp/evil.git"]) assert.equal(await remoteOf(url), undefined, url);
 	for (const url of [ALIAS, "forge:/srv/web.git", "git.example.test:acme/web.git"]) assert.equal(await remoteOf(url), url, url);
 });
 

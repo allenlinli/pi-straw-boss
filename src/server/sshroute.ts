@@ -12,6 +12,16 @@ function target(url: string): { args: string[]; host: string; user: boolean; por
 	return { args: ["-G", ...(port ? ["-p", port] : []), ...(user ? ["-l", user] : []), "--", host!], host: host!, user: Boolean(user), port: Boolean(port) };
 }
 
+/** What each value of a route may be, whether ssh said it or a ledger row on disk keeps it. */
+const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]*$/, PORT = /^\d{1,5}$/, USER = /^[^\s"-][^\s"]*$/, KEY_ALIAS = /^[A-Za-z0-9[][A-Za-z0-9.:[\]-]*$/, FILE = /^[^"\p{Cc}]{1,1000}$/u;
+/** True for a route whose every value is one `sshRoute` would give (a row on disk may hold anything). */
+export function soundRoute(r: SshRoute): boolean {
+	const ok = (v: unknown, re: RegExp) => typeof v === "string" && re.test(v), may = (v: unknown, re: RegExp) => v === undefined || ok(v, re);
+	return typeof r === "object" && r !== null && ok(r.hostName, HOST_NAME) && may(r.port, PORT) && may(r.user, USER) && may(r.hostKeyAlias, KEY_ALIAS) && may(r.identityAgent, FILE) && Array.isArray(r.identityFiles) && r.identityFiles.every((f) => ok(f, FILE));
+}
+/** The names a route goes by: the host it leads to, and the one its host key is looked up under, without brackets and port. */
+export const routeHosts = (r: SshRoute): string[] => [r.hostName, ...(r.hostKeyAlias ? [r.hostKeyAlias.replace(/^\[([^\]]*)\](?::\d+)?$/, "$1")] : [])];
+
 /** The route of a remote, or undefined when the URL is not ssh, ssh cannot say, or it names a host that is no plain name or IPv4 address (the fetch then knows the URL's own host only). */
 export async function sshRoute(url: string, ssh: BookDeps["ssh"]): Promise<SshRoute | undefined> {
 	const to = target(url);
@@ -20,11 +30,11 @@ export async function sshRoute(url: string, ssh: BookDeps["ssh"]): Promise<SshRo
 	try { text = await ssh(to.args); } catch { return undefined; }
 	const all = (name: string) => text.split(/\r?\n/).flatMap((l) => (l.startsWith(`${name} `) ? [l.slice(name.length + 1).trim()] : []));
 	const one = (name: string, ok: RegExp) => { const v = all(name)[0]; return v !== undefined && ok.test(v) ? v : undefined; };
-	const hostName = one("hostname", /^[A-Za-z0-9][A-Za-z0-9.-]*$/);
+	const hostName = one("hostname", HOST_NAME);
 	if (!hostName) return undefined;
-	const port = to.port ? undefined : one("port", /^\d{1,5}$/), user = to.user ? undefined : one("user", /^[^\s"-][^\s"]*$/);
-	const hostKeyAlias = one("hostkeyalias", /^[A-Za-z0-9[][A-Za-z0-9.:[\]-]*$/), agent = one("identityagent", /^[^"\p{Cc}]{1,1000}$/u);
-	return { hostName, ...(port ? { port } : {}), ...(user ? { user } : {}), ...(hostKeyAlias ? { hostKeyAlias } : {}), identityFiles: all("identityfile").filter((f) => /^[^"\p{Cc}]{1,1000}$/u.test(f)).slice(0, 32), ...(agent ? { identityAgent: agent } : {}) };
+	const port = to.port ? undefined : one("port", PORT), user = to.user ? undefined : one("user", USER);
+	const hostKeyAlias = one("hostkeyalias", KEY_ALIAS), agent = one("identityagent", FILE);
+	return { hostName, ...(port ? { port } : {}), ...(user ? { user } : {}), ...(hostKeyAlias ? { hostKeyAlias } : {}), identityFiles: all("identityfile").filter((f) => FILE.test(f)).slice(0, 32), ...(agent ? { identityAgent: agent } : {}) };
 }
 
 /** An scp-like remote without a user (`forge:acme/web.git`), which git reads as ssh: its host, when that is more than one letter (a Windows drive) and the rest is no `://` URL, `::` helper, or option. */

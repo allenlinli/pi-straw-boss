@@ -1930,8 +1930,6 @@ sb 核對已註冊的 pi 時，若查不到它的 session，或 Herdr 沒列出�
 `received` 在收車時讀取 app remote；`landed` 用的是開啟火車時記下的值。server 先看工作區 checkout 裡的 app，再看主 checkout 裡的 app，取第一個可安全抓取的 `origin`。兩處都沒有時，才請 Git 讀專案的 `.gitmodules`，取 `path` 和 app 目錄完全相符的子模組 URL，不讀 include 指定的其他檔案。專案的 remote 不會代替 app 的 remote。
 像 `../api.git` 這樣的相對 URL，以專案本身可安全抓取的 `origin` 為基準解析，不採用 `branch.<b>.remote`；解析不出安全的 URL，就不經檢查收車，火車也不能把這個 app 的車廂標為已落地。
 
-SSH remote 可以使用 SSH 設定裡的 `Host` 別名（`forge:acme/web.git`）。server 讀取 remote 時，會一併用 `ssh -G` 查出別名的主機名稱、連接埠、使用者、host key alias、金鑰檔和 agent。檢查用的 ssh 只採用這些值，該設定的其他內容一律忽略，包括 proxy、`UserKnownHostsFile` 和 `StrictHostKeyChecking`。sb server 啟動時，主機的金鑰必須已在 `~/.ssh/known_hosts` 裡；使用的金鑰也必須不需輸入密碼。`HostName` 是 `localhost` 或 loopback 位址的別名不算安全的 remote，請改填 forge 的網路名稱或位址。`landed` 用的是開啟火車時讀到的值。
-
 </details>
 
 ##### 車廂列

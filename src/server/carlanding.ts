@@ -164,7 +164,7 @@ export class CarLanding {
 		if (original) { if (replaces === original.session && original.integrator === t.integrator) Object.assign(original, { session: t.session, pane: t.pane, reopened: iso(this.d.now()) }); return; }
 		this.trains.set(key, { ...t, heads: [...new Set(t.heads)].slice(0, 64), at: iso(this.d.now()) });
 		if (t.url && !this.remotes.has(t.project)) this.remotes.set(t.project, t.url);
-		for (const [url, route] of Object.entries(t.routes ?? {})) if (!this.routes.has(url)) this.routes.set(url, routeTo(route));
+		for (const [url, route] of Object.entries(t.routes ?? {})) if (soundRoute(route) && !this.routes.has(url)) this.routes.set(url, routeTo(route));
 		for (const app of new Set([...(t.apps ?? []), ...Object.keys(t.appUrls ?? {})])) {
 			const k = `${t.project}/${app}`;
 			if (!this.kinds.has(k)) this.kinds.set(k, t.appUrls && Object.hasOwn(t.appUrls, app) ? { own: true, url: t.appUrls[app] ?? null } : { own: false, url: null });

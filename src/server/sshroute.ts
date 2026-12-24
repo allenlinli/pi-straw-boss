@@ -12,8 +12,8 @@ function target(url: string): { args: string[]; host: string; user: boolean; por
 	return { args: ["-G", ...(port ? ["-p", port] : []), ...(user ? ["-l", user] : []), "--", host!], host: host!, user: Boolean(user), port: Boolean(port) };
 }
 
-/** What each value of a route may be, whether ssh said it or a ledger row on disk keeps it. A host key alias that is an IPv6 address is not taken: it could spell this computer, and the key is then looked up under the host's own name. */
-const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]*$/, PORT = /^\d{1,5}$/, USER = /^[^\s"-][^\s"]*$/, KEY_ALIAS = /^(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[A-Za-z0-9][A-Za-z0-9.-]*\]:\d{1,5})$/, FILE = /^[^"\p{Cc}]{1,1000}$/u;
+/** What each value of a route may be, whether ssh said it or a ledger row on disk keeps it. A host key alias that is an IPv6 address is not taken: it could spell this computer, and the key is then looked up under the host's own name. Nor is a user with a character ssh refuses on its command line, which would end the check on ssh's own usage error. */
+const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]*$/, PORT = /^\d{1,5}$/, USER = /^[^\s"'`;&<>|(){}-][^\s"'`;&<>|(){}]*$/, KEY_ALIAS = /^(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[A-Za-z0-9][A-Za-z0-9.-]*\]:\d{1,5})$/, FILE = /^[^"\p{Cc}]{1,1000}$/u;
 /** True for a route whose every value is one `sshRoute` would give (a row on disk may hold anything). */
 export function soundRoute(r: SshRoute): boolean {
 	const ok = (v: unknown, re: RegExp) => typeof v === "string" && re.test(v), may = (v: unknown, re: RegExp) => v === undefined || ok(v, re);
@@ -43,12 +43,14 @@ export const bareHost = (url: string): string | undefined => (url.length > 500 ?
 /** The place a route leads to, as one text to compare: the keys may change without the repository being another one. */
 export const routeTo = (r: SshRoute): string => `${r.user ? `${r.user}@` : ""}${r.hostName}${r.port ? `:${r.port}` : ""}${r.hostKeyAlias ? ` (host key of ${r.hostKeyAlias})` : ""}`;
 
+/** The key files ssh tries with no configuration. The check offered these before it knew an entry's (issue #29), so they stay, after the entry's own: a key named in an entry that the forge does not take must not end a check that worked. */
+const DEFAULT_KEYS = ["rsa", "ecdsa", "ecdsa_sk", "ed25519", "ed25519_sk"].map((kind) => `~/.ssh/id_${kind}`);
 /** The ssh options of a route, `-o` values before any shell quoting. ssh takes the first value it is given of an option, and git puts the URL's own port and user behind these, so a route leaves out what the URL gives. */
 export function routeOptions(r: SshRoute): string[] {
 	const quoted = (v: string) => (/[\s'#\\]/.test(v) ? `"${v.replace(/\\/g, "\\\\")}"` : v);
 	return [
-		`HostName=${r.hostName}`, ...(r.port ? [`Port=${r.port}`] : []), ...(r.user ? [`User=${r.user}`] : []), ...(r.hostKeyAlias ? [`HostKeyAlias=${r.hostKeyAlias}`] : []),
-		...r.identityFiles.map((f) => `IdentityFile=${quoted(f)}`), ...(r.identityAgent ? [`IdentityAgent=${quoted(r.identityAgent)}`] : []),
+		`HostName=${r.hostName}`, ...(r.port ? [`Port=${r.port}`] : []), ...(r.user ? [`User=${quoted(r.user)}`] : []), ...(r.hostKeyAlias ? [`HostKeyAlias=${r.hostKeyAlias}`] : []),
+		...[...new Set([...r.identityFiles, ...DEFAULT_KEYS])].map((f) => `IdentityFile=${quoted(f)}`), ...(r.identityAgent ? [`IdentityAgent=${quoted(r.identityAgent)}`] : []),
 		// ssh notes each named key file that is not there; that line must not stand before git's reason (`firstLine`).
 		"LogLevel=ERROR",
 	];

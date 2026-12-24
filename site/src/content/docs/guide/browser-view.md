@@ -119,6 +119,8 @@ A main's unit card shows where its train cars stand, including which check a car
 **Lines**, in the strip above the map (behind **⋯** on a phone), shows who uses each shared machine or database now, for how long, who is next, and why somebody jumped the line. It also lists the computer's heavy jobs.
 Each agent's card says its own place, such as `box2: no. 2`.
 
+<p align="center"><img src="/pi-straw-boss/docs/img/gui-lines.png" width="80%" alt="The Lines view: the turn in use on box2, then the waiting entries with their order, forecast, and limit"></p>
+
 You can act on a line yourself:
 
 - **Change** moves an entry to the front, one earlier or one later, or takes it off the line.

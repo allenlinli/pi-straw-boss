@@ -15,6 +15,7 @@ import type { MainDuty } from "./mainduty.ts";
 import { orphans } from "./orphan.ts";
 import { registerWithdrawal } from "./queue/withdraw-bus.ts";
 import { createWorkerCap, deviceRoom } from "./workercap.ts";
+import { keepCars } from "./pool/fence.ts";
 import { handOnClaims } from "./pool/lineage.ts";
 import { createPreflight } from "./preflight.ts";
 import { inherited, RESULT } from "./inherit.ts";
@@ -125,7 +126,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		const mine = (await panes(run, s.at.workspaceId).catch(() => [])).find((p) => p.pane_id === s.at.paneId);
 		if (mine?.tokens?.sb_open_main !== "1") return false;
 		s.openedBy = mine.tokens.sb_opened_by;
-		pi.appendEntry(ENTRY, { openedBy: s.openedBy ?? null, openedPane: s.at.paneId }); // null, not undefined: a later claim overrides an earlier opener
+		if (mine.tokens.sb_boss_wrote === "1") s.saved.bossWrote = true;
+		pi.appendEntry(ENTRY, { openedBy: s.openedBy ?? null, openedPane: s.at.paneId, ...(s.saved.bossWrote && { bossWrote: true }) }); // null, not undefined: a later claim overrides an earlier opener
 		// The kind the tower opened it with (docs/specs/2026-11-09-agent-kinds.md §6) is consumed with the claim: the entry, `s.duty`, and, at the promotion below, the role record, which a restore before the first message reads.
 		const duty = mine.tokens.sb_open_duty;
 		if (isMainKind(duty) && s.duty !== duty && ((duty !== "integrator" && duty !== "releaser") || mainDuty.integrationOn()) && (duty !== "worker" || s.openedBy?.startsWith("link:") === true)) { // `integrator` only while integration is on, as the door (opener.ts) requires: a token written by anything else gets no hidden integrator entry (R0790-F003).
@@ -134,7 +136,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		}
 		const revived = revivedNow(mine.tokens), from = mine.tokens.sb_handover_from;
 		if (typeof from === "string" && from) (s.saved.handoverFrom = from, pi.appendEntry(ENTRY, { handoverFrom: from }), control.register());
-		await report(run, "pane", s.at.paneId, { sb_open_main: null, ...(from !== undefined ? { sb_handover_from: null } : {}), ...(mine.tokens.sb_open_duty !== undefined ? { sb_open_duty: null } : {}), ...(mine.tokens[REVIVE_TOKEN] !== undefined ? { [REVIVE_TOKEN]: null } : {}) }).catch(() => {});
+		await report(run, "pane", s.at.paneId, { sb_open_main: null, ...(from !== undefined ? { sb_handover_from: null } : {}), ...(mine.tokens.sb_boss_wrote !== undefined ? { sb_boss_wrote: null } : {}), ...(mine.tokens.sb_open_duty !== undefined ? { sb_open_duty: null } : {}), ...(mine.tokens[REVIVE_TOKEN] !== undefined ? { [REVIVE_TOKEN]: null } : {}) }).catch(() => {});
 		if (revived) startInherit();
 		return true;
 	};
@@ -415,8 +417,10 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		if (runMode.mode !== "normal") return;
 		started = undefined; // invalidate the old start before the first await, even on a same-file reload
 		// This session's board entry goes with the session on quit, new, resume, and fork (its id is done in this process); a reload keeps it.
-		if (s.closing && !s.closing.keepRole && s.saved.successor?.main) try { handOnClaims(guiDir, (ctx as { sessionManager?: { getSessionId?(): string } } | undefined)?.sessionManager?.getSessionId?.() || me(), s.saved.successor.main, cfg.now()); } catch { /* the lineage head still names the successor until the record goes */ } // pool claims follow a handover (pool/lineage.ts)
+		const self = (ctx as { sessionManager?: { getSessionId?(): string } } | undefined)?.sessionManager?.getSessionId?.() || me(); // pi-intercom has taken its id back by now
+		if (s.closing && !s.closing.keepRole && s.saved.successor?.main) try { handOnClaims(guiDir, self, s.saved.successor.main, cfg.now()); } catch { /* the lineage head still names the successor until the record goes */ } // pool claims follow a handover (pool/lineage.ts)
 		if (s.closing?.wrapSession && event.reason === "quit" && !signalSeen()) await setWrapEnd(guiDir, s.closing.wrapSession, true).catch(e => tell(`Could not record wrap: ${e.message}`, "warning"));
+		if (s.closing && !s.closing.keepRole) try { keepCars(guiDir, self, s.branch()); } catch (e) { tell(`Could not note which cars this session's pool items ride in: ${(e as Error).message}`, "warning"); }
 		if (s.closing && !s.closing.keepRole) roles.forget(Boolean(s.saved.successor?.main)); // closed on purpose: a Herdr restore does not bring it back (roles.ts)
 		// Ended without a close: how is kept on the record, so a tower's revive tells a quit from a death (dead.ts). A crash or a pane Herdr closed runs none of this, and leaves no mark.
 		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit");

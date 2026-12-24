@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { setImmediate as yieldNow, setTimeout as sleep } from "node:timers/promises";
 import { addLine, type ArchivedOpen, type ArchivedTrain, archivedCar, archiveDir, archivedRead, archiveOff, archivePath, departurePath, folderText, headsOf, lineOf, leavingDir, liveFolder, noticeFile, readArchived, readText, restoreTrain, stayLive, there, writeArchived } from "../train/archive.ts";
 import { type Board, type BoardRead, boardReadOf, carsDir, endOf as boardEnd, hasEnded, readYard, trainboardDir, trainFiles, type Writer, yardPath } from "../train/board.ts";
-import { carFileName, type CarView, endOf as carEnd } from "../train/cars.ts";
+import { type CarFile, carFileName, type CarView, endOf as carEnd } from "../train/cars.ts";
 import { compareCodes, FOLDER_CODE_RE, isCode, isName } from "../train/spec.ts";
 import { carsFolderOk } from "../trainboard.ts";
 import { lockArchive } from "./archivelock.ts";
@@ -33,6 +33,8 @@ export interface ArchiverDeps {
 	book?: { lifeOn(project: string, code: string, app: string, head: string): CarView | undefined; viewOf(project: string, app: string, head: string): CarView | undefined };
 	/** The train's row in the towers' opener ledgers (towerstore.ts): read before the move, and put back when the train comes back. */
 	opens?: { of(project: string, code: string): ArchivedOpen | undefined; put(open: ArchivedOpen): void };
+	/** The todo moves that are due: of one car's life, and of a train's departure (cartodos.ts). */
+	todos?: { open(file: CarFile): string[]; openTrain(project: string, code: string): string[] };
 	/** The merge train is off, or the server is leaving: nothing is moved. */
 	skip?(): boolean;
 	pause?(): Promise<void>;
@@ -145,7 +147,7 @@ export function trainArchiver(d: ArchiverDeps) {
 		if (why) return hold(project, code, "stack", why);
 		// A session that came back wrote a live folder of its own: what it lacks is in the archive of the first move.
 		const before = readArchived(stateDir, project, code), kept = before && "train" in before ? before.train : undefined;
-		const endedAt = boardEnd(board, read.end)?.at ?? board.updated, cars = settledCars(board, { ...kept?.cars, ...snap.cars }, others), missing = trainSettled(cars, now);
+		const endedAt = boardEnd(board, read.end)?.at ?? board.updated, cars = settledCars(board, { ...kept?.cars, ...snap.cars }, others), missing = trainSettled(cars, now, d.todos && { car: (file) => d.todos!.open(file), departure: d.todos.openTrain(project, code) });
 		if (missing.length && now - Date.parse(endedAt) < LONGEST_WAIT_MS) return false;
 		if ((before && cameBack(project, code, now)) || (missing.length && now - lastWord(cars) < BACK_MS)) return hold(project, code, "back", missing.join("; "));
 		const first = !lock;

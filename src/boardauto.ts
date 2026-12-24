@@ -121,14 +121,14 @@ export function deriveBoard({ name, todos, root, more, at = Date.now() }: AutoIn
 	const open = ordered ?? [...by("in_progress"), ...by("pending").sort((a, b) => a.id - b.id)], first = open[0];
 	const say = (words: string) => (who ? `${who}: ${words}` : words);
 	const legacy = first ? { ...first, doing: first.status === "in_progress" } : more;
-	const task = ordered ? headline(ordered, at) : !legacy ? `done (${done.length}/${list.length})`
+	const task = ordered ? headline(ordered, at, list) : !legacy ? `done (${done.length}/${list.length})`
 		: legacy.doing ? legacy.activeForm || legacy.subject : `next ${legacy.subject}`;
 	const now = text(say(task), BOARD.now);
 	if (!now) return undefined;
 	const items: BoardItem[] = [];
 	let hidden = 0;
 	for (const t of [...open, ...done].slice(0, 200)) {
-		const line = text(t.subject, BOARD.item);
+		const line = text(t.riding && t.handed ? `${t.subject.slice(0, BOARD.item / 2)} · ${t.handed}` : t.subject, BOARD.item);
 		if (line && !mostlyHidden(line)) items.push({ t: line, done: t.status === "completed", ...(t.ticket && { ticket: t.ticket }) });
 		else hidden += 1;
 	}

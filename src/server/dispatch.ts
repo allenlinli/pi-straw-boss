@@ -9,7 +9,7 @@ import { netMembers } from "../reach.ts";
 import type { WorkEvent } from "./runevents.ts";
 import { routeMatch, towerSender } from "./topicroute.ts";
 import { lineageHead, lineageOf } from "../pool/lineage.ts";
-import { TAKES, clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
+import { TAKES, clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, resultWanted, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
 import { type Item, WAITS_EVERY_MS, withHistory } from "../pool/rule.ts";
 import { poolRound } from "../pool/round.ts";
 import { findItem, newUid, poolEnabled, poolKey, postItemOnce, readItem, readItems, readPools, updateItem } from "../pool/store.ts";
@@ -68,7 +68,7 @@ export async function offerDispatch(h: OfferHost, made: Dispatched, to: { id: st
 		return { status: "failed", item: back ?? offered, detail: cutText(`${sent.code ?? sent.status} ${sent.detail ?? ""}`, 160) };
 	}
 	const r = offered.dispatch.requester;
-	if (r.tower) h.expect?.(r.id, to.id);
+	if (r.tower) { if (resultWanted(offered.dispatch)) h.expect?.(r.id, to.id); }
 	else await h.note(r.id, offeredLine(offered, to, until, o.by === "sb", o.route)).catch(() => undefined);
 	try { h.book?.({ kind: "route", from: { id: r.id, name: r.name ?? r.id }, to, route: o.route ?? o.place, text: `${offered.id} «${offered.task.subject}»` }); } catch (e) { h.log("dispatch-error", { item: offered.id, text: cutText((e as Error).message, 200) }); }
 	h.log("dispatch-offer", { item: offered.id, to: to.id, outcome: sent.status === "sent" ? "sent" : "unknown" });
@@ -139,7 +139,7 @@ export async function dispatchLook(h: LookHost, round = poolRound(h.stateDir)): 
 			});
 			if (next && isDispatched(next) && p.from) {
 				book(next, sent ? "offered on" : "delivery failed", receiver);
-				if (sent && d.requester.tower) h.expect?.(d.requester.id, receiver);
+				if (sent && d.requester.tower && resultWanted(d)) h.expect?.(d.requester.id, receiver);
 				if (!sent) await returned(next, key, "failed");
 			}
 			return;
@@ -184,7 +184,7 @@ export async function dispatchLook(h: LookHost, round = poolRound(h.stateDir)): 
 	}
 	async function taken(it: Dispatched, key: string, by: string): Promise<void> {
 		const r = it.dispatch.requester;
-		if (r.tower) h.expect?.(r.id, by);
+		if (r.tower) { if (resultWanted(it.dispatch)) h.expect?.(r.id, by); }
 		else await h.note(r.id, takenLine(it, { id: by, name: name(by) })).catch(() => false);
 		updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.round === it.dispatch.round && x.claim?.by === by ? { ...x, dispatch: { ...x.dispatch, noted: { ...x.dispatch.noted, outcome: now } } } : undefined));
 	}
@@ -292,7 +292,7 @@ export async function forwardWork(h: RunSide, ev: WorkEvent, target: Session): P
 	const done = await offerDispatch(host, made, { id: target.id, name }, { by: "run", ...(topic ? { topic } : {}), place: targetName(at), ...(ev.route ? { route: ev.route } : {}) });
 	if (done.status === "failed") throw new Error(`${name} did not take the offer of ${done.item.id} (${done.detail}); it does not count: offer it again, or open a main for it.`);
 	const r = done.item.dispatch.requester;
-	return { text: `Offered ${done.item.id} «${done.item.task.subject}» to ${name} (session ${target.id}) until ${clock(done.until)}. ${r.tower ? "Relay the outcome when the main reports" : `sb tells ${clean(r.name ?? r.id, 40)} where it went and who takes it`}; a decline or no answer comes back to you as dispatch_returned.`, details: { item: done.item.id, to: target.id, until: done.until }, settles: [ev.id] };
+	return { text: `Offered ${done.item.id} «${done.item.task.subject}» to ${name} (session ${target.id}) until ${clock(done.until)}. ${r.tower ? (resultWanted(done.item.dispatch) ? "Relay the outcome when the main reports" : "It is that main's once it takes it, and no report comes") : `sb tells ${clean(r.name ?? r.id, 40)} where it went and who takes it`}; a decline or no answer comes back to you as dispatch_returned.`, details: { item: done.item.id, to: target.id, until: done.until }, settles: [ev.id] };
 }
 
 /** A topic the run gives must cover the item's target, checked before anything is posted or opened (spec §4; TD-F003, TD-F016). */

@@ -186,11 +186,11 @@ async function opened() {
 	return { ...t, main };
 }
 
-test("the handoff carries a header, tells the main to report to the sender and the tower that opened it, then wait", async () => {
+test("the handoff carries a header, tells the main the work is its own and that its wrap closes the tab", async () => {
 	const { towerA } = await opened();
 	const [handoff] = heard().filter((h) => h.to === NEW.main);
 	assert.match(handoff!.line, /^\[straw net from="tower · tower-wA" id=tower-wA role=tower workspace=Alpha kind=handoff scope=main to="main · wA \(main of Alpha\)" reply=expected\]/);
-	assert.match(handoff!.body, /report the outcome to the sender with call_peer \(to: caller\) and to the tower that opened this tab with call_tower \(why: milestone, reply: false\)\. Then wait; the tower closes this tab after your done report/);
+	assert.match(handoff!.body, /The work is yours now: tell nobody how it goes or that it is done\. .*When nothing is left, call boss_wrap: sb records it and closes this tab\./);
 	assert.match(handoff!.body, /Sender: api-main \(session id a1\)\nTower: tower · tower-wA \(session id tower-wA\)\nmodel: pi default \(no categories\)\nRequest, verbatim:\nFix the export button\.$/);
 	assert.match(towerA.sent.length ? "" : "ok", /ok/);
 });
@@ -278,12 +278,13 @@ test("a main that does not answer the control channel (an older pi-straw-boss) l
 	assert.ok(!a1.stopped);
 });
 
-test("the tower prompt teaches tower_list, tower_send without a second send, reporting back once, and closing opened mains; the opened main's brief reports to its tower", () => {
+test("the tower prompt teaches tower_list, tower_send without a second send, reporting back once, and that an opened main closes itself; the opened main's brief says so", () => {
 	const tower = readFileSync(`${PROMPT_DIR}/tower.md`, "utf8"), main = readFileSync(`${PROMPT_DIR}/main.md`, "utf8");
-	for (const term of ["tower_list", "tower_send", "already names", "report back once", "boss_close_main", "awaits a boss decision"]) assert.ok(tower.includes(term), `tower.md names ${term}`);
+	for (const term of ["tower_list", "tower_send", "already names", "report back once", "boss_close_main", "closes itself when it wraps"]) assert.ok(tower.includes(term), `tower.md names ${term}`);
 	// 0.92.0 (docs/specs/2026-11-26-just-in-time-prompts.md): the opened main reads it in the brief that opens it (opener.ts `handoff`), not in main.md.
 	assert.doesNotMatch(main, /If a tower opened your tab/);
-	assert.match(handoff("Alpha", { id: "s-1", name: "asker" }, "do x", { id: "t-1", name: "tower" }), /report the outcome to the sender with call_peer \(to: caller\) and to the tower that opened this tab with call_tower \(why: milestone, reply: false\)/);
+	assert.match(handoff("Alpha", { id: "s-1", name: "asker" }, "do x", { id: "t-1", name: "tower" }), /The work is yours now: tell nobody/);
+	assert.match(handoff("Alpha", { id: "s-1", name: "asker" }, "do x\nresult: wanted", { id: "t-1", name: "tower" }), /The request wants its result: send it to the sender with call_peer \(to: caller\) once/);
 });
 
 const asks = () => world.broker.published.filter((p) => (p.payload as { type?: string }).type === "close-main").length;

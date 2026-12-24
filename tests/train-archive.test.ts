@@ -73,6 +73,9 @@ test("trainSettled: a car that went on to a train that has not ended is over her
 	assert.deepEqual(trainSettled([{ ticket: "T-1", life: { file: file("received", ago(MIN)) }, elsewhere: true }], NOW), []);
 	assert.deepEqual(trainSettled([{ ticket: "T-1", life: { file: file("returned", ago(MIN)) } }], NOW), ["the returned notice of car T-1 is not delivered"]);
 	assert.deepEqual(trainSettled([{ ticket: "T-1", life: { file: file("returned", ago(25 * HOUR)) } }], NOW), []);
+	const todos = { car: () => ["its todo has not moved (returned)"], departure: ["its departure todo has not moved"] };
+	assert.deepEqual(trainSettled([{ ticket: "T-1", life: { file: file("returned", ago(25 * HOUR)) } }], NOW, todos), ["its departure todo has not moved", "of car T-1, its todo has not moved (returned)"], "a todo that has not moved is part of the end (car settle, 2026-12-23)");
+	assert.deepEqual(trainSettled([{ ticket: "T-1", life: { file: file("received", ago(MIN)) }, elsewhere: true }], NOW, { ...todos, departure: [] }), []);
 });
 
 test("the server's book decides a car before its file does, and by the life it lived for this train", async () => {

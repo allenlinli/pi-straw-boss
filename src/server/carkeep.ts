@@ -1,4 +1,4 @@
-import { carFileName, type CarFile, endOf, type NoticeRecord, type RestartEntry, validateCarFile, validateNoticeRecord } from "../train/cars.ts";
+import { carFileName, type CarFile, endOf, type NoticeRecord, plainCar, type RestartEntry, validateCarFile, validateNoticeRecord, wholeCar } from "../train/cars.ts";
 import { isName, isObject, MAX_CAR_TICKETS, MAX_TICKET_CHARS, SHA_RE } from "../train/spec.ts";
 import type { ForwardRecord } from "./carbook.ts";
 import type { SavedBook, SavedForward, SavedLife, SavedSlip } from "./carstore.ts";
@@ -38,6 +38,15 @@ export interface Life { project: string; key: string; file: CarFile; notice?: No
  * notice record with its deliveries, kept only for a car that had not ended, so a car taken back is not told its received notice again; `slip` the slip block it was received from.
  */
 export interface Unconfirmed { project: string; key: string; file: CarFile; notice?: NoticeRecord; endedAt?: string; told?: NoticeRecord; slip?: string; delivery?: { file: CarFile; notice: NoticeRecord } }
+/** A car from before a start that comes in again by a new slip, not taken back: what its sender's list made of it, and the lines the new slip leaves out, are still so. Another `todo:` gives the old one back, as for a car that rides. */
+export function sameCargo(next: { file: CarFile; notice?: NoticeRecord }, u: Unconfirmed, now: number): void {
+	const { file } = next, was = u.told?.todo, uid = was?.uid ?? u.file.todo;
+	if (u.endedAt || endOf(u.file) || next.notice?.todo) return;
+	if (!file.then && u.file.then) file.then = u.file.then;
+	if (!uid) return;
+	const at = iso(now), holder = was?.holder ?? u.file.coordinator, same = !file.todo || file.todo === uid;
+	next.notice = { ...(next.notice ?? { v: 1, states: {} }), todo: same ? { ...(was ?? { done: {} }), uid } : { uid: file.todo!, holder: file.coordinator, since: at, was: [...(was?.was ?? []).filter((w) => w.uid !== file.todo), ...(uid === "none" ? [] : [{ uid, at, holder }])], done: {} } };
+}
 export interface Dropped { what: string; why: string }
 /** What a start takes back: the cars as history, the slips held (one slip to one integrator each), how many slips held were left out over the cap, and what did not parse. */
 export interface Restored { lives: Unconfirmed[]; held: SavedForward[]; omitted: number; dropped: Dropped[] }
@@ -50,6 +59,9 @@ export function liveLife({ file, endedAt }: { file: CarFile; slip?: string; ende
 	if (ended) return ageOf(ended, now) < ENDED_KEEP_MS;
 	return last !== undefined && ageOf(last, now) < LIVE_KEEP_MS;
 }
+type Aged = { file: CarFile; endedAt?: string; delivery?: { file: CarFile } };
+/** A landing stays as long as another life of its head: what follows it comes with the last one (cartodos.ts). */
+export const keptLife = (life: Aged, all: readonly Aged[], now: number): boolean => liveLife(life, now) || (endOf(life.delivery?.file ?? life.file)?.state === "landed" && all.some((o) => o !== life && o.file.car.head === life.file.car.head && liveLife(o, now)));
 /** Pruning must retain the chain from the original receipt, even after a successor took it over. */
 export function receiptSessions({ file, endedAt }: { file: CarFile; endedAt?: string }): string[] {
 	const first = file.states[0];
@@ -64,10 +76,11 @@ const savedForward = (f: AnyForward): SavedForward => ({
 	slips: f.slips.filter((s) => !s.over && !s.problems?.length).map((s) => ({ app: s.app, tickets: [...s.tickets], head: s.head, branch: s.branch })),
 });
 function savedCars(k: Keep, now: number) {
-	const cars: SavedLife[] = k.lives.filter(l => liveLife(l, now)).map(l => endOf(l.file) ? { ...l, terminalNotice: true } : l);
+	const all: readonly Aged[] = [...k.lives, ...k.unconfirmed];
+	const cars: SavedLife[] = k.lives.filter(l => keptLife(l, all, now)).map(l => endOf(l.file) ? { ...l, terminalNotice: true } : l);
 	const keys = new Set(cars.map(l => `${l.project}\0${l.key}`));
 	for (const u of k.unconfirmed) {
-		if (!liveLife(u, now)) continue;
+		if (!keptLife(u, all, now)) continue;
 		// Never resave a cut receipt as open, or promote a legacy end to a delivery on the next restart.
 		if (u.endedAt && !u.delivery && !endOf(u.file)) continue;
 		const { project, slip, delivery } = u, file = delivery?.file ?? u.file, notice = delivery?.notice ?? u.told ?? u.notice;
@@ -77,7 +90,7 @@ function savedCars(k: Keep, now: number) {
 		keys.add(`${project}\0${key}`);
 		cars.push({ project, key, file, ...(notice ? { notice } : {}), ...(slip ? { slip } : {}), ...(delivery ? { terminalNotice: true } : {}) });
 	}
-	return cars.map(life => ({ life, at: life.file.states.at(-1)?.at ?? "" }));
+	return cars.map(life => ({ life: { ...life, ...plainCar(life.file) }, at: life.file.states.at(-1)?.at ?? "" }));
 }
 const forwardKey = (f: SavedForward) => `${f.fwd}\0${f.from}\0${f.to.join(",")}\0${f.at}\0${f.slips.map((s) => s.head).join(",")}`;
 /** What one record adds to the copy: its JSON inside the copy's sealed string, which folds it once more. */
@@ -138,9 +151,9 @@ function forwardFrom(x: unknown, now: number): SavedForward | string {
 /** A saved life as history: its states cut before a `dropped` or `landed` (F003), its notices pending (F002); or why it is not taken. */
 function lifeFrom(x: unknown, now: number): { life: Unconfirmed; end?: ReturnType<typeof endOf>; noticeWrong?: string } | string {
 	if (!isObject(x) || !isName(x.project) || typeof x.key !== "string") return "it is no car of the book";
-	const bad = validateCarFile(x.file);
+	const whole = wholeCar(x.file, x.later), bad = validateCarFile(whole);
 	if (bad.length) return bad.slice(0, 3).join("; ");
-	const file = structuredClone(x.file) as unknown as CarFile, project = x.project;
+	const file = structuredClone(whole) as CarFile, project = x.project;
 	if (file.project !== project) return `its project is ${file.project}, not ${project}`;
 	if (file.states.some((st) => Date.parse(st.at) > now + SKEW_MS)) return "a state of it is set after the load";
 	const name = carFileName(file.app, file.car.head);
@@ -172,15 +185,16 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
 	const cars = new Set<string>(), received = new Map<string, Set<string>>(), finished = finishedSlips();
 	// Compare forward times, not receipt times: a slow receipt need not belong to a later forward.
 	const carKey = (s: SavedSlip, from: string) => JSON.stringify([from, s.app, s.branch, [...new Set(s.tickets)].sort()]);
+	const parsed = saved.cars.map((x) => lifeFrom(x, now)), all = parsed.flatMap((got) => (typeof got === "string" ? [] : [got.life]));
 	for (const [i, x] of saved.cars.entries()) {
-		const got = lifeFrom(x, now);
+		const got = parsed[i]!;
 		const label = isObject(x) && isObject(x.file) && isObject(x.file.car) ? `car ${quoted((x.file.car.tickets as unknown[] | undefined)?.[0])} (${String(x.project).slice(0, 64)}/${String(x.file.app).slice(0, 64)})` : `car ${i + 1}`;
 		if (typeof got === "string") { dropped.push({ what: label, why: got }); continue; }
 		const { life, noticeWrong } = got, key = `${life.project}\0${life.key}`;
 		if (keys.has(key)) { dropped.push({ what: label, why: "the copy holds it twice" }); continue; }
 		keys.add(key);
 		if (noticeWrong) dropped.push({ what: `the notice record of ${label}`, why: noticeWrong });
-		if (!liveLife(life, now)) continue;
+		if (!keptLife(life, all, now)) continue;
 		finished.note(life.file, got.end);
 		lives.push(life);
 		const to = life.file.states[0]!.by.session;

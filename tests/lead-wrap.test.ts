@@ -205,6 +205,18 @@ test("open tasks, queued messages and active monitors still prevent wrap; a nest
 	}
 	await assert.rejects(wrap(main), /1 subagent is running/);
 });
+for (const rides of [true, false]) test(`a claimed todo and its unmerged branch ${rides ? "that ride in a train leave" : "of its own keep"} the lead's word ${rides ? "enough" : "short of enough"} to wrap (docs/specs/2026-12-23-car-settle.md)`, async () => {
+	const { main, lead } = await w.pair(), { project, key } = poolKey(main.cwd!), binding = { repo: main.cwd!, ref: "refs/heads/fix" };
+	const item = postItem(w.stateDir, { project, task: { subject: "the fix" }, by: "boss", now: w.now });
+	assert.ok("item" in claimItem(w.stateDir, key, item.id, { by: main.id, now: w.now }));
+	const handedOver = { to: `car:${"a".repeat(40)}`, receipt: "r", line: "train 1224ha", at: "2026-12-24T00:00:00Z" };
+	main.entries.push(entry([{ ...ready, status: "completed", ...(rides ? { handedOver } : {}), metadata: { boundBranch: binding, pool: { key, item: item.id, claim: 1 } } }]));
+	main.bus.set("todo:branches", [r => Object.assign(r as object, { out: Promise.resolve({ branches: [{ session: main.id, id: 1, ...binding, state: "ahead", cleanup: [] }] }) })]);
+	await request(lead);
+	if (!rides) return void assert.match(await ask(main), /did not approve this wrap: branch refs\/heads\/fix is ahead/);
+	assert.match(text(await wrap(main)), /Wrapped up/);
+	assert.equal(confirm(main).length, 0);
+});
 for (const kind of ["reply", "claim", "post"]) test(`a ${kind} obligation keeps the normal confirm`, async () => {
 	const { main, lead } = await w.pair();
 	await request(lead);

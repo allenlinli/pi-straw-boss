@@ -13,6 +13,7 @@ import type { Probe } from "./stillruns.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { isDeepStrictEqual } from "node:util";
 import { isSnapshotV1 } from "./todo/replay.ts";
+import { ridingLinks } from "./todo/handed.ts";
 import { askBranches } from "./todocontract.ts";
 import { CHANGED_EVENT } from "./todoledger.ts";
 
@@ -109,7 +110,9 @@ export function leadWrap(kit: Kit, d: Deps, probe: Probe) {
 			return async () => {
 				const branches = await askBranches(pi.events, session, true, undefined, true);
 				if (!branches) throw new Error("no reliable branch answer from the ledger");
-				const bad = branches.find(b => b.error !== undefined || (b.state !== "merged" && b.state !== "deleted"));
+				// A branch that rides in a train is the train's to merge (docs/specs/2026-12-23-car-settle.md).
+				const now = snapshotOfBranch(s.branch()), rides = new Set(isSnapshotV1(now) ? now.tasks.filter(t => ridingLinks(t).length).map(t => t.id) : []);
+				const bad = branches.find(b => b.error !== undefined || (b.state !== "merged" && b.state !== "deleted" && !rides.has(b.id)));
 				if (bad) throw new Error(`branch ${bad.ref} is ${bad.state ?? "unread"}`);
 				const [lead, facts] = await Promise.all([readLead(), probe.gather()]);
 				const blockers = probe.verdict(facts);

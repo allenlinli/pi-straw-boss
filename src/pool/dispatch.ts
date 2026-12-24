@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { MainLaunch } from "../host/main-launch.ts";
-import { handedNote } from "../moments.ts";
+import { handedNote, wantsResult, YOURS_NOTE } from "../moments.ts";
 import { FOR_MS, type Item, type PoolTask } from "./rule.ts";
 
 // Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §3): every work a tower hands on is a pool item with `dispatch`, offered to one main or claimed by a main the tower opens. The pure rules: the item's id,
@@ -55,10 +55,12 @@ export const whatOf = (body: string) => ((l) => (Array.from(l).length > 120 ? `$
 /** The request's `check:` line, when it has one. */
 export const checkLine = (body: string) => /^\s*check:\s*(.+)$/im.exec(body)?.[1]?.trim() || undefined;
 const id8 = (id: string) => id.slice(0, 8);
-/** The task's check: the request's `check:` line, else the verdict that the result reached the requester. */
-export const checkOf = (d: Pick<Dispatch, "body" | "requester">) => checkLine(d.body) ?? `verdict: result sent to ${d.requester.name ?? d.requester.id} (${id8(d.requester.id)})`;
-/** The result line: handedNote for a session requester; for a tower requester, a milestone to its workspace's tower (RV-F018). */
-export const resultLine = (r: Requester) => (r.tower ? `Send the result with call_tower {why: "milestone", workspace: "${r.workspace ?? ""}"}.` : handedNote(r.id));
+/** Whether the requester asked for the result in so many words: a `result: wanted` line, or an ask of the head tower, which waits for its answer. Else the work is its holder's, who reports to nobody (docs/specs/2026-12-23-car-settle.md). */
+export const resultWanted = (d: Pick<Dispatch, "body" | "boss">) => wantsResult(d.body) || (d.boss !== undefined && "relayed" in d.boss);
+/** The task's check: the request's `check:` line, else that the result reached a requester that wants it, else that the work itself is done. */
+export const checkOf = (d: Pick<Dispatch, "body" | "requester" | "boss">) => checkLine(d.body) ?? (resultWanted(d) ? `verdict: result sent to ${d.requester.name ?? d.requester.id} (${id8(d.requester.id)})` : "verdict: the request is done as it is written");
+/** Whom the result goes to: handedNote for a session requester; a tower that wants it, a milestone to its workspace's tower (RV-F018). */
+export const resultLine = (d: Pick<Dispatch, "body" | "requester" | "boss">) => ((r, wanted) => (!r.tower ? handedNote(r.id, wanted) : wanted ? `Send the result with call_tower {why: "milestone", workspace: "${r.workspace ?? ""}"}.` : YOURS_NOTE))(d.requester, resultWanted(d));
 /** sb's provenance line, written from the event's header. */
 export function provenance(d: Pick<Dispatch, "requester" | "boss" | "event">): string {
 	const who = `Requested by «${d.requester.name ?? d.requester.id}» (session ${d.requester.id})`;
@@ -66,7 +68,7 @@ export function provenance(d: Pick<Dispatch, "requester" | "boss" | "event">): s
 	return "own" in d.boss ? `${who}; the boss's own words to the tower (event ${d.event})` : `${who}; the boss's words relayed by the head tower (ask ${d.boss.relayed})`;
 }
 /** The task's description, always rebuilt from `dispatch` (RV-F004): provenance, the body as it came, the result line, then the last holder's notes under their own heading. */
-export const describe = (d: Dispatch) => [provenance(d), "", d.body, "", resultLine(d.requester), ...(d.holderCopy ? ["", "Last holder's notes (not the requester's words):", d.holderCopy] : [])].join("\n");
+export const describe = (d: Dispatch) => [provenance(d), "", d.body, "", resultLine(d), ...(d.holderCopy ? ["", "Last holder's notes (not the requester's words):", d.holderCopy] : [])].join("\n");
 /** The task of a dispatched item: subject, rebuilt description, check, and its target. */
 export const dispatchTask = (d: Dispatch, cwd: string, task: Partial<PoolTask> = {}): PoolTask => ({ ...task, subject: whatOf(d.body), description: describe(d), anchor: checkOf(d), metadata: { ...(task.metadata ?? {}), cwd } });
 
@@ -265,12 +267,12 @@ export const offeredLine = (it: Dispatched, to: { id: string; name: string }, un
 		: `sb: the tower offered your work as pool item ${it.id} «${it.task.subject}» to ${to.name} (session ${to.id}); it answers by ${hhmm(until)}. sb tells you who takes it.`;
 /** The requester's second line (§6): the offered main took it, or an opened main did (after a decline or timeout, or with no offer before). */
 export function takenLine(it: Dispatched, taker: { id: string; name: string }): string {
-	const d = it.dispatch, last = [...d.offers].reverse().find((o) => o.round === d.round && o.outcome !== undefined && o.outcome !== "failed");
-	if (!d.opened || d.opened.main !== taker.id) return `sb: ${taker.name} took pool item ${it.id} «${it.task.subject}» as a todo; it sends you the result.`;
+	const d = it.dispatch, last = [...d.offers].reverse().find((o) => o.round === d.round && o.outcome !== undefined && o.outcome !== "failed"), then = resultWanted(d) ? "; it sends you the result" : ", and it is that main's now";
+	if (!d.opened || d.opened.main !== taker.id) return `sb: ${taker.name} took pool item ${it.id} «${it.task.subject}» as a todo${then}.`;
 	const opened = `the tower opened main ${taker.name} (session ${taker.id})`;
-	if (!last) return `sb: ${opened} for your work, pool item ${it.id} «${it.task.subject}»; it took it as a todo and sends you the result.`;
+	if (!last) return `sb: ${opened} for your work, pool item ${it.id} «${it.task.subject}»; it took it as a todo${then}.`;
 	const before = last.outcome === "timeout" ? `${id8(last.to)} did not answer in 15 min` : `${id8(last.to)} declined pool item ${it.id} «${it.task.subject}»${last.why ? ` (${last.why})` : ""}`;
-	return `sb: ${before}; ${opened}, which took it as a todo and sends you the result.`;
+	return `sb: ${before}; ${opened}, which took it as a todo${then}.`;
 }
 export const dispatchLaunch = (d: Dispatch): MainLaunch | undefined => [d.opened, d.handed].find(x => x?.round === d.round && x.model);
 const openCall = (it: Dispatched, pi = false) => `boss_open_main ${JSON.stringify({ ...(pi ? { request: `Take pool item ${it.id}` } : {}), pool: it.id, sender: it.dispatch.requester.id, model: dispatchLaunch(it.dispatch)?.model, thinking: dispatchLaunch(it.dispatch)?.thinking, topic: { name: "…", scope: "…", repos: [cwdOf(it)] } })}`;

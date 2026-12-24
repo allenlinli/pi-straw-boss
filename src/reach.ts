@@ -194,7 +194,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 	/**
 	 * `why` (D19) is milestone, shared, or blocked; a caller that gives none is sent as `unspecified`, which the tower wakes for as it does for `blocked`. A word outside the set is refused before anything is sent. A call the tower took is a `call_tower` event of the ledger (server/ledger.ts), its id intercom's request id without a retry's `~r<n>`.
 	 */
-	const callTower = async (message: string, workspace: string | undefined, reply = true, why?: string, extra: Pick<Stamp, "waitsOn" | "wait" | "dlv" | "route" | "fork"> = {}) => {
+	const callTower = async (message: string, workspace: string | undefined, reply = true, why?: string, extra: Pick<Stamp, "waitsOn" | "wait" | "dlv" | "route" | "fork" | "wrapped"> = {}) => {
 		if (why !== undefined && !(WHYS as readonly string[]).includes(why)) throw new Error(`why is ${WHYS.join(", ")}, not ${JSON.stringify(why)}`);
 		const reason: Why = (why as Why | undefined) ?? "unspecified";
 		const tower = await openTower(workspace, undefined, undefined, undefined, true);

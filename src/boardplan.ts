@@ -15,11 +15,11 @@ export const PLAN = { nodes: 20, after: 20, label: 40, text: 80 } as const; // `
 /** The graph of the newest plan: that of the open todo (pending or in progress, not a train step) with the highest id that names one. A finished plan, a bare anchor, and a train step name none. */
 export const planGraph = (list: readonly Todo[]): Graph | undefined => list.filter((t) => t.status !== "completed" && !t.sb && t.graph).reduce<Todo | undefined>((top, t) => (!top || t.id > top.id ? t : top), undefined)?.graph;
 
-/** The open todos (ledger order, else in progress first then pending, each in id order), at most `PLAN.nodes`; `cut` counts the open ones left out. `after` is a node's open blockers (a completed one no longer holds it), shown or cut, so a node
+/** The open todos (ledger order, else in progress first then pending, each in id order), at most `PLAN.nodes`; `cut` counts the open ones left out. `after` is a node's open blockers (a completed one no longer holds it, unless it was handed over and has not landed), shown or cut, so a node
  * whose blocker was cut still reads as blocked; `wait` is its defer (`metadata.waitsOn`, `metadata.until`). None with nothing open.
  */
 export function planOf(todos: readonly Todo[], say: (text: string, max: number) => string, ordered = orderedOpen(todos)): Plan | undefined {
-	const open = ordered ?? todos.filter(t => t.status !== "completed").sort((a, b) => (a.status === b.status ? a.id - b.id : a.status === "in_progress" ? -1 : 1)), ids = new Set(open.map(t => t.id));
+	const open = ordered ?? todos.filter(t => t.status !== "completed").sort((a, b) => (a.status === b.status ? a.id - b.id : a.status === "in_progress" ? -1 : 1)), ids = new Set([...open, ...todos.filter(t => t.riding)].map(t => t.id));
 	const shown = open.slice(0, PLAN.nodes), graph = planGraph(todos), drawn = new Set(shown.map(t => t.id));
 	const page = todos[0]?.orderedPage, cut = (page ? page.total - page.done : open.length) - shown.length;
 	if (!shown.length) return undefined;

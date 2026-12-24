@@ -76,7 +76,7 @@ export function createTowerIdentity(core: TowersCore) {
 	const routeDeps = (l: Live): RouteDeps => ({
 		stateDir: slot.stateDir,
 		read: () => l.reach!.read(),
-		handOff: (to, body, stamp) => l.reach!.post(to, body, "tower_reply", "session", true, undefined, undefined, stamp, true),
+		handOff: (to, body, stamp, reply) => l.reach!.post(to, body, "tower_reply", "session", reply, undefined, undefined, stamp, true),
 		openedAnywhere: openedAnywhere(l),
 		book: (e) => void addEntry(slot.dir, { kind: "route", workspace: l.record.workspace, label: l.record.label, at: now(), ...e }, now()),
 		// Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md D5): the single narrow covering main is offered a pool item; with the pool off, the text hand-off as before (M10).

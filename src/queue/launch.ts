@@ -27,11 +27,12 @@ export function launchFacts(snapshot: unknown, tasks: readonly CapTask[], sessio
 
 /** A dependent lends its tier to each unfinished prerequisite, including through todos with no launch. */
 export function launchGraph(tasks: readonly CapTask[]) {
-	const open = tasks.filter(t => t.status !== "completed"), byId = new Map(open.map(t => [t.id, t]));
+	const open = tasks.filter(t => t.status !== "completed"), byId = new Map(open.map(t => [t.id, t])), riding = new Set(tasks.filter(t => t.riding).map(t => t.id));
 	const needsOf = (id: number) => (byId.get(id)?.blockedBy ?? []).filter(p => byId.has(p));
 	const { ranks } = orderKey(open.map(t => ({ id: String(t.id), queuedAt: 0, ...(t.tier && { tier: t.tier }) })), open.flatMap(t => needsOf(t.id).map(p => [String(t.id), String(p)] as const)));
 	const tierOf = (id: number) => ranks.get(String(id))?.tier ?? "normal";
-	const blockers = (id: number) => needsOf(id).filter(n => n !== id).sort((a, b) => a - b);
+	// A todo handed over has no launch to lend a tier to, but still holds its dependents until it lands.
+	const blockers = (id: number) => (byId.get(id)?.blockedBy ?? []).filter(n => n !== id && (byId.has(n) || riding.has(n))).sort((a, b) => a - b);
 	return { open, byId, needsOf, tierOf, blockers };
 }
 

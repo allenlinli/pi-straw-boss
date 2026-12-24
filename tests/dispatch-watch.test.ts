@@ -27,8 +27,8 @@ function world() {
 		tellHead: async () => true, cwdOf: () => r.sb, live: () => live, towerWorkspace: (id) => (id === "sb-tower-wa" ? "wA" : undefined), nameOf: (id) => `name-${id}`, expect: (t, m) => void expects.push(`${t}>${m}`),
 	};
 	const facts: MainFacts[] = [], caps: MainCap[] = [];
-	const post = (o: { to?: string; event?: string; tower?: boolean } = {}): Dispatched => {
-		const made = newDispatch({ event: o.event ?? "ev1", requester: o.tower ? { id: "sb-tower-wb", tower: true, workspace: "Beta" } : { id: "req", name: "api" }, tower: "sb-tower-wa", body: "Port the parser", cwd: join(r.sb, "apps", "fe2"), project: poolKey(r.sb).project, now, uid: "t_aaaaaaaaaa" });
+	const post = (o: { to?: string; event?: string; tower?: boolean; wanted?: boolean } = {}): Dispatched => {
+		const made = newDispatch({ event: o.event ?? "ev1", requester: o.tower ? { id: "sb-tower-wb", tower: true, workspace: "Beta" } : { id: "req", name: "api" }, tower: "sb-tower-wa", body: `Port the parser${o.wanted ? "\nresult: wanted" : ""}`, cwd: join(r.sb, "apps", "fe2"), project: poolKey(r.sb).project, now, uid: "t_aaaaaaaaaa" });
 		return postItemOnce(dir, o.to ? withOffer(made, { to: o.to, at: now, by: "run", dlv: "0123456789abcdef", tower: "sb-tower-wa" }) : made).item as Dispatched;
 	};
 	const item = (id: string) => readItem(dir, key, id) as Dispatched;
@@ -102,7 +102,7 @@ test("an accept sends the requester one line and wakes no run; an opened main's 
 	await w.tick();
 	await w.tick();
 	assert.deepEqual(w.notes.map((n) => n.to), ["req"]);
-	assert.match(w.notes[0]!.text, /^sb: name-m1 took pool item p_[a-z2-7]{10} «Port the parser» as a todo; it sends you the result\.$/);
+	assert.match(w.notes[0]!.text, /^sb: name-m1 took pool item p_[a-z2-7]{10} «Port the parser» as a todo, and it is that main's now\.$/);
 	assert.equal(w.towers.length, 0, "no run");
 	// An opened main after a timeout.
 	const b = w.post({ to: "m1", event: "b" });
@@ -117,13 +117,19 @@ test("an accept sends the requester one line and wakes no run; an opened main's 
 	await w.tick();
 	await w.tick();
 	assert.equal(w.notes.length, 2);
-	assert.match(w.notes[1]!.text, /^sb: m1 did not answer in 15 min; the tower opened main name-o1 \(session o1\), which took it as a todo and sends you the result\.$/);
-	// A tower requester: no line, the expect.
-	const t = w.post({ to: "m1", event: "t", tower: true });
-	claimItem(w.dir, w.key, t.id, { by: "m1", now: w.now() });
+	assert.match(w.notes[1]!.text, /^sb: m1 did not answer in 15 min; the tower opened main name-o1 \(session o1\), which took it as a todo, and it is that main's now\.$/);
+	// A tower requester: no line, and it expects the main only when it asked for the result.
+	for (const [wanted, expects] of [[false, []], [true, ["sb-tower-wb>m1"]]] as const) {
+		const t = w.post({ to: "m1", event: `t-${wanted}`, tower: true, wanted });
+		claimItem(w.dir, w.key, t.id, { by: "m1", now: w.now() });
+		await w.tick();
+		assert.equal(w.notes.length, 2);
+		assert.deepEqual(w.expects, expects);
+	}
+	const asked = w.post({ to: "m1", event: "w", wanted: true });
+	claimItem(w.dir, w.key, asked.id, { by: "m1", now: w.now() });
 	await w.tick();
-	assert.equal(w.notes.length, 2);
-	assert.deepEqual(w.expects, ["sb-tower-wb>m1"]);
+	assert.match(w.notes[2]!.text, /as a todo; it sends you the result\.$/, "a requester that wants the result is told it comes");
 });
 
 for (const mode of ["model", "fixed", "bias"]) test(`opening a handed dispatch records the requested model and inherits its satisfied waits in the same claim (${mode})`, () => {

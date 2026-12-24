@@ -74,13 +74,14 @@ const fwdOf = (id: string) => createHash("sha256").update(id).digest("hex").slic
 test("a car slip goes by code to the live integrator, stamped with its sender; the car book holds the forward, the sender hears it, and no run starts", async () => {
 	await started();
 	integrator("integ-1", "wA:p9", true);
-	tower().incoming(COORD, { id: "m1", content: { text: callTower(COORD, good) } } as never);
+	const written = `${good}\nthen: close T-15\ntodo: t_k7wrx2jzfq`; // the last two lines are for the car book alone
+	tower().incoming(COORD, { id: "m1", content: { text: callTower(COORD, written) } } as never);
 	await until(() => logLines("tower-direct").length === 1, "the direct line");
 	assert.match(logLines("tower-direct")[0]!, /kind=slip from=main-1 outcome=delivered/);
 	const forward = sentTo("integ-1").at(-1)!, f = fieldsOf(forward)!;
 	assert.deepEqual([f.kind, f.fwd, f["fwd-from"]], ["tower_reply", fwdOf("m1"), "main-1"]);
 	assert.equal(bodyOf(forward), good);
-	assert.deepEqual(noted.map((n) => [n.fwd, n.from, n.to]), [[fwdOf("m1"), "main-1", ["integ-1"]]]);
+	assert.deepEqual(noted.map((n) => [n.fwd, n.from, n.to, n.text]), [[fwdOf("m1"), "main-1", ["integ-1"], written]]);
 	await until(() => sentTo("main-1").length === 1, "the sender's line");
 	assert.match(bodyOf(sentTo("main-1")[0]!), /your car slip went to integ acme \(session integ-1\) as it came.*No tower run woke/);
 	await until(() => tower().receipts.some((r) => r.messageId === "m1"), "the receipt");

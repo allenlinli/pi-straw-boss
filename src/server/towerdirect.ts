@@ -4,7 +4,7 @@ import type { Pane, Session } from "../herdr.ts";
 import { ForwardAsBefore, INTEGRATOR } from "../integrator.ts";
 import type { Opened, OpenRequest } from "../opener.ts";
 import type { Reach } from "../reach.ts";
-import { missingReceiptFields } from "../train/accept.ts";
+import { missingReceiptFields, withoutSenderKeys } from "../train/accept.ts";
 import { slipsInText } from "../train/cars.ts";
 import { slipRefusals } from "../train/slipcheck.ts";
 import { clean } from "../board.ts";
@@ -15,7 +15,7 @@ import { newUid, poolKey } from "../pool/store.ts";
 import { readTopic, targetName, type Topic, topicLine, topicsDir } from "../topic.ts";
 import type { OfferResult } from "./dispatch.ts";
 import { DELIVERY_UNKNOWN } from "./confirmsend.ts";
-import { handedNote } from "../moments.ts";
+import { handedNote, wantsResult } from "../moments.ts";
 import { cutText } from "./logbook.ts";
 import { blindNotice, type RouteMatch, routeMatch, routeNotice, towerSender } from "./topicroute.ts";
 import { baseId, deliveryId, hashOf } from "./towerseen.ts";
@@ -66,15 +66,15 @@ export function askOpener(host: SlipDoor, { project, event }: { project?: string
 
 /**
  * The project's one integrator found or opened as the tower's own main, and the slip forwarded to it as its sender wrote it, under the stamp a forward carries (`fwd`, `fwd-from`), so the car book and the integrator's guard know
- * its coordinator. Nothing of the forwarded text is the caller's: a run that a peer's words reach cannot change a slip's `auth`. Throws when the door refuses, or the integrator did not take the slip.
+ * its coordinator. It goes without the lines only its sender and the book read (`body` has them, for the book). Nothing of the forwarded text is the caller's: a run that a peer's words reach cannot change a slip's `auth`. Throws when the door refuses, or the integrator did not take the slip.
  */
 export async function deliverSlip(host: SlipDoor, slip: { project?: string; event: SlipEvent }, ally: boolean): Promise<{ opened: Opened; named: string; body: string; stamped: { fwd: string; fwdFrom: string } }> {
 	const { project, event } = slip;
-	const body = bodyOf(event.text), stamped = { fwd: event.fwd, fwdFrom: event.from.id };
+	const body = bodyOf(event.text), sent = withoutSenderKeys(body), stamped = { fwd: event.fwd, fwdFrom: event.from.id };
 	const opened = await askOpener(host, slip, ally), named = opened.integrator ?? project ?? "";
 	// The route tables are the second witness that the main found is no device's (the first is its pane token, integrator.ts): a peer's main takes no project's slips, whatever name and kind it carries, in whichever workspace it was opened.
 	if ((host.openedAnywhere ?? host.openedFor)?.(opened.main) !== undefined) throw new Error(`The main that answers as the integrator of project ${named} (session ${opened.main}) was opened for a teammate's device, so no slip goes to it; a project's integrator is this computer's own. The boss closes it or renames it.`);
-	const result = await host.reach.post(opened.main, body, "tower_reply", "session", false, ally && host.device ? `remote:${host.device}` : undefined, undefined, { ...stamped, dlv: deliveryId(event.dlv ?? stamped.fwd, sendOf("tower_reply", opened.main, body, { reply: false })) }, true);
+	const result = await host.reach.post(opened.main, sent, "tower_reply", "session", false, ally && host.device ? `remote:${host.device}` : undefined, undefined, { ...stamped, dlv: deliveryId(event.dlv ?? stamped.fwd, sendOf("tower_reply", opened.main, sent, { reply: false })) }, true);
 	if (result.status !== "sent") throw new Error(`The integrator of project ${named} (session ${opened.main}) ${opened.repeated ? "runs" : "was opened"} but did not take the slip: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
 	return { opened, named, body, stamped };
 }
@@ -168,14 +168,15 @@ export async function directWait(d: WaitDeps, c: DirectCall): Promise<boolean> {
 	return true;
 }
 
-/** A route's work as a main is handed it, by sb or by a run's `forward` (runtools.ts): its sender's words as they came, then sb's line naming that sender as the one the result goes to. */
-export const handedText = (body: string, sender: string) => `${body}\n\n${handedNote(sender)}`;
+/** A route's work as a main is handed it, by sb or by a run's `forward` (runtools.ts): its sender's words as they came, then sb's line saying whether that sender wants the result. */
+export const handedText = (body: string, sender: string) => `${body}\n\n${handedNote(sender, wantsResult(body))}`;
 
 /** What the route path reads: the topics' folder, the net, the hand-off (a `tower_reply` under the tower identity that its target must confirm), the witness of a main opened for a device, and the logbook. */
 export interface RouteDeps {
 	stateDir: string;
 	read(): Promise<{ sessions: Session[]; ps: Pane[] }>;
-	handOff(to: string, body: string, stamp: { fwd: string; fwdFrom: string; dlv: string }): Promise<{ status: string; code?: string; detail?: string }>;
+	/** `reply`: the sender wants the result, so its main owes it (owed.ts). */
+	handOff(to: string, body: string, stamp: { fwd: string; fwdFrom: string; dlv: string }, reply: boolean): Promise<{ status: string; code?: string; detail?: string }>;
 	openedAnywhere?(session: string): string | undefined;
 	/** The hand-off as a logbook entry of kind `route` (logbook.ts), which the next run's brief shows. */
 	book(entry: { from: { id: string; name: string }; to: { id: string; name: string }; route: string; text: string; msg: string; hash: string }): void;
@@ -186,7 +187,7 @@ export interface RouteDeps {
 
 /**
  * A route call handed on by code (§4): the work goes as its sender wrote it (`handedText`, with sb's line naming whom the result goes to) to the one live main of this computer whose topic covers the route (topicroute.ts `routeMatch`, the rule the run's notice reads), under the tower identity,
- * stamped `fwd` (the derived id), `fwd-from` (the sender, whom that main owes the result: owed.ts) and `reply=expected`, under a delivery id made from the derived id, so a sender's retry, a restart before the receipt, or the
+ * stamped `fwd` (the derived id), `fwd-from` (the sender) and, for a request with `result: wanted`, `reply=expected` (that main owes the sender the result: owed.ts), under a delivery id made from the derived id, so a sender's retry, a restart before the receipt, or the
  * run's forward after a fallback (runtools.ts `forwardOf`) is one delivery at that main. A sender whose own topic covers the route is told to do it. Zero or several covering mains, a net that cannot be read, a sender or
  * main opened for a teammate's device, or a hand-off its main did not confirm wake the tower once, with sb's notice and the full call on one event. Marked seen only after the hand-off or the queue, as the slip is.
  */
@@ -229,8 +230,8 @@ export async function directRoute(d: RouteDeps, c: DirectCall, route: string): P
 		directLine(c, "route", "delivered", name);
 		return true;
 	}
-	const handed = handedText(body, c.from.id), dlv = deliveryId(fwd, sendOf("tower_reply", to.id, handed, { reply: true }));
-	const sent = await d.handOff(to.id, handed, { fwd, fwdFrom: c.from.id, dlv }).catch((cause: Error) => ({ status: "failed", code: "error", detail: cause.message }));
+	const handed = handedText(body, c.from.id), reply = wantsResult(body), dlv = deliveryId(fwd, sendOf("tower_reply", to.id, handed, { reply }));
+	const sent = await d.handOff(to.id, handed, { fwd, fwdFrom: c.from.id, dlv }, reply).catch((cause: Error) => ({ status: "failed", code: "error", detail: cause.message }));
 	if (sent.status !== "sent") {
 		const unknown = sent.code === DELIVERY_UNKNOWN, what = cut(`${sent.code ?? sent.status} ${sent.detail ?? ""}`, 160);
 		return fallback(sent.code ?? sent.status, `${notice} sb handed it to ${name} (session ${to.id}) first, and ${unknown ? "its outcome is unknown, so it may have it" : "it did not take it"} (${what}). A forward to ${name} with tower_reply forward is the same delivery: it keeps one copy.`);
@@ -242,6 +243,6 @@ export async function directRoute(d: RouteDeps, c: DirectCall, route: string): P
 	}
 	c.seen();
 	directLine(c, "route", "delivered", name);
-	void c.reply(`sb: handed your work in ${shown} to ${name} (session ${to.id}), whose topic covers it; it sends you the result. No tower run woke.`, false).catch(() => undefined);
+	void c.reply(`sb: handed your work in ${shown} to ${name} (session ${to.id}), whose topic covers it; ${reply ? "it sends you the result" : "it is that main's now"}. No tower run woke.`, false).catch(() => undefined);
 	return true;
 }

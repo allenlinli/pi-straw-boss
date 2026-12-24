@@ -27,7 +27,9 @@ interface Steps extends Pick<WrapDeps, "flushMoves" | "attended" | "reach" | "he
 	hold(refused?: boolean): void;
 	approval(c: ExtensionContext, session: string): (() => Promise<void>) | undefined;
 	refusal(text: string, command?: boolean): string | undefined;
-	finish(text: string, auto: boolean, unattended: boolean, notes: string, delivery?: WrapDelivery): Promise<ReturnType<typeof reply>>;
+	/** Why no dialog is needed: a tower opened this main, and closed it without the boss before the wrap did (docs/specs/2026-12-23-car-settle.md); not once the boss wrote in its pane. */
+	towers(): boolean;
+	finish(text: string, auto: boolean, unattended: boolean | "tower", notes: string, delivery?: WrapDelivery): Promise<ReturnType<typeof reply>>;
 }
 
 /** Both entry points ask once. Only the summary, disposition and verified receipt travel. */
@@ -85,7 +87,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			return { pool, timed, report: [mode ? first!.text : line, held, timed].filter(Boolean).join("\n"), notes: [held, timed, cleanup, missing].filter(Boolean).join("\n") };
 		};
 		const initial = pending(), { pool, report } = initial, title = `Wrap up ${d.name()}?`, question = `${report}\n\n${pool}`;
-		const approved = async (auto: boolean, unattended: boolean, asked: boolean) => {
+		const approved = async (auto: boolean, unattended: boolean | "tower", asked: boolean) => {
 			if (!asked && !first) return d.finish(report, auto, unattended, initial.notes);
 			check();
 			first?.check();
@@ -104,7 +106,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			const authority = () => {
 				check();
 				if (c.hasPendingMessages()) throw new Error("messages wait in your queue: read them first");
-				if (!asked && !(unattended ? d.attended?.() === false : s.autoOn())) throw new Error("Automatic approval changed. Preview again.");
+				if (!asked && !(unattended === "tower" ? d.towers() : unattended ? d.attended?.() === false : s.autoOn())) throw new Error("Automatic approval changed. Preview again.");
 				const now = poolRead();
 				if ((now.pool && now.pool !== pool) || (mode && (now.pool !== pool || now.timed !== initial.timed))) throw new Error("Unclaimed pool work changed. Nothing closed.");
 				if (mode) checkObligations(kit, session);
@@ -140,6 +142,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 		}
 		if (!pool && s.autoOn()) return approved(true, false, false);
 		if (!pool && d.attended?.() === false) return approved(true, true, false);
+		if (!pool && !mode && d.towers()) return approved(false, "tower", false);
 		if (!c.hasUI) {
 			if (!pool) throw new Error(`${missing && `${missing} `}This session has no terminal to ask the boss in`);
 			d.hold();

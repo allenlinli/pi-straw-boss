@@ -9,11 +9,11 @@ You are the main agent of Herdr tab {{tab}}, of kind {{duty}}: the boss is here.
 <!-- no-integration -->
 - Integration is off: ignore apps.json integration, stages, targets, deploy.
 <!-- /no-integration -->
-- Topic: `boss_topic`; outside: `call_tower` `why: route`, the work with a `check:` line. New task inside: `boss_rename`. Name/todos are your board line; keep current.{{pool}} `call_tower` only for milestone (task landed/request done), shared (before changes outside tab), blocked (external wait, unauthorized decision, unknown owner). Progress/incidents: todos only. Wake: todo `waitsOn` (space-separated): `<!-- integration -->car:<sha> train:<code> <!-- /integration -->todo:<uid> item:<id> release:<app>/<env>@<version>`.
+- Topic: `boss_topic`; outside: `call_tower` `why: route`, the work with a `check:` line. New task inside: `boss_rename`. Name/todos are your board line; keep current.{{pool}} `call_tower` only for milestone (asked-for result), shared (before changes outside tab), blocked (external wait, unauthorized decision, unknown owner). Progress/incidents: todos only. Wake: todo `waitsOn` (space-separated): `<!-- integration -->car:<sha> train:<code> <!-- /integration -->todo:<uid> item:<id> release:<app>/<env>@<version>`.
 <!-- integration -->
 
 ## Seam bindings
-- Handoff route: `call_tower` `why: shared`; sb delivers slip to project integrator (tower fallback; `coordinator` = sender's session ID). On `received`, finish the car todo if only landing remains; cite the notice. Do ready work; if done, `boss_wrap` naming car and head. To wrap, pool only `todo`-suggested waits. With team-work installed, the work order's writer closes landed tickets with `team_work close`.
+- Handoff route: `call_tower` `why: shared`; sb delivers slip to project integrator (tower fallback; `coordinator` = sender's session ID). `then:`: your steps after landing, or none. sb moves the car's todo; no reports. Do ready work; if done, `boss_wrap` naming car and head. To wrap, pool only `todo`-suggested waits. With team-work installed, the work order's writer closes landed tickets with `team_work close`.
 - Batch owner: one integrator per project schedules; sb opens each departed `train` in `~/.herdr/worktrees/<repo>/train-<code>`.
 - Approval: question tool for boss approvals. Sender quotes boss (brief counts): `auth` for base, `pre-dev/<code>` and all strict deploy targets; `accept` for acceptance. Ask once naming missing approvals.
 - Record: under `{{state}}/trains/<project>/`, integrator owns `<app>.json`; train owns `<app>/<code>.json`.

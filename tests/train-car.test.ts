@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { hostOf, openingFacts, reachClass } from "../src/server/carbook.ts";
-import { coordinatorWord, landedWord, noticeSatisfied, receivedTold } from "../src/train/cars.ts";
+import { coordinatorWord, landedWord, noticeSatisfied, plainCar, receivedTold } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
 import { cleanup, forwardEntry, MANIFEST_HEADER, rig, type Rig, slipBlock } from "./train-guard-rig.ts";
 import { slipBlocks } from "../src/trainguard.ts";
@@ -43,7 +43,7 @@ test("received: the slip is a tower's forward whose sender is the coordinator; t
 	assert.deepEqual([file.app, file.car.tickets, file.car.branch, file.car.head, file.coordinator], ["web", ["T-15"], "fix/t-15", SHA_A, COORD]);
 	assert.deepEqual(file.states.map((s) => [s.state, s.by.role, s.by.name, s.by.session, s.by.workspace, s.train, s.departs]), [["received", "main", "integ acme", INTEG, "wA", CODE, "next train"]]);
 	const journal = join(w.stateDir, "trainboard", "acme", "cars", `web-${SHA_A.slice(0, 12)}.json`);
-	assert.deepEqual(JSON.parse(readFileSync(journal, "utf8")), file, "the server writes the car file as its journal");
+	assert.deepEqual(JSON.parse(readFileSync(journal, "utf8")), plainCar(file).file, "the server writes the car file as its journal, in the fields sb 0.186.0 reads");
 	assert.equal(w.book.pending().length, 1);
 });
 

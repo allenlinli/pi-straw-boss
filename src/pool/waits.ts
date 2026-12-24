@@ -76,7 +76,7 @@ export const poolMark = (t: unknown): PoolMark | undefined => {
 /** The holder's latest task on return: keep runs, binding and evidence, not the owner or the pool mark. */
 export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
 	if (!copy) return it.task;
-	const { id: _id, status: _s, blockedBy: _b, origin: _o, moved: _m, owner: _w, ...rest } = copy;
+	const { id: _id, status: _s, blockedBy: _b, origin: _o, moved: _m, owner: _w, handedOver: _h, settled: _l, ...rest } = copy; // a hand-over is this holder's, and is over when the item is back
 	const metadata = isObject(rest.metadata) ? (({ pool: _p, ...m }) => m)(rest.metadata) : undefined;
 	return { ...(rest as PoolTask), uid: it.task.uid ?? (rest.uid as string | undefined), ...(metadata ? { metadata } : {}) };
 }

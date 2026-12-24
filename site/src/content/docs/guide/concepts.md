@@ -216,7 +216,7 @@ flowchart TD
 
 | Run | Wakes for | Notes |
 | --- | --- | --- |
-| **Event run** | An event requiring action: a `blocked` call, a car slip, a conflicting heads-up, a report from a main the tower opened, or a notice | Starts fresh; the handoff note carries over what matters. |
+| **Event run** | An event requiring action: a `blocked` call, a car slip, a conflicting heads-up, a result the tower asked for, or a notice | Starts fresh; the handoff note carries over what matters. |
 | **Boss conversation** | Your message: `/boss tower <prompt>` or the GUI's composer | Resumes your last session with that tower. |
 | **Ally run** | A teammate's [Straw Link](/pi-straw-boss/docs/guide/straw-link/) message | Works at the sender's trust level; the GUI shows it as an *ally run*. |
 
@@ -252,7 +252,7 @@ Use a longer unique prefix or the full session ID.
 
 | `why` | When | Example |
 | --- | --- | --- |
-| `milestone` | Something landed | A branch merged |
+| `milestone` | The tower asked for a result | The figures it wanted are ready |
 | `shared` | Before it changes something outside its tab | A port, a database, a shared branch, a deploy target |
 | `blocked` | It waits on someone outside its tab | A decision, a deploy window |
 
@@ -269,7 +269,7 @@ Routine milestones and heads-ups go to the logbook without waking the tower. Rea
 - **Its memory.** See above.
 - **The dashboard.** A live view in the tower's tab of who joined and what they and their subagents are doing.
 
-A main a tower opened for a request reports to the sender and the tower when it is done, and the tower closes it with `boss_close_main` once nothing runs in it.
+A main a tower opened for a request owns that work. It sends no progress and no done report, and it closes itself with `boss_wrap`. It writes back only to return the work, to ask what the sender alone can answer, or to send a result the request asked for with `result: wanted`.
 
 ## The sb server
 

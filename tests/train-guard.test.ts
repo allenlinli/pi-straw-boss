@@ -1129,6 +1129,16 @@ test("the integrator's yard: every train todo is a forming, departing or opened 
 	assert.deepEqual(after.trains.map((t) => [t.code, t.status, t.session]), [[CODE, "opened", "sess-train-9"], ["2026-11-06-n", "forming", undefined]]);
 });
 
+test("the integrator's yard: a train todo that sb completed at the departure is an opened train at once, with its session (docs/specs/2026-12-23-car-settle.md)", async () => {
+	const r = rig({ main: true, train: false });
+	await r.create(trainTodo());
+	await r.update(1, "in_progress");
+	const tasks = r.list.tasks.map((t) => ({ ...structuredClone(t), status: "completed", handedOver: { to: `train:${CODE}`, receipt: "opened as session sess-train-9", line: "train 1106m", at: "2026-11-07T08:40:00Z" } }));
+	r.emit("todo:changed", { v: 1, sessionId: SESSION_ID, tasks });
+	const yard = JSON.parse(readFileSync(r.yardFile, "utf8")) as { trains: { code: string; status: string; session?: string }[] };
+	assert.deepEqual(yard.trains.map((t) => [t.code, t.status, t.session]), [[CODE, "opened", "sess-train-9"]]);
+});
+
 // ---- off, and the whole thing through the extension
 
 test("the sidebar's step token: the current step's glyph and kind, at most 24 characters", async () => {

@@ -92,7 +92,7 @@ test("call_peer delivers the landing and the question only within the project, a
 	const i = await tab("i", 1, "acme", "integrator"), other = await tab("other", 2, "elsewhere"), a = await tab("a", 3);
 	await i.tool("boss_rename", { name: "integ acme" });
 	const prompt = (await i.run())["straw-boss"];
-	assert.match(prompt, /every landing and on request.*call_peer.*releaser/);
+	assert.match(prompt, /sb sends the releaser each landing.*On request.*call_peer.*releaser/);
 	await change(other);
 	const message = "app: web; version: v1; ws01 deployment ID: d12; cars: head; tickets: A-1; holds: none";
 	const notify = () => i.tool("call_peer", { to: "releaser", message });

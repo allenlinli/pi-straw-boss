@@ -4,8 +4,11 @@ import { localeOf, type Locale } from "./locale.ts";
 import type { Kit } from "./state.ts";
 import { todosOf } from "./items.ts";
 import { snapshotScan } from "./todo.ts";
+import { SENDER_KEYS } from "./train/accept.ts";
 import type { CarFact } from "./train/carfacts.ts";
 import { slipsInText } from "./train/cars.ts";
+import { owesCarry } from "./carry.ts";
+import { createCarTodos, type SessionCarTodos } from "./cartodo.ts";
 import { callServer, type ServerCall } from "./server-call.ts";
 
 // A session's car rows (docs/specs/2026-11-28-car-rows.md): it asks the sb server every 15 s for the facts of the cars it coordinates or received (`cars-rows`), remembers the slips it sent that no integrator has received
@@ -33,6 +36,8 @@ export interface CarRowsDeps {
 	/** Between two asks of the server; 0 asks only on `refresh` (tests). */
 	every?: number;
 	held?: Map<string, SentSlip[]>;
+	/** The session's todos that went with cars (cartodo.ts): moved with each answer. */
+	todos?: SessionCarTodos;
 }
 
 export function registerCarRows(d: CarRowsDeps) {
@@ -65,13 +70,14 @@ export function registerCarRows(d: CarRowsDeps) {
 	/** Asks the server once: a slip whose car it holds is forgotten, and a slip 15 minutes old that it still does not hold is told to the model, once. A server that does not answer changes nothing. */
 	async function look(): Promise<void> {
 		if (!d.enabled() || !d.me()) return;
-		const reply = await d.call({ cmd: "cars-rows", session: d.me() }).catch(() => undefined);
+		const reply = await d.call({ cmd: "cars-rows", session: d.me(), ...d.todos?.question() }).catch(() => undefined);
 		if (!reply?.ok || !Array.isArray(reply.cars)) return;
 		facts = reply.cars as CarFact[];
 		const now = d.now();
 		answered = now;
 		const heads = new Set(facts.map((f) => `${f.app}\n${f.head}`)), keep = sent().filter((s) => !heads.has(`${s.app}\n${s.head}`) && now - s.at < KEEP_SENT_MS);
 		held.set(d.me(), keep);
+		await d.todos?.answered(reply);
 		for (const s of keep) {
 			if (s.reminded !== undefined || now - s.at < REMIND_MS) continue;
 			// A busy pi queues follow-ups. Keep the slip here instead: a later poll may see its receipt before pi can read the reminder.
@@ -91,6 +97,7 @@ export function registerCarRows(d: CarRowsDeps) {
 	});
 	d.pi.on("session_start", (_e, c) => {
 		ctx = c;
+		d.todos?.restarted();
 		if (every <= 0) return;
 		if (timer) clearInterval(timer);
 		void refresh();
@@ -104,6 +111,12 @@ export function registerCarRows(d: CarRowsDeps) {
 		/** `/boss cars`: asks the server first, so the text is the newest. */
 		async text(): Promise<string> { await refresh(); return carsText(rows(), todos(), d.me(), d.lang(), d.now()); },
 		answered: () => answered,
+		/** The heads of this session's cars that ride or landed, when the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
+		async rides(): Promise<ReadonlySet<string> | undefined> {
+			const reply = d.me() ? await d.call({ cmd: "cars-rows", session: d.me() }).catch(() => undefined) : undefined, takes = reply?.ok ? reply.takes : undefined;
+			if (!Array.isArray(takes) || !SENDER_KEYS.every((k) => takes.includes(k))) return undefined;
+			return new Set((Array.isArray(reply!.cars) ? (reply!.cars as CarFact[]) : []).filter((f) => f.phase !== "returned" && f.phase !== "dropped").map((f) => f.head));
+		},
 	};
 }
 export type CarRows = ReturnType<typeof registerCarRows>;
@@ -112,8 +125,10 @@ export type CarRows = ReturnType<typeof registerCarRows>;
 export function carRowsOf(kit: Kit, enabled: () => boolean): CarRows {
 	const { pi, cfg } = kit;
 	let lang: { at: number; value: Locale } | undefined;
+	const call: ServerCall = cfg.server ? callServer(cfg.env, kit.guiDir) : async () => undefined, scan = snapshotScan();
+	const todos = createCarTodos({ pi, me: kit.me, call, importing: () => owesCarry(kit.guiDir, kit.me(), cfg.now()), snapshot: () => { try { return scan(kit.s.branch()); } catch { return undefined; } }, say: (text) => kit.tell(text, "warning") });
 	return registerCarRows({
-		pi, me: kit.me, enabled: () => !kit.s.isTower && enabled(), call: cfg.server ? callServer(cfg.env, kit.guiDir) : async () => undefined, branch: () => kit.s.branch(), now: cfg.now,
+		pi, me: kit.me, enabled: () => !kit.s.isTower && enabled(), call, todos, branch: () => kit.s.branch(), now: cfg.now,
 		lang: () => (lang && cfg.now() - lang.at < 30_000 ? lang.value : (lang = { at: cfg.now(), value: localeOf(cfg.env, kit.guiDir) }).value),
 	});
 }

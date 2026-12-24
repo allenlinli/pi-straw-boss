@@ -91,7 +91,8 @@ export function drawTodos(view: HTMLElement, list: Todo[] | null | undefined, at
 	ol.replaceChildren(...list.map((t) => {
 		const row = Object.assign(document.createElement("li"), { textContent: t.subject, className: t.status });
 		if (t.points !== undefined) row.append(" ", Object.assign(document.createElement("small"), { textContent: m.todos_points({ points: t.points }) }));
-		const e = t.evidence, detail = [t.anchor && m.todos_anchor({ anchor: t.anchor }), e && m.todos_recorded({ run: [e.command, e.result, e.sha, new Date(e.at).toLocaleString()].filter(Boolean).join(" · ") }), t.spend && spentLine(t.spend)].filter(Boolean).join("\n");
+		if (t.riding && t.handed) row.append(" ", Object.assign(document.createElement("small"), { textContent: m.todos_handed({ line: t.handed }) }));
+		const e = t.evidence, detail = [t.handed && m.todos_handed({ line: t.handed }), t.anchor && m.todos_anchor({ anchor: t.anchor }), e && m.todos_recorded({ run: [e.command, e.result, e.sha, new Date(e.at).toLocaleString()].filter(Boolean).join(" · ") }), t.spend && spentLine(t.spend)].filter(Boolean).join("\n");
 		if (detail) { row.title = detail; row.setAttribute("aria-description", detail); }
 		return row;
 	}));

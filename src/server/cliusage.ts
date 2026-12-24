@@ -24,6 +24,7 @@ export const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout S
        cli.mjs train clear --project P --train CODE (--lane APP | --target NAME) --reason TEXT
        cli.mjs train end --project P --train CODE --outcome landed|none --reason TEXT --evidence TEXT [--commit SHA]   (a stale train; --commit with landed, then lists the cars its integrator sets landed)
        cli.mjs train archive [--off | --on] [--json]   (the archive of finished trains; --off stops it and puts every train back, before you install a version older than the archive)
+       cli.mjs train waits [--json]   (what the first start of this version does with the todos that wait on a car or a train, by main; writes nothing)
        cli.mjs prompt --workspace ID [--state-dir DIR]   (the tower prompt of a standing pane: the server types it)
        cli.mjs pool post | run | claim | done | return | renew | list …   (the work pool: cli.mjs pool for its usage)
        cli.mjs capacity load | waits [--since 24h] [--json]   (the load monitor's samples: hourly load and memory, hours per level, admission waits)

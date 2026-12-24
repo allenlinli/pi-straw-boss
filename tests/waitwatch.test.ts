@@ -11,6 +11,7 @@ import { closeoutPath, writeCloseout } from '../src/closeout.ts';
 import { recordPath, rolesDir } from '../src/roles.ts';
 import { writeHeir } from '../src/carry.ts';
 import { emptyCar } from '../src/train/cars.ts';
+import { whereAt } from './where.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
 
 const waiter = '01a253b4', other = '01a245c4', successor = '01aa0000';
@@ -52,6 +53,25 @@ test('12/10: each landing of another coordinator’s car wakes #38 once, includi
 	w.end(1, 'landed'); await watch.kick();
 	assert.deepEqual(w.told.map(t => t.to), [waiter, successor]); assert.match(w.told[1]!.text, /car:a2e6a6c1e.*2 of 2.*clear waitsOn/);
 	await createPoolWatch(w.deps).tick([], [{ ...w.cap, session: successor }]); assert.equal(w.told.length, 2);
+});
+test('car settle: a session that clears its waits on landed cars itself is not told of a landing, but of a return as before', async () => {
+	const w = rig(), watch = createPoolWatch({ ...w.deps, settles: id => id === waiter });
+	w.end(0, 'landed'); w.end(1, 'returned');
+	await watch.tick([], [w.cap]);
+	assert.deepEqual(w.told.map(t => t.to), [waiter]);
+	assert.match(w.told[0]!.text, /car:a2e6a6c1e.*returned/);
+	await createPoolWatch(w.deps).tick([], [w.cap]);
+	assert.match(w.told.at(-1)!.text, /car:817d7ebf1.*landed/, 'and is told when it stops doing so');
+});
+test('car settle: a todo whose list is gone with it handed over tells what waits on it by its cars; one whose list still lives by that list', async () => {
+	const uid = 't_zyxwvutsrq', at = '2026-12-24T00:00:00Z';
+	for (const [fate, live, said] of [['rides', false, undefined], ['landed', false, /#38 waits on todo:t_zyxwvutsrq: landed/], ['back', false, /#38 waits on todo:t_zyxwvutsrq: returned: gate red \(branch fix/], ['back', true, undefined], ['landed', true, /: landed/]] as const) {
+		const w = rig(), watch = createPoolWatch({ ...w.deps, todoFate: ref => ref === uid ? { where: whereAt(fate, at), holder: other } : undefined });
+		const caps = [{ ...w.cap, waits: [{ ...w.cap.waits[0]!, links: [`todo:${uid}`] }] }, ...(live ? [{ ...w.cap, session: other, waits: [] }] : [])];
+		await watch.tick([], caps); await watch.tick([], caps);
+		assert.equal(w.told.length, said ? 1 : 0, JSON.stringify([fate, live]));
+		if (said) assert.match(w.told[0]!.text, said);
+	}
 });
 test('train end, pool state, closed todo by id and uid are proofs; ticket, release and missing todos stay open', async () => {
 	const w = rig(), watch = createPoolWatch(w.deps), code = '2026-12-09-a';

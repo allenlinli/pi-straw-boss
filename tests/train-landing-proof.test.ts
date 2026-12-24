@@ -98,6 +98,7 @@ for (const as of ["train", "carrier", "ended"] as const) test(`${as}: every desi
 	await assert.rejects(land(), /ws04/); untouched();
 	publish(w, both()); await land();
 	assert.deepEqual(w.book.pending().map(p => p.entry.state), ["received", "landed"]);
+	assert.deepEqual(w.book.pending().at(-1)!.entry.verified, ["ws01", "ws04"], "the landing keeps which targets showed the version, for the releaser (landingword.ts)");
 });
 
 test("old round, wrong writer, prose, newer failure, void, redeploy or rollback cannot stand for a current pass", async () => {

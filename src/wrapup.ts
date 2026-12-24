@@ -17,7 +17,7 @@ import type { Reach } from "./reach.ts";
 import { noteLedger } from "./server/ledger.ts";
 import type { Control } from "./closemain.ts";
 import { dropWrapped, markWrapped } from "./roles.ts";
-import { ENTRY, type Kit } from "./state.ts";
+import { bossWrote, ENTRY, type Kit } from "./state.ts";
 import { createProbe, type ProbeDeps } from "./stillruns.ts";
 
 // Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md): a nudge is not permission to wrap. Only boss_wrap reports and closes.
@@ -29,7 +29,7 @@ export const idleClock = (now: () => number, idleMs = IDLE_MS) => clockOf(now, i
 
 export interface WrapDeps extends ProbeDeps {
 	here: Here;
-	reach: Pick<Reach, "callTower" | "send" | "read">;
+	reach: Pick<Reach, "callTower" | "read">;
 	flushMoves(cwd: string): string;
 	closeSelf(keepPane: boolean, normal?: NormalEnd): string | undefined;
 	duty(): string;
@@ -72,35 +72,36 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (s.closing) return "This session is already closing";
 		if (!text || text.length > SUMMARY_MAX) return `summary is required: one paragraph of 1 to ${SUMMARY_MAX} characters`;
 	};
-	const finish = async (text: string, auto: boolean, unattended = false, cleanup?: string, delivery?: WrapDelivery) => {
+	const finish = async (text: string, auto: boolean, unattended: boolean | "tower" = false, cleanup?: string, delivery?: WrapDelivery) => {
 		const { saved, command } = delivery ?? {};
-		const line = `${name()} (session ${me()}) wrapped up, ${delivery?.lead ? "the project lead requesting a clean wrap" : unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
-		try { await d.reach.callTower(line, undefined, false, "milestone"); } catch (error) {
+		const line = `${name()} (session ${me()}) wrapped up, ${delivery?.lead ? "the project lead requesting a clean wrap" : unattended === "tower" ? "its work done" : unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
+		try { await d.reach.callTower(line, undefined, false, "milestone", { wrapped: true }); } catch (error) {
 			const retry = saved ? `${saved} Retry ${command ? "/boss wrap save with the same summary" : "the same request"}.` : `Try ${command ? "/boss wrap" : "boss_wrap"} again later.`;
 			return reply(`The tower did not take the wrap-up milestone (${(error as Error).message}): nothing closed. ${retry}`, { wrapped: false });
 		}
 		const sent = (reason: string) => reply(`Milestone sent to the tower, but the session did not close: ${reason}. ${saved ?? ""} Resolve the blocker and use /boss close; do not send the milestone again.`, { wrapped: false });
 		try {
+			if (unattended === "tower" && !towers()) throw new Error("the boss is writing in this pane");
 			delivery?.accepted();
 			if (delivery) await delivery.verify();
 			// Only a main whose milestone was accepted may be closed by the tower or standing main.
 			pi.appendEntry(ENTRY, { wrapped: (s.saved.wrapped = cfg.now()) });
 			if (s.file) try { markWrapped(guiDir, s.file, s.saved.wrapped); } catch { /* the entry above keeps it for the next record this session writes */ }
 			try { d.control?.register(); } catch { /* no pi-intercom channel: the close is asked and goes unanswered, and says so */ }
-			const opener = s.openedBy && !s.openedBy.includes(":") ? s.openedBy : undefined;
-			const told = opener ? (await d.reach.send(opener, line).catch(() => ({ status: "failed" }))).status === "sent" : undefined;
-			if (opener && delivery) await delivery.verify();
 			const refused = d.closeSelf(false, "wrap"); // a normal end: no close-out (closing.ts)
 			if (refused) throw new Error(refused);
 			const closing = command ? ". This pane is closing." : ": your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.";
-			return reply(`Wrapped up: the tower has your summary${opener ? (told ? ", and so does the session that asked for this main" : `; the session that asked for this main (${opener}) did not take it`) : ""}${closing}${cleanup ? `\n${cleanup}` : ""}`, { wrapped: true, ...(auto && { auto }) });
+			return reply(`Wrapped up: the tower has your summary${closing}${cleanup ? `\n${cleanup}` : ""}`, { wrapped: true, ...(auto && { auto }) });
 		} catch (error) {
 			if (s.saved.wrapped) dropWrapped({ pi, s, guiDir });
 			return sent((error as Error).message);
 		}
 	};
 
-	const flow = wrapFlow(kit, { ...d, probe, name, refusal, finish, approval: lead.approval, hold: (refused) => { nudge.clock.hold(); if (refused) lead.hold(); } });
+	/** Text he typed and has not sent: closing now would lose it. */
+	const drafting = () => { try { return s.hasUI && !!s.ui?.getEditorText().trim(); } catch { return false; } };
+	const towers = () => !!s.openedBy && !s.openedBy.startsWith("link:") && !bossWrote(s) && !drafting();
+	const flow = wrapFlow(kit, { ...d, probe, name, refusal, finish, towers, approval: lead.approval, hold: (refused) => { nudge.clock.hold(); if (refused) lead.hold(); } });
 	let closer = false, wrapping = false;
 	const wrap = async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal) => {
 		if (wrapping) throw new Error("A wrap is already in progress");

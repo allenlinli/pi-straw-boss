@@ -18,6 +18,7 @@ import { callTowerTool, prepareTowerCall } from "./link/waitcall.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { prepareMain, residentFacts } from "./host/main-model.ts";
 import { INTEGRATOR } from "./integrator.ts";
+import { capTasksOf } from "./capacity.ts";
 import { foldName } from "./namefold.ts";
 import { opener } from "./opener.ts";
 import { handoff as deliverHandoff, type Delivery } from './transfer/handoff.ts';
@@ -26,13 +27,14 @@ import { closedOutLines } from "./closeout.ts";
 import { leadAsk } from "./lead.ts";
 import type { Reach } from "./reach.ts";
 import type { ServerLook } from "./server-look.ts";
-import type { Kit } from "./state.ts";
+import { bossWrote, type Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { handoverSnapshot, owesList, writeHandoverTodos } from "./handovertodo.ts";
 import { manualWaits } from './transfer/waits.ts';
 import { ticketHandoff } from "./teamwork.ts";
 import { integrationOff } from "./trainswitch.ts";
 import { isRoleLabel, trainLabel } from "./trainrole.ts";
+import { slipsOf } from "./sliptodo.ts";
 import { trustDir } from "./trust/files.ts";
 import { slotOf } from "./server/record.ts";
 import { noteLedger } from "./server/ledger.ts";
@@ -82,13 +84,13 @@ export const reviveParameters = () => Type.Object({
 });
 
 /** `boss_close_main` (docs/specs/2026-11-23-tower-close-panes.md): its description and parameters, the same for a tower session and a tower run (runmode.ts proxies the latter to the server). */
-export const CLOSE_DESCRIPTION = "Close a main, or a dead agent pane, of your workspace. main: ask the main to quit as /boss close would, so its pane closes: a main you opened with boss_open_main (after its done report, unless it waits for a boss decision), a main that handed over with boss_handover once its successor is live, or a main that sent its boss_wrap milestone, whoever opened it. Refused while it has a running turn, a queued message, an open dialog, a monitor, or a subagent; try again later. A main the boss opened that has not handed over, and a standing main that has not, are refused: only the boss closes them. pane: close an agent pane whose pi is gone (a bare shell, no session), the pane alone (Herdr closes a tab it empties); never a live pi, a tower's pane, or one being opened or revived. Neither: list the dead agent panes.";
+export const CLOSE_DESCRIPTION = "Close a main, or a dead agent pane, of your workspace. main: ask the main to quit as /boss close would, so its pane closes: a main you opened with boss_open_main (it closes itself when it wraps: only when that failed), a main that handed over with boss_handover once its successor is live, or a main that sent its boss_wrap milestone, whoever opened it. Refused while it has a running turn, a queued message, an open dialog, a monitor, or a subagent; try again later. A main the boss opened that has not handed over, and a standing main that has not, are refused: only the boss closes them. pane: close an agent pane whose pi is gone (a bare shell, no session), the pane alone (Herdr closes a tab it empties); never a live pi, a tower's pane, or one being opened or revived. Neither: list the dead agent panes.";
 export const closeParameters = () => Type.Object({
 	main: Type.Optional(Type.String({ description: "The main's intercom name or session id." })),
 	pane: Type.Optional(Type.String({ description: "A dead agent pane's Herdr id (as the list shows it, e.g. w1:p3)." })),
 });
 /** The tools the agent calls: what a joined session has (status, call_tower, broadcast, rename, promote), and the tower's boss_open_main. */
-export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, leaveFactory, priorityProof, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, accept, blockers, link, server, retryTower, towerCall, capFill, pair, waitAsk, bossAsk, topics, forks }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { mainDuty: MainDuty; leaveFactory?: (reason: string, to?: string) => Promise<string>; priorityProof?: (ticket: unknown) => string | undefined; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; accept?: Delivery['accept']; blockers?: Delivery['blockers']; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; /** The stale reminder's snoozes, and the board line a rename moves (capfill.ts). */ capFill: Pick<CapFill, "snooze" | "refresh">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4]; /** A promotion's topic proposal, and the topic a successor inherits (topicmain.ts). */ topics?: Pick<Topics, "propose" | "inherit">; /** The forks a successor takes over (forkmain.ts). */ forks?: { inherit(to: string, ctx?: unknown): Promise<string> } }) {
+export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, leaveFactory, priorityProof, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, accept, blockers, link, server, retryTower, towerCall, capFill, pair, waitAsk, bossAsk, topics, forks, rides }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { /** The heads of this session's cars that ride or landed, when the sb server takes the sender's own lines of a car slip (carrows.ts). */ rides: () => Promise<ReadonlySet<string> | undefined>; mainDuty: MainDuty; leaveFactory?: (reason: string, to?: string) => Promise<string>; priorityProof?: (ticket: unknown) => string | undefined; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; accept?: Delivery['accept']; blockers?: Delivery['blockers']; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; /** The stale reminder's snoozes, and the board line a rename moves (capfill.ts). */ capFill: Pick<CapFill, "snooze" | "refresh">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4]; /** A promotion's topic proposal, and the topic a successor inherits (topicmain.ts). */ topics?: Pick<Topics, "propose" | "inherit">; /** The forks a successor takes over (forkmain.ts). */ forks?: { inherit(to: string, ctx?: unknown): Promise<string> } }) {
 	const tool = <P extends TSchema>(name: string, description: string, parameters: P, body: (params: Static<P>, signal?: AbortSignal, ctx?: ExtensionContext, id?: string) => Promise<{ text: string; details?: unknown }>) =>
 		pi.registerTool({
 			name, label: name, description, parameters, ...(name === "call_tower" ? { prepareArguments: (args: unknown) => prepareTowerCall(args) as Static<P> } : {}),
@@ -111,7 +113,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 	/** A handover of this main under way (RVR-F006): set before the successor's tab is made, so a second call in parallel is refused before either await. */
 	return {
 		addNetTools() {
-			callTowerTool(tool, Boolean(towerCall || role() === "tower"), callTower, link, bossAsk);
+			callTowerTool(tool, Boolean(towerCall || role() === "tower"), callTower, link, bossAsk, towerCall ? undefined : slipsOf({ rides, todos: () => capTasksOf(snapshotOfBranch(s.branch())), me }));
 			// Mains read their workspace's waits; a remote turn stays in its senders' scope. `towers` and review threads describe this device only.
 			tool("board_read", "Mains, pool, waits. Query by name/topic/ticket/repo; detail by name/session/handle. Ticket alone: owners. Remote: peer reports, never the boss's instruction. Chatters see towers only.",
 				Type.Object({
@@ -260,7 +262,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 						} catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
 						const next = await deliverHandoff({ pi, s, guiDir, me, cfg }, {
 							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next),
-						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}) });
+						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), ...(bossWrote(s) && { bossWrote: true as const }) });
 						let unled = "";
 						const seat = s.lead;
 						try { mainDuty.passLead(next.main); } catch (error) { // the handover is committed: the rest of it goes on
@@ -288,12 +290,12 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		// Tower only. The tower runs no commands: this is its one way to start work, in a new tab of its own workspace.
 		addOpenMain() {
 			const open = towerOpener();
-			tool("boss_open_main", "Open a new main for an unowned request in a new tab here. Optional model: exact authenticated provider/model-id, without role. Pass a fork's model and thinking unchanged. Does not ask the boss and does not take focus. Opens at most one main per request; when it fails, tell the sender. The main reports its outcome to the sender and to you; close it with boss_close_main after its done report. With duty standing it tells the sender once, sends no done report, and is closed only by the boss: do not close it.",
+			tool("boss_open_main", "Open a new main for an unowned request in a new tab here. Optional model: exact authenticated provider/model-id, without role. Pass a fork's model and thinking unchanged. Does not ask the boss and does not take focus. Opens at most one main per request; when it fails, tell the sender. The work is the main's then: it reports to nobody (a `result: wanted` line in the request asks for the result) and closes itself when it wraps. With duty standing it tells the sender once and is closed only by the boss: do not close it.",
 				Type.Object({
 					model: Type.Optional(Type.String()), thinking: arg("Fixed level with model only."),
 					request: Type.Optional(Type.String({ description: "The sender's request exactly as it reached you, with every boss decision it quotes kept verbatim. Not needed with forward or pool." })),
 					forward: Type.Optional(Type.String({ description: "Tower run: the [event id: <id>] of a work event (as tower_reply forward). The code posts its text as a pool item and the new main takes it first; request is then not needed." })),
-					sender: Type.String({ description: "The intercom name or session id of the session that made the request; the new main reports back to it. For a request from a teammate's device (an ally run): the message header's id= value as it stands (it reads link:<device id>)." }),
+					sender: Type.String({ description: "The intercom name or session id of the session that made the request. For a request from a teammate's device (an ally run): the message header's id= value as it stands (it reads link:<device id>)." }),
 					label: Type.Optional(Type.String({ description: "A short label for the new tab. A train's tab is named by its code, an integrator's by its project, whatever label is given." })),
 					role: Type.Optional(Type.Union([Type.Literal("train"), Type.Literal("integrator")], { description: "\"train\": open a train on an integrator's manifest (the request, verbatim: it must carry project: and code:) in a tab of its own. A train counts against the project's maxTrains, not against the two mains, and has no per-sender limit. \"integrator\" (a run of the sb server only): a car slip goes to its project's one integrator. Give the slip as it came as the request and the session that sent it as the sender; the code finds the call_tower (why=shared) it came in among the messages this run took, reads the project from the checkout's apps.json, finds the project's integrator or opens it as this tower's own main (kind integrator, outside the two mains and the sender's one), and forwards the slip as its sender wrote it, stamped with that sender; where the project already runs integrators of its own it opens nothing and answers with their names and the event id to forward with (tower_reply, forward). Omit it for a main." })),
 					project: Type.Optional(Type.String({ description: "Local tower run dispatch: absolute Git checkout root (~/ allowed). Use it to choose among topic repos. It must match a route or existing item. The result reports cwd. With role \"integrator\": project name checked against apps.json integration.project or the repository name." })),
@@ -311,7 +313,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					const { kept: _kept, modelLine, ...opened } = await open({ ...input, ...launch, request: input.request }); // what a train went on stays in the opener (its ledger)
 					const text = opened.train
 						? opened.repeated ? `A train was already opened for this request (tab ${opened.tab}); nothing new opened.` : `Opened tab ${opened.tab} with ${trainLabel(opened.train.code)} (session ${opened.main}) and handed it the manifest. It reports to you; close it with boss_close_main after its milestone report.`
-						: opened.repeated ? `A main was already opened for this request (tab ${opened.tab}); nothing new opened.` : input.duty === "standing" ? `Opened tab ${opened.tab} with a standing main (session ${opened.main}) and handed it the request. It tells ${opened.sender} once and sends no done report; do not close it, only the boss does.` : `Opened tab ${opened.tab} with a main agent (session ${opened.main}) and handed it the request. It reports to ${opened.sender} and to you.`;
+						: opened.repeated ? `A main was already opened for this request (tab ${opened.tab}); nothing new opened.` : input.duty === "standing" ? `Opened tab ${opened.tab} with a standing main (session ${opened.main}) and handed it the request. It tells ${opened.sender} once and sends no done report; do not close it, only the boss does.` : `Opened tab ${opened.tab} with a main agent (session ${opened.main}) and handed it the request. The work is its own now: no report comes, and it closes itself when it wraps.`;
 					return { text: text + (opened.cwd ? `\ncwd: ${opened.cwd}` : "") + (modelLine ? `\n${modelLine}` : "") + warning, details: opened };
 				});
 		},

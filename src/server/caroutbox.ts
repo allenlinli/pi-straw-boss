@@ -1,5 +1,6 @@
 import { endOf, noticeStatus, type CarFile, type CarView, type NoticeRecord, type StateEntry, type StateNotice } from "../train/cars.ts";
 import type { Unconfirmed } from "./carkeep.ts";
+import { stillOwes } from "./cartodos.ts";
 
 interface Pending { project: string; name: string; file: CarFile; entry: StateEntry; notice?: StateNotice }
 interface Source { file: CarFile; notice?: NoticeRecord }
@@ -19,8 +20,8 @@ export function pendingNotices(cars: ReadonlyMap<string, ReadonlyMap<string, Sou
 	for (const { project, key, delivery } of history) {
 		if (!delivery) continue;
 		const entry = endOf(delivery.file)!;
-		if (noticeStatus(delivery.notice, entry.state).kind !== "pending") continue;
-		const notice = delivery.notice.states[entry.state];
+		const notice = delivery.notice.states[entry.state], settled = notice?.deliveredAt ?? notice?.recordedAt ?? notice?.escalatedAt;
+		if (settled || (notice?.waivedAt && !stillOwes({ project, key, ...delivery }))) continue;
 		out.push({ project, name: key, file: delivery.file, entry, ...(notice ? { notice } : {}) });
 	}
 	return out.sort((a, b) => a.entry.at.localeCompare(b.entry.at));

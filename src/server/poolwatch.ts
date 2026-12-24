@@ -6,7 +6,7 @@ import { closeoutOf } from "../closeout.ts";
 import { heldHere } from "../hold.ts";
 import { lineageHead, posterLineages } from "../pool/lineage.ts";
 import { dueMoves, sweepMoves } from "../pool/post.ts";
-import { type Away, claimable, closedText, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
+import { type Away, type Claim, claimable, closedText, DEAD_HOLD_MS, droppedText, takenBackText, urgentProven, heldText, type HolderFacts, isJobClaim, isScript, type Item, leaseVerdict, nextDue, offerKey, offerRound, offerText, pickOffer, type PoolMain, unplaceableText, WAITS_EVERY_MS, waitsText, waitsWhy } from "../pool/rule.ts";
 import { mayOfferReceived, type ReceivedCheck } from "../pool/target.ts";
 import { claimFile, finishItem, lockWait, poolEnabled, poolKey, purgeItems, readPools, returnItem, returnUnheld, updateItem } from "../pool/store.ts";
 import { poolRound, type PoolRound } from "../pool/round.ts";
@@ -17,10 +17,13 @@ import { idOfFile } from "../stragglerscan.ts";
 import { fromJournal } from "../todo/journal.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
 import { poolSent } from './poolsent.ts';
+import { ridingLinks } from "../todo/handed.ts";
 import { createWaitWatch, type WaitDeps } from './waitwatch.ts';
 import { revertDue, reverted } from "../link/pool.ts";
 import { dispatchLook, type LookHost } from "./dispatch.ts";
 import { endedElsewhere } from "../pool/bound.ts";
+import { endOf } from "../train/cars.ts";
+import { backWord, flying, holdsWork, inFlight, together, whereOf } from "./carplace.ts";
 import { ticketLook } from "./ticketwatch.ts";
 import { promotionWatch } from "./promotewatch.ts";
 
@@ -75,7 +78,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 	/** Whether code offers the item to a main: it covers the item's own targets; an item with none is offered to nobody (the project's tower decides). */
 	const offers = (session: string, it: Item) => ((x) => x.length > 0 && coversAll(session, x))(ownTargets(it));
 	/** The holder's state, read through its lineage head (§4, the lease table), and the journal it wrote. */
-	const holderOf = (it: Item, now: number): { facts: HolderFacts; file?: string } => {
+	const holderOf = (it: Item, now: number): { facts: HolderFacts; file?: string; copy?: Json } => {
 		const claim = it.claim!;
 		if (isJobClaim(claim.by)) return { facts: { kind: "handed", claim } }; // a link job's: its runner and its job exec end it, whatever its pid looks like from here
 		if (isScript(claim.by)) return { facts: { kind: "script", claim, pidAlive: pidAlive(claim.pid) } };
@@ -83,18 +86,42 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		if (live.has(head)) return { facts: { kind: head === claim.by ? "live" : "handed", claim } };
 		if (claim.opening !== undefined && now < claim.opening) return { facts: { kind: "handed", claim } }; // its main is still opening (review F007)
 		const rec = readRecords(d.stateDir).find((r) => idOfFile(r.record.file) === head)?.record, out = closeoutOf(d.stateDir, head)?.record, file = rec?.file ?? out?.main.file;
-		const completed = latestCopy(file, it.id, claim.n)?.status === "completed";
-		if (out) return { facts: { kind: "closedout", claim, completed, closeout: { at: out.at, taken: Boolean(out.taken), expired: Boolean(out.expired) } }, ...(file ? { file } : {}) };
-		if (rec) return { facts: { kind: "dead", claim, completed, deadSince: claim.deadSince ?? now }, ...(file ? { file } : {}) };
+		const copy = latestCopy(file, it.id, claim.n), completed = copy?.status === "completed", read = { ...(file ? { file } : {}), ...(copy ? { copy } : {}) };
+		if (out) return { facts: { kind: "closedout", claim, completed, closeout: { at: out.at, taken: Boolean(out.taken), expired: Boolean(out.expired) } }, ...read };
+		if (rec) return { facts: { kind: "dead", claim, completed, deadSince: claim.deadSince ?? now }, ...read };
 		return { facts: { kind: "closed", claim, completed } };
 	};
+	/** Where a claim's work is (carplace.ts): in the cars its copy or the claim names, and in every slip since the claim that carries its todo, answered or not. A holder that went away before its list recorded the receipt names no car. */
+	const placeOf = ({ uid, at }: Claim, cars: readonly string[]) => {
+		const slips = d.slips?.() ?? [], mine = uid === undefined ? [] : slips.filter((s) => holdsWork(s, uid) && (flying(s) || Date.parse(endOf(s.life!.file)?.at ?? "") >= at));
+		return together([...cars.map((l) => d.fate?.(l)), ...mine.map((s) => whereOf(s, slips))]);
+	};
 	async function lease(key: string, it: Item, now: number): Promise<void> {
-		const { facts, file } = holderOf(it, now), n = it.claim!.n, verdict = leaseVerdict(facts, now);
+		const n = it.claim!.n, carried = it.claim!.cars ?? [], place = placeOf(it.claim!, carried);
+		// Asked before its holder: from the receipt on the work is the train's, whoever is here.
+		if (inFlight(place)) return;
+		const { facts, file, copy } = holderOf(it, now), verdict = leaseVerdict(facts, now);
 		if ((facts.kind === "live" || facts.kind === "handed") && it.claim!.deadSince !== undefined) updateItem(d.stateDir, key, it.id, n, (x) => (({ deadSince: _d, ...c }) => ({ ...x, claim: c }))(x.claim!)); // seen live again: a later death gets its own 30 minutes (review F006)
 		if (facts.kind === "dead" && it.claim!.deadSince === undefined) updateItem(d.stateDir, key, it.id, n, (x) => ({ ...x, claim: { ...x.claim!, deadSince: now } }));
-		if (verdict === "held") return;
-		const copy = latestCopy(file, it.id, n);
-		if (verdict === "done") {
+		const gone = facts.kind === "dead" || facts.kind === "closed" || facts.kind === "closedout", cars = !gone ? [] : copy && copy.status !== "deleted" ? ridingLinks(copy) : carried;
+		// Its holder is gone: the item is done with the last landing, and open again when a car came back. One that only died may be on its way back to its todo.
+		const where = gone ? placeOf(it.claim!, cars) : undefined, landed = where?.is === "landed";
+		if (inFlight(where)) return;
+		/** The copy as it goes back to the pool, with what became of its car. */
+		const noted = (line: string) => ({ ...(copy ?? { ...it.task, status: "deleted" }), description: [copy?.description ?? (it.dispatch ? undefined : it.task.description), `sb: ${line}.`].filter(Boolean).join("\n\n") });
+		if (cars.length && !landed) {
+			if (facts.kind === "dead" && now - facts.deadSince < DEAD_HOLD_MS) return;
+			const why = !where ? `nothing here says how ${cars.join(", ")} ended: look whether it landed` : `its car came back after its holder closed: ${backWord(where)}`;
+			if (returnItem(d.stateDir, key, it.id, { n, now, why, copy: noted(why) })) d.log("pool-returned", { item: it.id, why: !where ? "its car is unknown" : "its car came back" });
+			return;
+		}
+		// A live holder's list settles its copy itself, unless the copy is no longer there: tidied away, or left behind by a rotation.
+		if (!gone && carried.length && place?.is === "landed" && now - place.at >= DEAD_HOLD_MS) {
+			finishItem(d.stateDir, key, it.id, { n, now, evidence: undefined });
+			return d.log("pool-done", { item: it.id, by: it.claim!.by.slice(0, 8) });
+		}
+		if (verdict === "held" && !landed) return;
+		if (verdict === "done" || landed) {
 			const sha = (Array.isArray(copy?.evidence) ? copy.evidence : []).filter((e: Json) => e?.result === "pass" && typeof e.sha === "string").map((e: Json) => e.sha as string).at(-1);
 			finishItem(d.stateDir, key, it.id, { n, now, ...(sha ? { sha } : {}), evidence: copy?.evidence });
 			return d.log("pool-done", { item: it.id, by: it.claim!.by.slice(0, 8) });
@@ -105,7 +132,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			return;
 		}
 		const why = facts.kind === "live" ? "not imported in 30 min" : facts.kind === "script" ? "its script ended or its lease ran out" : facts.kind === "dead" ? "its holder died and was not revived in 30 min" : facts.kind === "closedout" ? "its holder was closed for good and nobody took its work" : "its holder closed";
-		if (!returnItem(d.stateDir, key, it.id, { n, now, ...(facts.kind === "closedout" && { closeout: true }), why: file && !copy && facts.kind !== "live" && facts.kind !== "script" ? `${why} (copy unreadable)` : why, ...(copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}), ...(facts.kind === "live" ? { unlessImported: true as const } : {}), ...(facts.kind === "closed" && releasesOnClose(it) ? { release: true as const } : {}) })) return;
+		if (!returnItem(d.stateDir, key, it.id, { n, now, ...(facts.kind === "closedout" && { closeout: true }), why: file && !copy && facts.kind !== "live" && facts.kind !== "script" ? `${why} (copy unreadable)` : why, ...(where ? { copy: noted(`its car came back: ${backWord(where)}`) } : copy ? { copy } : {}), ...(it.kind === "standing" ? { due: nextDue(it, now, "returned") } : {}), ...(facts.kind === "live" ? { unlessImported: true as const } : {}), ...(facts.kind === "closed" && releasesOnClose(it) ? { release: true as const } : {}) })) return;
 		d.log("pool-returned", { item: it.id, why });
 	}
 	/** Whether the holder's latest copy of its claim is completed (the lease's read): that holder closed the ticket itself (§13.3). */

@@ -103,6 +103,25 @@ async function main(o: { watches?: unknown[]; teamWork?: boolean; entries?: { cu
 	return { m, r, moves, handoff, runtime: piRuntime(m, { moves }) };
 }
 
+test("F008 a main a tower opened stays the boss's after a rotation once he wrote in it: its wrap asks him, and closes by itself only when he never did", async () => {
+	for (const typed of [undefined, "here", "before an earlier rotation"]) {
+		await world.tower("tower-wA", "wA:t9", "wA:p9").start();
+		const m = world.agent({ id: "main-1", name: "footer", pane: "wA:p1", tab: "wA:t1", env: { STRAW_BOSS_ROLE: "main" }, deps: { ask: async (q: Record<string, unknown>) => (q.cmd === "watch-list" ? { ok: true, watches: [] } : { ok: false, error: "not in this test" }) }, ...(typed?.startsWith("before") ? { entries: [{ customType: "straw-boss", data: { bossWrote: true } }] } : {}) });
+		world.herdr.pane("wA:p1").tokens = { ...world.herdr.pane("wA:p1").tokens, sb_open_main: "1", sb_opened_by: "asker-1" };
+		m.file = join(mkdtempSync(join(tmpdir(), "psb-rotate-s-")), "2026-11-30T00-00-00-000Z_main-1.jsonl");
+		await m.start();
+		await world.quiet();
+		if (typed === "here") m.transcript.push({ type: "message", message: { role: "user", content: "also look at the footer" } } as never);
+		const handoff = join(mkdtempSync(join(tmpdir(), "psb-rotate-h-")), "handoff.md"), runtime = piRuntime(m);
+		writeFileSync(handoff, "# Handoff\n- goal: the footer\n");
+		await rotate(m, { handoff, reason: "context is full" });
+		const next = runtime.next()!, said = await next.tool("boss_wrap", { summary: "Shipped MP-3." }).then(textOf, (error: Error) => error.message);
+		assert.match(said, typed ? /no terminal to ask the boss in/ : /Wrapped up: the tower has your summary/);
+		await world.stopAll();
+		world = new World();
+	}
+});
+
 test("a rotation replaces the session in its own pane: the new id is the tab's main under the old name and kind, its first message names the import and the handoff, and the old record is marked", async () => {
 	const { m, handoff, runtime } = await main();
 	assert.equal((await m.call("todo", { action: "create", tasks: [{ subject: "spec", anchor: "npm run check" }, { subject: "code", anchor: "npm test" }] })).isError, false);

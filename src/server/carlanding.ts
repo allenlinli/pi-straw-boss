@@ -6,6 +6,7 @@ import { type BoardEnd, boardPath, endOf as boardEnd, readBoard, readEnd } from 
 import { type CarState, endOf, landedWord, type Setter, type StateEntry } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
 import { TRAIN_KEEP_MS } from "./carkeep.ts";
+import type { Departure } from "./cartodos.ts";
 import { holderOf, type ReceiptLife } from "./carretake.ts";
 import { type BookDeps, type Look, type PaneFacts, type TrainRecord, refusal } from "./carcontext.ts";
 import { blankUser, firstLine, withBase } from "./carmirror.ts";
@@ -135,7 +136,7 @@ export class CarLanding {
 	/** A train the tower opened. The first note of a code is kept: a repeated open (the opener's ledger answers it) does not change what was read at the first. */
 	noteTrain(t: Omit<TrainRecord, "at">, replaces?: string): void {
 		const key = `${t.project}/${t.code}`, original = this.trains.get(key);
-		if (original) { if (replaces === original.session && original.integrator === t.integrator) Object.assign(original, { session: t.session, pane: t.pane }); return; }
+		if (original) { if (replaces === original.session && original.integrator === t.integrator) Object.assign(original, { session: t.session, pane: t.pane, reopened: iso(this.d.now()) }); return; }
 		this.trains.set(key, { ...t, heads: [...new Set(t.heads)].slice(0, 64), at: iso(this.d.now()) });
 		if (t.url && !this.remotes.has(t.project)) this.remotes.set(t.project, t.url);
 		for (const app of new Set([...(t.apps ?? []), ...Object.keys(t.appUrls ?? {})])) {
@@ -145,6 +146,8 @@ export class CarLanding {
 		for (const [app, url] of Object.entries(t.appUrls ?? {})) if (url && !this.remotes.has(`${t.project}/${app}`)) this.remotes.set(`${t.project}/${app}`, url);
 	}
 	trainOf(project: string, code: string): TrainRecord | undefined { return this.trains.get(`${project}/${code}`); }
+	/** The trains as their integrators' departures (cartodos.ts). */
+	departures(): Departure[] { return [...this.trains.values()].map((t) => ({ project: t.project, code: t.code, session: t.session, integrator: t.integrator, at: t.reopened ?? t.at })); }
 
 	/** How `train end` ended a train (`end.json` beside its board), when it did and its board was not written after (a train that resumed); otherwise undefined. */
 	private trainEnded(project: string, code: string): BoardEnd | undefined {

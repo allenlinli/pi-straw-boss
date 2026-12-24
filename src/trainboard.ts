@@ -11,7 +11,7 @@ import type { Acceptance } from "./train/accept.ts";
 // The files a train's session writes (docs/specs/2026-11-07-train-workers.md §10) and the small readers around them: the frozen step the gate wrapper reads, the board derived from the todo list, the integrator's yard derived
 // from its `train` todos, the sidebar's step token (§12), and the car files the `notice` check reads (§5.5). Pure but for the files: the guard (trainguard.ts) decides when to call them.
 
-export interface Row { id: number; status: string; metadata?: Record<string, unknown> }
+export interface Row { id: number; status: string; metadata?: Record<string, unknown>; handedOver?: unknown }
 const STATUSES = new Set(["pending", "in_progress", "completed"]);
 const sbOf = (row: Row): Json | undefined => (isObject(row.metadata?.sb) ? (row.metadata!.sb as Json) : undefined);
 
@@ -123,13 +123,18 @@ export function carWith(car: CarRow, app: string, acceptance: Acceptor | undefin
 	return { ...rest, ...(acceptance ? acceptance(car, app) : { unverified: true as const }) };
 }
 
+/** The result of a `train` todo that sb completed when its train was opened (server/cartodos.ts): the hand-over names the train and its session. */
+function departedAs(row: Row, code: string): Record<string, unknown> | undefined {
+	const { to, receipt } = isObject(row.handedOver) ? row.handedOver : {}, session = typeof receipt === "string" ? /^opened as session (\S+)$/.exec(receipt)?.[1] : undefined;
+	return to === `train:${code}` && session ? { outcome: "passed", session } : undefined;
+}
 /** The yard of the project: one train per `train` todo, forming while it is pending, departing while its manifest is with the tower, opened (with the train's session) or refused when it completed. */
 export function buildYard(i: YardInput): Yard {
 	const byCode = new Map<string, YardTrain>();
 	for (const row of i.rows) {
 		const sb = sbOf(row);
 		if (!sb || sb.kind !== "train" || !STATUSES.has(row.status) || sb.project !== i.project || !isCode(sb.train) || !isName(sb.app) || !isObject(sb.spec) || !Array.isArray(sb.spec.cars)) continue;
-		const result = isObject(sb.result) ? sb.result : undefined;
+		const result = isObject(sb.result) ? sb.result : departedAs(row, sb.train);
 		const status = row.status === "pending" ? "forming" : row.status === "in_progress" ? "departing" : result?.outcome === "passed" ? "opened" : "refused";
 		let departs = isObject(sb.spec.departs) ? (sb.spec.departs as YardTrain["departs"]) : undefined;
 		const limits = i.sizing?.(sb.app), cars = sb.spec.cars as CarRow[];

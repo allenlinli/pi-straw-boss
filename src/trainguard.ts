@@ -234,7 +234,7 @@ const nextIdOf = (before: readonly unknown[], after: readonly unknown[]): number
 
 export function rowsOfSnapshot(snapshot: unknown): { rows: Row[]; nextId: number } {
 	const s = isObject(snapshot) ? snapshot : {}, tasks = Array.isArray(s.tasks) ? s.tasks : [];
-	const rows = tasks.flatMap((t): Row[] => (isObject(t) && Number.isInteger(t.id) && STATUS.includes(t.status as string) ? [{ id: t.id as number, status: t.status as string, ...(isObject(t.metadata) ? { metadata: t.metadata } : {}) }] : []));
+	const rows = tasks.flatMap((t): Row[] => (isObject(t) && Number.isInteger(t.id) && STATUS.includes(t.status as string) ? [{ id: t.id as number, status: t.status as string, ...(isObject(t.metadata) ? { metadata: t.metadata } : {}), ...(isObject(t.handedOver) ? { handedOver: t.handedOver } : {}) }] : []));
 	return { rows, nextId: Number.isInteger(s.nextId) ? (s.nextId as number) : Math.max(0, ...rows.map((r) => r.id)) + 1 };
 }
 
@@ -734,7 +734,16 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	});
 	// A ledger that loaded first restores the list at session_start. Its phases name a step whose runner check is shown while the step is still open (train/runnercheck.ts), for the minute look.
 	const shown = new Map<string, Map<string, StepPhase>>(), told = new Set<string>();
-	pi.events?.on(CHANGED_EVENT, (d) => { if (!isObject(d) || d.v !== 1) return; ledger = true; if (env.train() && typeof d.sessionId === "string") mergeShown(shown.get(d.sessionId) ?? (shown.set(d.sessionId, new Map()), shown.get(d.sessionId)!), d); });
+	/** The trains whose departure sb wrote in this list (server/cartodos.ts), so the yard follows a write no todo call made. */
+	let left = "";
+	pi.events?.on(CHANGED_EVENT, (d) => {
+		if (!isObject(d) || d.v !== 1) return;
+		ledger = true;
+		if (typeof d.sessionId !== "string") return;
+		if (env.train()) return void mergeShown(shown.get(d.sessionId) ?? (shown.set(d.sessionId, new Map()), shown.get(d.sessionId)!), d);
+		const { rows } = rowsOfSnapshot(d), now = rows.filter((r) => r.handedOver !== undefined && sbOf(r)?.kind === "train").map((r) => r.id).join(","), ctx = seen.get(d.sessionId);
+		if (now !== left && ctx) ((left = now), publish(rows, ctx));
+	});
 	pi.on("session_start", (_event, ctx) => remember(ctx));
 	pi.on("session_tree", (_event, ctx) => remember(ctx));
 

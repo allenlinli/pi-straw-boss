@@ -100,6 +100,16 @@ test("a milestone that expects a reply is recorded and its sender is told no ans
 	assert.equal(readQueue(world.slot, "wA").length, 0, "nothing queued, so no run");
 });
 
+test("the wrap of a main a tower opened is recorded and wakes no run: it closes its own pane", async () => {
+	await setup();
+	const m = main("main-1", "docs-main", "wA:p1", { sb_opened_by: "main-0" });
+	const text = call(m, "m1", "docs-main wrapped up", "milestone", false);
+	tower().incoming(m, { ...text, content: { ...text.content, text: text.content.text.replace("why=milestone", "why=milestone wrapped=yes") } });
+	await until(() => quiet() === 1, "the gate to end the call");
+	assert.deepEqual(book().map((e) => [e.kind, e.text, e.woke ?? false]), [["milestone", "docs-main wrapped up", false]]);
+	assert.equal(readQueue(world.slot, "wA").length, 0, "nothing queued, so no run");
+});
+
 test("a milestone that answers the tower's request wakes a run: a main a tower opened (its pane token or the opener's ledger), or a session this tower asked", async () => {
 	for (const how of ["token", "ledger", "expect"] as const) {
 		const w = new TowerWorld();
@@ -235,6 +245,7 @@ test("blocked, unspecified, a car slip that does not read, and a train manifest 
 test("an old main's call (Straw Boss 0.99.0, the same header) goes through the same gate", () => {
 	const old = '[straw net from=docs-main id=main-1 role=main workspace=Alpha kind=call_tower scope=tower to="tower (tower of Alpha)" reply=none why=milestone] api landed';
 	assert.deepEqual(sortCall(old, "main-1", { opened: () => false, expects: () => false }), { book: "milestone", wake: false });
+	assert.deepEqual(sortCall(old.replace("why=milestone]", "why=milestone wrapped=yes]"), "main-1", { opened: () => true, expects: () => false }), { book: "milestone", wake: false, wrapped: true }, "a main that wrapped closes its own pane, whoever opened it");
 	assert.deepEqual(sortCall(old.replace("why=milestone", "why=shared"), "main-1", { opened: () => false, expects: () => false }), { book: "heads-up", wake: false });
 	assert.deepEqual(sortCall(old.replace("why=milestone", "why=blocked"), "main-1", { opened: () => false, expects: () => false }), { book: false });
 	assert.deepEqual(sortCall("plain text", "main-1", { opened: () => false, expects: () => false }), { book: false });
@@ -442,8 +453,8 @@ test("quiet-F008: a row cuts the sender's words before it fences them, and fence
 });
 
 test("quiet-F009: call_tower's slip note reads a slip on lines as the gate does; a heads-up with no end stays open the day", () => {
-	assert.match(withMoment({ text: "Sent." }, "car: moldplan-frontend-2\ntickets: MP-5801\nbranch: agent/mp-5801", "shared").text, /Slip sent\. Complete the handoff on sb.s received notice/);
-	assert.match(withMoment({ text: "Sent." }, "car: web | tickets: MP-1", "shared").text, /Slip sent\. Complete the handoff on sb.s received notice/);
+	assert.match(withMoment({ text: "Sent." }, "car: moldplan-frontend-2\ntickets: MP-5801\nbranch: agent/mp-5801", "shared").text, /Slip sent\. On the integrator's receipt, not this forward, sb hands the slip's todo over/);
+	assert.match(withMoment({ text: "Sent." }, "car: web | tickets: MP-1", "shared").text, /Slip sent\. On the integrator's receipt, not this forward, sb hands the slip's todo over/);
 	assert.equal(withMoment({ text: "Sent." }, "deploying ws01", "shared").text, "Sent.");
 	assert.equal(untilOf("deploying ws01", 0), BOOK_KEEP_MS);
 });

@@ -79,7 +79,7 @@ function month(seed: number, turns = false) {
 		if (r && !r.closed && chance(0.12)) {
 			const how = pick(["words", "until", "until", "car", "car", "lost", "own", "monitor", "none"] as const), i = links.size + armed.size;
 			if (how === "words") wait(r, undefined, { waitsOn: `Molly ${n}` });
-			if (how === "until") { const until = Math.floor((now + hours(3, 200)) / 1000) * 1000; wait(r, { until, set: now }, { waitsOn: "Molly", until: new Date(until).toISOString() }); }
+			if (how === "until") { const until = Math.floor((now + hours(3, 200)) / 1000) * 1000; if (until !== r.waits?.until) wait(r, { until, set: now }, { waitsOn: "Molly", until: new Date(until).toISOString() }); }
 			if (how === "car" || how === "lost") { const link = `car:${(0xabcdef0 + i).toString(16)}`; links.set(link, { to: now + hours(5, 250), ...(how === "lost" && { lost: true as const }) }); wait(r, { link, set: now }, { waitsOn: link }); }
 			if (how === "own" && live.length > 1) { const link = `todo:${pick(live)!.uid}`; if (link !== r.waits?.link) wait(r, { link, set: now }, { waitsOn: link }); }
 			if (how === "monitor") { const link = `monitor:0f8fad5b-d9cb-469f-a165-${String(i).padStart(12, "0")}`; armed.set(link, now + hours(2, 60)); wait(r, { link, set: now }, { waitsOn: link }); }

@@ -12,7 +12,7 @@ function target(url: string): { args: string[]; host: string; user: boolean; por
 	return { args: ["-G", ...(port ? ["-p", port] : []), ...(user ? ["-l", user] : []), "--", host!], host: host!, user: Boolean(user), port: Boolean(port) };
 }
 
-/** What each value of a route may be, whether ssh said it or a ledger row on disk keeps it. A host key alias that is an IPv6 address is not taken: it could spell this computer, and the key is then looked up under the host's own name. Nor is a user that ssh refuses on its command line or would expand once more (`%`), which would end the check on ssh's own error. */
+/** What each value of a route may be, whether ssh said it or a ledger row on disk keeps it. A host key alias that is an IPv6 address is not taken: it could spell this computer, and the key is then looked up under the host's own name. A user is printable ASCII only, without what ssh refuses on its command line or would expand once more (`%`); any other is not taken. */
 const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]*$/, PORT = /^\d{1,5}$/, USER = /^(?!-)(?:(?!["'`;&<>|(){}%])[!-~])+(?<!\\)$/, KEY_ALIAS = /^(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[A-Za-z0-9][A-Za-z0-9.-]*\]:\d{1,5})$/, FILE = /^[^"\p{Cc}]{1,1000}$/u;
 /** True for a route whose every value is one `sshRoute` would give (a row on disk may hold anything). */
 export function soundRoute(r: SshRoute): boolean {

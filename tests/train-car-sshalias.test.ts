@@ -200,7 +200,7 @@ test("#29: an entry's key files are offered alone, with or without IdentitiesOnl
 	assert.deepEqual(await files(""), effective(sshCommand("/k"), "forge")("identityfile"));
 });
 
-test("#29: a user reaches ssh as the entry says it, or is not taken when ssh would refuse or expand it", async () => {
+test("#29: a user reaches ssh as the entry says it, or is not taken when it is not plain ASCII or ssh would refuse or expand it", async () => {
 	const user = async (config: string) => { const route = await sshRoute(ALIAS, aliasWorld(`Host forge\n  HostName git.example.test\n  User ${config}\n`).w.deps.ssh); assert.equal(route?.hostName, "git.example.test"); return route.user === undefined ? undefined : effective(sshCommand("/k", route), "forge")("user")[0]; };
 	for (const name of ["git", "DOM\\me", "a#b", "a$b", "a@b"]) assert.equal(await user(`"${name}"`), name);
 	for (const name of ["\"a'b\"", "a%%b", "a\u0001b", "\"a\\\\\"", "用戶"]) assert.equal(await user(name), undefined, name);
@@ -210,4 +210,5 @@ test("#29: a kept row whose route is no route is noted whole, without it", async
 	const { w } = aliasWorld();
 	w.book.noteTrain({ project: "acme", code: CODE, session: TRAIN, pane: "wA:p2", integrator: INTEG, base: "develop", heads: [SHA_A], url: ALIAS, apps: ["web"], routes: { [ALIAS]: null } as never });
 	assert.equal(w.book["landing"]["kinds"].get("acme/web")?.own, false);
+	assert.equal(w.book["landing"]["routes"].has(ALIAS), false);
 });
